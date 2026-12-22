@@ -10,7 +10,10 @@ import io
 import json
 import zipfile
 
+import pytest
+
 from civex.domain import release as rules
+from civex.domain.exceptions import ValidationError
 
 
 def _zip(
@@ -74,6 +77,15 @@ def test_a_record_hash_is_by_field_id_and_ignores_what_is_not_stored():
     plain = {"sha256": SHA, "size": 1}
     assert rules.record_hash("1", CID, SID, None, {F: located}, {F}) == (
         rules.record_hash("1", CID, SID, None, {F: plain}, {F})
+    )
+    # A file's media type is judged from its name: it adds nothing to the hash,
+    # and a file stored before files carried one hashes the same.
+    typed = {**plain, "media_type": "text/plain"}
+    assert rules.record_hash("1", CID, SID, None, {F: typed}, {F}) == (
+        rules.record_hash("1", CID, SID, None, {F: plain}, {F})
+    )
+    assert rules.record_hash("1", CID, SID, None, {F: [typed]}, {F}) == (
+        rules.record_hash("1", CID, SID, None, {F: [plain]}, {F})
     )
     assert one != rules.record_hash("1", CID, SID, None, {X: 2}, {X})
     assert one != rules.record_hash("1", "c-2", SID, None, {X: 1}, {X})
@@ -184,3 +196,12 @@ def test_authors_and_keywords_are_tidied():
         {"name": "Bo", "orcid": "0000-0002-1825-009X"},
     ]
     assert meta["keywords"] == ["seals"]
+
+
+def test_a_scope_query_key_civex_does_not_know_is_refused_not_dropped():
+    # Dropped, `dataset` (the old name of `collection`) would widen the scope
+    # to every collection.
+    with pytest.raises(ValidationError, match="dataset"):
+        rules.ReleaseScope.from_dict({"query": {"dataset": "study"}})
+    scope = rules.ReleaseScope.from_dict({"query": {"collection": "study"}})
+    assert scope.query is not None and scope.query.collection == "study"

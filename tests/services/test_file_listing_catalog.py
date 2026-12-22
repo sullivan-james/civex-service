@@ -159,11 +159,13 @@ def _selections(made: Study) -> dict[str, FileSelection]:
     within = str(made.e7.id)
     return {
         "a record and all inside it": FileSelection(query=RecordQuery(within=within)),
-        "a collection": FileSelection(query=RecordQuery(dataset="hb"), below=True),
+        "a collection": FileSelection(query=RecordQuery(collection="hb"), below=True),
         "every collection": FileSelection(query=RecordQuery(), below=True),
-        "one kind": FileSelection(query=RecordQuery(dataset="hb", schema="selection")),
+        "one kind": FileSelection(
+            query=RecordQuery(collection="hb", schema="selection")
+        ),
         "a kind and what is inside": FileSelection(
-            query=RecordQuery(dataset="hb", schema="recording"), below=True
+            query=RecordQuery(collection="hb", schema="recording"), below=True
         ),
         "inside a record, by kind": FileSelection(
             query=RecordQuery(schema="selection", within=within),
@@ -179,7 +181,7 @@ def _selections(made: Study) -> dict[str, FileSelection]:
         ),
         "a filter on a kind beneath": FileSelection(
             query=RecordQuery(
-                dataset="hb",
+                collection="hb",
                 schema="encounter",
                 filter_tree={
                     "and": [
@@ -195,13 +197,13 @@ def _selections(made: Study) -> dict[str, FileSelection]:
             below=True,
         ),
         "only some kinds of record": FileSelection(
-            query=RecordQuery(dataset="hb"), schemas=["encounter", "selection"]
+            query=RecordQuery(collection="hb"), schemas=["encounter", "selection"]
         ),
         "one kind of file": FileSelection(
-            query=RecordQuery(dataset="hb"), below=True, fields=["extra"]
+            query=RecordQuery(collection="hb"), below=True, fields=["extra"]
         ),
         "in one folder": FileSelection(
-            query=RecordQuery(dataset="hb"), below=True, layout="flat"
+            query=RecordQuery(collection="hb"), below=True, layout="flat"
         ),
     }
 
@@ -289,7 +291,7 @@ def test_a_search_finds_a_file_by_its_name_or_its_records(
     ctx: AppContext, seeded: Study
 ):
     svc = ctx.file_access_svc
-    everything = FileSelection(query=RecordQuery(dataset="hb"), below=True)
+    everything = FileSelection(query=RecordQuery(collection="hb"), below=True)
 
     def found(term: str) -> list[str]:
         return sorted(i.filename for i in svc.listing(everything, name=term).items)
@@ -331,7 +333,7 @@ def test_a_preview_has_the_plans_totals_and_names_only_the_first_files(
 def test_a_preview_costs_the_same_however_many_records(ctx: AppContext, study: Study):  # noqa: F811
     svc = ctx.file_access_svc
     made: list = []
-    everything = FileSelection(query=RecordQuery(dataset="hb"), below=True)
+    everything = FileSelection(query=RecordQuery(collection="hb"), below=True)
     seen = []
     for size in (5, 60):
         _grow(study, size, made)
@@ -350,7 +352,7 @@ def test_planning_reads_only_the_records_that_hold_files(
     svc = ctx.file_access_svc
     made: list = []
     _grow(study, 12, made)
-    everything = FileSelection(query=RecordQuery(dataset="hb"), below=True)
+    everything = FileSelection(query=RecordQuery(collection="hb"), below=True)
     before = _statements(ctx, lambda: svc.plan(everything))
     for n in range(150):  # recordings with nothing in them
         study._child("recording", {"rname": f"empty {n}"}, study.e8)
@@ -393,9 +395,9 @@ def test_listing_costs_the_same_however_many_records(ctx: AppContext, study: Stu
     svc = ctx.file_access_svc
     made: list = []
     selections = {
-        "collection": FileSelection(query=RecordQuery(dataset="hb"), below=True),
+        "collection": FileSelection(query=RecordQuery(collection="hb"), below=True),
         "kind and inside": FileSelection(
-            query=RecordQuery(dataset="hb", schema="encounter"), below=True
+            query=RecordQuery(collection="hb", schema="encounter"), below=True
         ),
         "everything": FileSelection(query=RecordQuery(), below=True),
     }
@@ -418,7 +420,7 @@ def test_picking_files_costs_the_same_however_many_records(
 ):
     svc = ctx.file_access_svc
     made: list = []
-    everything = FileSelection(query=RecordQuery(dataset="hb"), below=True)
+    everything = FileSelection(query=RecordQuery(collection="hb"), below=True)
     seen = []
     for size in (5, 60):
         _grow(study, size, made)

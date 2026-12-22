@@ -62,7 +62,7 @@ def _records(ctx: AppContext) -> list[dict]:
 
 @pytest.fixture()
 def drive(ctx: AppContext, tmp_path: Path) -> Path:
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     return _drive(tmp_path / "drive")
 
@@ -132,7 +132,7 @@ def test_same_content_other_values_is_flagged(ctx: AppContext, drive: Path):
 
 
 def test_files_of_one_run_are_compared_with_each_other(ctx: AppContext, tmp_path):
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     root = _drive(
         tmp_path / "d",
         {"s_A/2024-01-01/c1_1.tif": b"same", "s_B/2024-01-01/c1_1.tif": b"same"},
@@ -213,7 +213,7 @@ def test_no_collection_is_made_unless_asked(ctx: AppContext, tmp_path: Path):
     spec = fi.FileImportSpec(**{**_spec(ctx, root).__dict__, "collection": "nope"})
     with pytest.raises(NotFoundError):
         ctx.file_import_svc.start(spec, str(root))
-    assert all(d.name != "nope" for d in ctx.dataset_svc.list_all())
+    assert all(d.name != "nope" for d in ctx.collection_svc.list_all())
 
 
 def test_saved_imports(ctx: AppContext, drive: Path):
@@ -258,7 +258,7 @@ def _plain(rules=(), **choices) -> fi.FileImportSpec:
 def test_a_datetime_read_from_a_path_matches_the_record_holding_it(
     ctx: AppContext, tmp_path: Path
 ):
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     drive = _drive(tmp_path / "d", {"rec_20240314_102030.wav": b"1"})
     spec = _plain([("taken", "datetime", r"rec_(\d{8}_\d{6})")])
@@ -281,7 +281,7 @@ def test_a_datetime_read_from_a_path_matches_the_record_holding_it(
 
 
 def test_one_file_of_a_run_never_replaces_another(ctx: AppContext, tmp_path: Path):
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     drive = _drive(
         tmp_path / "d", {"a/cam1.tif": b"1", "b/cam1.tif": b"2", "c/cam1.tif": b"3"}
@@ -298,7 +298,7 @@ def test_one_file_of_a_run_never_replaces_another(ctx: AppContext, tmp_path: Pat
 def test_without_fields_the_same_content_twice_in_a_batch_comes_in_once(
     ctx: AppContext, tmp_path: Path
 ):
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     drive = _drive(tmp_path / "d", {"a.tif": b"same", "b.tif": b"same"})
     assert _run(ctx, _plain(), drive).counts == {runs.ADDED: 1, runs.SKIPPED: 1}
@@ -313,7 +313,7 @@ def test_what_cannot_be_read_is_noted_and_the_rest_comes_in(
 ):
     import os
 
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     drive = _drive(tmp_path / "d", {"ok/a.tif": b"1", "shut/b.tif": b"2"})
     with open(os.fsencode(drive) + b"/bad\xff.tif", "wb") as f:
@@ -328,7 +328,7 @@ def test_what_cannot_be_read_is_noted_and_the_rest_comes_in(
 
 
 def test_a_drive_gone_mid_run_stops_it_to_carry_on(ctx: AppContext, tmp_path: Path):
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     drive = _drive(tmp_path / "d", {f"f{i:03}.tif": bytes([i]) for i in range(60)})
     away = tmp_path / "away"
@@ -362,7 +362,7 @@ def test_a_run_is_worked_on_by_one_holder_at_a_time(ctx: AppContext, drive: Path
 def test_a_batch_done_again_after_a_crash_never_makes_a_record_twice(
     ctx: AppContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    ctx.dataset_svc.create("photos")
+    ctx.collection_svc.create("photos")
     ctx.commit()
     drive = _drive(tmp_path / "d", {"a.tif": b"1", "b.tif": b"1"})
     spec = _plain(**{fi.SAME_FILE_SAME_VALUES: fi.ADD})

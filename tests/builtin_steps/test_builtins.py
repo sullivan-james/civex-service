@@ -192,7 +192,7 @@ def test_extracted_datetime_is_read_in_the_collection_timezone_when_saved(
     ctx, make_collection, make_schema, make_record
 ):
     dataset = make_collection("study")
-    ctx.dataset_svc.update("study", timezone="America/Chicago")
+    ctx.collection_svc.update("study", timezone="America/Chicago")
     make_schema("doc", fields=[("attachment", "file"), ("recorded_at", "datetime")])
     ref = ctx.file_svc.store_bytes(b"x", "rec_20210218_075000.wav")
     record = make_record("study", "doc", {"attachment": ref.to_dict()})

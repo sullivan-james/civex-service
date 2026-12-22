@@ -54,7 +54,7 @@ from civex.domain.dtos import (
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.sync import SyncEntry
 from civex.repositories.protocols import AuditRepository, ObjectStore
-from civex.services.dataset_service import DatasetService
+from civex.services.collection_service import CollectionService
 from civex.services.progress import Progress
 from civex.services.restore_plans import restore_plans
 from civex.services.record_service import MAX_REPORTED, RESTORE_STAGES, RecordService
@@ -107,7 +107,7 @@ class AuditService:
         audit: AuditRepository,
         schema_svc: SchemaService,
         record_svc: RecordService,
-        dataset_svc: DatasetService,
+        collection_svc: CollectionService,
         files: ObjectStore,
         sync_conflicts: Callable[[list[uuid.UUID]], dict[uuid.UUID, list[Any]]]
         | None = None,
@@ -118,7 +118,7 @@ class AuditService:
         self._audit = audit
         self._schema_svc = schema_svc
         self._records = record_svc
-        self._datasets = dataset_svc
+        self._datasets = collection_svc
         self._files = files
 
     # ------------------------------------------------------------------

@@ -21,23 +21,68 @@ ROWS = [
 COLUMNS = ["name", "n", "tags", "where", "ok"]
 
 
+SPLIT = ["name", "n", "tags", "where", "where_lat", "where_lon", "ok"]
+POINT_TEXT = '{"type":"Point","coordinates":[-3.4,56.1]}'
+
+
 def _write(tmp_path: Path, fmt: str, batches=None) -> Path:
     dest = tmp_path / f"out{tables.extension(fmt)}"
-    write_table(dest, fmt, COLUMNS, batches or [ROWS[:1], ROWS[1:]])
+    write_table(dest, fmt, COLUMNS, batches or [ROWS[:1], ROWS[1:]], points={"where"})
     return dest
 
 
 @pytest.mark.parametrize("fmt,delimiter", [("csv", ","), ("tsv", "\t")])
-def test_text_tables_write_lists_as_json_and_points_as_text(
+def test_text_tables_write_lists_as_json_and_points_in_columns_of_their_own(
     tmp_path: Path, fmt: str, delimiter: str
 ) -> None:
     dest = _write(tmp_path, fmt)
 
     with dest.open(newline="") as f:
         rows = list(csv.reader(f, delimiter=delimiter))
-    assert rows[0] == COLUMNS
-    assert rows[1] == ["A", "1", '["x", "y"]', "56.1, -3.4", "True"]
-    assert rows[2] == ["B", "", "[]", "", "False"]
+    # The location as GeoJSON (longitude first), then its latitude and longitude.
+    assert rows[0] == SPLIT
+    assert rows[1] == ["A", "1", '["x", "y"]', POINT_TEXT, "56.1", "-3.4", "True"]
+    assert rows[2] == ["B", "", "[]", "", "", "", "False"]
+
+
+def test_a_shape_that_is_not_a_point_leaves_its_two_columns_blank(
+    tmp_path: Path,
+) -> None:
+    line = {"type": "LineString", "coordinates": [[0, 1], [2, 3]]}
+    dest = tmp_path / "out.csv"
+    write_table(dest, "csv", ["where"], [[{"where": line}]], points={"where"})
+
+    with dest.open(newline="") as f:
+        rows = list(csv.reader(f))
+    assert rows == [
+        ["where", "where_lat", "where_lon"],
+        [json.dumps(line, separators=(",", ":")), "", ""],
+    ]
+
+
+def test_a_column_already_named_like_a_part_is_kept_not_doubled(
+    tmp_path: Path,
+) -> None:
+    dest = tmp_path / "out.csv"
+    write_table(
+        dest,
+        "csv",
+        ["where", "where_lat"],
+        [[{"where": POINT, "where_lat": "own"}]],
+        points={"where"},
+    )
+
+    with dest.open(newline="") as f:
+        rows = list(csv.reader(f))
+    assert rows == [["where", "where_lon", "where_lat"], [POINT_TEXT, "-3.4", "own"]]
+
+
+def test_json_writes_a_location_as_geojson_alone(tmp_path: Path) -> None:
+    dest = _write(tmp_path, "json")
+
+    first = json.loads(dest.read_text())[0]
+    assert first["where"] == POINT
+    assert "where_lat" not in first
 
 
 def test_json_keeps_values_as_they_are_and_nests_joined_columns(
@@ -76,13 +121,21 @@ def test_jsonl_is_one_object_per_line(tmp_path: Path) -> None:
 
 def test_xlsx_keeps_numbers_and_booleans_and_names_the_sheet(tmp_path: Path) -> None:
     dest = tmp_path / "out.xlsx"
-    write_table(dest, "xlsx", COLUMNS, [ROWS], sheet="Sel: ections/1")
+    write_table(dest, "xlsx", COLUMNS, [ROWS], sheet="Sel: ections/1", points={"where"})
 
     book = load_workbook(dest)
     sheet = book.active
     assert sheet.title == "Sel  ections 1"  # characters Excel refuses are replaced
-    assert [c.value for c in sheet[1]] == COLUMNS
-    assert [c.value for c in sheet[2]] == ["A", 1, '["x", "y"]', "56.1, -3.4", True]
+    assert [c.value for c in sheet[1]] == SPLIT
+    assert [c.value for c in sheet[2]] == [
+        "A",
+        1,
+        '["x", "y"]',
+        POINT_TEXT,
+        56.1,
+        -3.4,
+        True,
+    ]
 
 
 def test_xlsx_drops_control_characters_excel_refuses(tmp_path: Path) -> None:

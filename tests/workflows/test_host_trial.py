@@ -27,7 +27,7 @@ def _setup(ctx):
     ctx.schema_svc.create("doc")
     ctx.schema_svc.add_field("doc", "title", "string")
     ctx.schema_svc.create("other")
-    ctx.dataset_svc.create("c")
+    ctx.collection_svc.create("c")
     a = ctx.record_svc.add("c", "doc", {"title": "old"})
     b = ctx.record_svc.add("c", "doc", {"title": "old"})
     o = ctx.record_svc.add("c", "other", {})

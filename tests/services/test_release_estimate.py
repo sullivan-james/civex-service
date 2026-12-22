@@ -17,8 +17,8 @@ def study(ctx):
     ctx.schema_svc.add_field("site", "name", "string")
     ctx.schema_svc.add_field("site", "photo", "file")
     ctx.schema_svc.add_field("site", "sound", "file")
-    ctx.dataset_svc.create("north")
-    ctx.dataset_svc.create("south")
+    ctx.collection_svc.create("north")
+    ctx.collection_svc.create("south")
     for i in range(40):
         photo = ctx.file_svc.store_bytes(f"p{i}".encode() + b"x" * 8, f"p{i}.jpg")
         sound = ctx.file_svc.store_bytes(b"s" * 100 + str(i).encode(), f"s{i}.wav")
@@ -73,23 +73,23 @@ def test_a_field_left_out_counts_against_its_field_by_kind_dot_name(study):
 def test_collections_and_chosen_records(study):
     est = study.release_svc.estimate(ReleaseScope(collections=["south"]))
     assert est.records == 10 and est.collections == {"south": 10}
-    ids = [r.id for r in study.record_svc.query_records(RecordQuery(dataset="north"))][
-        :5
-    ]
+    ids = [
+        r.id for r in study.record_svc.query_records(RecordQuery(collection="north"))
+    ][:5]
     est = study.release_svc.estimate(ReleaseScope(records=[str(i) for i in ids]))
     assert est.records == 5 and est.files == 10
 
 
 def test_a_query_is_counted_and_sampled(study):
     est = study.release_svc.estimate(
-        ReleaseScope(query=RecordQuery(dataset="north")), sample=6
+        ReleaseScope(query=RecordQuery(collection="north")), sample=6
     )
     assert est.records == 30 and est.sampled == 6 and est.estimated
     assert est.files == 60
 
 
 def test_a_reader_of_some_collections_sees_only_those(study):
-    south = next(d.id for d in study.dataset_svc.list_all() if d.name == "south")
+    south = next(d.id for d in study.collection_svc.list_all() if d.name == "south")
     limited = Permissions.of(permissions.READ, read_collections=[south])
     study.release_svc._permissions = limited  # noqa: SLF001 - test seam
     est = study.release_svc.estimate(ReleaseScope(), sample=1000)

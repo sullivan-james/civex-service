@@ -69,7 +69,7 @@ def library(tmp_path: Path):
     owner.schema_svc.create("book")
     for f in ("title", "author", "summary", "shelf"):
         owner.schema_svc.add_field("book", f, "string")
-    owner.dataset_svc.create("catalogue")
+    owner.collection_svc.create("catalogue")
     books = [
         owner.record_svc.add(
             "catalogue",

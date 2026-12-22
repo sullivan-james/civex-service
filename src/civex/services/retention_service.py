@@ -24,7 +24,7 @@ from civex.config import RetentionConfig
 from civex.domain.dtos import RetentionCutoffs, RetentionReportDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.repositories.protocols import AuditRepository, WorkflowJobRepository
-from civex.services.dataset_service import DatasetService
+from civex.services.collection_service import CollectionService
 from civex.services.record_service import RecordService
 from civex.services.schema_service import SchemaService
 
@@ -41,7 +41,7 @@ class RetentionService:
     def __init__(
         self,
         record_svc: RecordService,
-        dataset_svc: DatasetService,
+        collection_svc: CollectionService,
         schema_svc: SchemaService,
         audit: AuditRepository,
         jobs: WorkflowJobRepository,
@@ -49,7 +49,7 @@ class RetentionService:
         protect_unsynced: bool,
     ) -> None:
         self._records = record_svc
-        self._datasets = dataset_svc
+        self._datasets = collection_svc
         self._schemas = schema_svc
         self._audit = audit
         self._jobs = jobs

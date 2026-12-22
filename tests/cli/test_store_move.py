@@ -118,7 +118,7 @@ def test_collections_shows_where_each_collections_files_are(
     ctx = build_local_context(load_config())
     ctx.schema_svc.create("doc")
     ctx.schema_svc.add_field("doc", "scan", "file")
-    ctx.dataset_svc.create("study")
+    ctx.collection_svc.create("study")
     store = ctx.file_svc._store
     for vol, data in (("a", b"x" * 100), ("b", b"y" * 300)):
         ctx.store_svc.set_queue([vol])
@@ -144,7 +144,7 @@ def test_collections_can_be_listed_by_the_drive_they_are_on(
     ctx.schema_svc.add_field("doc", "scan", "file")
     store = ctx.file_svc._store
     for coll, vol, data in (("one", "a", b"x" * 100), ("two", "b", b"y" * 300)):
-        ctx.dataset_svc.create(coll)
+        ctx.collection_svc.create(coll)
         ctx.store_svc.set_queue([vol])
         ref = store.put(data, f"{coll}.bin")
         ctx.record_svc.add(coll, "doc", {"scan": ref.to_dict()})

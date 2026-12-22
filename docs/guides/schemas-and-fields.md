@@ -67,7 +67,6 @@ the kind of field you pick.
 | `reference` / `reference_list` | Link(s) to records | Record ids | an id or unique prefix |
 | `tags` | Tags | A list of short labels | `seal, tagged` |
 | `url` | Web address | `http(s)://` text | `https://example.org` |
-| `enum` | Choice (legacy) | Use `string` with `--choices` instead | |
 | `formula` | Formula | Nothing: worked out from other fields when read | (can't be typed in) |
 
 ## Rules on a field
@@ -144,7 +143,8 @@ write coordinates:
 N 56° 07.2' W 3° 24.6'                      POINT(-3.41 56.12)
 ```
 
-Exports and CSVs write a point as `lat, lon`, and other shapes as GeoJSON. A point
+Exports write a location as GeoJSON (longitude first), and tables in `csv`,
+`tsv` and `xlsx` add `<field>_lat` and `<field>_lon` columns for a point. A point
 may carry `uncertainty_m` and an elevation (negative for depth). A `--bbox` with
 west greater than east crosses the 180th meridian.
 

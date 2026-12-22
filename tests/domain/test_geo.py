@@ -105,6 +105,8 @@ def test_to_text_round_trips() -> None:
         {"type": "Point", "coordinates": [-3.41, 56.12, -300]},
     ):
         assert geo.parse_text(geo.to_text(g)) == g
+    # Longitude first, as GeoJSON has it: never a "lat, lon" pair.
+    assert geo.to_text(POINT).startswith('{"type":"Point"')
 
 
 def test_is_geometry_ignores_other_dicts() -> None:
@@ -153,7 +155,6 @@ def test_uncertainty_is_validated_and_kept() -> None:
     for bad in (-1, "10", True):
         with pytest.raises(ValidationError, match="uncertainty_m"):
             geo.positions({**p, "uncertainty_m": bad})
-    # a point with extras can't be written as a plain "lat, lon"
     assert geo.parse_text(geo.to_text(p)) == p
 
 

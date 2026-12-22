@@ -62,6 +62,7 @@ from civex.server.query_params import record_query
 from civex.server.routers.file_access import report_progress
 from civex.services.archive import write_zip
 from civex.services.progress import Progress
+from civex.domain.geo import is_geometry
 from civex.services.table_files import write_table
 
 T = TypeVar("T")
@@ -265,7 +266,7 @@ def list_records(
     'where' and 'filter' can be combined -- the equality checks from 'where'
     are AND-combined with the 'filter' tree, if both are given.
     """
-    query.dataset = dataset_name
+    query.collection = dataset_name
     return _page(ctx, query, columns, child_counts, limit, offset, cursor, estimate)
 
 
@@ -285,7 +286,7 @@ def list_all_records(
     record). A list of every kind can be searched, filtered by '@open_notes'
     and sorted by '@kind', '@collection', '@updated_at' or '@created_at'; a
     filter or sort on a field needs a 'schema' and is refused without one."""
-    query.dataset = None
+    query.collection = None
     return _page(ctx, query, columns, child_counts, limit, offset, cursor, estimate)
 
 
@@ -311,7 +312,7 @@ def count_all_records(
     """How many records match, in every collection. `estimate=true` answers
     from the planner on PostgreSQL (no scan: the same at a billion records as
     at a thousand); `estimated` says whether the count is exact."""
-    query.dataset = None
+    query.collection = None
     query.sort = None
     return _count(ctx, query, estimate)
 
@@ -326,7 +327,7 @@ def count_collection_records(
     ctx: AppContext = Depends(get_read_ctx),
 ):
     """How many records of a collection match (see `/records/count`)."""
-    query.dataset = dataset_name
+    query.collection = dataset_name
     query.sort = None
     return _count(ctx, query, estimate)
 
@@ -338,7 +339,7 @@ def record_counts_everywhere(
 ):
     """Record counts grouped by schema name across every collection: a
     collection's `record-counts`, for the explorer browsing all of them."""
-    query.dataset = None
+    query.collection = None
     query.schema = None
     query.sort = None
     try:
@@ -408,7 +409,7 @@ def list_deleted_records(
     Paginated: `limit` defaults to 200 and is capped at 1000."""
     try:
         items = ctx.record_svc.list_deleted(
-            dataset_name=dataset or None, offset=offset, limit=limit
+            collection_name=dataset or None, offset=offset, limit=limit
         )
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
@@ -1055,7 +1056,7 @@ def delete_all_records(
     list endpoint, so "delete all N matching" deletes exactly what a list
     with those filters shows. Chunked, followed and stopped as
     `POST /records/bulk-delete`."""
-    query.dataset = dataset_name
+    query.collection = dataset_name
     try:
         (deleted, records), stopped, problem = _in_chunks(
             ctx,
@@ -1088,7 +1089,7 @@ def export_records_csv(
     filters as the record list endpoint. One table for everything listed; to
     choose the columns and format, or to take the files too, use
     POST /file-access/zip with a `table`."""
-    query.dataset = collection_name
+    query.collection = collection_name
 
     def pages():
         return ctx.record_svc.stream_records(query)
@@ -1098,12 +1099,15 @@ def export_records_csv(
         # order), never the records themselves.
         field_names: list[str] = []
         seen: set[str] = set()
+        points: set[str] = set()  # locations: each gets `_lat`/`_lon` columns
         for page in pages():
             for r in page:
-                for k in r.data:
+                for k, v in r.data.items():
                     if k not in seen:
                         seen.add(k)
                         field_names.append(k)
+                    if is_geometry(v):
+                        points.add(k)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
@@ -1129,6 +1133,6 @@ def export_records_csv(
     with temp_paths() as tmp:
         path = new_temp_path(".csv")
         tmp.append(path)
-        write_table(path, "csv", columns, rows())
+        write_table(path, "csv", columns, rows(), points=points)
         tmp.remove(path)
         return serve(path, "text/csv", f"{collection_name}.csv")

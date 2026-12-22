@@ -34,7 +34,7 @@ def _live(ctx: AppContext, record) -> bool:
 def test_a_record_in_a_deleted_collection_is_blocked_by_the_collection(
     ctx: AppContext, tree
 ):
-    ctx.dataset_svc.delete("humpback")
+    ctx.collection_svc.delete("humpback")
     ctx.commit()
 
     plan = ctx.record_svc.restore_plan(str(tree["rec1"].id))
@@ -71,9 +71,9 @@ def test_a_child_of_a_deleted_parent_is_blocked_by_the_topmost_deleted_parent(
 def test_restoring_the_blocker_unblocks_and_brings_the_group_back(
     ctx: AppContext, tree
 ):
-    ctx.dataset_svc.delete("humpback")
+    ctx.collection_svc.delete("humpback")
     ctx.commit()
-    ctx.dataset_svc.restore("humpback")
+    ctx.collection_svc.restore("humpback")
     ctx.commit()
     # The whole group came back with the collection; nothing is left to restore.
     assert ctx.record_svc.list_deleted() == []
@@ -99,13 +99,13 @@ def test_restoring_a_collection_leaves_records_deleted_earlier_deleted(
 ):
     ctx.record_svc.delete(str(tree["rec2"].id))  # on its own, first
     ctx.commit()
-    ctx.dataset_svc.delete("humpback")
+    ctx.collection_svc.delete("humpback")
     ctx.commit()
 
-    plan = ctx.dataset_svc.restore_plan("humpback")
+    plan = ctx.collection_svc.restore_plan("humpback")
     assert plan.records == 2  # the encounter and rec1, not rec2
 
-    ctx.dataset_svc.restore("humpback")
+    ctx.collection_svc.restore("humpback")
     ctx.commit()
     assert [r.id for r in ctx.record_svc.list_deleted()] == [tree["rec2"].id]
     # ...and it can now be restored by itself.
@@ -151,7 +151,7 @@ def test_reverting_a_delete_is_blocked_the_same_way_and_names_the_blocker(
     ctx.record_svc.delete(str(tree["rec1"].id))
     ctx.commit()
     entry = ctx.history_svc.page(entity_id=tree["rec1"].id, action="delete")[0]
-    ctx.dataset_svc.delete("humpback")
+    ctx.collection_svc.delete("humpback")
     ctx.commit()
 
     plan = ctx.history_svc.plan_revert(entry.id)

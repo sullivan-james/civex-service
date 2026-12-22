@@ -142,7 +142,7 @@ def _big_delete(project, authority, records: int):
     b.sync_svc.sync()
     authority.sync_repo.sequence_local_entries()
     start = authority.sync_repo.head_seq()
-    a.dataset_svc.delete("archive")
+    a.collection_svc.delete("archive")
     a.commit()
     a.sync_svc.sync()
     authority.sync_repo.sequence_local_entries()

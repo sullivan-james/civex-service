@@ -47,7 +47,7 @@ def test_a_collection_split_across_volumes_is_broken_down(
     _file_record(ctx, "one", b"y" * 300, "q.bin", "b")
     _file_record(ctx, "one", b"z" * 500, "r.bin", "b")
     _file_record(ctx, "two", b"y" * 300, "q.bin", "b")  # shares one file with "one"
-    cid = str(ctx.dataset_svc.get("one").id)
+    cid = str(ctx.collection_svc.get("one").id)
     ctx.close()
 
     body = client.get(f"/api/store/collections/{cid}").json()
@@ -63,7 +63,7 @@ def test_a_collection_split_across_volumes_is_broken_down(
 def test_an_empty_collection_has_no_volumes(client: TestClient) -> None:
     _api_setup(client)
     ctx = build_local_context(load_config())
-    cid = str(ctx.dataset_svc.get("one").id)
+    cid = str(ctx.collection_svc.get("one").id)
     ctx.close()
     body = client.get(f"/api/store/collections/{cid}").json()
     assert body["files"] == 0 and body["volumes"] == []
@@ -75,7 +75,7 @@ def test_an_unplugged_volume_is_still_listed_with_its_state(
     _api_setup(client)
     ctx = _setup(tmp_path)
     _file_record(ctx, "one", b"x" * 100, "p.bin", "a")
-    cid = str(ctx.dataset_svc.get("one").id)
+    cid = str(ctx.collection_svc.get("one").id)
     ctx.close()
     (tmp_path / "a").rename(tmp_path / "a-unplugged")
 
@@ -97,7 +97,7 @@ def test_every_collection_is_answered_in_one_call_and_matches_the_single_view(
     _file_record(ctx, "one", b"x" * 100, "p.bin", "a")
     _file_record(ctx, "one", b"y" * 300, "q.bin", "b")
     _file_record(ctx, "two", b"y" * 300, "q.bin", "b")  # shared with "one"
-    ids = {c: str(ctx.dataset_svc.get(c).id) for c in ("one", "two")}
+    ids = {c: str(ctx.collection_svc.get(c).id) for c in ("one", "two")}
     ctx.close()
 
     everything = {

@@ -39,9 +39,9 @@ class World:
         laptop.schema_svc.add_field("recording", "label", "string")
         laptop.schema_svc.set_unique_keys("recording", [["label"]])
         for name in ("mine", "theirs", "secret"):
-            laptop.dataset_svc.create(name)
-        laptop.dataset_svc.create("taxa", scope="global")
-        laptop.dataset_svc.create("vault", scope="global")
+            laptop.collection_svc.create(name)
+        laptop.collection_svc.create("taxa", scope="global")
+        laptop.collection_svc.create("vault", scope="global")
         laptop.commit()
         self.structure = self.take()
         self.files = [
@@ -104,7 +104,7 @@ class World:
 
     def limited(self, authority, bulk: bool):
         def where(name):
-            return authority.dataset_svc.get(name).id
+            return authority.collection_svc.get(name).id
 
         perms = Permissions.of(
             p.READ,

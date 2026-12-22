@@ -20,7 +20,7 @@ from .test_scoped_devices import (  # noqa: F401
 
 def test_a_collection_that_came_in_the_feed_is_not_read_again(study: Study):
     authority, limited = study.authority, study.limited
-    made = authority.dataset_svc.create("later")
+    made = authority.collection_svc.create("later")
     authority.record_svc.add("later", "encounter", {"site": "in later"})
     authority.commit()
     study.widen(study.open.id, made.id)

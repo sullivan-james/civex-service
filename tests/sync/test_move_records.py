@@ -14,8 +14,8 @@ def setup(project, authority):
     a.schema_svc.add_field("site", "name", "string")
     a.schema_svc.create("visit", parent="site")
     a.schema_svc.add_field("visit", "when", "string")
-    a.dataset_svc.create("survey")
-    a.dataset_svc.create("archive")
+    a.collection_svc.create("survey")
+    a.collection_svc.create("archive")
     site = a.record_svc.add("survey", "site", {"name": "x"})
     visit = a.record_svc.add(
         "survey", "visit", {"when": "may"}, parent_record_id=str(site.id)
@@ -32,7 +32,7 @@ def record(ctx, rid):
 
 
 def collection(ctx, name):
-    return str(ctx.dataset_svc.get(name).id)
+    return str(ctx.collection_svc.get(name).id)
 
 
 def test_a_move_reaches_the_authority_and_every_device_whole(project, authority):
@@ -87,7 +87,7 @@ def test_a_move_under_a_record_that_moved_elsewhere_meanwhile_follows_it(
     a.commit()
     a.sync_svc.sync()
     b.sync_svc.sync()
-    a.dataset_svc.create("third")
+    a.collection_svc.create("third")
     a.commit()
     # b moves the visit under `other` in archive; a moves `other` to a third
     # collection first.

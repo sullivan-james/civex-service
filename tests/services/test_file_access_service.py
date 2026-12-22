@@ -109,7 +109,7 @@ def test_from_a_collection_the_path_starts_at_the_top(
 ) -> None:
     study.selection(study.rec_a, "s1", b"one")
 
-    plan = ctx.file_access_svc.plan(_sel(dataset="hb", schema="selection"))
+    plan = ctx.file_access_svc.plan(_sel(collection="hb", schema="selection"))
 
     assert _paths(plan) == ["Encounter 7/Recording A/s1/s1.txt"]
 
@@ -167,7 +167,7 @@ def test_a_file_field_can_be_chosen_and_a_wrong_one_is_an_error(
 
 def test_a_missing_base_record_is_not_found(ctx: AppContext, study: Study) -> None:
     with pytest.raises(NotFoundError):
-        ctx.file_access_svc.plan(_sel(dataset="hb", base="ffffffff"))
+        ctx.file_access_svc.plan(_sel(collection="hb", base="ffffffff"))
 
 
 def test_recordings_with_the_same_name_get_separate_folders(
@@ -310,7 +310,7 @@ def test_the_plan_says_where_each_records_file_is_even_when_a_repeat_was_dropped
 def test_a_layout_must_be_one_that_exists(ctx: AppContext, study: Study) -> None:
     with pytest.raises(ValidationError, match="layout"):
         ctx.file_access_svc.plan(
-            FileSelection(query=RecordQuery(dataset="hb"), layout="spiral")
+            FileSelection(query=RecordQuery(collection="hb"), layout="spiral")
         )
 
 
@@ -586,7 +586,7 @@ def test_a_linked_file_is_read_only_so_the_stored_file_cannot_be_edited(
 def test_a_bad_mode_is_refused(ctx: AppContext, study: Study, tmp_path: Path) -> None:
     for mode in ("move", "auto"):
         with pytest.raises(ValidationError, match="mode"):
-            ctx.file_access_svc.export(_sel(dataset="hb"), tmp_path / "x", mode=mode)
+            ctx.file_access_svc.export(_sel(collection="hb"), tmp_path / "x", mode=mode)
 
 
 def test_changing_how_a_folder_is_made_remakes_its_files(
@@ -1034,7 +1034,7 @@ def test_grouped_gathers_a_recordings_selections_into_one_folder(
     inside = ctx.file_access_svc.plan(
         _grouped(schema="selection", within=str(study.e7.id))
     )
-    top = ctx.file_access_svc.plan(_grouped(dataset="hb", schema="selection"))
+    top = ctx.file_access_svc.plan(_grouped(collection="hb", schema="selection"))
 
     assert _paths(inside) == [
         "Recording A/Selections/s1.txt",
@@ -1075,7 +1075,7 @@ def test_grouped_names_each_kind_of_record_by_its_label(
         "c", "contour_file", {"cname": "k1", "data": ref}, parent_record_id=str(site.id)
     )
 
-    plan = ctx.file_access_svc.plan(_grouped(dataset="c", schema="contour_file"))
+    plan = ctx.file_access_svc.plan(_grouped(collection="c", schema="contour_file"))
 
     assert _paths(plan) == ["North/Contour Files/a.txt"]
 
@@ -1237,8 +1237,8 @@ def test_a_list_of_encounters_has_no_files_of_its_own_but_its_contents_do(
     study.selection(study.rec_a, "s1", b"one")
     study.selection(study.rec_b, "s2", b"two")
 
-    alone = ctx.file_access_svc.plan(_sel(dataset="hb", schema="encounter"))
-    with_contents = ctx.file_access_svc.plan(_below(dataset="hb", schema="encounter"))
+    alone = ctx.file_access_svc.plan(_sel(collection="hb", schema="encounter"))
+    with_contents = ctx.file_access_svc.plan(_below(collection="hb", schema="encounter"))
 
     assert alone.items == []
     assert _paths(with_contents) == [
@@ -1255,7 +1255,9 @@ def test_the_filter_that_narrows_the_encounters_narrows_what_is_taken(
 
     plan = ctx.file_access_svc.plan(
         FileSelection(
-            query=RecordQuery(dataset="hb", schema="encounter", search="Encounter 7"),
+            query=RecordQuery(
+                collection="hb", schema="encounter", search="Encounter 7"
+            ),
             below=True,
         )
     )
@@ -1289,7 +1291,7 @@ def test_the_contents_can_be_narrowed_to_one_field_and_laid_out_flat(
 
     plan = ctx.file_access_svc.plan(
         FileSelection(
-            query=RecordQuery(dataset="hb", schema="encounter"),
+            query=RecordQuery(collection="hb", schema="encounter"),
             fields=["table"],
             layout="flat",
             below=True,
@@ -1304,7 +1306,7 @@ def test_what_was_deleted_is_not_taken(ctx: AppContext, study: Study) -> None:
     gone = study.selection(study.rec_a, "gone", b"gone")
     ctx.record_svc.delete(str(gone.id))
 
-    plan = ctx.file_access_svc.plan(_below(dataset="hb", schema="encounter"))
+    plan = ctx.file_access_svc.plan(_below(collection="hb", schema="encounter"))
 
     assert [i.record_id for i in plan.items] == [str(keep.id)]
 
@@ -1333,7 +1335,7 @@ def test_going_beneath_costs_a_query_a_level_not_a_query_a_record(
 
         event.listen(engine, "before_cursor_execute", count)
         try:
-            ctx.file_access_svc.plan(_below(dataset="hb", schema="encounter"))
+            ctx.file_access_svc.plan(_below(collection="hb", schema="encounter"))
         finally:
             event.remove(engine, "before_cursor_execute", count)
         return len(seen)
@@ -1356,7 +1358,7 @@ def test_the_contents_stay_within_the_kinds_asked_for(
 
     plan = ctx.file_access_svc.plan(
         FileSelection(
-            query=RecordQuery(dataset="hb"),
+            query=RecordQuery(collection="hb"),
             schemas=["encounter", "recording"],  # not selections
             below=True,
         )
@@ -1405,7 +1407,7 @@ def test_going_beneath_is_still_finding_files(ctx: AppContext, study: Study) -> 
     study.selection(study.rec_a, "s1", b"one")
     seen = Recorder()
 
-    ctx.file_access_svc.plan(_below(dataset="hb", schema="encounter"), progress=seen)
+    ctx.file_access_svc.plan(_below(collection="hb", schema="encounter"), progress=seen)
 
     assert seen.phases() == ["Finding files"]
 

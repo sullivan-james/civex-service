@@ -25,7 +25,9 @@ def survey(ctx: AppContext, make_collection):
     s.add_field("lab", "title", "string")
     s.create("site")
     s.add_field("site", "sname", "string")
-    s.add_field("site", "region", "enum", restrictions={"choices": ["north", "south"]})
+    s.add_field(
+        "site", "region", "string", restrictions={"choices": ["north", "south"]}
+    )
     s.add_field("site", "place", "geo")
     s.add_field("site", "photo", "file")
     s.create("sample", parent="site")
@@ -96,7 +98,7 @@ def survey(ctx: AppContext, make_collection):
 
 
 def _q(**kw) -> RecordQuery:
-    return RecordQuery(dataset="survey", schema="sample", **kw)
+    return RecordQuery(collection="survey", schema="sample", **kw)
 
 
 def _by_code(rows: list[dict]) -> dict[str, dict]:
@@ -207,7 +209,7 @@ def test_wrong_arguments_say_so_before_reading(ctx: AppContext, survey):
     with pytest.raises(ValidationError, match="files"):
         ctx.rows("survey", "sample", files="bytes")
     with pytest.raises(ValidationError, match="schema"):
-        ctx.file_access_svc.typed_rows(RecordQuery(dataset="survey"))
+        ctx.file_access_svc.typed_rows(RecordQuery(collection="survey"))
 
 
 def test_a_frame_has_typed_columns_and_units(ctx: AppContext, survey):

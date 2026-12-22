@@ -21,7 +21,7 @@ from civex.domain.filters import FilterNode, SortKey
 
 @dataclass
 class RecordQuery:
-    dataset: str | None = None  # None: across every collection
+    collection: str | None = None  # None: across every collection
     schema: str | None = None
     # Record id (or prefix): only records of `schema` that descend from it, at
     # any depth (an encounter's selections, not just its recordings).

@@ -27,7 +27,7 @@ LAST_YEAR = lambda: datetime.now(timezone.utc) - timedelta(days=365)  # noqa: E7
 def service(ctx: AppContext, protect_unsynced: bool = False, **retention):
     return RetentionService(
         ctx.record_svc,
-        ctx.dataset_svc,
+        ctx.collection_svc,
         ctx.schema_svc,
         ctx.audit_svc,
         LocalWorkflowJobRepository(ctx._session),
@@ -43,8 +43,8 @@ def survey(ctx: AppContext, make_schema, make_collection, make_record):
     make_collection("humpback")
     # An edit between the collection's creation and its latest change: the one
     # entry here that pruning by age may remove.
-    ctx.dataset_svc.update("humpback", description="2024")
-    ctx.dataset_svc.update("humpback", description="2024 season")
+    ctx.collection_svc.update("humpback", description="2024")
+    ctx.collection_svc.update("humpback", description="2024 season")
     enc = make_record("humpback", "encounter", {"site": "S"})
     recs = [
         make_record(
@@ -122,14 +122,14 @@ def test_only_what_was_deleted_before_the_cutoff_is_removed(ctx, survey):
 def test_a_deleted_collection_goes_with_its_records_and_without_a_line_each(
     ctx, survey
 ):
-    ctx.dataset_svc.delete("humpback")
+    ctx.collection_svc.delete("humpback")
     ctx.commit()
     report = service(ctx).run(
         RetentionCutoffs(deleted_before=TOMORROW()), dry_run=False
     )
     ctx.commit()
     assert (report.deleted_collections, report.deleted_records) == (1, 4)
-    assert ctx.dataset_svc.list_deleted() == []
+    assert ctx.collection_svc.list_deleted() == []
     assert ctx.record_svc.list_deleted() == []
     purges, _ = ctx.history_svc.events(
         where={"and": [{"field": "change", "op": "eq", "value": "purge"}]}, limit=100

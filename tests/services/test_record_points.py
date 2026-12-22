@@ -44,7 +44,7 @@ def survey(ctx: AppContext, make_schema, make_collection, make_record):
 
 def _points(ctx: AppContext, field="where", schema=None, limit=10_000, **query):
     return ctx.record_svc.points(
-        RecordQuery(dataset="survey", schema="sample", **query), field, schema, limit
+        RecordQuery(collection="survey", schema="sample", **query), field, schema, limit
     )
 
 
@@ -89,10 +89,10 @@ def test_refused(ctx, survey) -> None:
     with pytest.raises(ValidationError, match="not a location field"):
         _points(ctx, field="depth")
     with pytest.raises(ValidationError, match="kind of record"):
-        ctx.record_svc.points(RecordQuery(dataset="survey"), "where")
+        ctx.record_svc.points(RecordQuery(collection="survey"), "where")
     with pytest.raises(ValidationError, match="many of those"):
         ctx.record_svc.points(
-            RecordQuery(dataset="survey", schema="site"), "where", "sample"
+            RecordQuery(collection="survey", schema="site"), "where", "sample"
         )
     with pytest.raises(ValidationError, match="limit"):
         _points(ctx, limit=0)

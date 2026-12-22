@@ -318,7 +318,7 @@ class FileImportService:
         collection's zone (an offset-less datetime is read in it)."""
         dtypes = {r.field: r.dtype for r in spec.rules}
         try:
-            tz = self._ctx.dataset_svc.get(spec.collection).timezone
+            tz = self._ctx.collection_svc.get(spec.collection).timezone
         except NotFoundError:
             tz = None
         # A datetime field's own zone comes first, as the record service
@@ -429,7 +429,7 @@ class FileImportService:
 
     def _collection_id(self, spec: fi.FileImportSpec) -> str | None:
         try:
-            return str(self._ctx.dataset_svc.get(spec.collection).id)
+            return str(self._ctx.collection_svc.get(spec.collection).id)
         except NotFoundError:
             return None
 
@@ -522,7 +522,7 @@ class FileImportService:
         ctx = self._ctx
         perms = ctx.project.permissions
         try:
-            dataset = ctx.dataset_svc.get(spec.collection)
+            dataset = ctx.collection_svc.get(spec.collection)
         except NotFoundError:
             if not spec.new_collection:
                 raise
@@ -548,11 +548,11 @@ class FileImportService:
         file field's type. Asking again changes nothing."""
         ctx = self._ctx
         try:
-            ctx.dataset_svc.get(spec.collection)
+            ctx.collection_svc.get(spec.collection)
         except NotFoundError:
             if not spec.new_collection:
                 raise
-            ctx.dataset_svc.create(spec.collection.strip())
+            ctx.collection_svc.create(spec.collection.strip())
         schemas = ctx.schema_svc
         try:
             schema = schemas.get(spec.kind)

@@ -22,7 +22,7 @@ def populated(project):
     a.schema_svc.add_field("encounter", "depth", "float")
     a.schema_svc.create("recording", parent="encounter")
     a.schema_svc.add_field("recording", "rate", "integer")
-    a.dataset_svc.create("study")
+    a.collection_svc.create("study")
     a.view_svc.create("encounter", "all", columns=["site"])
     parent = a.record_svc.add("study", "encounter", {"site": "x", "depth": 1.5})
     a.record_svc.add(

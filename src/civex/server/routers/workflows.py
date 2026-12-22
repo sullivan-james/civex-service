@@ -615,7 +615,7 @@ def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
     if not found:
         raise HTTPException(422, detail="There is no record to match within yet.")
     record = found[0]
-    dataset = ctx.dataset_svc._datasets.get_by_id(record.dataset_id)
+    dataset = ctx.collection_svc._datasets.get_by_id(record.dataset_id)
     wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
     try:
         rows = preview(
@@ -1039,7 +1039,7 @@ def _may_make_up(ctx: AppContext, spec: MadeUpRecord, with_files: bool) -> None:
     from civex.domain.naming import display_label
     from civex.domain.permissions import ADD_FILES, WRITE_RECORDS
 
-    dataset = ctx.dataset_svc.get(spec.collection)
+    dataset = ctx.collection_svc.get(spec.collection)
     perms = ctx.project.permissions
     if perms.can(WRITE_RECORDS, dataset.id) and (
         not with_files or perms.can(ADD_FILES, dataset.id)
@@ -1071,7 +1071,7 @@ async def _make_up(ctx: AppContext, form: Any, spec: MadeUpRecord) -> str:
         record_id = uuid.UUID(spec.id)
     except ValueError:
         raise HTTPException(422, detail="The made-up record's id is not valid.")
-    dataset = ctx.dataset_svc.get(spec.collection)
+    dataset = ctx.collection_svc.get(spec.collection)
     data = dict(spec.data)
     parts = [
         key

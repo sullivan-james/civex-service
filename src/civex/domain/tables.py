@@ -173,6 +173,28 @@ GEO_GEOJSON = "geojson"
 GEO_WKT = "wkt"
 GEO_FORMS = (GEO_SPLIT, GEO_GEOJSON, GEO_WKT)
 
+# The two columns a point is split into, beside its own: a text or
+# spreadsheet table and a Python table both give them, so a point is never
+# one cell whose coordinate order must be guessed.
+POINT_PARTS = ("_lat", "_lon")
+
+
+def point_columns(columns: list[str], points: Any) -> list[str]:
+    """`columns` with `<c>_lat` and `<c>_lon` after each column `c` in
+    `points` (the location columns), unless a column already has that name."""
+    out: list[str] = []
+    for c in columns:
+        out.append(c)
+        if c in points:
+            out.extend(c + part for part in POINT_PARTS if c + part not in columns)
+    return out
+
+
+def point_parts(value: Any) -> tuple[float | None, float | None]:
+    """(latitude, longitude) of a point for its two columns; blank for anything
+    else (a line, a shape, no value)."""
+    return geo.point_lat_lon(value) or (None, None)
+
 
 def cell(
     value: Any,
@@ -183,8 +205,10 @@ def cell(
 ) -> Any:
     """One value as it is written in `fmt`.
 
-    Text formats (csv, tsv) write a point as `lat, lon` and any other list or
-    object as JSON, so a cell is never Python's repr. xlsx keeps numbers, true/
+    Text formats (csv, tsv) write a location as compact GeoJSON (longitude
+    first, as GeoJSON has it) and any other list or object as JSON, so a cell
+    is never Python's repr; a point's latitude and longitude also get columns
+    of their own (`point_columns`, `table_files.write_table`). xlsx keeps numbers, true/
     false as themselves and writes a list or object as JSON text. json and jsonl
     keep everything as it is. `PYTHON` gives the value as its Python type, which
     needs the column's `dtype` (see `python_value`)."""

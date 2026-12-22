@@ -36,7 +36,6 @@ from civex.domain.exceptions import (
     ValidationError,
 )
 from civex.domain.sync import not_on_server_yet
-from civex.domain import geo as geo_rules
 from civex.domain import tables as table_rules
 from civex.domain import templating
 from civex.domain.naming import display_label
@@ -979,6 +978,9 @@ class FileAccessService:
             else None
         )
         file_fields_of = _memo(self._file_field_set)
+        points_of = _memo(
+            lambda kind, columns: self._point_columns(kind, list(columns))
+        )
         for table in plan.tables:
             where = (
                 folder.joinpath(*table.folder.split("/")) if table.folder else folder
@@ -997,6 +999,9 @@ class FileAccessService:
                 else table.columns,
                 self.table_rows(selection, plan, table, derived, file_fields_of),
                 sheet=table.kind,
+                points=()
+                if table.shape == table_rules.SHAPE_FIELDS
+                else points_of(table.kind, tuple(table.columns)),
             )
             os.replace(scratch, path)
             made.append((table.path, path))
@@ -1103,14 +1108,14 @@ class FileAccessService:
                     + ")."
                 )
         types = self._column_types(kind, columns, references)
-        names: list[str] = []
-        for c in columns:
-            names.append(c)
-            if geo_form == table_rules.GEO_SPLIT and types[c][0] == "geo":
-                for part in (f"{c}_lat", f"{c}_lon"):
-                    if part not in columns:
-                        names.append(part)
-                        types[part] = ("float", {})
+        points = (
+            {c for c in columns if types[c][0] == "geo"}
+            if geo_form == table_rules.GEO_SPLIT
+            else set()
+        )
+        names = table_rules.point_columns(columns, points)
+        for part in set(names) - set(columns):
+            types[part] = ("float", {})
         return (
             names,
             types,
@@ -1118,6 +1123,19 @@ class FileAccessService:
                 query, kind, columns, types, geo_form, files, references, page_size
             ),
         )
+
+    def _point_columns(self, kind: str, columns: list[str]) -> set[str]:
+        """The location columns of a table of `kind` (its own fields, the
+        fields of the records above it, and joins)."""
+        out: set[str] = set()
+        for c in columns:
+            try:
+                (dtype, _), *_ = self._column_types(kind, [c], REFERENCES_NAME).values()
+            except ValidationError:
+                continue  # a join that reaches nothing: written as it is
+            if dtype == "geo":
+                out.add(c)
+        return out
 
     def _column_types(
         self, kind: str, columns: list[str], references: str
@@ -1228,8 +1246,8 @@ class FileAccessService:
                         for c, v in row.items()
                     }
                     for c in geo_columns:
-                        lat_lon = geo_rules.point_lat_lon(row[c])
-                        for part, v in zip(("_lat", "_lon"), lat_lon or (None, None)):
+                        parts = table_rules.point_parts(row[c])
+                        for part, v in zip(table_rules.POINT_PARTS, parts):
                             if c + part in types and c + part not in columns:
                                 typed[c + part] = v
                     out.append(typed)
@@ -2541,7 +2559,6 @@ _PANDAS_DTYPES = {
     "integer": "Int64",
     "float": "float64",
     "boolean": "boolean",
-    "enum": "category",
     "string": "string",
     "longtext": "string",
     "url": "string",
@@ -2564,6 +2581,8 @@ def _pandas_column(
             if all(v is None or type(v).__name__ == "date" for v in values):
                 return pd.to_datetime(series)
             return series.astype("string")
+        if dtype == "string" and restrictions.get("choices"):
+            return series.astype("category")
         if dtype in _PANDAS_DTYPES:
             return series.astype(_PANDAS_DTYPES[dtype])
     except (TypeError, ValueError, OverflowError):

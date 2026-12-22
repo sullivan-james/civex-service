@@ -309,9 +309,7 @@ export function recommendedCharts(usable: Usable[]): Chart[] {
   const choices = own.filter((u) => {
     const listed = u.field.restrictions?.choices
     return (
-      u.field.type === 'enum' ||
-      u.field.type === 'boolean' ||
-      (Array.isArray(listed) && listed.length > 0)
+      u.field.type === 'boolean' || (Array.isArray(listed) && listed.length > 0)
     )
   })
   const date = own.find((u) => u.type.grouping === 'bucket')

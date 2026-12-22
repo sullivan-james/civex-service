@@ -24,7 +24,7 @@ steps:
 def world(ctx):
     ctx.schema_svc.create("doc")
     ctx.schema_svc.add_field("doc", "title", "string")
-    ctx.dataset_svc.create("c")
+    ctx.collection_svc.create("c")
     rec = ctx.record_svc.add("c", "doc", {"title": "t"})
     ctx.commit()
     return ctx, rec

@@ -20,7 +20,7 @@ def test_export_show_and_import_into_another_project(
     ctx = build_local_context(load_config())
     ctx.schema_svc.create("species")
     ctx.schema_svc.add_field("species", "common_name", "string")
-    ctx.dataset_svc.create("study", timezone="Europe/London")
+    ctx.collection_svc.create("study", timezone="Europe/London")
     ref = ctx.file_svc.store_bytes(b"bytes", "a.txt")
     ctx.schema_svc.add_field("species", "doc", "file")
     seal = ctx.record_svc.add(
@@ -50,7 +50,7 @@ def test_export_show_and_import_into_another_project(
 
     ctx = build_local_context(load_config())
     try:
-        assert ctx.dataset_svc.get("study").timezone == "Europe/London"
+        assert ctx.collection_svc.get("study").timezone == "Europe/London"
         record = ctx.record_svc.get(str(seal.id))
         assert record.data["common_name"] == "Grey seal"
         assert ctx.file_svc.retrieve(ref.sha256) == b"bytes"

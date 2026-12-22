@@ -513,7 +513,7 @@ def test_a_move_takes_a_record_added_meanwhile_and_stops_if_the_target_went(
     with ctx.chunked_writes() as turn:
         next(chunks)
         turn()
-        ctx.dataset_svc.delete("d")
+        ctx.collection_svc.delete("d")
         ctx.commit()
         with pytest.raises(Exception, match="changed while"):
             next(chunks)

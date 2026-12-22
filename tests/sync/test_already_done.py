@@ -181,7 +181,7 @@ def _pair(project, n, extra=()):
     a, b = device(project, hub, "a"), device(project, hub, "b")
     first = build_study(a)
     for name in extra:
-        a.dataset_svc.create(name)
+        a.collection_svc.create(name)
     ids = [str(first.id)] + [
         str(a.record_svc.add("study", "encounter", {"site": f"s{i}", "depth": 1.0}).id)
         for i in range(n - 1)

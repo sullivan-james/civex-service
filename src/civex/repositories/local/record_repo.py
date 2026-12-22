@@ -2041,7 +2041,6 @@ _JSON_TYPE_OF_DTYPE = {
     "float": "number",
     "boolean": "boolean",
     "string": "text",
-    "enum": "text",
     "url": "text",
     "date": "text",
     "datetime": "text",

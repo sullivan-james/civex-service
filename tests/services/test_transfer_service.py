@@ -214,8 +214,8 @@ def test_consolidating_is_sized_and_says_what_is_copied(
     make_record("theirs", "doc", {"scan": shared.to_dict()})
     ctx.commit()
     mine, theirs = (
-        str(ctx.dataset_svc.get("mine").id),
-        str(ctx.dataset_svc.get("theirs").id),
+        str(ctx.collection_svc.get("mine").id),
+        str(ctx.collection_svc.get("theirs").id),
     )
     ctx.store_svc.set_placement(theirs, "elsewhere")
 
@@ -243,7 +243,7 @@ def test_a_deleted_records_files_stay_put_but_still_leave_a_drive_being_emptied(
     deleted = make_record("mine", "doc", {"scan": gone.to_dict()})
     ctx.record_svc.delete(str(deleted.id))
     ctx.commit()
-    mine = str(ctx.dataset_svc.get("mine").id)
+    mine = str(ctx.collection_svc.get("mine").id)
 
     gather = ctx.transfer_svc.plan(
         TransferSpec(kind=KIND_CONSOLIDATE, targets=["home"], collection_ids=[mine])

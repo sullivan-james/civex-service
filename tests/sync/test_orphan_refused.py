@@ -17,7 +17,7 @@ def test_a_refused_orphan_comes_back_with_what_it_sits_under(project, authority)
     laptop.schema_svc.add_field("recording", "label", "string")
     laptop.schema_svc.create("selection", parent="recording")
     laptop.schema_svc.add_field("selection", "n", "integer")
-    laptop.dataset_svc.create("survey")
+    laptop.collection_svc.create("survey")
     rec = laptop.record_svc.add("survey", "recording", {"label": "R"})
     sels = [
         laptop.record_svc.add(

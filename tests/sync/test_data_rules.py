@@ -36,7 +36,7 @@ class Rules(Batch):
             "encounter", "kind", "string", restrictions={"choices": ["a", "b"]}
         )
         laptop.schema_svc.add_field(
-            "encounter", "tag", "enum", restrictions={"choices": ["x", "y"]}
+            "encounter", "tag", "string", restrictions={"choices": ["x", "y"]}
         )
         laptop.schema_svc.add_field(
             "encounter", "seen", "date", restrictions={"precision": "day"}
@@ -45,7 +45,7 @@ class Rules(Batch):
             "encounter", "when", "datetime", restrictions={"min": "2000-01-01T00:00:00"}
         )
         laptop.schema_svc.add_field("encounter", "note", "string")
-        laptop.dataset_svc.create("mine")
+        laptop.collection_svc.create("mine")
         laptop.commit()
         self.structure = self.take()
         self.ids = {
@@ -189,7 +189,7 @@ def laptop_and_phone(project, authority):
     laptop.schema_svc.create("call")
     laptop.schema_svc.add_field("call", "annotation", "string")
     laptop.schema_svc.add_field("call", "note", "string")
-    laptop.dataset_svc.create("survey")
+    laptop.collection_svc.create("survey")
     laptop.commit()
     connect(laptop)
     phone = device(project, authority, "phone")
@@ -294,7 +294,7 @@ def test_a_child_is_judged_by_its_own_required_fields(project):
     laptop.schema_svc.add_field("enc", "site", "string", required=True)
     laptop.schema_svc.create("rec", parent="enc")
     laptop.schema_svc.add_field("rec", "label", "string", required=True)
-    laptop.dataset_svc.create("mine")
+    laptop.collection_svc.create("mine")
     laptop.commit()
     b = Batch.__new__(Batch)
     b.laptop = laptop
@@ -598,7 +598,7 @@ def test_a_refused_change_or_lost_read_or_unjudgeable_record_keeps_its_flag(
     laptop.commit()
 
     # A collection it can no longer read is not judged.
-    survey = str(laptop.dataset_svc.get("survey").id)
+    survey = str(laptop.collection_svc.get("survey").id)
     laptop.sync_svc._repo.set_readable({"00000000-0000-4000-8000-000000000000"})
     assert level() == [made.id]
     laptop.sync_svc._repo.set_readable({survey})

@@ -38,6 +38,8 @@ export interface FileRef {
   filename: string
   size: number
   volume: string
+  /** Its media (MIME) type, judged by its name when it was stored. */
+  media_type?: string
   resolved_filename?: string
   location?: FileLocation | null
 }

@@ -46,7 +46,7 @@ def host(tmp_path: Path):
     owner = build_local_context(load_config_at(root))
     owner.schema_svc.create("sample")
     owner.schema_svc.add_field("sample", "label", "string")
-    owner.dataset_svc.create("c")
+    owner.collection_svc.create("c")
     recs = [owner.record_svc.add("c", "sample", {"label": str(i)}) for i in range(3)]
     owner.commit()
 

@@ -531,13 +531,13 @@ class ImportService:
     def _run(self, spec: ImportSpec, start: int, limit: int) -> ImportBatch:
         ctx = self._ctx
         try:
-            dataset = ctx.dataset_svc.get(spec.collection)
+            dataset = ctx.collection_svc.get(spec.collection)
             # Said here, as the same refusal as any save, not as a failed step.
             ctx.project.permissions.require(permissions.WRITE_RECORDS, dataset.id)
         except NotFoundError:
             if not spec.new_collection:
                 raise
-            ctx.dataset_svc.create(spec.collection.strip())
+            ctx.collection_svc.create(spec.collection.strip())
         file = self._file(spec.sha256, spec.filename)
         mapping = self._prepare(spec)
         copy = self._copy(file, spec.sheet)

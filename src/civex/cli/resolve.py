@@ -19,14 +19,14 @@ def resolve(
             console.print(f"schema   [bold]{s.name}[/bold]")
             return
 
-    for d in ctx.dataset_svc.list_all():
+    for d in ctx.collection_svc.list_all():
         if str(d.id).startswith(prefix):
             console.print(f"dataset  [bold]{d.name}[/bold]   records: {d.record_count}")
             return
 
     try:
         record = ctx.record_svc.get(id)
-        found = ctx.dataset_svc.find({record.dataset_id}).get(record.dataset_id)
+        found = ctx.collection_svc.find({record.dataset_id}).get(record.dataset_id)
         dataset_name = found.name if found else str(record.dataset_id)
         console.print(f"record   [bold]{record.id}[/bold]   dataset: {dataset_name}")
         return

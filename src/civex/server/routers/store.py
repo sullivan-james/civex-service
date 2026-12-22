@@ -162,7 +162,7 @@ def run_gc(body: GCRequest = GCRequest(), ctx: AppContext = Depends(get_ctx)):
 def _placement_response(
     ctx: AppContext, collection_id: str, volume: str, on_unavailable: str
 ) -> PlacementResponse:
-    names = {str(d.id): d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+    names = {str(d.id): d.name for d in ctx.collection_svc.list_all(with_count=False)}
     return PlacementResponse(
         collection_id=collection_id,
         collection_name=names.get(collection_id),
@@ -195,7 +195,7 @@ def collection_storage(collection_id: str, ctx: AppContext = Depends(get_ctx)):
     the volume can be read now. Answered from the catalog, so it is quick however
     many files there are.
     """
-    ctx.dataset_svc.get_by_id(uuid.UUID(collection_id))
+    ctx.collection_svc.get_by_id(uuid.UUID(collection_id))
     return asdict(ctx.file_info_svc.collection_storage(collection_id))
 
 
@@ -207,7 +207,7 @@ def list_placements(ctx: AppContext = Depends(get_ctx)):
     whose content already exists on any volume is reused where it lives and is
     never copied again.
     """
-    names = {str(d.id): d.name for d in ctx.dataset_svc.list_all(with_count=False)}
+    names = {str(d.id): d.name for d in ctx.collection_svc.list_all(with_count=False)}
     return [
         PlacementResponse(
             collection_id=cid,
@@ -229,7 +229,7 @@ def set_placement(
     home need not be in the general write queue.
     """
     try:
-        ctx.dataset_svc.get_by_id(uuid.UUID(collection_id))
+        ctx.collection_svc.get_by_id(uuid.UUID(collection_id))
     except ValueError:
         raise HTTPException(422, detail=f"'{collection_id}' is not a collection id")
     place = ctx.store_svc.set_placement(collection_id, body.volume, body.on_unavailable)

@@ -55,7 +55,7 @@ def _ids(records) -> set[str]:
 
 
 def _q(**kw) -> RecordQuery:
-    return RecordQuery(dataset="humpback", **kw)
+    return RecordQuery(collection="humpback", **kw)
 
 
 def test_within_reaches_grandchildren(ctx: AppContext, tree):
@@ -279,13 +279,13 @@ def test_schema_counts_under_a_record_cover_every_descendant_schema(
     ctx: AppContext, tree
 ):
     counts = ctx.record_svc.schema_counts(
-        RecordQuery(dataset="humpback", within=str(tree["e1"].id))
+        RecordQuery(collection="humpback", within=str(tree["e1"].id))
     )
     assert counts == {"recording": 2, "selection": 3}
 
 
 def test_schema_counts_for_a_whole_collection(ctx: AppContext, tree):
-    assert ctx.record_svc.schema_counts(RecordQuery(dataset="humpback")) == {
+    assert ctx.record_svc.schema_counts(RecordQuery(collection="humpback")) == {
         "encounter": 2,
         "recording": 3,
         "selection": 5,

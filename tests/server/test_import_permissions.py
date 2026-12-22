@@ -27,9 +27,9 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     owner = build_local_context(load_config_at(root))
     owner.schema_svc.create("person")
     owner.schema_svc.add_field("person", "id", "string")
-    owner.dataset_svc.create("a")
-    owner.dataset_svc.create("b")
-    owner.dataset_svc.create("vault")
+    owner.collection_svc.create("a")
+    owner.collection_svc.create("b")
+    owner.collection_svc.create("vault")
     owner.commit()
     owner.close()
     return root
@@ -70,7 +70,7 @@ def _run(client: TestClient, sha: str, collection: str = "a", **extra):
 def test_a_writer_limited_to_one_collection_cannot_import_into_another(root, tmp_path):
     ids = {
         d.name: d.id
-        for d in build_local_context(load_config_at(root)).dataset_svc.list_all()
+        for d in build_local_context(load_config_at(root)).collection_svc.list_all()
     }
     only_a = Permissions.of(
         p.READ, p.ADD_FILES, p.WRITE_RECORDS, collections=[ids["a"]]
@@ -113,7 +113,7 @@ def test_a_file_only_a_hidden_collection_uses_is_not_there_to_inspect(root):
     owner.schema_svc.add_field("person", "scan", "file")
     owner.record_svc.add("vault", "person", {"id": "x", "scan": ref})
     owner.commit()
-    ids = {d.name: d.id for d in owner.dataset_svc.list_all()}
+    ids = {d.name: d.id for d in owner.collection_svc.list_all()}
     owner.close()
     sees_a = Permissions.of(
         p.READ, p.WRITE_RECORDS, read_collections=[ids["a"]], collections=[ids["a"]]

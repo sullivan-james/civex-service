@@ -18,7 +18,7 @@ _civex/objects/
   manifest.jsonl        ← {"sha256", "filename", "size"} per file, for humans
 ```
 
-A record holds a small reference, `{sha256, filename, size}`. So:
+A record holds a small reference, `{sha256, filename, size, media_type}`. So:
 
 - **The same content is stored once** per drive, however many records use it.
 - **Stored files never change.** Editing means attaching a new file.

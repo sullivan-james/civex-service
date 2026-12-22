@@ -38,11 +38,11 @@ step(
         ctx.schema_svc.add_field("visit", "when", "string"),
     ),
 )
-step("collection", lambda: ctx.dataset_svc.create("survey"))
-if "schemas" in inspect.signature(ctx.dataset_svc.update).parameters:
+step("collection", lambda: ctx.collection_svc.create("survey"))
+if "schemas" in inspect.signature(ctx.collection_svc.update).parameters:
     step(
         "schema list",
-        lambda: ctx.dataset_svc.update("survey", schemas=["site", "visit"]),
+        lambda: ctx.collection_svc.update("survey", schemas=["site", "visit"]),
     )
 
 sites = []

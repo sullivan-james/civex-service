@@ -124,10 +124,10 @@ def test_dataset_delete_is_soft_and_cascades_to_records(
     make_collection("zoo")
     record = make_record("zoo", "animal", {})
 
-    ctx.dataset_svc.delete("zoo")
+    ctx.collection_svc.delete("zoo")
     ctx.commit()
 
-    assert "zoo" not in {d.name for d in ctx.dataset_svc.list_all()}
+    assert "zoo" not in {d.name for d in ctx.collection_svc.list_all()}
     deleted = ctx.record_svc.list_deleted()
     assert [r.id for r in deleted] == [record.id]
 
@@ -138,10 +138,10 @@ def test_dataset_restore_brings_back_dataset_and_records(
     make_schema("animal")
     make_collection("zoo")
     record = make_record("zoo", "animal", {})
-    ctx.dataset_svc.delete("zoo")
+    ctx.collection_svc.delete("zoo")
     ctx.commit()
 
-    restored = ctx.dataset_svc.restore("zoo")
+    restored = ctx.collection_svc.restore("zoo")
     ctx.commit()
 
     assert restored.deleted_at is None
@@ -152,7 +152,7 @@ def test_dataset_restore_brings_back_dataset_and_records(
 def test_dataset_purge_requires_deleted_first(ctx: AppContext, make_collection):
     make_collection("zoo")
     with pytest.raises(ValidationError):
-        ctx.dataset_svc.purge("zoo")
+        ctx.collection_svc.purge("zoo")
 
 
 def test_dataset_purge_removes_permanently(
@@ -161,13 +161,13 @@ def test_dataset_purge_removes_permanently(
     make_schema("animal")
     make_collection("zoo")
     make_record("zoo", "animal", {})
-    ctx.dataset_svc.delete("zoo")
+    ctx.collection_svc.delete("zoo")
     ctx.commit()
 
-    ctx.dataset_svc.purge("zoo")
+    ctx.collection_svc.purge("zoo")
     ctx.commit()
 
-    assert ctx.dataset_svc.list_deleted() == []
+    assert ctx.collection_svc.list_deleted() == []
     assert ctx.record_svc.list_deleted() == []
 
 

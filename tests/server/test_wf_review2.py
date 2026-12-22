@@ -426,14 +426,14 @@ def test_a_run_and_a_trial_send_what_the_workflow_declared(tmp_path: Path, ctx) 
             return {"contract": 1}
 
     ctx.schema_svc.create("doc")
-    ctx.dataset_svc.create("c")
+    ctx.collection_svc.create("c")
     rec = ctx.record_svc.add("c", "doc", {})
     wf = parse_workflow(
         "name: w\nneeds: {resources: {cpu: 2, memory: 2g, timeout: 90}}\n"
         "steps:\n  - id: s\n    run: ls\n"
     )
     wf_ctx = WorkflowContext(
-        record=rec, dataset=ctx.dataset_svc.get("c"), _app_ctx=ctx, step_runner=Spy()
+        record=rec, dataset=ctx.collection_svc.get("c"), _app_ctx=ctx, step_runner=Spy()
     )
     executor.run(wf, wf_ctx, {}, default_timeout_seconds=60)
     assert sent == [{"cpu": 2.0, "memory": "2g", "timeout": 90}]

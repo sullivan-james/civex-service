@@ -18,7 +18,7 @@ def study(ctx):
     ctx.schema_svc.create("site")
     ctx.schema_svc.add_field("site", "name", "string")
     ctx.schema_svc.add_field("site", "photo", "file")
-    ctx.dataset_svc.create("north")
+    ctx.collection_svc.create("north")
     for i, data in enumerate((b"photo one", b"photo two", b"photo three")):
         f = ctx.file_svc.store_bytes(data, f"p{i}.jpg")
         ctx.record_svc.add("north", "site", {"name": f"S{i}", "photo": f.to_dict()})

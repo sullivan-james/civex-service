@@ -16,7 +16,7 @@ from civex.services.ai.tools.registry import TOOL_REGISTRY, all_tools, dispatch
 def _tool_ctx(ctx: AppContext) -> AiToolContext:
     return AiToolContext(
         schema_svc=ctx.schema_svc,
-        dataset_svc=ctx.dataset_svc,
+        collection_svc=ctx.collection_svc,
         record_svc=ctx.record_svc,
         job_svc=ctx.job_svc,
         workflow_svc=ctx.workflow_svc,
@@ -140,7 +140,7 @@ def test_list_schemas_empty_project_returns_empty_list(ctx: AppContext) -> None:
 def _seed_query_records(ctx: AppContext) -> None:
     ctx.schema_svc.create("trial", description="t")
     ctx.schema_svc.add_field("trial", "subject", "string")
-    ctx.dataset_svc.create("study")
+    ctx.collection_svc.create("study")
     for sub in ["S01", "S02", "S03"]:
         ctx.record_svc.add("study", "trial", {"subject": sub})
     ctx.commit()

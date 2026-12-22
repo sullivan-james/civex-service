@@ -516,10 +516,10 @@ def test_a_collection_is_made_from_the_spreadsheet_when_asked(ctx):
         ctx.import_svc.run(spec, 0, 100)  # not made unless asked
     spec = ImportSpec(**{**spec.__dict__, "new_collection": True})
     assert ctx.import_svc.run(spec, 0, 100, check=True).created == 3
-    assert ctx.dataset_svc.list_all() == []  # a check keeps nothing
+    assert ctx.collection_svc.list_all() == []  # a check keeps nothing
     assert ctx.import_svc.run(spec, 0, 100).created == 3
     ctx.commit()
-    assert [d.name for d in ctx.dataset_svc.list_all()] == ["People list"]
+    assert [d.name for d in ctx.collection_svc.list_all()] == ["People list"]
     assert ctx.import_svc.run(spec, 0, 100).created == 3  # parts find it made
 
 

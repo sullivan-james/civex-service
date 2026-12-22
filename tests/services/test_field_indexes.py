@@ -145,7 +145,7 @@ def test_sorting_by_an_indexed_field_walks_its_index(ctx, study, direction):
     name = index_name(_field(study, "depth").id)
 
     query = RecordQuery(
-        dataset="study",
+        collection="study",
         schema="sample",
         sort=[{"field": "depth", "direction": direction}],
     )
@@ -168,7 +168,7 @@ def test_a_range_filter_counts_through_the_index(ctx, study):
     ctx.commit()
     name = index_name(_field(study, "taken").id)
     query = RecordQuery(
-        dataset="study",
+        collection="study",
         schema="sample",
         filter_tree={"field": "taken", "op": "gte", "value": "2020-01-27"},
     )

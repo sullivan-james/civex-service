@@ -186,7 +186,7 @@ def _row_data(
 #: Types whose values are text: a number a table gives for one is written,
 #: and matched, as its text ("12", never 12.0), so it compares with the text
 #: stored (and PostgreSQL never casts stored text to a number).
-_TEXT = frozenset({"string", "enum", "url", "longtext", "date", "datetime"})
+_TEXT = frozenset({"string", "url", "longtext", "date", "datetime"})
 
 
 def _as_text(value: Any) -> Any:
@@ -379,7 +379,7 @@ def save_rows(
             if not as_written and not isinstance(cell, str):
                 continue
             dtype = types.get(name, "string")
-            if not as_written and dtype in ("string", "longtext", "url", "enum"):
+            if not as_written and dtype in ("string", "longtext", "url"):
                 continue
             if not as_written and not cell.strip():
                 del data[name]  # a blank text cell holds no number or date

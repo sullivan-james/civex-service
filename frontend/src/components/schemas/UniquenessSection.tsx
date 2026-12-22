@@ -14,7 +14,6 @@ const UNIQUE_TYPES = new Set([
   'boolean',
   'date',
   'datetime',
-  'enum',
   'url',
   'reference',
 ])
