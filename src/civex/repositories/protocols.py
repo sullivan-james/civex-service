@@ -633,6 +633,12 @@ class RecordRepository(Protocol):
         are in a different collection from the record above them."""
         ...
 
+    def follow_parents(self, record_ids: list[uuid.UUID]) -> None:
+        """Put each of these records, and what is beneath it, in the collection
+        of the record above it; one whose parent is not here sits under
+        nothing. Neither is an edit: no date changes."""
+        ...
+
     def move(
         self,
         ids: list[uuid.UUID],

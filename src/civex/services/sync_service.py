@@ -115,7 +115,6 @@ from civex.repositories.protocols import (
 )
 from civex.services.record_service import RecordService
 from civex.services.sync_applier import SyncApplier, stamp_of
-from civex.db import write_guard
 from civex.services.sync_lock import sync_holder, sync_lock, sync_running
 from civex.services import ssh_tunnel, transfer_budget
 from civex.services import upload_pacer
@@ -1949,17 +1948,8 @@ class SyncService:
         arriving, to_hold = self._repo.arriving_action()
         start = cursor  # what was staged before this pass is at or below it
         said = False
-        carried = False  # the last page is uncommitted, waiting for this one
         while True:
-            if carried:
-                # A parent's move and its child's must be committed together,
-                # so this request is made with the last page still open (rare:
-                # a page has to end between the two). Left for later.
-                with write_guard.allowed("a move split across feed pages"):
-                    page = transport.feed(cursor, FEED_PAGE)
-            else:
-                page = transport.feed(cursor, FEED_PAGE)
-            carried = False
+            page = transport.feed(cursor, FEED_PAGE)
             entries = list(page.entries)
             if page.more or said:  # a long pull says so; a short one is quick
                 said = True
@@ -2017,124 +2007,102 @@ class SyncService:
             no_run = 0  # a run that failed: its entries go one at a time
             touched: list[uuid.UUID] = []
             settled = False
-            try:
-                with self._repo.savepoint():
-                    numbered: list[tuple[uuid.UUID, int, str | None]] = []
-                    for i, entry in enumerate(entries):
-                        if i < skip:
-                            continue
-                        if numbered and (
-                            owned is None
-                            or entry.id not in owned
-                            or arriving is not None
-                        ):
-                            # (Ours, now numbered, are written together; before
-                            # anything else reads or writes, in their place.)
-                            self._repo.mark_seqs(numbered)
-                            numbered = []
-                        if entry.hub_seq is None:
-                            raise SyncError("The server sent a change without a number")
-                        if arriving is not None and entry.op != arriving:
-                            self._settle_arriving(arriving, to_hold, dirty, start)
-                            arriving, to_hold = None, False
-                            settled = True
-                        if (
-                            owned is not None
-                            and arriving is None
-                            and i >= no_run
-                            and entry.entity_type == "record"
-                            and entry.action in RUN_ACTIONS
-                        ):
-                            taken, tried = self._run(
-                                entries, i, tail, dirty, above, waiting, owned
-                            )
-                            if taken:
-                                applied += len(taken)
-                                touched.extend(e.entity_id for e in taken)
-                                skip = i + len(taken)
-                                cursor = taken[-1].hub_seq or cursor
-                                continue
-                            no_run = i + tried
-                        if entry.entity_type in NOT_SYNCED_KINDS:
-                            # An authority on protocol 5 or older still feeds
-                            # releases: they are never taken (published on a
-                            # host), only read past.
-                            pass
-                        elif (
-                            entry.id in owned
-                            if owned is not None
-                            else self._repo.has_entry(entry.id)
-                        ):
-                            # Ours, now numbered, and stamped with the device
-                            # it came through.
-                            if owned is not None:
-                                numbered.append((entry.id, entry.hub_seq, entry.device))
-                            else:
-                                self._repo.mark_seq(
-                                    entry.id, entry.hub_seq, entry.device
-                                )
-                        elif entry.op and (entry.op == arriving or i >= tail):
-                            arriving = entry.op
-                            to_hold = self._stage(entry, dirty, above, to_hold)
-                            applied += 1
-                        else:
-                            self._take(
-                                entry,
-                                dirty,
-                                hold=entry.op in waiting
-                                or self._waits(entry, dirty, above),
-                            )
-                            applied += 1
-                            if entry.entity_type == "record":
-                                touched.append(entry.entity_id)
-                        cursor = entry.hub_seq
-                    if numbered:
+            with self._repo.savepoint():
+                numbered: list[tuple[uuid.UUID, int, str | None]] = []
+                for i, entry in enumerate(entries):
+                    if i < skip:
+                        continue
+                    if numbered and (
+                        owned is None or entry.id not in owned or arriving is not None
+                    ):
+                        # (Ours, now numbered, are written together; before
+                        # anything else reads or writes, in their place.)
                         self._repo.mark_seqs(numbered)
-                    if entries:
-                        self._flags_stale = True  # (something came in)
-                    if arriving is not None and not page.more:
+                        numbered = []
+                    if entry.hub_seq is None:
+                        raise SyncError("The server sent a change without a number")
+                    if arriving is not None and entry.op != arriving:
                         self._settle_arriving(arriving, to_hold, dirty, start)
                         arriving, to_hold = None, False
                         settled = True
-                    # The server may have looked past changes it did not send
-                    # (ones this device may not see): the cursor goes where it
-                    # got to, or they would be read again at every sync.
-                    if page.through is not None and page.through > cursor:
-                        cursor = page.through
-                    # A collection that came in the feed is one this device
-                    # holds: it is not read again when the next hello lists it.
-                    born = {
-                        str(e.entity_id)
-                        for e in entries
-                        if e.entity_type == "dataset" and e.action == "create"
-                    }
-                    known = self._repo.readable() if born else None
-                    if known is not None:
-                        self._repo.set_readable(known | born)
-                    self._repo.set_cursor(cursor)
-                    # What this page settled may have freed a held change (a
-                    # parent's move held while a child's change was unsent,
-                    # the child now settled by this page): it goes in with the
-                    # page, in the same transaction, since a child in another
-                    # collection than its parent is refused at commit.
-                    if touched or settled:
-                        self._replay_held(dirty)
                     if (
-                        not page.more
-                        and touched
-                        and self._records.placement_mismatches(touched)
+                        owned is not None
+                        and arriving is None
+                        and i >= no_run
+                        and entry.entity_type == "record"
+                        and entry.action in RUN_ACTIONS
                     ):
-                        raise _NotYet()
-            except _NotYet:
-                raise SyncError(
-                    "The changes from the server left a record in another "
-                    "collection than the record above it"
-                ) from None
-            # A page may end between a parent's move and its child's: the
-            # next page settles it, and both are committed together.
-            if page.more and touched and self._records.placement_mismatches(touched):
-                carried = True
-                continue
+                        taken, tried = self._run(
+                            entries, i, tail, dirty, above, waiting, owned
+                        )
+                        if taken:
+                            applied += len(taken)
+                            touched.extend(e.entity_id for e in taken)
+                            skip = i + len(taken)
+                            cursor = taken[-1].hub_seq or cursor
+                            continue
+                        no_run = i + tried
+                    if entry.entity_type in NOT_SYNCED_KINDS:
+                        # An authority on protocol 5 or older still feeds
+                        # releases: they are never taken (published on a
+                        # host), only read past.
+                        pass
+                    elif (
+                        entry.id in owned
+                        if owned is not None
+                        else self._repo.has_entry(entry.id)
+                    ):
+                        # Ours, now numbered, and stamped with the device
+                        # it came through.
+                        if owned is not None:
+                            numbered.append((entry.id, entry.hub_seq, entry.device))
+                        else:
+                            self._repo.mark_seq(entry.id, entry.hub_seq, entry.device)
+                    elif entry.op and (entry.op == arriving or i >= tail):
+                        arriving = entry.op
+                        to_hold = self._stage(entry, dirty, above, to_hold)
+                        applied += 1
+                    else:
+                        self._take(
+                            entry,
+                            dirty,
+                            hold=entry.op in waiting
+                            or self._waits(entry, dirty, above),
+                        )
+                        applied += 1
+                        if entry.entity_type == "record":
+                            touched.append(entry.entity_id)
+                    cursor = entry.hub_seq
+                if numbered:
+                    self._repo.mark_seqs(numbered)
+                if entries:
+                    self._flags_stale = True  # (something came in)
+                if arriving is not None and not page.more:
+                    self._settle_arriving(arriving, to_hold, dirty, start)
+                    arriving, to_hold = None, False
+                    settled = True
+                # The server may have looked past changes it did not send
+                # (ones this device may not see): the cursor goes where it
+                # got to, or they would be read again at every sync.
+                if page.through is not None and page.through > cursor:
+                    cursor = page.through
+                # A collection that came in the feed is one this device
+                # holds: it is not read again when the next hello lists it.
+                born = {
+                    str(e.entity_id)
+                    for e in entries
+                    if e.entity_type == "dataset" and e.action == "create"
+                }
+                known = self._repo.readable() if born else None
+                if known is not None:
+                    self._repo.set_readable(known | born)
+                self._repo.set_cursor(cursor)
+                # What this page settled may have freed a held change (a
+                # parent's move held while a child's change was unsent,
+                # the child now settled by this page): it goes in with it.
+                if touched or settled:
+                    self._replay_held(dirty)
+                self._records.follow_parents(touched)
             self._commit()
             if not page.more:
                 self._at_head = True
@@ -2186,35 +2154,26 @@ class SyncService:
         """An action's last entry has arrived: hold it whole (it stays in the
         held store, `_replay_held` applies it once nothing of this device's own
         keeps it waiting) or apply it whole, a chunk of entries at a time from
-        disk. One transaction: a child in another collection than its parent is
-        refused at commit, so it can't be applied in steps that commit."""
+        disk, in one transaction."""
         if to_hold:
             self._repo.set_arriving(op, ("arrhold",), "held")
             return
         if self._arriving_waits(op, dirty, start):
             self._repo.set_arriving(op, ("arriving",), "held")
             return
-        try:
-            with self._repo.savepoint():
-                # `settling`: now steps, which `arriving` rows are not.
-                self._repo.set_arriving(op, ("arriving",), "settling")
-                after = 0
-                while chunk := self._repo.arriving_entries(
-                    op, after, 500, state="settling"
-                ):
-                    self._apply_chunk(chunk)
-                    after = chunk[-1].hub_seq or after
-                after = 0
-                while chunk := self._repo.arriving_entries(
-                    op, after, 500, state="settling"
-                ):
-                    ids = [e.entity_id for e in chunk if e.entity_type == "record"]
-                    if ids and self._records.placement_mismatches(ids):
-                        raise _NotYet()
-                    after = chunk[-1].hub_seq or after
-                self._repo.set_arriving(op, ("settling",), "applied")
-        except _NotYet:
-            self._repo.set_arriving(op, ("arriving",), "held")
+        with self._repo.savepoint():
+            # `settling`: now steps, which `arriving` rows are not.
+            self._repo.set_arriving(op, ("arriving",), "settling")
+            after = 0
+            while chunk := self._repo.arriving_entries(
+                op, after, 500, state="settling"
+            ):
+                self._apply_chunk(chunk)
+                self._records.follow_parents(
+                    [e.entity_id for e in chunk if e.entity_type == "record"]
+                )
+                after = chunk[-1].hub_seq or after
+            self._repo.set_arriving(op, ("settling",), "applied")
 
     def _apply_chunk(self, chunk: list[SyncEntry]) -> None:
         """Apply a chunk of an action's entries under one savepoint (a savepoint
@@ -2559,18 +2518,14 @@ class SyncService:
         still waiting on a push of this device's own."""
         dirty = self._repo.dirty_entities()
         self._replay_held(dirty)
-        # Always: a replay that stayed held (rolled back to its savepoint) has
-        # still begun a write, and the feed request comes next.
+        # (Always: the feed request comes next, never made with a write open.)
         self._commit()
         return dirty
 
     def _replay_held(self, dirty: set[tuple[str, uuid.UUID]]) -> bool:
         """Apply the held changes that no longer need to wait (see `_waits`),
         each thing's in order from the first held. Nothing is committed here.
-        Returns whether anything was applied. The held changes stay held when
-        applying them would leave a record in another collection than the
-        record above it (a child still where a change of this device's own
-        put it, whose settled state is still to arrive)."""
+        Returns whether anything was applied."""
         every = self._repo.held_entries()
         if not every:
             return False
@@ -2586,15 +2541,14 @@ class SyncService:
         for e in held:
             thing = (e.entity_type, e.entity_id)
             first[thing] = min(first.get(thing, e.hub_seq or 0), e.hub_seq or 0)
-        try:
-            with self._repo.savepoint():
-                for thing, seq in first.items():
-                    self._replay(thing, seq)
-                records = [eid for kind, eid in first if kind == "record"]
-                if records and self._records.placement_mismatches(records):
-                    raise _NotYet()
-        except _NotYet:
-            return False
+        # (Together: SQLite takes the end of a savepoint nothing is around for a
+        # commit, and checks there that each record is with the one above it.)
+        with self._repo.savepoint():
+            for thing, seq in first.items():
+                self._replay(thing, seq)
+            self._records.follow_parents(
+                [eid for kind, eid in first if kind == "record"]
+            )
         self._repo.mark_applied([e.id for e in held])
         return True
 
@@ -3895,13 +3849,13 @@ class SyncService:
                 page = transport.snapshot(
                     kind, after, SNAPSHOT_PAGE, collection, left_after
                 )
-                above = {p for snap in page.items if (p := _sits_under(kind, snap))}
-                present = self._repo.existing_ids(kind, above)
-                for snap in page.items:
-                    if kind == "record" and left_after is None:
-                        held.add(snap["id"])
-                    if (kind, snap["id"]) not in dirty:
-                        self._join_one(kind, snap, present, waiting)
+                if kind == "record" and left_after is None:
+                    held.update(snap["id"] for snap in page.items)
+                self._join_page(
+                    kind,
+                    [s for s in page.items if (kind, s["id"]) not in dirty],
+                    waiting,
+                )
                 self._commit()
                 if not page.more:
                     break
@@ -4751,6 +4705,19 @@ class SyncService:
         ids = {s["id"] for s in snaps}
         above = {p for s in snaps if (p := _sits_under(kind, s))}
         present = self._repo.existing_ids(kind, ids | above)
+        self._write_page(kind, snaps, waiting, present)
+        if kind == "record":
+            # One the authority lacks (refused, kept here) may sit under one of
+            # these, and what is beneath it may be on a later page.
+            self._records.follow_parents([uuid.UUID(i) for i in ids & present])
+
+    def _write_page(
+        self,
+        kind: str,
+        snaps: list[dict[str, Any]],
+        waiting: dict[str, list[dict[str, Any]]],
+        present: set[str],
+    ) -> None:
         if kind != "record" or len(snaps) < 2:
             for snap in snaps:
                 self._join_one(kind, snap, present, waiting)
@@ -5413,10 +5380,6 @@ def _field_id(conflict: SyncConflictDTO) -> str | None:
 class _ServerChanged(Exception):
     """The project was connected to another server while a file pass was
     talking to the one before: the pass stops, keeping nothing it answered."""
-
-
-class _NotYet(Exception):
-    """Held changes that must stay held a little longer (`_catch_up`)."""
 
 
 class _Local(str):

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from civex.testing.peers import build_study, connect, device
 
 from .test_delete_race_helpers import live_ids
@@ -230,22 +232,11 @@ def test_an_actions_entries_are_never_called_already_done(project):
     assert len(ops) == 2 and not any(o.already_done for o in ops)
 
 
-import pytest  # noqa: E402
-
-from .known_seeds import INVARIANTS  # noqa: E402
-
-
-@pytest.mark.parametrize(
-    "seed",
-    [
-        pytest.param(6, marks=pytest.mark.xfail(strict=True, reason=INVARIANTS[6])),
-        18,
-    ],
-)
+@pytest.mark.parametrize("seed", [6, 18])
 def test_the_seeds_that_flagged_an_actions_entries_converge(project, seed):
     """Flagging a delete that found the record deleted by its own action's
     cascade made a device end with a live record (seeds 6 and 18 of the
-    scenario as it was then; it has grown since, see `known_seeds`)."""
+    scenario as it was then; it has grown since)."""
     from civex.testing.invariants import scenario
 
     assert scenario(project, project("authority"), seed) == []

@@ -198,6 +198,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A record the server refused could stop a device syncing for good.** Kept on
+  the device for its person to settle, it stayed where the device had put it
+  when the server moved, put back or purged the record above it, and the
+  database refused every sync from then on. A record now always follows the one
+  above it (`RecordRepository.follow_parents`), and stays, under nothing, when
+  that one is permanently deleted elsewhere.
 - A push that purged a record and then deleted several no longer fails, and
   every retry of it with it.
 - **A download stopped mid-stream (a pause, a shutdown) was taken for a damaged file**: it was noted as damaged, asked for again only after an hour, and reported to the authority as suspect. It is now left for the next pass, like any stopped transfer.

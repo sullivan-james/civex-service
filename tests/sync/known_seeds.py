@@ -30,20 +30,10 @@ MOVE_INTO_PURGED = (
     "forgot) and keeps the record after the authority purged it with that "
     "collection"
 )
-CHILD_OF_PURGED = (
-    "critical: copying again leaves a device a child record whose parent is "
-    "gone (suspected: purged at the authority); the commit fails its foreign "
-    "key and the device stops syncing for good"
-)
-
 CONVERGENCE: dict[int, str] = {
     12: MOVE_INTO_PURGED,
     62: MOVE_INTO_PURGED,
 }
-INVARIANTS: dict[int, str] = {
-    6: CHILD_OF_PURGED,
-    15: CHILD_OF_PURGED,
-    21: CHILD_OF_PURGED,
-}
-# The same seeds fail with a PostgreSQL authority, for the same causes.
+INVARIANTS: dict[int, str] = {}
+# With a PostgreSQL authority.
 INVARIANTS_POSTGRES: dict[int, str] = dict(INVARIANTS)

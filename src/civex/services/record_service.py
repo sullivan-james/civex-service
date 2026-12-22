@@ -5985,11 +5985,10 @@ class RecordService:
             return state
         return {**state, "dataset_id": str(parent.dataset_id)}
 
-    def placement_mismatches(self, record_ids: list[uuid.UUID]) -> int:
-        """How many of these records, or of the records directly beneath them,
-        are in another collection than the record above them: what the
-        database refuses when a transaction commits, asked beforehand."""
-        return self._records.dataset_mismatches(record_ids)
+    def follow_parents(self, record_ids: list[uuid.UUID]) -> None:
+        """Put each of these records, and what is beneath it, where the record
+        above it is (`RecordRepository.follow_parents`)."""
+        self._records.follow_parents(record_ids)
 
     def subtree_ids(self, record_id: str) -> list[uuid.UUID]:
         """A record and every record beneath it, live or deleted."""

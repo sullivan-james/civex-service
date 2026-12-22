@@ -12,8 +12,6 @@ thread has written and not yet committed or rolled back.
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy import event
@@ -97,26 +95,11 @@ def open_write(only: Engine | None = None) -> str | None:
         )
 
 
-_allowed = threading.local()
-
-
-@contextmanager
-def allowed(why: str) -> Iterator[None]:
-    """Let a request go out with a write open, for a reason that is known and
-    named (`why`): kept to the few places that still need it."""
-    depth = getattr(_allowed, "depth", 0)
-    _allowed.depth = depth + 1
-    try:
-        yield
-    finally:
-        _allowed.depth = depth
-
-
 def check(what: str, only: Engine | None = None) -> None:
     """Raise `OpenWrite` if this thread holds an uncommitted write while it is
     about to do `what` (a network request). `only`: count the writes through
     this engine alone (a test whose server answers on the same thread)."""
-    wrote = open_write(only) if _enabled and not getattr(_allowed, "depth", 0) else None
+    wrote = open_write(only) if _enabled else None
     if wrote:
         raise OpenWrite(
             f"{what} was asked with a write transaction open (it began: {wrote})"
