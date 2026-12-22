@@ -155,6 +155,7 @@ def test_update_does_not_shift_a_value_it_was_only_sent_back(
         record = ctx.record_svc._records.get_by_prefix(rid)
         assert record is not None
         field_id = next(iter(record.data))
+        ctx.record_svc._records.lock_for_edit([record.id])
         ctx.record_svc._records.update(record.id, {field_id: "2024-03-01T15:30:00"})
         ctx.commit()
     finally:

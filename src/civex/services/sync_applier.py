@@ -70,9 +70,9 @@ class SyncApplier:
         if kind == "record":
             self._audit.forget_records([entity_id])
         elif kind == "schema":
-            self._audit.forget_records_matching(f'"schema_id": "{entity_id}"')
+            self._audit.forget_records_in(schema_id=entity_id)
         elif kind == "dataset":
-            self._audit.forget_records_matching(f'"dataset_id": "{entity_id}"')
+            self._audit.forget_records_in(dataset_id=entity_id)
         self._repo.purge(kind, entity_id)
 
     def apply_entry(self, entry: SyncEntry) -> None:

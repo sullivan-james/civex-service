@@ -84,6 +84,7 @@ def test_a_required_field_left_empty_is_an_issue_other_blanks_are_counts(
     _, samples = survey
     # A required field is asked for only when a record is made (and not for
     # one made before it was required): written past the service here.
+    ctx.record_svc.records_repo.lock_for_edit([samples[0].id])
     ctx.record_svc.records_repo.update(id=samples[0].id, data={})
     ctx.commit()
     kind = _kind(ctx.quality_svc.check(_q()), "sample")
@@ -110,6 +111,7 @@ def test_records_sharing_a_unique_key(ctx: AppContext, survey, make_record):
     ctx.commit()
     # A duplicate can only come from before the key, or from elsewhere (sync):
     # written past the service here.
+    ctx.record_svc.records_repo.lock_for_edit([samples[1].id])
     ctx.record_svc.records_repo.update(
         id=samples[1].id,
         data={
@@ -133,6 +135,7 @@ def test_a_link_to_a_record_that_is_gone(ctx: AppContext, survey):
     ctx.commit()
     ids = ctx.schema_svc.name_to_id_map(ctx.schema_svc.get("sample"))
     raw = ctx.record_svc.records_repo.get_by_prefix(str(samples[1].id))
+    ctx.record_svc.records_repo.lock_for_edit([raw.id])
     ctx.record_svc.records_repo.update(
         id=raw.id, data={**raw.data, ids["site_ref"]: str(uuid.uuid4())}
     )
@@ -148,6 +151,7 @@ def test_a_file_that_is_nowhere(ctx: AppContext, survey):
     _, samples = survey
     ids = ctx.schema_svc.name_to_id_map(ctx.schema_svc.get("sample"))
     raw = ctx.record_svc.records_repo.get_by_prefix(str(samples[2].id))
+    ctx.record_svc.records_repo.lock_for_edit([raw.id])
     ctx.record_svc.records_repo.update(
         id=raw.id,
         data={

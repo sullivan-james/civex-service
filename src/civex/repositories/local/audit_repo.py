@@ -1041,16 +1041,59 @@ class LocalAuditRepository:
             gone += self._forget(AuditLog.entity_id.in_(ids[start : start + 500]))
         return gone
 
-    def forget_records_matching(self, needle: str) -> int:
-        """Delete every record entry whose snapshot contains `needle`: a
-        collection's or schema's records, once it is permanently deleted and
-        they went with it. Its own purge entry is the tombstone."""
-        return self._forget(
-            or_(
-                cast(AuditLog.old_data, String).contains(needle),
-                cast(AuditLog.new_data, String).contains(needle),
+    def forget_records_in(
+        self,
+        *,
+        dataset_id: uuid.UUID | None = None,
+        schema_id: uuid.UUID | None = None,
+    ) -> int:
+        """Delete the history of the records in this collection (or of this
+        kind) now, as it is permanently deleted and they go with it: the
+        records it holds, by id, never one that was there once and has moved
+        on (its history is a live record's). Call before the records go. The
+        collection's or kind's own purge entry is the tombstone, so no record
+        has one of its own: a numbered entry removed here moves the feed's
+        floor up past it (as `prune` does), so a device that had not read that
+        far copies the project again instead of missing what it said (a
+        record moved in from where that device still has it, say).
+
+        An entry not yet sent (a device's to push, or the authority's own,
+        not yet numbered) stays: it is how the others learn what happened
+        before the purge (that a record was moved in, say), and goes as
+        history of a record that is gone (`forget_orphaned_records`)."""
+        if (dataset_id is None) == (schema_id is None):
+            raise ValueError("forget_records_in takes a collection or a kind")
+        members = select(Record.id).where(
+            Record.dataset_id == dataset_id
+            if dataset_id is not None
+            else Record.schema_id == schema_id
+        )
+        sent = or_(AuditLog.hub_seq.isnot(None), AuditLog.sync_state != "pending")
+        top = self._s.scalar(
+            select(func.max(AuditLog.hub_seq)).where(
+                or_(
+                    and_(
+                        AuditLog.entity_type == "record",
+                        AuditLog.entity_id.in_(members),
+                        *self._holds_values(),
+                    ),
+                    and_(
+                        AuditLog.entity_type == "note",
+                        AuditLog.entity_id.in_(
+                            select(RecordNote.id).where(
+                                RecordNote.record_id.in_(members)
+                            )
+                        ),
+                    ),
+                )
             )
         )
+        if top:
+            meta = self._s.get(SyncMeta, 1)
+            if meta is not None and (meta.feed_floor or 0) < top:
+                meta.feed_floor = top
+                self._s.flush()
+        return self._forget(AuditLog.entity_id.in_(members), sent)
 
     def _orphaned(self):
         return (
