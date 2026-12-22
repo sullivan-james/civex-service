@@ -19,6 +19,8 @@ const ViewRedirect = lazy(() => import('./pages/ViewRedirect'))
 const RecordDetailPage = lazy(() => import('./pages/RecordDetailPage'))
 const ReleasesPage = lazy(() => import('./pages/ReleasesPage'))
 const ReleasePage = lazy(() => import('./pages/ReleasePage'))
+const CitationPage = lazy(() => import('./pages/CitationPage'))
+const ReleaseCitationPage = lazy(() => import('./pages/ReleaseCitationPage'))
 const NewRecordPage = lazy(() => import('./pages/NewRecordPage'))
 const ImportPage = lazy(() => import('./pages/ImportPage'))
 const FileImportPage = lazy(() => import('./pages/FileImportPage'))
@@ -197,6 +199,22 @@ export default function App() {
               element={
                 <Gated feature="releases">
                   <ReleasesPage />
+                </Gated>
+              }
+            />
+            <Route
+              path="/citation"
+              element={
+                <Gated feature="releases">
+                  <CitationPage />
+                </Gated>
+              }
+            />
+            <Route
+              path="/releases/:name/citation"
+              element={
+                <Gated feature="releases">
+                  <ReleaseCitationPage />
                 </Gated>
               }
             />

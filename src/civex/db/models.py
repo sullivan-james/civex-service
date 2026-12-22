@@ -507,11 +507,14 @@ class Release(Base):
     name: Mapped[str] = mapped_column(String(64), nullable=False)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    authors: Mapped[list[Any]] = mapped_column(_JSON, nullable=False, default=list)
-    licence: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # The project's citation as it was when the release was made, without
+    # title and description (`domain.citation.Citation.frozen`): corrected
+    # here, never by a later change to the project's.
+    citation: Mapped[dict[str, Any]] = mapped_column(
+        _JSON, nullable=False, default=dict
+    )
     doi: Mapped[str | None] = mapped_column(String(300), nullable=True)
     scope: Mapped[dict[str, Any]] = mapped_column(_JSON, nullable=False, default=dict)
-    keywords: Mapped[list[Any]] = mapped_column(_JSON, nullable=False, default=list)
     content_hash: Mapped[str] = mapped_column(String(80), nullable=False)
     bundle_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     bundle_size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
@@ -539,6 +542,21 @@ class Release(Base):
     # Whether this copy has written the release's file_references rows (from
     # its records, or from its bundle once that is here). Local, never sent.
     indexed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class ProjectCitation(Base):
+    """The project's citation (`domain.citation.Citation`): one row, kept by
+    the host that publishes releases and frozen into each release when it is
+    made. Never synced: a device has none."""
+
+    __tablename__ = "project_citation"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    citation: Mapped[dict[str, Any]] = mapped_column(
+        _JSON, nullable=False, default=dict
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(_UTCDateTime(), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
 class ReleaseCapture(Base):

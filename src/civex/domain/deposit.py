@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from civex.domain import release as rules
+from civex.domain.citation import Funding, Licence, Party, RelatedIdentifier
 from civex.domain.exceptions import ValidationError
 
 # -- the package ---------------------------------------------------------------
@@ -81,6 +82,7 @@ _RESERVED = {
         "manifest-sha256.txt",
         "release.json",
         "CITATION.cff",
+        "datacite.json",
         "civex-release.zip",
     )
 }
@@ -171,6 +173,9 @@ class TargetLimits:
     multi_record: bool = False
     record_bytes: int | None = None
     record_files: int | None = None
+    # The kinds of identifier (DataCite relatedIdentifierType) a related work
+    # may have there; None = any.
+    related_schemes: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -296,32 +301,28 @@ PUBLIC = "public"
 RESTRICTED = "restricted"
 
 
-@dataclass(frozen=True)
-class Person:
-    """An author. `family` and `given` are empty for an organisation."""
-
-    name: str
-    family: str = ""
-    given: str = ""
-    orcid: str | None = None
-    affiliation: str | None = None
-
-    @property
-    def is_person(self) -> bool:
-        return bool(self.family and self.given)
-
-
 @dataclass
 class DepositMetadata:
-    """What every repository is told about a deposit, in neutral form."""
+    """What every repository is told about a deposit, in neutral form: the
+    release's frozen citation, its version and date, and the deposit's own
+    choices (access, embargo, the DOI reserved for it)."""
 
     title: str
     description: str
-    creators: list[Person]
+    creators: list[Party]
     version: str
     date: str  # YYYY-MM-DD
-    licence: str | None = None  # the release's own words
+    contributors: list[Party] = field(default_factory=list)
+    licence: Licence | None = None
     keywords: list[str] = field(default_factory=list)
+    language: str | None = None  # a language tag: en, pt-BR
+    funding: list[Funding] = field(default_factory=list)
+    # The works the person related this one to.
+    related_identifiers: list[RelatedIdentifier] = field(default_factory=list)
+    # Who the person said publishes it; None: the repository's own name.
+    publisher: str | None = None
+    # The data dictionary, as technical information.
+    technical_info: str | None = None
     doi: str | None = (
         None  # reserved (or the release's), None = the repository mints one
     )
@@ -329,28 +330,6 @@ class DepositMetadata:
     embargo_until: str | None = None  # YYYY-MM-DD, with `access` restricted
     # (relation, DOI) to other records: the parts of a split deposit.
     related: list[tuple[str, str]] = field(default_factory=list)
-
-    @property
-    def licence_id(self) -> str | None:
-        return licence_id(self.licence)
-
-
-def person(author: dict[str, str]) -> Person:
-    """An author of a release as a `Person`: `Family, Given` or `Given Family`
-    (as the release's own citation reads a name); one word is an organisation."""
-    name = author["name"].strip()
-    if "," in name:
-        family, _, given = name.partition(",")
-    else:
-        given, _, family = name.rpartition(" ")
-    family, given = family.strip(), given.strip()
-    return Person(
-        name=f"{family}, {given}" if family and given else name,
-        family=family if given else "",
-        given=given if family else "",
-        orcid=author.get("orcid") or None,
-        affiliation=author.get("affiliation") or None,
-    )
 
 
 def metadata_from(
@@ -365,106 +344,64 @@ def metadata_from(
         raise ValidationError("Access is public or restricted")
     if embargo_until and access != RESTRICTED:
         raise ValidationError("An embargo needs restricted access")
+    c = facts.citation
     return DepositMetadata(
         title=facts.title,
         description=(facts.description or facts.title).strip(),
-        creators=[person(a) for a in facts.authors],
+        creators=list(c.creators),
+        contributors=list(c.contributors),
         version=facts.name,
         date=facts.date,
-        licence=facts.licence,
-        keywords=list(facts.keywords),
+        licence=c.licence,
+        keywords=list(c.keywords),
+        language=c.language,
+        funding=list(c.funding),
+        related_identifiers=list(c.related_identifiers),
+        publisher=c.publisher,
+        technical_info=rules.data_dictionary(facts.structure) or None,
         doi=facts.doi,
         access=access,
         embargo_until=embargo_until,
     )
 
 
-def readiness(meta: DepositMetadata) -> list[str]:
+# Where a release's frozen citation is corrected (the release's page).
+_FIX = "on the release's Citation page"
+
+
+def readiness(meta: DepositMetadata, limits: TargetLimits | None = None) -> list[str]:
     """What must be set before this can be deposited (a DOI is permanent, so a
-    deposit without authors or a licence is refused, not guessed)."""
+    deposit without authors or a licence is refused, not guessed; nothing of
+    the citation is dropped without a word). Authors, licence, grants and
+    related works are the project's citation, frozen into the release: they
+    are corrected on the release."""
     out = []
     if len((meta.title or "").strip()) < 3:
         # Zenodo drops a shorter title without a word when the draft is saved.
         out.append("Give the release a title of at least 3 characters.")
     if not meta.creators:
-        out.append("Add at least one author to the release.")
-    if not meta.licence:
-        out.append("Choose a licence for the release.")
+        out.append(f"Add at least one author {_FIX}.")
+    if meta.licence is None:
+        out.append(f"Choose a licence {_FIX}.")
+    for f in meta.funding:
+        # A grant is deposited by its title and number together.
+        if f.award_number and not f.award_title:
+            out.append(
+                f"Give the title of grant {f.award_number} ({f.funder_name}) {_FIX}."
+            )
+        elif f.award_title and not f.award_number:
+            out.append(
+                f"Give the number of grant '{f.award_title}' ({f.funder_name}) {_FIX}."
+            )
+    if limits is not None and limits.related_schemes is not None:
+        for r in meta.related_identifiers:
+            if r.scheme not in limits.related_schemes:
+                out.append(
+                    f"The repository can't take a related work identified by "
+                    f"{r.scheme} ({r.identifier}): give it by another kind of "
+                    f"identifier, or remove it, {_FIX}."
+                )
     return out
-
-
-# -- licences ------------------------------------------------------------------
-
-_CC = re.compile(
-    r"(?:cc|creative[ -]?commons)[ _-]*"
-    r"(?P<kind>by(?:[ _-]*nc)?(?:[ _-]*(?:sa|nd))?|zero|0)"
-    r"(?:[ _-]*v?(?P<ver>\d\.\d))?",
-    re.IGNORECASE,
-)
-_CC_URL = re.compile(
-    r"creativecommons\.org/(?:licenses|publicdomain)/(?P<kind>[a-z-]+)/(?P<ver>\d\.\d)",
-    re.IGNORECASE,
-)
-_LONG = {
-    "attribution": "by",
-    "attribution noncommercial": "by-nc",
-    "attribution sharealike": "by-sa",
-    "attribution noderivatives": "by-nd",
-    "attribution noncommercial sharealike": "by-nc-sa",
-    "attribution noncommercial noderivatives": "by-nc-nd",
-}
-_PLAIN = {
-    "mit": "MIT",
-    "mit license": "MIT",
-    "apache-2.0": "Apache-2.0",
-    "apache 2.0": "Apache-2.0",
-    "apache license 2.0": "Apache-2.0",
-    "odbl": "ODbL-1.0",
-    "odbl-1.0": "ODbL-1.0",
-    "odc-by": "ODC-By-1.0",
-    "odc-by-1.0": "ODC-By-1.0",
-    "pddl": "PDDL-1.0",
-    "pddl-1.0": "PDDL-1.0",
-    "public domain": "CC0-1.0",
-}
-
-
-def licence_id(text: str | None) -> str | None:
-    """The SPDX id a licence written as people write it stands for ("CC BY
-    4.0", "Creative Commons Attribution 4.0 International", a
-    creativecommons.org address, "CC0"), or None when it is not recognised.
-    A Creative Commons licence with no version is read as 4.0."""
-    if not text or not text.strip():
-        return None
-    raw = text.strip()
-    m = _CC_URL.search(raw)
-    if m:
-        return _cc(m.group("kind"), m.group("ver"))
-    plain = " ".join(raw.lower().split())
-    if plain in _PLAIN:
-        return _PLAIN[plain]
-    m = _CC.fullmatch(
-        plain.removesuffix(" international").removesuffix(" license").strip()
-    ) or _CC.fullmatch(plain)
-    if m:
-        return _cc(m.group("kind"), m.group("ver"))
-    spelled = re.fullmatch(
-        r"(?:creative commons )?(?P<what>attribution(?: noncommercial)?(?: sharealike| noderivatives)?(?: noderivatives)?)"
-        r"(?: (?P<ver>\d\.\d))?(?: international)?(?: license)?",
-        plain.replace("-", " ")
-        .replace("non commercial", "noncommercial")
-        .replace("share alike", "sharealike"),
-    )
-    if spelled and spelled.group("what") in _LONG:
-        return _cc(_LONG[spelled.group("what")], spelled.group("ver"))
-    return None
-
-
-def _cc(kind: str, version: str | None) -> str:
-    kind = re.sub(r"[ _]+", "-", kind.lower())
-    if kind in ("zero", "0", "cc0"):
-        return "CC0-1.0"
-    return f"CC-{kind.upper()}-{version or '4.0'}"
 
 
 # -- README and data dictionary -----------------------------------------------
@@ -519,15 +456,18 @@ def render_readme(
         "## Authors",
         "",
     ]
-    for a in facts.authors:
+    for p in facts.creators:
         extra = ", ".join(
-            x for x in (a.get("affiliation"), _orcid(a.get("orcid"))) if x
+            [a.name for a in p.affiliations]
+            + ([f"ORCID {p.orcid}"] if p.is_person and p.orcid else [])
         )
-        lines.append(f"- {a['name']}" + (f" ({extra})" if extra else ""))
-    if not facts.authors:
+        lines.append(f"- {p.full_name}" + (f" ({extra})" if extra else ""))
+    if not facts.creators:
         lines.append("- Anonymous")
-    if facts.licence:
-        lines += ["", "## Licence", "", facts.licence]
+    lic = facts.citation.licence
+    if lic:
+        text = lic.label + (f" ({lic.spdx_id})" if lic.name and lic.spdx_id else "")
+        lines += ["", "## Licence", "", text + (f": {lic.url}" if lic.url else "")]
     lines += ["", "## How to cite", "", rules.citation_text(facts), ""]
     lines += ["## What is in this deposit", ""]
     bits = []
@@ -568,8 +508,9 @@ def render_readme(
         )
     lines += _left_out(counts.get("omitted"))
     lines += [
-        "- `manifest-sha256.txt`, `release.json`, `CITATION.cff`: a checksum for every "
-        "file, the release's details and its citation.",
+        "- `manifest-sha256.txt`, `release.json`, `CITATION.cff` (and `datacite.json` "
+        "when the citation names a publisher): a checksum for every file, the "
+        "release's details, its citation and its DataCite metadata record.",
         f"- `{COPY_NAME}`: the records in Civex's own format. Import it in Civex "
         "to get the project back, with its structure.",
         "",
@@ -614,10 +555,6 @@ def _left_out(omitted: Any) -> list[str]:
     return out
 
 
-def _orcid(orcid: str | None) -> str | None:
-    return f"ORCID {orcid}" if orcid else None
-
-
 # -- what leaves the project: an allowlist -------------------------------------
 #
 # A deposit carries schemas and data only: no audit or history, no people but
@@ -643,35 +580,11 @@ _RECORD_LINE = (
     "created_at",
     "updated_at",
 )
-_STRUCTURE_SCHEMA = (
-    "id",
-    "name",
-    "label",
-    "description",
-    "parent_id",
-    "display_template",
-    "unique_keys",
-    "charts",
-    "fields",
-)
-_STRUCTURE_FIELD = (
-    "id",
-    "name",
-    "label",
-    "type",
-    "required",
-    "restrictions",
-    "default_value",
-)
-_STRUCTURE_COLLECTION = ("id", "name", "scope", "timezone")
 _RELEASE_JSON = (
     "name",
     "title",
     "description",
-    "authors",
-    "licence",
     "doi",
-    "keywords",
     "scope",
     "content_hash",
     "counts",
@@ -679,11 +592,11 @@ _RELEASE_JSON = (
     "created_at",
     "hash_definition",
 )
-_AUTHOR = ("name", "orcid", "affiliation")
 # Members of a release's bundle that are carried as they are (generated from
 # the citation facts, which hold only what the person entered).
 _VERBATIM = (
     rules.CITATION_CFF,
+    rules.DATACITE_JSON,
     rules.RECORD_HASHES,
     "omitted-files.jsonl",
     "release-rules.json",
@@ -694,36 +607,11 @@ def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
     return {k: raw[k] for k in keys if isinstance(raw, dict) and k in raw}
 
 
-def public_structure(raw: Any) -> dict[str, Any]:
-    """`structure.json` reduced to the fields a release's hash is made of."""
-    raw = raw if isinstance(raw, dict) else {}
-    return {
-        "schemas": [
-            _only(s, _STRUCTURE_SCHEMA)
-            | {
-                "fields": [
-                    _only(f, _STRUCTURE_FIELD)
-                    for f in (s.get("fields") or [])
-                    if isinstance(f, dict)
-                ]
-            }
-            for s in raw.get("schemas") or []
-            if isinstance(s, dict)
-        ],
-        "collections": [
-            _only(c, _STRUCTURE_COLLECTION)
-            for c in raw.get("collections") or []
-            if isinstance(c, dict)
-        ],
-    }
-
-
 def public_release_json(raw: Any) -> dict[str, Any]:
     out = _only(raw, _RELEASE_JSON)
-    out["authors"] = [
-        _only(a, _AUTHOR)
-        for a in (raw.get("authors") if isinstance(raw, dict) else None) or []
-    ]
+    out["citation"] = rules.public_citation(
+        raw.get("citation") if isinstance(raw, dict) else None
+    )
     return out
 
 
@@ -746,7 +634,10 @@ def public_copy(src: zipfile.ZipFile, dst: zipfile.ZipFile) -> list[str]:
             dst.writestr(name, json.dumps(kept, indent=1))
         elif name == rules.STRUCTURE_JSON:
             dst.writestr(
-                name, json.dumps(public_structure(json.loads(src.read(name))), indent=1)
+                name,
+                json.dumps(
+                    rules.public_structure(json.loads(src.read(name))), indent=1
+                ),
             )
         elif name == rules.RELEASE_JSON:
             dst.writestr(

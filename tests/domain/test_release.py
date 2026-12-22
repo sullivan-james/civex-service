@@ -5,10 +5,12 @@ hashes (`records.hashes`, checked against the lines) and the files they cite
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -150,52 +152,112 @@ def test_a_sidecar_that_does_not_match_the_lines_is_a_problem():
 
 
 def test_citation_forms():
+    from civex.domain.citation import check_citation
+
     facts = rules.CitationFacts(
         name="v1",
-        title="Seals & {stuff}",
-        authors=[
-            {"name": "Ada Lovelace", "orcid": "0000-0002-1825-0097"},
-            {"name": "Hopper, Grace", "affiliation": "Navy"},
-        ],
-        keywords=["seals"],
+        citation=check_citation(
+            {
+                "title": "Seals & {stuff}",
+                "creators": [
+                    {
+                        "given": "Ada Augusta",
+                        "family": "Lovelace",
+                        "orcid": "0000-0002-1825-0097",
+                    },
+                    {
+                        "given": "Grace",
+                        "family": "van der Hopper",
+                        "affiliations": [{"name": "Navy"}],
+                    },
+                    {
+                        "type": "organisation",
+                        "name": "Seal & Co",
+                        "affiliations": [{"name": "Holding"}],
+                    },
+                ],
+                "keywords": ["seals"],
+                "licence": {"name": "Our own terms"},
+            }
+        ),
         year="2026",
         date="2026-11-21",
         content_hash="sha256:abc",
         doi="10.1234/x",
     )
-    assert rules.citation_text(facts).startswith("Ada Lovelace & Hopper, Grace (2026).")
-    bib = rules.bibtex(facts)
-    assert (
-        "Seals \\& \\{stuff\\}" in bib
-        and "author = {Ada Lovelace and Hopper, Grace}" in bib
+    assert rules.citation_text(facts).startswith(
+        "Lovelace, A. A., van der Hopper, G., & Seal & Co (2026)."
     )
+    bib = rules.bibtex(facts)
+    assert "Seals \\& \\{stuff\\}" in bib
+    assert (
+        "author = {Lovelace, Ada Augusta and van der Hopper, Grace and {Seal \\& Co}}"
+        in bib
+    )
+    assert bib.startswith("@misc{Lovelace2026v1")
     cff = rules.citation_cff(facts)
-    assert 'family-names: "Hopper"' in cff and 'given-names: "Grace"' in cff
+    # Names are written as they were given, never split by guesswork.
+    assert 'family-names: "van der Hopper"' in cff and 'given-names: "Grace"' in cff
     assert 'orcid: "https://orcid.org/0000-0002-1825-0097"' in cff
     assert 'affiliation: "Navy"' in cff and 'keywords:\n  - "seals"' in cff
+    # Only an SPDX id is a CFF `license`.
+    assert "license:" not in cff
     assert rules.check_metadata({"doi": "doi:10.1234/x"})["doi"] == "10.1234/x"
+    _valid_cff(cff)
+    known = dataclasses.replace(
+        facts,
+        citation=check_citation(
+            {
+                "title": "Seals",
+                "creators": [{"family": "Lovelace"}],
+                "licence": {"spdx_id": "cc0-1.0"},
+            }
+        ),
+    )
+    cff = rules.citation_cff(known)
+    assert 'license: "CC0-1.0"' in cff
+    _valid_cff(cff)
 
 
-def test_authors_and_keywords_are_tidied():
-    meta = rules.check_metadata(
+def _valid_cff(text: str) -> None:
+    """Valid by the Citation File Format 1.2.0 JSON Schema
+    (tests/fixtures/cff-1.2.0-schema.json, from
+    https://github.com/citation-file-format/citation-file-format tag 1.2.0,
+    CC-BY-4.0 by The Citation File Format project)."""
+    import jsonschema
+    import yaml
+
+    schema = json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "cff-1.2.0-schema.json").read_text()
+    )
+    errors = list(jsonschema.Draft7Validator(schema).iter_errors(yaml.safe_load(text)))
+    assert not errors, [e.message for e in errors]
+
+
+def test_the_data_dictionary_in_words():
+    text = rules.data_dictionary(
         {
-            "authors": [
-                "Ada Lovelace",
-                {"name": " ", "orcid": "x"},
+            "schemas": [
                 {
-                    "name": "Bo",
-                    "orcid": "orcid.org/0000-0002-1825-009x",
-                    "affiliation": "",
-                },
-            ],
-            "keywords": [" seals ", "seals", ""],
+                    "name": "fish",
+                    "label": "Fish",
+                    "fields": [
+                        {
+                            "name": "length",
+                            "label": "Length",
+                            "description": "Fork length.",
+                            "type": "float",
+                            "restrictions": {"unit": "cm"},
+                        }
+                    ],
+                }
+            ]
         }
     )
-    assert meta["authors"] == [
-        {"name": "Ada Lovelace"},
-        {"name": "Bo", "orcid": "0000-0002-1825-009X"},
-    ]
-    assert meta["keywords"] == ["seals"]
+    # A field's description is not among what may leave the project
+    # (`public_structure`), so the dictionary doesn't say it.
+    assert text == "Fish:\n- length (float, cm): Length"
+    assert rules.data_dictionary(None) == ""
 
 
 def test_a_scope_query_key_civex_does_not_know_is_refused_not_dropped():

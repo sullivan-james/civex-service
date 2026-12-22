@@ -62,7 +62,10 @@ from typing import Any, Callable, Iterable, Iterator
 
 from civex import __version__
 from civex.domain import permissions
+from civex.domain import citation as citing
+from civex.domain.citation import CITATION_ID, CITATION_KIND
 from civex.domain import release as rules
+from civex.domain.crosswalk.datacite import DATACITE
 from civex.domain.release import ReleaseScope
 from civex.domain.release_rules import fit_advice
 from civex.domain import bundle as spec
@@ -424,45 +427,93 @@ class ReleaseService:
         self.require_published(release)
         return rules.citation(self.facts(release), form)
 
-    @staticmethod
-    def facts(r: ReleaseDTO) -> rules.CitationFacts:
+    def facts(
+        self, r: ReleaseDTO, structure: dict[str, Any] | None = None
+    ) -> rules.CitationFacts:
+        """What the release says about itself is made from (`structure`, the
+        release's kinds and fields, for the data dictionary)."""
+
+        def day(v: datetime | None) -> str | None:
+            return v.date().isoformat() if v else None
+
         return rules.CitationFacts(
             name=r.name,
-            title=r.title,
-            authors=[dict(a) for a in r.authors],
+            citation=r.cited,
             year=str(r.created_at.year),
             date=r.created_at.date().isoformat(),
             content_hash=r.content_hash,
-            licence=r.licence,
             doi=r.doi,
-            description=r.description,
-            keywords=list(r.keywords),
+            published=day(r.published_at),
+            withdrawn=day(r.withdrawn_at or r.yanked_at),
+            project_id=self._project_id(),
+            counts=dict(r.counts),
+            bundle_size=r.bundle_size,
+            structure=structure,
         )
 
-    @staticmethod
-    def preview(values: dict[str, Any], name: str, form: str = "text") -> str:
-        """How a release with these words would be cited, before it is made
+    def preview(self, values: dict[str, Any], name: str, form: str = "text") -> str:
+        """How a release with these words would be cited, before it is made:
+        the project's citation with the title, description and DOI given
         (its content hash isn't known yet, so it shows as `sha256:…`)."""
-        given = {k: values.get(k) for k in rules.METADATA_FIELDS if k in values}
-        meta = rules.check_metadata(
-            {**given, "title": values.get("title") or "Untitled"}
-        )
+        self._permissions.require_somewhere(permissions.READ)
+        given: dict[str, Any] = {
+            k: values.get(k) for k in ("title", "description", "doi") if k in values
+        }
+        meta = rules.check_metadata(given)
+        whole = self.project_citation()
+        whole.title = meta.get("title") or whole.title or "Untitled"
+        if "description" in meta:
+            whole.description = meta["description"]
         now = datetime.now(timezone.utc)
         return rules.citation(
             rules.CitationFacts(
                 name=name or "v1",
-                title=meta["title"],
-                authors=meta.get("authors", []),
+                citation=whole,
                 year=str(now.year),
                 date=now.date().isoformat(),
                 content_hash=rules.HASH_PREFIX + "…",
-                licence=meta.get("licence"),
                 doi=meta.get("doi"),
-                description=meta.get("description"),
-                keywords=meta.get("keywords", []),
             ),
             form,
         )
+
+    # -- the project's citation ------------------------------------------------
+
+    def project_citation(self) -> citing.Citation:
+        """The project's citation: what each release made from now on
+        freezes a copy of."""
+        self._permissions.require_somewhere(permissions.READ)
+        return citing.Citation.from_dict(self._repo.project_citation())
+
+    def update_project_citation(self, values: dict[str, Any]) -> citing.Citation:
+        """Change the parts of the project's citation given in `values`
+        (`citation.check_citation`); releases already made keep theirs. In
+        history as `citation`, which is never synced."""
+        self._permissions.require(permissions.RELEASE)
+        stored = self._repo.project_citation()
+        saved = self._repo.project_citation_saved()
+        before = citing.Citation.from_dict(stored)
+        after = citing.check_citation(values, base=before)
+        if after == before and stored:
+            return after
+        self._repo.save_project_citation(
+            after.to_dict(), self._actor, datetime.now(timezone.utc)
+        )
+        if self._audit is not None:
+            if stored and not saved:
+                # Started by the upgrade, with no history yet: history begins
+                # with what it held, so every update has a create before it.
+                self._audit.log_change(
+                    "create", CITATION_KIND, CITATION_ID, None, before.to_dict()
+                )
+            self._audit.log_change(
+                "update" if stored else "create",
+                CITATION_KIND,
+                CITATION_ID,
+                before.to_dict() if stored else None,
+                after.to_dict(),
+            )
+        return after
 
     # -- making ----------------------------------------------------------------
 
@@ -589,13 +640,10 @@ class ReleaseService:
     def create(
         self,
         name: str,
-        title: str,
+        title: str | None = None,
         scope: ReleaseScope | None = None,
         description: str | None = None,
-        authors: list[Any] | None = None,
-        licence: str | None = None,
         doi: str | None = None,
-        keywords: list[str] | None = None,
         include_workflows: bool = False,
         progress: Progress | None = None,
         publish: bool = True,
@@ -612,17 +660,21 @@ class ReleaseService:
         was taken, which is also the release's date. No scope is given then,
         and code can't be included (it is not part of a capture). The capture
         is used up by the release; if making it fails, it stays for another
-        try."""
+        try.
+
+        Who made the data, its licence and the rest are the project's
+        citation (`project_citation`), frozen into the release now; its
+        title and description are the citation's unless given here."""
         self._permissions.require(permissions.RELEASE)
         name = rules.check_name(name)
+        cited = citing.Citation.from_dict(self._repo.project_citation())
         meta = rules.check_metadata(
             {
-                "title": title,
-                "description": description,
-                "authors": authors or [],
-                "licence": licence,
+                "title": title or cited.title,
+                "description": cited.description
+                if description is None
+                else description,
                 "doi": doi,
-                "keywords": keywords or [],
             }
         )
         if self._repo.get_by_name(name) is not None:
@@ -716,10 +768,8 @@ class ReleaseService:
                 name=name,
                 title=meta["title"],
                 description=meta.get("description"),
-                authors=meta.get("authors", []),
-                licence=meta.get("licence"),
+                citation=citing.Citation.from_dict(cited.frozen()),
                 doi=meta.get("doi"),
-                keywords=meta.get("keywords", []),
                 scope=scope.to_dict(),
                 content_hash=hashed.content_hash,
                 bundle_sha256="",
@@ -743,13 +793,16 @@ class ReleaseService:
                     rules.RELEASE_JSON,
                     json.dumps(_manifest(draft, self._project_id()), indent=1),
                 )
-                zf.writestr(rules.CITATION_CFF, rules.citation_cff(self.facts(draft)))
+                facts = self.facts(draft, structure)
+                zf.writestr(rules.CITATION_CFF, rules.citation_cff(facts))
+                for member, text in _metadata_records(facts).items():
+                    zf.writestr(member, text)
             ref = self._store.put_path(path, original_filename=path.name)
         made = self._repo.create(
             **{
-                k: v
-                for k, v in dataclasses.asdict(draft).items()
-                if k not in ("bundle_sha256", "bundle_size")
+                f.name: getattr(draft, f.name)
+                for f in dataclasses.fields(draft)
+                if f.name not in ("bundle_sha256", "bundle_size")
             }
             | {"bundle_sha256": ref.sha256, "bundle_size": ref.size}
         )
@@ -777,9 +830,12 @@ class ReleaseService:
     # -- after it is made ------------------------------------------------------
 
     def correct(self, name: str, **values: Any) -> ReleaseDTO:
-        """Correct a release's citation metadata (title, description, authors,
-        licence, DOI, keywords). Its content never changes; the correction is
-        in history."""
+        """Correct a release's citation metadata: its title, description and
+        DOI, and its frozen copy of the project's citation (`citation`: the
+        parts given change, as `citation.check_citation` checks them; never
+        its title or description, which are the release's own). The
+        project's citation is not touched. Its content never changes; the
+        correction is in history."""
         self._permissions.require(permissions.RELEASE)
         release = self.get(name)
         self._not_yanked(release)
@@ -789,11 +845,16 @@ class ReleaseService:
                 f"Only a release's {', '.join(rules.METADATA_FIELDS)} can be "
                 f"corrected, not {', '.join(sorted(unknown))}"
             )
-        changes = {
-            k: v
-            for k, v in rules.check_metadata(values).items()
-            if getattr(release, k) != v
-        }
+        checked = rules.check_metadata(values)
+        if values.get("citation") is not None:
+            parts = values["citation"]
+            if not isinstance(parts, dict) or {"title", "description"} & set(parts):
+                raise ValidationError(
+                    "A release's citation is corrected without its title or "
+                    "description (those are the release's own)"
+                )
+            checked["citation"] = citing.check_citation(parts, base=release.citation)
+        changes = {k: v for k, v in checked.items() if getattr(release, k) != v}
         if not changes:
             return release
         after = self._repo.update(
@@ -1033,6 +1094,15 @@ class ReleaseService:
         out.matches = not out.problems
         return out
 
+    def release_structure(self, name: str) -> dict[str, Any]:
+        """The kinds and fields a release holds (its `structure.json`), `{}`
+        when its bundle has none."""
+        with self.open_bundle(name) as (_, f):
+            with zipfile.ZipFile(f) as zf:
+                if rules.STRUCTURE_JSON in zf.namelist():
+                    return dict(json.loads(zf.read(rules.STRUCTURE_JSON)))
+        return {}
+
     @contextmanager
     def open_bundle(self, name: str) -> Iterator[tuple[ReleaseDTO, Any]]:
         """The release and its bundle's bytes to read (fetched from the server
@@ -1183,7 +1253,7 @@ class ReleaseService:
             if hasattr(plan.items, "bag_lines")
             else sorted(f"{i.sha256}  {i.path}" for i in plan.items if i.available)
         )
-        facts = self.facts(release)
+        facts = self.facts(release, self.release_structure(release.name))
         manifest = _manifest(release, self._project_id())
         if doi:
             facts = dataclasses.replace(facts, doi=doi)
@@ -1197,7 +1267,7 @@ class ReleaseService:
         written = {
             rules.RELEASE_JSON: json.dumps(manifest, indent=1),
             rules.CITATION_CFF: rules.citation_cff(facts),
-        }
+        } | _metadata_records(facts)
         for member, text in written.items():
             (dest / member).write_text(text, encoding="utf-8")
             out.append((member, dest / member))
@@ -1509,32 +1579,39 @@ class ReleaseService:
 # yanked the release, its own id, history positions or where its bundle is
 # kept goes into a file that leaves the project. The project's id does
 # (`project_id`, as `bundle.json` has it): what a copy records as its origin.
+# The citation is written through its own model (`Citation.frozen`), so only
+# what a citation has leaves.
 _MANIFEST_KEYS = (
     "name",
     "title",
     "description",
-    "authors",
-    "licence",
     "doi",
-    "keywords",
     "scope",
     "content_hash",
     "counts",
     "civex_version",
     "created_at",
 )
-_AUTHOR_KEYS = ("name", "orcid", "affiliation")
 
 
 def _manifest(r: ReleaseDTO, project_id: str | None) -> dict[str, Any]:
     full = r.to_dict()
     out = {k: full[k] for k in _MANIFEST_KEYS if k in full}
     out["project_id"] = project_id
-    out["authors"] = [
-        {k: a[k] for k in _AUTHOR_KEYS if k in a} for a in full.get("authors") or []
-    ]
+    out["citation"] = rules.public_citation(full.get("citation"))
     out["hash_definition"] = f"civex-release-content/{rules.HASH_VERSION}"
     return out
+
+
+def _metadata_records(facts: rules.CitationFacts) -> dict[str, str]:
+    """The metadata records written beside `CITATION.cff`: `datacite.json`,
+    when the citation has what DataCite requires."""
+    if DATACITE.problems(facts):
+        return {}
+    return {
+        member: data.decode("utf-8")
+        for member, data in DATACITE.export("release", facts).items()
+    }
 
 
 def _reason(reason: str | None, what: str) -> str:

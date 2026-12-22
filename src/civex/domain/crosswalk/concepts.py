@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from civex.domain import bundle, dtos, iris
+from civex.domain import bundle, citation, dtos, iris
 from civex.domain.field_descriptors import FIELD_TYPES, restriction_keys
 
 #: Registry prefix -> the DTO whose attributes it covers.
@@ -29,6 +29,10 @@ ENTITIES: dict[str, type] = {
     "record": dtos.RecordDTO,
     "file": dtos.FileRef,
     "release": dtos.ReleaseDTO,
+    # The project's citation, frozen into each release (`release.citation`).
+    "citation": citation.Citation,
+    # A creator or a contributor of the citation (the same model).
+    "creator": citation.Party,
 }
 
 #: Concepts no attribute stands for: the things themselves, and what civex
@@ -42,7 +46,7 @@ STRUCTURAL: frozenset[str] = frozenset(
         "record.missing_value",
         "file",
         "release",
-        "release.citation",
+        "release.citation_file",
         "bundle",
         "history",
         "workflow",

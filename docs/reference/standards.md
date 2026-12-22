@@ -10,7 +10,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | [Frictionless Data Package and Table Schema](https://datapackage.org/) | 2.0 | not yet |
 | [JSON Schema](https://json-schema.org/draft/2020-12) | 2020-12 | not yet |
 | [RO-Crate](https://www.researchobject.org/ro-crate/) | 1.2 | not yet |
-| [DataCite Metadata Schema](https://datacite-metadata-schema.readthedocs.io/en/4.6/) | 4.6 | not yet |
+| [DataCite Metadata Schema](https://datacite-metadata-schema.readthedocs.io/en/4.6/) | 4.6 | yes |
 | [BagIt (RFC 8493)](https://www.rfc-editor.org/rfc/rfc8493) | 1.0 | not yet |
 | [Darwin Core](https://dwc.tdwg.org/) |  | not yet |
 
@@ -24,6 +24,8 @@ What each open standard does with each part of a civex project. *Supported* stan
 *Checked* links the standard's own text the entry was checked against; an entry not yet checked is a first reading.
 
 ## Frictionless Data Package and Table Schema
+
+- Unless listed below, `creator.*`: **lossy**. given and family names apart, and affiliations: a contributor is a name and a path
 
 | civex | Grade | Term | Lost, or why | Checked |
 |---|---|---|---|---|
@@ -124,14 +126,11 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `workflow` | none |  | workflows are civex's own | not yet |
 | `note` | none |  | notes on records are civex's own | not yet |
 | `release` | exact | `a Data Package` |  | [yes](https://datapackage.org/standard/data-package/) |
-| `release.citation` | none |  | CITATION.cff and the citation text are worked out from the release; they travel beside the package | not yet |
+| `release.citation_file` | none |  | CITATION.cff and the citation text are worked out from the release; they travel beside the package | not yet |
 | `release.name` | exact | `version` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `release.title` | exact | `title` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `release.description` | exact | `description` |  | [yes](https://datapackage.org/standard/data-package/) |
-| `release.authors` | lossy | `contributors (roles: creator)` | given and family names are guessed from one name; an ORCID becomes path | [yes](https://datapackage.org/standard/data-package/) |
-| `release.licence` | lossy | `licenses` | free text: only a recognised licence gets a name and path | [yes](https://datapackage.org/standard/data-package/) |
 | `release.doi` | exact | `id` |  | [yes](https://datapackage.org/standard/data-package/) |
-| `release.keywords` | exact | `keywords` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `release.created_at` | exact | `created` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `release.published_at` | none |  | a package says when it was made (release.created_at), not when it was published | not yet |
 | `release.content_hash` | extension | `civex:contentHash` |  | [yes](https://datapackage.org/standard/data-package/) |
@@ -142,10 +141,19 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `release.civex_version` | extension | `civex:version` |  | not yet |
 | `release.withdrawn_at` | none |  | a package does not say it was withdrawn | not yet |
 | `release.yanked_at` | none |  | a package does not say it was yanked | not yet |
+| `citation.creators` | lossy | `contributors (roles: creator)` | given and family names apart, ORCID and ROR ids | not yet |
+| `citation.contributors` | lossy | `contributors (roles)` | ORCID and ROR ids; roles are free words, not DataCite's | not yet |
+| `citation.licence` | exact | `licenses (name, path, title)` |  | not yet |
+| `citation.keywords` | exact | `keywords` |  | [yes](https://datapackage.org/standard/data-package/) |
+| `citation.language` | none |  | a package has no language of its own | not yet |
+| `citation.funding` | none |  | a package names no funders | not yet |
+| `citation.related_identifiers` | none |  | a package lists the sources it was made from, without kinds of relation | not yet |
+| `citation.publisher` | lossy | `contributors (roles: publisher)` | kept as one more contributor | not yet |
+| `citation.resource_type` | none |  | a Data Package is always data | not yet |
 
 ## JSON Schema
 
-- Unless listed below, `collection`, `collection.*`, `release`, `release.*`, `project`, `bundle`, `history`, `workflow`, `note`: **none**. JSON Schema describes the shape of values, not a set of records or a published work
+- Unless listed below, `collection`, `collection.*`, `release`, `release.*`, `citation.*`, `creator.*`, `project`, `bundle`, `history`, `workflow`, `note`: **none**. JSON Schema describes the shape of values, not a set of records or a published work
 - Unless listed below, `file`, `file.*`: **none**. A schema holds no inventory of files; a file field's value is under field.file
 
 | civex | Grade | Term | Lost, or why | Checked |
@@ -232,6 +240,8 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `project.id` | exact | `$id` |  | not yet |
 
 ## RO-Crate
+
+- Unless listed below, `creator.*`: **exact**.
 
 | civex | Grade | Term | Lost, or why | Checked |
 |---|---|---|---|---|
@@ -332,14 +342,11 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `workflow` | extension | `Workflow RO-Crate profile` | a later sub-phase writes the workflow manifest | not yet |
 | `note` | extension | `comment` |  | not yet |
 | `release` | exact | `the Root Data Entity` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
-| `release.citation` | none |  | CITATION.cff travels beside the crate as a file | not yet |
+| `release.citation_file` | none |  | CITATION.cff travels beside the crate as a file | not yet |
 | `release.name` | exact | `version` |  | not yet |
 | `release.title` | exact | `name` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
 | `release.description` | exact | `description` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
-| `release.authors` | exact | `author: Person with ORCID @id, affiliation` |  | not yet |
-| `release.licence` | lossy | `license` | free text: only a recognised licence gets a URL | not yet |
 | `release.doi` | exact | `identifier` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
-| `release.keywords` | exact | `keywords` |  | not yet |
 | `release.created_at` | exact | `datePublished` |  | [yes](https://www.researchobject.org/ro-crate/specification/1.2/root-data-entity.html) |
 | `release.published_at` | lossy | `datePublished` | kept apart from when it was made | not yet |
 | `release.content_hash` | extension | `civex:contentHash` | no standard term for a hash of the content as a whole | not yet |
@@ -350,41 +357,65 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `release.civex_version` | extension | `civex:version` |  | not yet |
 | `release.withdrawn_at` | none |  | a crate does not say it was withdrawn | not yet |
 | `release.yanked_at` | none |  | a crate does not say it was yanked | not yet |
+| `citation.creators` | exact | `author` |  | not yet |
+| `citation.contributors` | lossy | `contributor` | what each did (the role) | not yet |
+| `citation.licence` | exact | `license (a CreativeWork with its URL as @id)` |  | not yet |
+| `citation.keywords` | exact | `keywords` |  | not yet |
+| `citation.language` | exact | `inLanguage` |  | not yet |
+| `citation.funding` | exact | `funder and funding (Grant)` |  | not yet |
+| `citation.related_identifiers` | lossy | `citation, isBasedOn, isPartOf` | relation types schema.org has no property for | not yet |
+| `citation.publisher` | exact | `publisher` |  | not yet |
+| `citation.resource_type` | exact | `@type Dataset` |  | not yet |
+| `creator.role` | lossy | `Role` | DataCite's role names | not yet |
 
 ## DataCite Metadata Schema
 
-- Unless listed below, `field.*`, `schema`, `schema.*`, `record`, `record.*`, `collection`, `collection.*`, `note`, `history`, `workflow`: **none**. DataCite describes a whole work; it has no model of tables, fields or records
-- Unless listed below, `file`, `file.*`: **none**. DataCite has sizes and formats for the whole work only
+- Unless listed below, `field.*`, `schema`, `schema.*`, `record`, `record.*`, `collection`, `collection.*`, `note`, `history`, `workflow`: **none**. DataCite describes a whole work; none of its properties models tables, fields or records (the release's data dictionary is written as text, a Description of type TechnicalInfo)
+- Unless listed below, `file`, `file.*`: **none**. DataCite has Size and Format for the whole work only, nothing per file
 
 | civex | Grade | Term | Lost, or why | Checked |
 |---|---|---|---|---|
-| `field.geo` | lossy | `GeoLocation` | a geometry per record; only a box, point or polygon for the whole work | not yet |
-| `project` | exact | `the resource (ResourceType Dataset)` |  | not yet |
-| `project.id` | exact | `AlternateIdentifier` |  | not yet |
-| `bundle` | none |  | a bundle is a file of the work, not metadata | not yet |
-| `release` | exact | `the resource (ResourceType Dataset)` |  | not yet |
-| `release.citation` | none |  | a citation is worked out from DataCite's own fields | not yet |
-| `release.name` | exact | `Version` |  | not yet |
-| `release.title` | exact | `Title` |  | not yet |
-| `release.description` | exact | `Description (Abstract)` |  | not yet |
-| `release.authors` | lossy | `Creator (nameIdentifier, affiliation)` | given and family names are guessed from one name | not yet |
-| `release.licence` | lossy | `Rights (rightsIdentifier SPDX)` | free text: only a recognised licence gets an SPDX id | not yet |
-| `release.doi` | exact | `Identifier (DOI)` |  | not yet |
-| `release.keywords` | exact | `Subject` |  | not yet |
-| `release.created_at` | exact | `Date (dateType Created)` |  | not yet |
-| `release.published_at` | exact | `PublicationYear and Date (dateType Issued)` |  | not yet |
-| `release.content_hash` | lossy | `AlternateIdentifier (type other)` | how the hash is worked out | not yet |
-| `release.bundle_sha256` | none |  | DataCite lists no checksums | not yet |
-| `release.bundle_size` | lossy | `Size` | it is free text | not yet |
-| `release.scope` | none |  | which collections went in is civex's own | not yet |
-| `release.counts` | lossy | `Size` | it is free text | not yet |
-| `release.civex_version` | none |  | the software that made a release is not part of its metadata | not yet |
-| `release.withdrawn_at` | lossy | `the DOI's state` | when, and why | not yet |
-| `release.yanked_at` | lossy | `the DOI's state` | when, and why | not yet |
+| `field.geo` | none |  | GeoLocation is a place, point, box or polygon for the whole work; civex does not work one out from the records' values | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/geolocation/) |
+| `project` | lossy | `RelatedIdentifier (URN, relationType IsVersionOf)` | everything but its id: a DataCite record describes a release, which says it is a version of the project | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/relatedidentifier/) |
+| `project.id` | lossy | `RelatedIdentifier (urn:uuid:<id>, URN, IsVersionOf)` | it is the project's id, not the record's: written as a work the release is a version of | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/relatedidentifier/) |
+| `bundle` | none |  | a bundle is a file of the work, not metadata: no DataCite property holds one | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/overview/) |
+| `release` | exact | `the resource (ResourceType, resourceTypeGeneral from citation.resource_type)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/resourcetype/) |
+| `release.citation_file` | none |  | no DataCite property holds a citation text: datacite.json travels beside CITATION.cff | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/overview/) |
+| `release.name` | exact | `Version` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/version/) |
+| `release.title` | exact | `Title` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/title/) |
+| `release.description` | exact | `Description (descriptionType Abstract)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/description/) |
+| `release.doi` | exact | `Identifier (identifierType DOI)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/overview/) |
+| `release.created_at` | lossy | `Date (dateType Created)` | the time of day: civex writes the date | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/date/) |
+| `release.published_at` | lossy | `PublicationYear and Date (dateType Issued)` | the time of day | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/date/) |
+| `release.content_hash` | lossy | `AlternateIdentifier (alternateIdentifierType: civex content hash)` | how the hash is worked out: the type is free text | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/alternateidentifier/) |
+| `release.bundle_sha256` | none |  | no DataCite property holds a checksum | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/overview/) |
+| `release.bundle_size` | lossy | `Size` | it is free text | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/size/) |
+| `release.scope` | none |  | which collections went in is civex's own: no DataCite property holds it | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/overview/) |
+| `release.counts` | lossy | `Size` | it is free text | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/size/) |
+| `release.civex_version` | none |  | no DataCite property holds the software that made the work | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/overview/) |
+| `release.withdrawn_at` | lossy | `Date (dateType Withdrawn)` | why it was withdrawn, and the time of day | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/date/) |
+| `release.yanked_at` | lossy | `Date (dateType Withdrawn)` | that its data was given up, and why: it reads as a withdrawal | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/date/) |
+| `citation.creators` | exact | `Creator` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
+| `citation.contributors` | exact | `Contributor (contributorType; one entry per role)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/contributor/) |
+| `citation.licence` | exact | `Rights (rightsURI, rightsIdentifier, rightsIdentifierScheme SPDX)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/rights/) |
+| `citation.keywords` | exact | `Subject` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/subject/) |
+| `citation.language` | exact | `Language` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/language/) |
+| `citation.funding` | exact | `FundingReference (funderName, funderIdentifier, awardNumber, awardURI, awardTitle)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/fundingreference/) |
+| `citation.related_identifiers` | exact | `RelatedIdentifier (relatedIdentifierType, relationType)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/relatedidentifier/) |
+| `citation.publisher` | exact | `Publisher (name)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/publisher/) |
+| `citation.resource_type` | exact | `ResourceType (resourceTypeGeneral)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/resourcetype/) |
+| `creator.type` | exact | `nameType (Personal, Organizational)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
+| `creator.given` | exact | `givenName` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
+| `creator.family` | exact | `familyName (and creatorName as Family, Given)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
+| `creator.name` | exact | `creatorName (nameType Organizational)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
+| `creator.orcid` | exact | `nameIdentifier (nameIdentifierScheme ORCID, schemeURI https://orcid.org/)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
+| `creator.affiliations` | exact | `affiliation (affiliationIdentifier, affiliationIdentifierScheme ROR)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/creator/) |
+| `creator.role` | exact | `contributorType (a contributor's one type)` |  | [yes](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/contributor/) |
 
 ## BagIt (RFC 8493)
 
 - Unless listed below, `field.*`, `schema`, `schema.*`, `record`, `record.*`, `collection`, `collection.*`, `note`, `history`, `workflow`: **none**. BagIt carries files and their checksums, not what is inside them
+- Unless listed below, `citation.*`, `creator.*`: **none**. bag-info carries a contact, not a citation
 
 | civex | Grade | Term | Lost, or why | Checked |
 |---|---|---|---|---|
@@ -402,14 +433,11 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `workflow` | none |  | a bag holds files, not what made them | not yet |
 | `note` | none |  | notes on records are civex's own | not yet |
 | `release` | exact | `a bag` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `release.citation` | none |  | CITATION.cff travels as a tag file | not yet |
+| `release.citation_file` | none |  | CITATION.cff travels as a tag file | not yet |
 | `release.name` | none |  | bag-info has no version | not yet |
 | `release.title` | none |  | bag-info has no title | not yet |
 | `release.description` | exact | `External-Description` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `release.authors` | lossy | `Contact-Name` | ORCID, affiliation, and all but one author | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `release.licence` | none |  | bag-info has no licence | not yet |
 | `release.doi` | exact | `External-Identifier` |  | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
-| `release.keywords` | none |  | bag-info has no keywords | not yet |
 | `release.created_at` | lossy | `Bagging-Date` | the time of day | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 | `release.published_at` | none |  | bag-info has no publication date | not yet |
 | `release.content_hash` | none |  | a bag checks files, not civex's records | not yet |
@@ -420,6 +448,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `release.civex_version` | extension | `Bag-Software-Agent` | a field bag-info allows by convention | not yet |
 | `release.withdrawn_at` | none |  | a bag does not say it was withdrawn | not yet |
 | `release.yanked_at` | none |  | a bag does not say it was yanked | not yet |
+| `citation.creators` | lossy | `Contact-Name` | ORCID, affiliation, and all but one author | [yes](https://www.rfc-editor.org/rfc/rfc8493) |
 
 ## Darwin Core
 

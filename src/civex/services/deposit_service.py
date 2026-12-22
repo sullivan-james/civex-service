@@ -41,10 +41,12 @@ from civex.domain.tables import TableSpec
 from civex.services.archive import write_zip
 from civex.services.deposit_target import (
     GONE,
+    SENT,
     DepositError,
     DepositState,
     DepositTarget,
     PartState,
+    Draft,
     SentFile,
     UploadFile,
 )
@@ -205,6 +207,7 @@ class DepositService:
                 if not holder.metadata_set:
                     meta = part_metadata(pkg.meta, i + 1, count, dois)
                     target.set_metadata(drafts[i], meta)
+                    _keep_sent(holder, drafts[i])
                     holder.metadata_set = True
                     if on_state:
                         on_state(state)
@@ -338,15 +341,24 @@ class DepositService:
         if state.target != target.name:
             raise ValidationError("This deposit was made at a different repository.")
         release = self._releases.get(name)
-        meta = rules.metadata_from(self._releases.facts(release))
+        meta = rules.metadata_from(
+            self._releases.facts(release, self._releases.release_structure(name))
+        )
+        # As a first deposit is: refused, saying what to fix, never sent half.
+        problems = rules.readiness(meta, target.limits)
+        if problems:
+            raise ValidationError(" ".join(problems))
         count = state.records
         dois = state.dois[:count]
         for i, holder in enumerate(state.holders()[:count]):
             if holder.draft_id is None:
                 continue
             draft = target.edit(holder.draft_id)
+            if SENT in holder.extra:
+                draft.extra[SENT] = holder.extra[SENT]
             target.set_metadata(draft, part_metadata(meta, i + 1, count, dois))
             target.publish(draft)
+            _keep_sent(holder, draft)
         if on_state:
             on_state(state)
         return DepositResult(state, True, state.doi, state.published_url)
@@ -427,7 +439,7 @@ class DepositService:
     ) -> Iterator[_Package]:
         release = self._releases.get(name)
         self._releases.require_published(release)
-        facts = self._releases.facts(release)
+        facts = self._releases.facts(release, self._releases.release_structure(name))
         meta = rules.metadata_from(facts, access=access, embargo_until=embargo_until)
         scratch = self._scratch()
         _clear_stale(scratch)
@@ -481,7 +493,7 @@ class _Package:
         self.facts, self.meta = facts, meta
         self._access, self._selection, self._plan = files, selection, plan
         self.tmp = tmp
-        self.problems = rules.readiness(meta)
+        self.problems = rules.readiness(meta, limits)
         if not plan.complete:
             missing = plan.total - plan.available
             self.problems.append(
@@ -926,3 +938,9 @@ __all__ = [
     "fingerprint",
     "part_metadata",
 ]
+
+
+def _keep_sent(holder: DepositState | PartState, draft: Draft) -> None:
+    """Keep with the record what the target says it sent (`SENT`)."""
+    if SENT in draft.extra:
+        holder.extra[SENT] = draft.extra[SENT]

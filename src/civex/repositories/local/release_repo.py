@@ -14,7 +14,15 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, aliased
 
-from civex.db.models import AuditLog, FileReference, Record, Release, StoredObject
+from civex.db.models import (
+    AuditLog,
+    FileReference,
+    ProjectCitation,
+    Record,
+    Release,
+    StoredObject,
+)
+from civex.domain.citation import Citation
 from civex.domain.dtos import ReleaseDTO
 from civex.repositories.local._ids import prefix_span
 
@@ -359,7 +367,32 @@ class LocalReleaseRepository:
         self._s.expire_all()
         return bool(done.rowcount)  # type: ignore[attr-defined]
 
+    # -- the project's citation ------------------------------------------------
+
+    def project_citation(self) -> dict[str, Any]:
+        """The project's citation as stored (`{}` when none was given)."""
+        row = self._s.get(ProjectCitation, 1)
+        return dict(row.citation or {}) if row is not None else {}
+
+    def project_citation_saved(self) -> bool:
+        """Whether the citation was ever saved through civex (one the
+        upgrade to typed citations started from was not, so it has no
+        history yet)."""
+        row = self._s.get(ProjectCitation, 1)
+        return row is not None and row.updated_at is not None
+
+    def save_project_citation(
+        self, citation: dict[str, Any], by: str | None, at: datetime
+    ) -> None:
+        row = self._s.get(ProjectCitation, 1)
+        if row is None:
+            row = ProjectCitation(id=1)
+            self._s.add(row)
+        row.citation, row.updated_by, row.updated_at = citation, by, at
+        self._s.flush()
+
     def create(self, **values: Any) -> ReleaseDTO:
+        values = _stored(values)
         row = Release(id=values.pop("id", None) or uuid.uuid4(), **values)
         self._s.add(row)
         self._s.flush()
@@ -369,7 +402,7 @@ class LocalReleaseRepository:
         row = self._s.get(Release, id)
         if row is None:
             raise KeyError(id)
-        for name, value in values.items():
+        for name, value in _stored(values).items():
             if name not in _WRITABLE:
                 raise KeyError(name)
             setattr(row, name, value)
@@ -456,16 +489,22 @@ _ROW = (
 )
 
 
+def _stored(values: dict[str, Any]) -> dict[str, Any]:
+    """`values` as columns: a citation is kept in its frozen form."""
+    cited = values.get("citation")
+    if isinstance(cited, Citation):
+        return values | {"citation": cited.frozen()}
+    return values
+
+
 def _to_dto(row: Release) -> ReleaseDTO:
     return ReleaseDTO(
         id=row.id,
         name=row.name,
         title=row.title,
         description=row.description,
-        authors=list(row.authors or []),
-        licence=row.licence,
+        citation=Citation.from_dict(row.citation),
         doi=row.doi,
-        keywords=list(row.keywords or []),
         scope=dict(row.scope or {}),
         content_hash=row.content_hash,
         bundle_sha256=row.bundle_sha256,

@@ -1,7 +1,7 @@
 """The crosswalk registry: `registry.yaml`, read into frozen dataclasses.
 
 The file holds, for each civex concept (`field.float`,
-`field.float.restriction.unit`, `release.authors`, ...), what each open
+`field.float.restriction.unit`, `citation.creators`, ...), what each open
 standard does with it: a *cell* with a grade (`exact`, `extension`, `lossy`,
 `none`), the standard's own term, the extension property civex adds when the
 standard has none, what is lost, a source and whether that was checked

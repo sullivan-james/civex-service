@@ -1,12 +1,13 @@
 """A release: a frozen, citable copy of a project's data.
 
-A person names a version (`v1`, `2026-thesis`), says what it is (title,
-description, authors with ORCID and affiliation, licence, keywords, an
-optional DOI) and what it covers (the whole project, some collections, or the
+A person names a version (`v1`, `2026-thesis`), gives it a title, a
+description and an optional DOI, and says what it covers (the whole project, some collections, or the
 records a query lists). civex writes a small bundle of exactly those records
 (`domain/bundle.py`, the one exporter, without files), keeps it in the object
 store like any file, and records a manifest: the content hash, counts, the
-history position it was taken at and the civex that made it. The files the
+history position it was taken at and the civex that made it. Who made the
+data, its licence, funding and the rest are the project's citation
+(`domain/citation.py`), frozen into the release when it is made. The files the
 records cite are not copied: the release owns them where they already are.
 
 Beside the records the bundle holds `structure.json` (the schemas, with
@@ -29,8 +30,8 @@ The **content hash** is over what the release holds, never the zip's bytes:
 the sha256 of every file the records cite, sorted (a file's hash is its
 content, so the files are covered without reading one), then the workflows
 (name and sha256 of their bytes), sorted. Canonical JSON is
-`sort_keys`, no spaces, UTF-8. `release.json` and `CITATION.cff` (written
-after the hash) are not part of it. `hash_bundle` recomputes it from the
+`sort_keys`, no spaces, UTF-8. `release.json`, `CITATION.cff` and
+`datacite.json` (written after the hash) are not part of it. `hash_bundle` recomputes it from the
 sidecar and checks the sidecar against the record lines.
 
 This module is pure: the rules for a release's words, the hash, and the
@@ -48,6 +49,7 @@ from datetime import datetime
 from typing import Any
 
 from civex.domain import bundle as spec
+from civex.domain.citation import Citation, Party, check_doi
 from civex.domain.audit_diff import strip_derived
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.exceptions import ValidationError
@@ -62,16 +64,13 @@ HASH_VERSION = 2
 # Members the release adds to its bundle after hashing it.
 RELEASE_JSON = "release.json"
 CITATION_CFF = "CITATION.cff"
-RELEASE_MEMBERS = frozenset({RELEASE_JSON, CITATION_CFF})
+DATACITE_JSON = "datacite.json"
+RELEASE_MEMBERS = frozenset({RELEASE_JSON, CITATION_CFF, DATACITE_JSON})
 
 # A release's name: a version people type and cite (`v1`, `2026-thesis`).
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_DOI = re.compile(r"^10\.\d{4,9}/\S+$")
 MAX_TITLE = 300
 MAX_DESCRIPTION = 10_000
-MAX_AUTHORS = 100
-MAX_KEYWORDS = 50
-_ORCID = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 
 # What a release *is*: fixed once made. Everything else is citation metadata a
 # person may correct (each correction is in history), plus the withdrawal and
@@ -94,10 +93,9 @@ CONTENT_FIELDS = frozenset(
 METADATA_FIELDS = (
     "title",
     "description",
-    "authors",
-    "licence",
     "doi",
-    "keywords",
+    # The frozen copy of the project's citation (`domain/citation.py`).
+    "citation",
 )
 
 
@@ -119,8 +117,9 @@ def check_name(name: Any) -> str:
 
 
 def check_metadata(values: dict[str, Any]) -> dict[str, Any]:
-    """The citation metadata in `values` (only the keys given), tidied and
-    checked: a title is needed, authors are names, a DOI looks like one."""
+    """A release's own words in `values` (only the keys given), tidied and
+    checked: a title is needed, a DOI looks like one. The citation is the
+    caller's to check (`citation.check_citation`)."""
     out: dict[str, Any] = {}
     if "title" in values:
         title = str(values["title"] or "").strip()
@@ -136,63 +135,9 @@ def check_metadata(values: dict[str, Any]) -> dict[str, Any]:
                 f"A description is at most {MAX_DESCRIPTION} characters"
             )
         out["description"] = text or None
-    if "authors" in values:
-        raw = values["authors"] or []
-        if not isinstance(raw, list):
-            raise ValidationError("Authors are a list")
-        authors = [a for a in (check_author(a) for a in raw) if a]
-        if len(authors) > MAX_AUTHORS:
-            raise ValidationError(f"At most {MAX_AUTHORS} authors")
-        out["authors"] = authors
-    if "keywords" in values:
-        raw = values["keywords"] or []
-        if not isinstance(raw, list):
-            raise ValidationError("Keywords are a list of words")
-        words = list(dict.fromkeys(str(k).strip() for k in raw if str(k or "").strip()))
-        if len(words) > MAX_KEYWORDS or any(len(w) > 100 for w in words):
-            raise ValidationError(
-                f"At most {MAX_KEYWORDS} keywords, each at most 100 characters"
-            )
-        out["keywords"] = words
-    if "licence" in values:
-        out["licence"] = str(values["licence"] or "").strip() or None
     if "doi" in values:
-        doi = str(values["doi"] or "").strip()
-        for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
-            if doi.lower().startswith(prefix):
-                doi = doi[len(prefix) :]
-        if doi and not _DOI.match(doi):
-            raise ValidationError("A DOI looks like 10.1234/abcd")
-        out["doi"] = doi or None
+        out["doi"] = check_doi(values["doi"])
     return out
-
-
-def check_author(raw: Any) -> dict[str, str] | None:
-    """One author: `{name, orcid?, affiliation?}` (a plain string is a name).
-    A blank name is no author; an ORCID is `0000-0002-1825-0097` (the
-    orcid.org address is taken off)."""
-    if isinstance(raw, str):
-        raw = {"name": raw}
-    if not isinstance(raw, dict):
-        raise ValidationError("An author is a name, with an ORCID and affiliation")
-    name = str(raw.get("name") or "").strip()
-    if not name:
-        return None
-    author = {"name": name}
-    orcid = str(raw.get("orcid") or "").strip()
-    for prefix in ("https://orcid.org/", "http://orcid.org/", "orcid.org/"):
-        if orcid.lower().startswith(prefix):
-            orcid = orcid[len(prefix) :]
-    if orcid:
-        if not _ORCID.match(orcid.upper()):
-            raise ValidationError(
-                f"{name}'s ORCID looks like 0000-0002-1825-0097, not '{orcid}'"
-            )
-        author["orcid"] = orcid.upper()
-    affiliation = str(raw.get("affiliation") or "").strip()
-    if affiliation:
-        author["affiliation"] = affiliation
-    return author
 
 
 # -- the content hash ----------------------------------------------------------
@@ -568,30 +513,59 @@ def _sha_of(zf: zipfile.ZipFile, name: str) -> str:
 
 @dataclass
 class CitationFacts:
-    """What a citation is made from: a release's metadata and hash."""
+    """What a release says about itself is made from: its version, the whole
+    citation (the frozen copy with the release's title and description), its
+    dates and hash, and for the metadata records (DataCite) what it holds."""
 
     name: str
-    title: str
-    authors: list[dict[str, str]]  # {name, orcid?, affiliation?}
+    citation: Citation
     year: str
-    date: str  # YYYY-MM-DD
+    date: str  # YYYY-MM-DD, when it was made
     content_hash: str
-    licence: str | None = None
     doi: str | None = None
-    description: str | None = None
-    keywords: list[str] = field(default_factory=list)
+    published: str | None = None  # YYYY-MM-DD
+    withdrawn: str | None = None  # YYYY-MM-DD
+    project_id: str | None = None
+    counts: dict[str, Any] = field(default_factory=dict)
+    bundle_size: int = 0
+    # `structure.json` (the kinds and their fields), when known: the data
+    # dictionary.
+    structure: dict[str, Any] | None = None
 
     @property
-    def names(self) -> list[str]:
-        return [a["name"] for a in self.authors]
+    def title(self) -> str:
+        return self.citation.title
+
+    @property
+    def description(self) -> str | None:
+        return self.citation.description
+
+    @property
+    def creators(self) -> list[Party]:
+        return self.citation.creators
 
 
-def _author_list(names: list[str]) -> str:
+def _initials(given: str) -> str:
+    """`Ada Augusta` -> `A. A.`, `Jean-Paul` -> `J.-P.`"""
+    return " ".join(
+        "-".join(f"{part[0]}." for part in word.split("-") if part)
+        for word in given.split()
+    )
+
+
+def _apa_name(p: Party) -> str:
+    if not p.is_person:
+        return p.name
+    return f"{p.family}, {_initials(p.given)}" if p.given else p.family
+
+
+def _author_list(people: list[Party]) -> str:
+    names = [_apa_name(p) for p in people]
     if not names:
         return "Anonymous"
     if len(names) == 1:
         return names[0]
-    return ", ".join(names[:-1]) + " & " + names[-1]
+    return ", ".join(names[:-1]) + ", & " + names[-1]
 
 
 def short_hash(content_hash: str) -> str:
@@ -601,8 +575,11 @@ def short_hash(content_hash: str) -> str:
 def citation_text(c: CitationFacts) -> str:
     """One paragraph to paste into a reference list."""
     text = (
-        f"{_author_list(c.names)} ({c.year}). {c.title} (Version {c.name}) [Data set]."
+        f"{_author_list(c.creators)} ({c.year}). {c.title} (Version {c.name}) "
+        "[Data set]."
     )
+    if c.citation.publisher:
+        text += f" {c.citation.publisher}."
     if c.doi:
         text += f" https://doi.org/{c.doi}"
     return text + f" Content hash {c.content_hash}."
@@ -621,28 +598,42 @@ def _bib_escape(text: str) -> str:
     )
 
 
+def _bib_name(p: Party) -> str:
+    """`Family, Given`; an organisation in braces, so it is not split."""
+    if not p.is_person:
+        return "{" + _bib_escape(p.name) + "}"
+    if not p.given:
+        return "{" + _bib_escape(p.family) + "}"
+    return f"{_bib_escape(p.family)}, {_bib_escape(p.given)}"
+
+
 def bibtex_key(c: CitationFacts) -> str:
-    first = re.sub(r"[^A-Za-z0-9]", "", (c.names[0].split()[-1] if c.names else ""))
+    first = c.creators[0] if c.creators else None
+    word = (first.family if first.is_person else first.name.split()[0]) if first else ""
+    who = re.sub(r"[^A-Za-z0-9]", "", word)
     version = re.sub(r"[^A-Za-z0-9]", "", c.name)
-    return f"{first or 'data'}{c.year}{version}"
+    return f"{who or 'data'}{c.year}{version}"
 
 
 def bibtex(c: CitationFacts) -> str:
     fields = [
         ("title", _bib_escape(c.title)),
-        ("author", " and ".join(_bib_escape(a) for a in c.names) or "Anonymous"),
+        ("author", " and ".join(_bib_name(p) for p in c.creators) or "Anonymous"),
         ("year", c.year),
         ("version", _bib_escape(c.name)),
         ("howpublished", "Data set"),
         ("note", f"Content hash {c.content_hash}"),
     ]
+    if c.citation.publisher:
+        fields.append(("publisher", _bib_escape(c.citation.publisher)))
     if c.doi:
         fields.append(("doi", _bib_escape(c.doi)))
         fields.append(("url", f"https://doi.org/{c.doi}"))
-    if c.licence:
-        fields.append(("license", _bib_escape(c.licence)))
-    if c.keywords:
-        fields.append(("keywords", _bib_escape(", ".join(c.keywords))))
+    lic = c.citation.licence
+    if lic:
+        fields.append(("license", _bib_escape(lic.spdx_id or lic.label)))
+    if c.citation.keywords:
+        fields.append(("keywords", _bib_escape(", ".join(c.citation.keywords))))
     body = ",\n".join(f"  {k} = {{{v}}}" for k, v in fields)
     return f"@misc{{{bibtex_key(c)},\n{body}\n}}\n"
 
@@ -651,23 +642,19 @@ def _yaml(text: str) -> str:
     return json.dumps(text, ensure_ascii=False)  # a JSON string is valid YAML
 
 
-def _cff_person(author: dict[str, str]) -> list[str]:
-    name = author["name"]
-    if "," in name:
-        family, _, given = name.partition(",")
+def _cff_person(p: Party) -> list[str]:
+    if not p.is_person:
+        lines = [f"  - name: {_yaml(p.name)}"]
     else:
-        given, _, family = name.rpartition(" ")
-    if not given.strip():
-        lines = [f"  - name: {_yaml(name)}"]
-    else:
-        lines = [
-            f"  - family-names: {_yaml(family.strip())}",
-            f"    given-names: {_yaml(given.strip())}",
-        ]
-    if author.get("orcid"):
-        lines.append(f"    orcid: {_yaml('https://orcid.org/' + author['orcid'])}")
-    if author.get("affiliation"):
-        lines.append(f"    affiliation: {_yaml(author['affiliation'])}")
+        lines = [f"  - family-names: {_yaml(p.family)}"]
+        if p.given:
+            lines.append(f"    given-names: {_yaml(p.given)}")
+        if p.orcid:
+            lines.append(f"    orcid: {_yaml('https://orcid.org/' + p.orcid)}")
+    if p.is_person and p.affiliations:
+        # CFF has one affiliation per person, and none for an organisation.
+        affiliation = "; ".join(a.name for a in p.affiliations)
+        lines.append(f"    affiliation: {_yaml(affiliation)}")
     return lines
 
 
@@ -682,17 +669,23 @@ def citation_cff(c: CitationFacts) -> str:
         f"date-released: {_yaml(c.date)}",
         "authors:",
     ]
-    for author in c.authors or [{"name": "Anonymous"}]:
-        lines += _cff_person(author)
+    if c.creators:
+        for p in c.creators:
+            lines += _cff_person(p)
+    else:
+        lines.append('  - name: "Anonymous"')
     if c.description:
         lines.append(f"abstract: {_yaml(c.description)}")
-    if c.licence:
-        lines.append(f"license: {_yaml(c.licence)}")
+    lic = c.citation.licence
+    if lic and lic.spdx_id:
+        lines.append(f"license: {_yaml(lic.spdx_id)}")
+    if lic and lic.url:
+        lines.append(f"license-url: {_yaml(lic.url)}")
     if c.doi:
         lines.append(f"doi: {_yaml(c.doi)}")
-    if c.keywords:
+    if c.citation.keywords:
         lines.append("keywords:")
-        lines += [f"  - {_yaml(k)}" for k in c.keywords]
+        lines += [f"  - {_yaml(k)}" for k in c.citation.keywords]
     lines += [
         "identifiers:",
         "  - type: other",
@@ -700,6 +693,94 @@ def citation_cff(c: CitationFacts) -> str:
         '    description: "Content hash of the civex release"',
     ]
     return "\n".join(lines) + "\n"
+
+
+def public_citation(raw: Any) -> dict[str, Any]:
+    """A release's frozen citation as it may leave the project: read through
+    the model, so only what a citation has is written (`release.json`, a
+    deposit's public copy)."""
+    return Citation.from_dict(raw if isinstance(raw, dict) else {}).frozen()
+
+
+# What of `structure.json` may leave the project (a deposit's copy, the data
+# dictionary of datacite.json and a deposit): the fields a release's hash is
+# made of. A field's description is not among them.
+_STRUCTURE_SCHEMA = (
+    "id",
+    "name",
+    "label",
+    "description",
+    "parent_id",
+    "display_template",
+    "unique_keys",
+    "charts",
+    "fields",
+)
+_STRUCTURE_FIELD = (
+    "id",
+    "name",
+    "label",
+    "type",
+    "required",
+    "restrictions",
+    "default_value",
+)
+_STRUCTURE_COLLECTION = ("id", "name", "scope", "timezone")
+
+
+def _only(raw: Any, keys: tuple[str, ...]) -> dict[str, Any]:
+    return {k: raw[k] for k in keys if isinstance(raw, dict) and k in raw}
+
+
+def public_structure(raw: Any) -> dict[str, Any]:
+    """`structure.json` reduced to the fields a release's hash is made of."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "schemas": [
+            _only(s, _STRUCTURE_SCHEMA)
+            | {
+                "fields": [
+                    _only(f, _STRUCTURE_FIELD)
+                    for f in (s.get("fields") or [])
+                    if isinstance(f, dict)
+                ]
+            }
+            for s in raw.get("schemas") or []
+            if isinstance(s, dict)
+        ],
+        "collections": [
+            _only(c, _STRUCTURE_COLLECTION)
+            for c in raw.get("collections") or []
+            if isinstance(c, dict)
+        ],
+    }
+
+
+def data_dictionary(structure: dict[str, Any] | None) -> str:
+    """The fields of every kind of record, in plain text: the description a
+    metadata record carries as technical information. Empty when there are
+    none. Read through `public_structure`, so it says nothing a deposit's
+    copy of the structure leaves out."""
+    lines: list[str] = []
+    for schema in public_structure(structure)["schemas"]:
+        fields = schema.get("fields") or []
+        if not fields:
+            continue
+        lines.append(f"{schema.get('label') or schema.get('name')}:")
+        for f in fields:
+            r = f.get("restrictions") or {}
+            what = ", ".join(
+                x
+                for x in (
+                    f.get("type"),
+                    r.get("unit"),
+                    "required" if f.get("required") else None,
+                )
+                if x
+            )
+            line = f"- {f.get('name')} ({what})"
+            lines.append(line + (f": {f['label']}" if f.get("label") else ""))
+    return "\n".join(lines)
 
 
 CITATION_FORMATS = ("text", "bibtex", "cff")

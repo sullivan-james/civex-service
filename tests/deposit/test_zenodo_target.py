@@ -4,6 +4,7 @@ import hashlib
 
 import pytest
 
+from civex.domain.citation import check_citation
 from civex.domain import deposit as d
 from civex.domain import release as rules
 from civex.domain.exceptions import ValidationError
@@ -23,12 +24,16 @@ def _meta():
     return d.metadata_from(
         rules.CitationFacts(
             name="v1",
-            title="T",
-            authors=[{"name": "Ada Lovelace"}],
+            citation=check_citation(
+                {
+                    "title": "T",
+                    "creators": [{"given": "Ada", "family": "Lovelace"}],
+                    "licence": {"spdx_id": "CC-BY-4.0"},
+                }
+            ),
             year="2026",
             date="2026-12-04",
             content_hash="sha256:x",
-            licence="CC BY 4.0",
         )
     )
 

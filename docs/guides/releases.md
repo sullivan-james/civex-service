@@ -21,18 +21,18 @@ A release has:
 
 - a **version** you choose (`v1`, `2026-thesis`): letters, digits, `.`, `_`
   and `-`; it can't be changed later;
-- **citation details**: a title, a description, the authors in citation order
-  (each with an ORCID and an affiliation if they have them), a licence (an
-  SPDX id such as `CC-BY-4.0`, or any other), keywords and, if it has one, a
-  DOI;
+- its own **title**, **description** and, if it has one, a **DOI**;
+- a **frozen copy of the project's citation** (see below): who made the
+  data, its licence, funding and the rest, as they were when the release was
+  made;
 - what it **covers**: the whole project, some collections, a saved list, or
   records chosen in the explorer (each with the records above it and everything inside it, so a book comes with its copies and it reads
   back whole);
 - a small **bundle of records**: schemas, collections and records with their
   ids (and, only if you tick **Include workflows**, their code:
   it is left out by default, since code may not be yours to publish), plus a
-  `release.json` manifest and a
-  `CITATION.cff`;
+  `release.json` manifest, a `CITATION.cff` and, when the citation names a
+  publisher, a `datacite.json`;
 - the **files** its records cite, which it keeps where they are. Nothing is
   copied: the release becomes one more owner of each file, like the records
   that use it.
@@ -40,6 +40,35 @@ A release has:
 Because only the records are written, making a release of a project with
 terabytes of files across many drives takes moments, and needs none of those
 drives plugged in.
+
+## The project's citation
+
+What a citation of the data says is kept once, for the whole project, on the
+host (it is never synced to a computer): **Releases → Citation**, or
+`GET`/`PATCH /citation`. It has:
+
+- a **title** and **description**, which a release takes unless it is given
+  its own;
+- the **authors**, in citation order, and **contributors** (others who helped,
+  each with one role from DataCite's list: Data collector, Editor, ...). A
+  person has given names and a family name, kept apart and never split from
+  one name, and an ORCID (its check character is verified); an organisation
+  has a name. Each may list where they work, with the organisation's ROR id
+  (`https://ror.org/...`);
+- a **licence**: one civex knows by its SPDX id (`CC-BY-4.0`, `CC0-1.0`,
+  `ODbL-1.0`, ...; `GET /citation/lists`), which brings its own name and
+  address, or another licence by its name and address;
+- **keywords**, the data's **language** (a tag: `en`, `pt-BR`), **funding**
+  (the funder, with a ROR id or a Crossref Funder ID, and the grant's number,
+  title and address), **related works** (a paper this data supplements, data
+  it was derived from: a DataCite relation and identifier), and the
+  **publisher** you choose.
+
+A release copies the citation when it is made and keeps that copy: changing
+the project's citation later changes no release. Its `release.json`,
+`CITATION.cff`, BibTeX, citation text and `datacite.json` are written from
+the copy. A release's copy can be corrected on its own, on the release's
+**Citation** page (`PATCH /releases/{name}` with `citation`).
 
 ## Making one
 
@@ -207,7 +236,11 @@ bytes don't match is reported and removed, as a clean-up's check does.
 ## Citing it
 
 The release's page has its citation as plain text, BibTeX and `CITATION.cff`,
-each with a copy button.
+each with a copy button. A release whose citation names a publisher also
+holds `datacite.json`: its DataCite metadata record (DataCite Metadata Schema
+4.6, in the shape of DataCite's REST API), with the data dictionary as
+technical information. What it carries of each part of civex is in
+[Standards](../reference/standards.md).
 
 ## What changed since
 
@@ -233,8 +266,9 @@ compared in the background, with its progress in the status bar.
 
 ## Correcting, withdrawing and yanking
 
-A release's content never changes. Its citation details can be corrected (a
-typo in the title, a DOI issued later: **Edit details…**).
+A release's content never changes. Its title, description and DOI can be
+corrected (a typo, a DOI issued later: **Edit details…**); so can its frozen
+copy of the citation, on its **Citation** page.
 
 It can be **withdrawn** with a reason (**Withdraw…**): it says so wherever it
 is shown, and keeps its data, so work that cited it can still be checked.

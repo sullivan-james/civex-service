@@ -1,6 +1,7 @@
 """The neutral parts of a deposit: package layout, metadata, licences, mapping."""
 
 import csv
+import dataclasses
 import io
 
 import pytest
@@ -11,55 +12,42 @@ from civex.domain import release as rules
 from civex.domain.exceptions import ValidationError
 
 
+_CITED = dict(
+    title="Lake cores",
+    creators=[
+        {
+            "given": "Ada",
+            "family": "Lovelace",
+            "orcid": "0000-0002-1825-0097",
+            "affiliations": [{"name": "Uni", "ror": "02mhbdp94"}, {"name": "Lab"}],
+        },
+        {"given": "Lars Holm", "family": "Nielsen"},
+        {"type": "organisation", "name": "Core Team"},
+        {"family": "Cher"},
+    ],
+    licence={"spdx_id": "CC-BY-4.0"},
+    description="Cores from three lakes.",
+    keywords=["lakes", "cores"],
+)
+
+
 def _facts(**over):
+    """A release's facts; keys of a citation change its citation."""
+    from civex.domain.citation import CITATION_KEYS, check_citation
+
+    cited = _CITED | {k: v for k, v in over.items() if k in CITATION_KEYS}
     base = dict(
         name="v1",
-        title="Lake cores",
-        authors=[
-            {
-                "name": "Ada Lovelace",
-                "orcid": "0000-0002-1825-0097",
-                "affiliation": "Uni",
-            },
-            {"name": "Nielsen, Lars Holm"},
-            {"name": "Core Team"},
-            {"name": "Cher"},
-        ],
+        citation=check_citation(cited),
         year="2026",
         date="2026-12-04",
         content_hash="sha256:abc",
-        licence="CC BY 4.0",
-        description="Cores from three lakes.",
-        keywords=["lakes", "cores"],
     )
-    base.update(over)
+    base.update({k: v for k, v in over.items() if k not in CITATION_KEYS})
     return rules.CitationFacts(**base)
 
 
-@pytest.mark.parametrize(
-    "text,want",
-    [
-        ("CC-BY-4.0", "CC-BY-4.0"),
-        ("cc by 4.0", "CC-BY-4.0"),
-        ("CC BY-NC-SA 4.0", "CC-BY-NC-SA-4.0"),
-        ("Creative Commons Attribution 4.0 International", "CC-BY-4.0"),
-        ("Creative Commons Attribution-NonCommercial 3.0", "CC-BY-NC-3.0"),
-        ("https://creativecommons.org/licenses/by-sa/4.0/", "CC-BY-SA-4.0"),
-        ("https://creativecommons.org/publicdomain/zero/1.0/", "CC0-1.0"),
-        ("CC0", "CC0-1.0"),
-        ("cc by", "CC-BY-4.0"),
-        ("MIT", "MIT"),
-        ("ODbL", "ODbL-1.0"),
-        ("All rights reserved", None),
-        ("", None),
-        (None, None),
-    ],
-)
-def test_licences_written_as_people_write_them(text, want):
-    assert d.licence_id(text) == want
-
-
-def test_authors_become_people_or_organisations():
+def test_creators_are_sent_as_they_were_given():
     meta = d.metadata_from(_facts())
     ada, lars, team, cher = meta.creators
     assert (ada.family, ada.given, ada.orcid) == (
@@ -68,12 +56,12 @@ def test_authors_become_people_or_organisations():
         "0000-0002-1825-0097",
     )
     assert (lars.family, lars.given) == ("Nielsen", "Lars Holm")
-    assert (team.family, team.given) == ("Team", "Core")  # two words read as a person
-    assert not cher.is_person and cher.name == "Cher"
+    assert not team.is_person and team.name == "Core Team"
+    assert cher.is_person and (cher.family, cher.given) == ("Cher", "")
 
 
 def test_a_release_without_authors_or_licence_is_not_ready():
-    meta = d.metadata_from(_facts(authors=[], licence=None))
+    meta = d.metadata_from(_facts(creators=[], licence=None))
     assert len(d.readiness(meta)) == 2
     assert d.readiness(d.metadata_from(_facts())) == []
 
@@ -182,18 +170,202 @@ def test_zenodo_record_for_a_dataset():
     assert first["person_or_org"]["identifiers"] == [
         {"scheme": "orcid", "identifier": "0000-0002-1825-0097"}
     ]
-    assert first["affiliations"] == [{"name": "Uni"}]
-    assert m["creators"][3]["person_or_org"] == {
+    # A ROR id goes as InvenioRDM's bare id, beside the name.
+    assert first["affiliations"] == [
+        {"id": "02mhbdp94", "name": "Uni"},
+        {"name": "Lab"},
+    ]
+    assert m["creators"][2]["person_or_org"] == {
         "type": "organizational",
-        "name": "Cher",
+        "name": "Core Team",
+    }
+    assert m["creators"][3]["person_or_org"] == {
+        "type": "personal",
+        "family_name": "Cher",
     }
     assert body["access"] == {"record": "public", "files": "public"}
     assert "pids" not in body
 
 
-def test_an_unknown_licence_is_sent_by_title_never_with_an_id():
-    m = t.zenodo_record(d.metadata_from(_facts(licence="Our own terms")))["metadata"]
+def test_a_licence_zenodo_has_no_id_for_is_sent_by_title_never_with_an_id():
+    m = t.zenodo_record(d.metadata_from(_facts(licence={"name": "Our own terms"})))[
+        "metadata"
+    ]
     assert m["rights"] == [{"title": {"en": "Our own terms"}}]
+    eupl = d.metadata_from(_facts(licence={"spdx_id": "EUPL-1.2"})).licence
+    assert t.zenodo_rights(eupl) == [{"title": {"en": "EUPL-1.2"}}]
+
+
+def test_every_licence_civex_knows_has_a_zenodo_id():
+    from civex.domain.citation import COMMON_LICENCES, check_licence
+
+    assert {k.lower() for k in COMMON_LICENCES} <= t.ZENODO_LICENCES
+    for k in COMMON_LICENCES:
+        assert t.zenodo_rights(check_licence({"spdx_id": k})) == [{"id": k.lower()}]
+
+
+def test_every_kind_of_related_identifier_has_a_zenodo_scheme():
+    from civex.domain.citation import IDENTIFIER_TYPES
+
+    assert set(t.ZENODO_SCHEMES) == set(IDENTIFIER_TYPES)
+    assert t.ZENODO_SCHEMES["bibcode"] == "ads"
+
+
+def test_a_grant_half_given_or_an_identifier_zenodo_cannot_take_is_refused():
+    meta = d.metadata_from(
+        _facts(
+            funding=[
+                {"funder_name": "A Fund", "award_number": "42"},
+                {"funder_name": "B Fund", "award_title": "Lakes"},
+                {"funder_name": "C Fund"},
+            ],
+            related_identifiers=[
+                {"relation": "Cites", "identifier": "RRID:AB_1", "scheme": "RRID"}
+            ],
+        )
+    )
+    limits = dataclasses.replace(
+        t.ZENODO_LIMITS, related_schemes=frozenset(t.ZENODO_SCHEMES) - {"RRID"}
+    )
+    problems = d.readiness(meta, limits)
+    assert (
+        "Give the title of grant 42 (A Fund) on the release's Citation page."
+        in problems
+    )
+    assert any("number of grant 'Lakes' (B Fund)" in p for p in problems)
+    assert any("identified by RRID (RRID:AB_1)" in p for p in problems)
+    assert len(problems) == 3
+    assert d.readiness(meta, t.ZENODO_LIMITS)[-1].startswith("Give the number")
+
+
+def test_an_update_takes_away_what_civex_sent_and_keeps_what_zenodo_has():
+    # What civex sent with the deposit: a grant, a contributor, a related
+    # work, a licence, a language and the data dictionary.
+    full = dict(
+        language="en",
+        contributors=[{"given": "Bo", "family": "Li", "role": "DataCollector"}],
+        funding=[{"funder_name": "G Fund", "award_number": "7", "award_title": "G"}],
+        related_identifiers=[
+            {"relation": "Cites", "identifier": "10.1234/civex", "scheme": "DOI"}
+        ],
+        structure={"schemas": [{"name": "core", "fields": [{"name": "d"}]}]},
+    )
+    first = t.zenodo_record(d.metadata_from(_facts(**full)))["metadata"]
+    last = t.sent_summary(first)
+    # At Zenodo since: an entry of its own in each list, a key of its own,
+    # and its own additions to an entry civex sent.
+    at_zenodo = {
+        "funding": [{"funder": {"name": "Set at Zenodo"}}],
+        "contributors": [{"person_or_org": {"name": "Z"}, "role": {"id": "other"}}],
+        "related_identifiers": [{"identifier": "10.1234/z", "scheme": "doi"}],
+        "additional_descriptions": [
+            {"description": "How it was made", "type": {"id": "methods"}}
+        ],
+        "locations": {"features": []},
+    }
+    kept = {
+        k: (list(v) + at_zenodo.get(k, [])) if isinstance(v, list) else v
+        for k, v in first.items()
+    } | {k: v for k, v in at_zenodo.items() if k not in first}
+    kept["rights"] = [{**first["rights"][0], "title": {"en": "added by Zenodo"}}]
+    # The release's citation loses its grant, contributor, related work,
+    # licence and language, and its data dictionary changes.
+    now = t.zenodo_record(
+        d.metadata_from(
+            _facts(
+                licence=None,
+                language=None,
+                structure={"schemas": [{"name": "core", "fields": [{"name": "e"}]}]},
+            )
+        )
+    )["metadata"]
+    merged = t.merge_published(kept, now, last)
+    for key in ("funding", "contributors", "related_identifiers"):
+        assert merged[key] == at_zenodo[key], key
+    assert "rights" not in merged and "languages" not in merged
+    assert merged["locations"] == at_zenodo["locations"]
+    assert [
+        x["description"].split("\n")[0] for x in merged["additional_descriptions"]
+    ] == [
+        "How it was made",
+        "Data dictionary",
+    ]
+    assert "- e" in merged["additional_descriptions"][1]["description"]
+    # Sent again, nothing is doubled.
+    again = t.merge_published(merged, now, t.sent_summary(now))
+    assert again == merged
+
+
+def test_the_whole_citation_reaches_zenodo():
+    from civex.services.deposit_zenodo import MANAGED_FIELDS
+
+    meta = d.metadata_from(
+        _facts(
+            contributors=[{"given": "Bo", "family": "Li", "role": "DataCollector"}],
+            language="pt-BR",
+            funding=[
+                {
+                    "funder_name": "A Fund",
+                    "funder_id": "https://ror.org/00k4n6c32",
+                    "award_number": "42",
+                    "award_title": "Lakes",
+                },
+                {"funder_name": "Other", "funder_id": "10.13039/501100000780"},
+            ],
+            related_identifiers=[
+                {
+                    "relation": "IsSupplementTo",
+                    "identifier": "10.1234/p",
+                    "scheme": "DOI",
+                }
+            ],
+            publisher="Lake Lab",
+            structure={
+                "schemas": [
+                    {"name": "core", "fields": [{"name": "depth", "type": "float"}]}
+                ]
+            },
+        )
+    )
+    m = t.zenodo_record(meta)["metadata"]
+    assert m["publisher"] == "Lake Lab"
+    assert m["contributors"] == [
+        {
+            "person_or_org": {
+                "type": "personal",
+                "family_name": "Li",
+                "given_name": "Bo",
+            },
+            "role": {"id": "datacollector"},
+        }
+    ]
+    assert m["languages"] == [{"id": "por"}]
+    assert m["funding"] == [
+        {
+            "funder": {"name": "A Fund", "id": "00k4n6c32"},
+            "award": {"title": {"en": "Lakes"}, "number": "42"},
+        },
+        {"funder": {"name": "Other"}},
+    ]
+    assert m["related_identifiers"] == [
+        {
+            "identifier": "10.1234/p",
+            "scheme": "doi",
+            "relation_type": {"id": "issupplementto"},
+        }
+    ]
+    (dictionary,) = m["additional_descriptions"]
+    assert dictionary["type"] == {"id": "technical-info"}
+    assert "- depth (float)" in dictionary["description"]
+    # Everything civex sends is civex's to keep in line on an update.
+    assert set(m) <= MANAGED_FIELDS
+
+
+def test_a_language_civex_cannot_name_for_zenodo_is_left_out():
+    assert t.zenodo_language("en") == "eng"
+    assert t.zenodo_language("gsw") == "gsw"
+    assert t.zenodo_language("xx") is None
+    assert t.zenodo_language(None) is None
 
 
 def test_restricted_files_and_an_embargo_and_an_existing_doi():

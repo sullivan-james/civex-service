@@ -10,6 +10,31 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **A project's citation, typed, and frozen into each release; DataCite
+  metadata.** A host keeps one citation per project (never synced; `GET`/
+  `PATCH /citation`, the app's Citation page under Releases): authors and
+  contributors with given and family names kept apart, a checked ORCID,
+  affiliations with ROR ids, contributor roles from DataCite's list, an SPDX
+  licence id (its form is checked) or a licence's name, keywords, language,
+  funding, related works and a publisher. A release copies it when made and
+  keeps that copy; `release.json`, `CITATION.cff`, BibTeX and the citation
+  text come from it. A release whose citation names a publisher also holds
+  `datacite.json` (DataCite Metadata Schema 4.6), the data dictionary as its
+  technical description. A Zenodo deposit sends all of it: names, ORCID,
+  affiliations, contributors, funding, related works, language, the
+  publisher (Zenodo when none) and the data dictionary. Releases lose
+  `authors`, `licence` and `keywords` (now in `citation`). The upgrade
+  splits old author names once ("Family, Given" or "Given Family"; one word
+  is an organisation; an organisation's name of several words can't be told
+  from a person's, so check it and correct it on the release's Citation
+  page), reads an old licence as deposits read it ("CC BY 4.0", "CC0", a
+  creativecommons.org address become their SPDX ids), and starts the
+  project's citation from the newest published release that was not yanked.
+  `POST /releases` no longer takes them. A licence civex knows by id brings
+  its own name and address; any other is given by name. A deposit is refused,
+  saying what to fix, when a grant has only a number or only a title, and an
+  update keeps what was set at Zenodo that civex sends nothing for.
+
 - **Bundles name things by id, and a copy remembers its origin.**
   `bundle.json` holds the project's id (`project_id`) and the id of every
   schema, field and collection; `release.json` holds the project's id too. A

@@ -54,12 +54,12 @@ def study(ctx: AppContext):
 
 
 def _make(ctx: AppContext, name: str = "v1", **kw):
-    made = ctx.release_svc.create(
-        name,
-        kw.pop("title", "Seal survey"),
-        authors=kw.pop("authors", [{"name": "Ada Lovelace"}]),
-        **kw,
+    """A release, made after the project's citation is set to `citation`
+    (Ada Lovelace as the author when none is given)."""
+    ctx.release_svc.update_project_citation(
+        kw.pop("citation", {"creators": [{"given": "Ada", "family": "Lovelace"}]})
     )
+    made = ctx.release_svc.create(name, kw.pop("title", "Seal survey"), **kw)
     ctx.commit()
     return made
 
@@ -82,7 +82,7 @@ def _owned(ctx: AppContext, release) -> dict[str, str | None]:
 
 
 def test_a_release_holds_records_and_owns_the_files_where_they_are(ctx, study):
-    made = _make(ctx, licence="CC-BY-4.0", doi="https://doi.org/10.1234/abcd")
+    made = _make(ctx, doi="https://doi.org/10.1234/abcd")
     assert made.content_hash.startswith(rules.HASH_PREFIX)
     assert made.doi == "10.1234/abcd"
     assert made.counts["records"] == 4 and made.counts["files"] == 1
@@ -284,32 +284,93 @@ def test_a_deep_verify_reads_every_file_back(ctx, study):
 def test_citations(ctx, study):
     _make(
         ctx,
-        licence="CC-BY-4.0",
         doi="10.1234/abcd",
-        keywords=["seals", "acoustics"],
-        authors=[
-            {
-                "name": "Ada Lovelace",
-                "orcid": "https://orcid.org/0000-0002-1825-0097",
-                "affiliation": "Analytical Society",
-            }
-        ],
+        citation={
+            "licence": {"spdx_id": "CC-BY-4.0"},
+            "keywords": ["seals", "acoustics"],
+            "creators": [
+                {
+                    "given": "Ada",
+                    "family": "Lovelace",
+                    "orcid": "https://orcid.org/0000-0002-1825-0097",
+                    "affiliations": [{"name": "Analytical Society"}],
+                },
+                {"type": "organisation", "name": "Seal Lab"},
+            ],
+            "publisher": "Seal Lab",
+        },
     )
     text = ctx.release_svc.cite("v1")
-    assert text.startswith("Ada Lovelace (") and "(Version v1) [Data set]." in text
+    assert text.startswith("Lovelace, A., & Seal Lab (")
+    assert "(Version v1) [Data set]. Seal Lab." in text
     assert "https://doi.org/10.1234/abcd" in text and "sha256:" in text
     bib = ctx.release_svc.cite("v1", "bibtex")
     assert bib.startswith("@misc{Lovelace") and "keywords = {seals, acoustics}" in bib
+    assert "author = {Lovelace, Ada and {Seal Lab}}" in bib
     cff = ctx.release_svc.cite("v1", "cff")
-    assert 'family-names: "Lovelace"' in cff
+    assert 'family-names: "Lovelace"' in cff and 'given-names: "Ada"' in cff
     assert 'orcid: "https://orcid.org/0000-0002-1825-0097"' in cff
     assert 'affiliation: "Analytical Society"' in cff and '- "seals"' in cff
-    preview = ctx.release_svc.preview(
-        {"title": "Draft", "authors": [{"name": "Bo Li"}]}, "v2", "text"
-    )
-    assert preview.startswith("Bo Li (") and "Draft (Version v2)" in preview
+    assert '- name: "Seal Lab"' in cff and 'license: "CC-BY-4.0"' in cff
+    preview = ctx.release_svc.preview({"title": "Draft"}, "v2", "text")
+    assert preview.startswith("Lovelace, A., & Seal Lab (")
+    assert "Draft (Version v2)" in preview
     with pytest.raises(ValidationError):
         ctx.release_svc.cite("v1", "rtf")
+
+
+def test_a_release_keeps_the_citation_it_was_made_with(ctx, study):
+    made = _make(
+        ctx,
+        citation={
+            "title": "Seals",
+            "description": "Every seal we saw.",
+            "creators": [{"given": "Ada", "family": "Lovelace"}],
+            "publisher": "Seal Lab",
+        },
+        title=None,
+    )
+    assert made.title == "Seals" and made.description == "Every seal we saw."
+    members = _members(ctx, made)
+    manifest = json.loads(members[rules.RELEASE_JSON])
+    assert manifest["citation"]["creators"] == [
+        {"type": "person", "given": "Ada", "family": "Lovelace"}
+    ]
+    assert "title" not in manifest["citation"]
+    datacite = json.loads(members[rules.DATACITE_JSON])
+    assert datacite["publisher"] == {"name": "Seal Lab"}
+    # A later change to the project's citation leaves the release alone.
+    ctx.release_svc.update_project_citation(
+        {"creators": [{"given": "Bo", "family": "Li"}]}
+    )
+    ctx.commit()
+    assert ctx.release_svc.get("v1").citation.creators[0].family == "Lovelace"
+    # Its own copy is corrected on the release, never its title through it.
+    fixed = ctx.release_svc.correct("v1", citation={"keywords": ["seals"]})
+    assert fixed.citation.keywords == ["seals"]
+    assert fixed.citation.creators[0].family == "Lovelace"
+    with pytest.raises(ValidationError, match="title"):
+        ctx.release_svc.correct("v1", citation={"title": "x"})
+    assert ctx.release_svc.project_citation().creators[0].family == "Li"
+
+
+def test_without_a_publisher_there_is_no_datacite_record(ctx, study):
+    made = _make(ctx)
+    assert rules.DATACITE_JSON not in _members(ctx, made)
+
+
+def test_the_project_citation_is_checked_and_never_synced(ctx, study):
+    with pytest.raises(ValidationError, match="ORCID"):
+        ctx.release_svc.update_project_citation(
+            {"creators": [{"family": "A", "orcid": "0000-0002-1825-0098"}]}
+        )
+    ctx.release_svc.update_project_citation({"publisher": "Seal Lab"})
+    ctx.commit()
+    from civex.domain.sync import NOT_SYNCED_KINDS
+
+    assert "citation" in NOT_SYNCED_KINDS
+    fed, _ = ctx.sync_repo.entries_after(0, 10_000)
+    assert not any(e.entity_type == "citation" for e in fed)
 
 
 def test_names_metadata_and_immutability(ctx, study):
@@ -323,8 +384,6 @@ def test_names_metadata_and_immutability(ctx, study):
         ctx.release_svc.create("v9", "  ")
     with pytest.raises(ValidationError):
         ctx.release_svc.create("v9", "t", doi="not a doi")
-    with pytest.raises(ValidationError, match="ORCID"):
-        ctx.release_svc.create("v9", "t", authors=[{"name": "A", "orcid": "123"}])
     with pytest.raises(ValidationError):
         ctx.release_svc.correct("v1", content_hash="sha256:00")
 

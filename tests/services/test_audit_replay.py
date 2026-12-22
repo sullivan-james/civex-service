@@ -3,7 +3,7 @@
 Sync will send these entries and nothing else, so a change that wrote no entry
 (or a stale one) would never reach another device. This does everything a
 person can do to schemas, fields, collections, views, the Analytics page,
-records and their notes, and releases, then, for
+records and their notes, releases and the project's citation, then, for
 every thing, starts from its create and applies each entry in the order written
 (an edit stores only what changed) and checks the result is what is in the
 database."""
@@ -47,6 +47,8 @@ def _current(ctx: AppContext, kind: str, entity_id: Any) -> dict[str, Any] | Non
         found = ctx.note_svc._repo.get(entity_id)
     elif kind == "release":
         found = ctx.release_svc._repo.get(entity_id)
+    elif kind == "citation":
+        found = ctx.release_svc.project_citation()
     elif kind == "record":
         rows = ctx.record_svc._records.list_by_ids([entity_id])
         found = rows[0] if rows else None
@@ -218,10 +220,14 @@ def test_history_describes_everything_a_person_can_do(ctx: AppContext) -> None:
     ctx.commit()
 
     # Releases: made, their citation corrected, withdrawn.
-    ctx.release_svc.create("v1", "Study", authors=[{"name": "A. Person"}])
+    ctx.release_svc.update_project_citation(
+        {"creators": [{"given": "A.", "family": "Person"}]}
+    )
+    ctx.release_svc.create("v1", "Study")
     ctx.release_svc.correct("v1", title="The study", doi="10.1234/abc")
     ctx.release_svc.withdraw("v1", "superseded")
-    ctx.release_svc.create("v2", "Study again", keywords=["seals"])
+    ctx.release_svc.correct("v1", citation={"keywords": ["seals"]})
+    ctx.release_svc.create("v2", "Study again")
     ctx.release_svc.yank("v2", "consent withdrawn")
     ctx.commit()
 
@@ -299,3 +305,25 @@ def test_renaming_a_field_is_recorded_for_the_templates_it_rewrites(
     old, new = entry_snapshots(last.old_data, last.new_data, last.delta)
     assert old["display_template"] == "{site} {rate}"
     assert new["display_template"] == "{place} {rate}"
+
+
+def test_a_citation_the_upgrade_started_has_a_create_before_its_first_update(
+    ctx: AppContext,
+) -> None:
+    from civex.db.models import ProjectCitation
+
+    # What the upgrade to typed citations leaves: a citation, never saved
+    # through civex, with no history.
+    ctx._session.add(ProjectCitation(id=1, citation={"title": "From v1"}))
+    ctx._session.flush()
+    ctx.release_svc.update_project_citation({"publisher": "Seal Lab"})
+    ctx.commit()
+    rows = [r for (k, _), rs in _entries(ctx).items() if k == "citation" for r in rs]
+    assert [r.action for r in rows] == ["create", "update"]
+    assert rows[0].new_data["title"] == "From v1"
+    assert _wrong(ctx) == []
+    # Saved through civex now: the next change is an update alone.
+    ctx.release_svc.update_project_citation({"publisher": "Seal Lab 2"})
+    ctx.commit()
+    rows = [r for (k, _), rs in _entries(ctx).items() if k == "citation" for r in rs]
+    assert [r.action for r in rows] == ["create", "update", "update"]

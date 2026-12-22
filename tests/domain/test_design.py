@@ -153,7 +153,10 @@ def test_rules_tightened_or_loosened() -> None:
 
     unit = _design()
     _field(unit, "depth")["restrictions"] = {"min": 0, "max": 100, "unit": "cm"}
-    assert not d.compare(_design(), unit)[0].safe
+    (changed,) = d.compare(_design(), unit)
+    assert not changed.safe
+    # A unit difference is a clash, and says the values are not converted.
+    assert "Unit: 'm' to 'cm', nothing converted" in changed.reason
 
 
 def test_newly_required_and_new_unique_rule_are_harmful() -> None:
