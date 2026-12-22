@@ -1,18 +1,53 @@
 """Putting a table on disk, in any of `civex.domain.tables.FORMATS`, one page of
-rows at a time so a large export never holds its rows in memory."""
+rows at a time so a large export never holds its rows in memory; and reading a
+csv civex or a step wrote back, a row at a time (`csv_rows`, the one reader)."""
 
 from __future__ import annotations
 
 import csv
 import json
 import re
+from itertools import zip_longest
 from pathlib import Path
-from typing import Any, Collection, Iterable
+from typing import Any, Collection, Iterable, Iterator
 
 from civex.domain import tables
+from civex.domain.exceptions import ValidationError
+
+#: The most characters one cell of a csv may hold. Python's own limit (131,072)
+#: is less than a long text or the outline of an area can be; a cell is held in
+#: memory whole, so there is one: a quote that is never closed would otherwise
+#: read the rest of the file as one cell.
+MAX_CELL_CHARS = 10_000_000
 
 # openpyxl refuses these control characters in a cell.
 _ILLEGAL_XLSX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def csv_rows(lines: Iterable[str]) -> Iterator[list[str]]:
+    """The rows of a csv, its header first; a blank line is an empty row.
+    ValidationError, in words a person can read, for one that can't be read."""
+    csv.field_size_limit(MAX_CELL_CHARS)  # the process's: only this reads csv
+    reader = csv.reader(lines)
+    try:
+        yield from reader
+    except csv.Error as e:
+        at = f"line {reader.line_num:,} of the table"
+        raise ValidationError(
+            f"A cell in {at} is over {MAX_CELL_CHARS:,} characters, the most one "
+            "can hold: keep long content in a file"
+            if "field limit" in str(e)
+            else f"The table can't be read as a csv: see {at}"
+        ) from None
+
+
+def csv_dicts(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
+    """The rows of a csv by column; None for a cell a short line lacks."""
+    rows = csv_rows(lines)
+    head = next(rows, [])
+    for row in rows:
+        if row:
+            yield dict(zip_longest(head, row[: len(head)]))
 
 
 def write_table(

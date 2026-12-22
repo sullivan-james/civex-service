@@ -9,6 +9,11 @@ import textwrap
 
 import pytest
 
+from builtin_steps._steps import about
+from civex.domain.exceptions import CivexError
+from civex.services import table_files
+from civex.workflows import executor
+from civex.workflows.definition import parse_workflow
 from civex.workflows.run import process_job
 from civex.workflows.step_runner import LocalStepRunner
 from workflows.may import on_this_machine, python_line
@@ -179,6 +184,50 @@ def test_two_saves_are_one_change_and_a_later_refusal_undoes_the_first(lab) -> N
     assert _grades(lab.ctx)["P3"] is None
     by_step = {s["step_id"]: s["status"] for s in job.step_executions}
     assert by_step == {"keep": "success", "table": "success", "more": "failed"}
+
+
+LONG = """
+format: 2
+name: long
+steps:
+  - id: read
+    uses: civex/records
+    config: {schema: track, fields: [name, notes]}
+    gives: {rows: {slot: records}}
+  - id: work
+    run: cat in/rows.csv > out/graded.csv
+    gets: {rows: rows}
+    gives: {graded: {kind: table}}
+    split: row
+  - id: keep
+    uses: civex/save
+    gets: {rows: graded}
+    config: {schema: track, fields: {name: read}}
+"""
+
+
+def test_a_very_long_cell_goes_all_the_way_and_too_long_is_said(
+    ctx, make_schema, make_collection, monkeypatch
+) -> None:
+    make_schema("track", fields=[("name", "string"), ("notes", "longtext")])
+    make_collection("c")
+    notes = "word " * 40_000 + "end"  # more than Python's own csv limit
+    recs = [ctx.record_svc.add("c", "track", {"name": n, "notes": notes}) for n in "ab"]
+    ctx.commit()
+    wf_ctx = about(ctx, records=recs)
+    *_, kept = executor.run(parse_workflow(LONG), wf_ctx)
+    assert kept["outputs"]["updated"] == 2, kept["outputs"]
+    assert ctx.record_svc.get(str(recs[0].id)).data == {"name": "read", "notes": notes}
+
+    monkeypatch.setattr(table_files, "MAX_CELL_CHARS", 150_000)
+    with pytest.raises(CivexError) as e:
+        executor.run(parse_workflow(LONG), wf_ctx)
+    assert str(e.value) == (
+        "A cell in line 2 of the table is over 150,000 characters, the most one can "
+        "hold: keep long content in a file"
+    )
+    (row,) = e.value.step_executions  # type: ignore[attr-defined]
+    assert (row["step_id"], row["status"]) == ("read", "failed")
 
 
 def test_a_run_held_for_review_saves_when_approved(lab) -> None:

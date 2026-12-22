@@ -22,7 +22,6 @@ nothing). The same content under any name hashes the same.
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import mimetypes
@@ -33,7 +32,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from itertools import batched
+from itertools import batched, islice
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -46,6 +45,7 @@ from civex.domain.crosswalk.frictionless import (
 )
 from civex.domain.table_import import infer_dtype
 from civex.services.release_package import sha256_of
+from civex.services.table_files import csv_rows
 from civex.services.table_files import write_table as _write_csv
 from civex.workflows.step_files import is_safe_output
 
@@ -121,7 +121,7 @@ def read_types(path: Path) -> dict[str, str]:
     """A table's columns and dtypes, from its `.types.csv`, checked against
     the csv's own header."""
     with types_path(path).open(encoding="utf-8", newline="") as f:
-        reader = csv.reader(f)
+        reader = csv_rows(f)
         if next(reader, None) != TYPES_COLUMNS:
             raise PortError(f"{types_path(path).name} starts with: name,dtype")
         dtypes = {row[0]: row[1] for row in reader if row}
@@ -135,17 +135,17 @@ def read_types(path: Path) -> dict[str, str]:
 
 def _header(path: Path) -> list[str]:
     with path.open(encoding="utf-8", newline="") as f:
-        return next(csv.reader(f), [])
+        return next(csv_rows(f), [])
 
 
 def _guess_types(path: Path) -> dict[str, str]:
     with path.open(encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
-        head = [row for _, row in zip(range(GUESS_ROWS), reader)]
-        columns = list(reader.fieldnames or [])
+        rows = csv_rows(f)
+        columns = next(rows, [])
+        head = list(islice(filter(None, rows), GUESS_ROWS))
     out = {}
-    for c in columns:
-        dtype = infer_dtype([row.get(c) for row in head])
+    for i, c in enumerate(columns):
+        dtype = infer_dtype([row[i] if i < len(row) else None for row in head])
         out[c] = dtype if dtype in DTYPES else "string"
     write_types(path, out)
     return out
@@ -361,7 +361,7 @@ def summary(port: Port, store: PortStore) -> dict[str, Any]:
     if port.kind == "files":
         return {**out, "count": len(port.files)}
     with store.path(port.files[0].sha256).open(encoding="utf-8", newline="") as f:
-        out["count"] = max(0, sum(1 for row in csv.reader(f) if row) - 1)
+        out["count"] = max(0, sum(1 for row in csv_rows(f) if row) - 1)
     return {**out, "columns": [c for c, _ in port.types]}
 
 

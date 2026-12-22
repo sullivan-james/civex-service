@@ -65,6 +65,7 @@ class _Ran:
     """What a step came to."""
 
     gave: dict[str, Port] = field(default_factory=dict)
+    ports: dict[str, Any] = field(default_factory=dict)  # `gave`, in a few words
     result: TaskResult | None = None
     provenance: dict[str, Any] = field(default_factory=dict)
     warnings: list[dict[str, Any]] = field(default_factory=list)
@@ -249,6 +250,7 @@ def _run_step(
             for name, slot in slots.items()
             if slot.name in whole
         }
+        ran.ports = {name: ports.summary(p, store) for name, p in ran.gave.items()}
     finally:
         for doc in docs:
             shutil.rmtree(desk.root / doc["id"], ignore_errors=True)
@@ -555,7 +557,7 @@ def _run(
             record(
                 "failed",
                 seconds=time.monotonic() - t,
-                outputs=_outputs(ran, store) or None,
+                outputs=_outputs(ran) or None,
                 error=str(e),
             )
             _failed_at(e, step.id, done)
@@ -566,7 +568,7 @@ def _run(
         gave[step.id] = ran.gave
         have.update(ran.gave)
         log.info("  [%s] ✓ %.3fs", step.id, ran.result.seconds)
-        record("success", seconds=ran.result.seconds, outputs=_outputs(ran, store))
+        record("success", seconds=ran.result.seconds, outputs=_outputs(ran))
     return done
 
 
@@ -588,12 +590,12 @@ def _why_skipped(
     return f"'{absent[0]}' comes from a skipped step" if absent else None
 
 
-def _outputs(ran: _Ran, store: ports.PortStore) -> dict[str, Any]:
+def _outputs(ran: _Ran) -> dict[str, Any]:
     """What a step's row keeps: its ports in a few words (`ports.summary`),
     what it printed and flagged, and what it ran in."""
     r = ran.result
     kept = {
-        "ports": {name: ports.summary(p, store) for name, p in ran.gave.items()},
+        "ports": ran.ports,
         "log": r.log if r else [],
         "warnings": ran.warnings,
         "environment": r.environment if r else {},

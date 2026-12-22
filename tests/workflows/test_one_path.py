@@ -50,6 +50,18 @@ def test_only_the_executor_has_tasks_run() -> None:
     assert _uses("InProcess") == {"workflows/executor.py"}
 
 
+def test_a_csv_is_read_in_one_place() -> None:
+    # So one limit on a cell, and one way of saying it, holds everywhere.
+    asked = {
+        rel
+        for rel, tree in _sources()
+        for node in ast.walk(tree)
+        if _name(node) in ("csv.reader", "csv.DictReader", "csv.field_size_limit")
+        or (isinstance(node, ast.ImportFrom) and node.module == "csv")
+    }
+    assert asked == {"services/table_files.py"}
+
+
 def test_only_the_known_runners_run_tasks() -> None:
     runners = {
         (rel, node.name)

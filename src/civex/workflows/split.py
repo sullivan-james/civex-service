@@ -14,6 +14,7 @@ from itertools import batched, chain
 from typing import TextIO
 
 from civex.domain.crosswalk.frictionless import FileResource, Port
+from civex.services.table_files import csv_rows
 from civex.workflows import ports
 from civex.workflows.definition import Split, chunk_count
 
@@ -32,7 +33,7 @@ def cut(port: Port, split: Split, store: ports.PortStore) -> list[Port]:
     size = 1 if split == "row" else split.rows  # type: ignore[union-attr]
     out: list[Port] = []
     with source.open(encoding="utf-8", newline="") as f:
-        reader = csv.reader(f)
+        reader = csv_rows(f)
         head = next(reader)
         for part in batched((r for r in reader if r), size):
 
@@ -85,7 +86,7 @@ def _tables(name: str, parts: list[Port], store: ports.PortStore) -> Port:
     def rows() -> Iterator[list[str]]:
         for p in parts:
             with store.path(p.files[0].sha256).open(encoding="utf-8", newline="") as f:
-                reader = csv.reader(f)
+                reader = csv_rows(f)
                 next(reader, None)
                 yield from (r for r in reader if r)
 

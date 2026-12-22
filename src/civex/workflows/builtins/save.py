@@ -10,7 +10,6 @@ records the run is about, given `fields` and the value.
 
 from __future__ import annotations
 
-import csv
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -25,6 +24,7 @@ from civex.domain.file_refs import (
     extension_of,
     pattern_extensions,
 )
+from civex.services.table_files import csv_dicts
 from civex.workflows import not_saved
 from civex.workflows.builtins import Call
 from civex.workflows.builtins.rows import (
@@ -189,7 +189,7 @@ class Save:
     def _rows(self) -> Iterator[Mapping[str, Any]]:
         if self._table is not None:
             with self._table.open(encoding="utf-8", newline="") as f:
-                for row in csv.DictReader(f):
+                for row in csv_dicts(f):
                     for c in self._numbers:  # 12.0, as a table with blanks has 12
                         row[c] = (row[c] or "").removesuffix(".0")
                     yield row
