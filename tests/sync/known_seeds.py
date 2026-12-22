@@ -10,16 +10,22 @@ import os
 import pytest
 
 
-def seeds(known: dict[int, str], count: str = "CIVEX_SYNC_SEEDS", default: int = 25):
+def seeds(
+    known: dict[int, str],
+    count: str = "CIVEX_SYNC_SEEDS",
+    default: int = 25,
+    also: tuple[int, ...] = (),
+):
     """The seeds to run (more, and a different start, on demand:
     CIVEX_SYNC_SEEDS=300 CIVEX_SYNC_FIRST_SEED=1000 pytest ...), the known
-    ones marked."""
+    ones marked. `also`: seeds past the usual run that found a bug once."""
     first = int(os.environ.get("CIVEX_SYNC_FIRST_SEED", "0"))
+    run = range(first, first + int(os.environ.get(count, str(default))))
     return [
         pytest.param(s, marks=pytest.mark.xfail(strict=True, reason=known[s]))
         if s in known
         else s
-        for s in range(first, first + int(os.environ.get(count, str(default))))
+        for s in (*run, *(s for s in also if s not in run))
     ]
 
 

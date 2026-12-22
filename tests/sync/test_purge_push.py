@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from civex.db.models import Record
+from civex.domain.sync import SyncError
 from civex.testing.convergence import differences, limited_to, open_items, thin
 from civex.testing.peers import connect, device, snapshots
 
@@ -164,6 +165,42 @@ def test_a_copy_drops_what_a_clash_was_about(pair, authority):
     _same(authority, laptop, phone)
 
 
+def _cut_off(entries):
+    raise SyncError("The connection was lost")
+
+
+def test_a_copy_drops_a_change_held_from_before_it(pair, authority, monkeypatch):
+    """A change to a record waits while this device's own edit of it is unsent,
+    and the sync breaks before that goes. The feed then moves on past what this
+    device read: the copy has what came after, and the one that waited must not
+    be put on top of it."""
+    laptop, phone, record = pair
+
+    def depth(value: int) -> None:
+        phone.record_svc.update(str(record.id), {"depth": value})
+        phone.commit()
+        phone.sync_svc.sync()
+
+    depth(1)
+    laptop.record_svc.update(str(record.id), {"site": "mine"})
+    laptop.commit()
+    wire = laptop._holder["inner"]
+    with monkeypatch.context() as broken:
+        broken.setattr(wire, "push", _cut_off)
+        with pytest.raises(SyncError):
+            laptop.sync_svc.sync()
+    depth(2)
+    authority.sync_repo._meta_row().feed_floor = authority.sync_repo.head_seq()
+    authority.commit()
+    _same(authority, laptop, phone)
+    [held] = [
+        r
+        for r in laptop.sync_repo.snapshots_page("record", None, 100)
+        if r["id"] == str(record.id)
+    ]
+    assert 2 in held["data"].values()
+
+
 @pytest.mark.parametrize("purged", ["the record", "the collection"])
 @pytest.mark.parametrize("by", ["a device", "the authority"])
 def test_a_limited_device_loses_a_record_that_left_its_sight(
@@ -194,3 +231,30 @@ def test_a_limited_device_loses_a_record_that_left_its_sight(
     assert limited.sync_repo.snapshot("record", record.id) is None
     _same(authority, laptop)
     view.close()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="critical, needs a decision: the authority refuses the delete, then "
+    "takes the purge that came with it, and the edit is lost",
+)
+@pytest.mark.parametrize("purged", ["the record", "the collection"])
+def test_an_edit_outlives_a_purge_by_a_device_that_had_not_seen_it(
+    pair, authority, purged
+):
+    """An edit to a record someone deleted is kept (docs/guides/sync.md), and
+    deleting it for good right after, still unsynced, must not get round that."""
+    laptop, phone, record = pair
+    if purged == "the record":
+        laptop.record_svc.delete(str(record.id))
+        laptop.record_svc.purge(str(record.id))
+    else:
+        laptop.collection_svc.delete("study")
+        laptop.commit()
+        laptop.collection_svc.purge("study")
+    laptop.commit()
+    phone.record_svc.update(str(record.id), {"site": "edited"})
+    phone.commit()
+    phone.sync_svc.sync()
+    laptop.sync_svc.sync()
+    assert authority.sync_repo.snapshot("record", record.id) is not None
