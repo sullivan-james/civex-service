@@ -2782,8 +2782,8 @@ class WorkflowTrialResponse(BaseModel):
 
 
 class RunNoteResponse(BaseModel):
-    """One thing a workflow step flagged: `civex warn` (level `warn`, the step
-    went on) or `civex fail` (level `fail`, the step stopped)."""
+    """One thing a workflow step flagged: `level` `warn` (the step went on) or
+    `fail` (the step stopped)."""
 
     level: Literal["warn", "fail"]
     step: str
@@ -2847,7 +2847,7 @@ class WorkflowJobResponse(BaseModel):
         default="",
         description=(
             "`status`, except a run that completed but left warnings "
-            "(`civex warn`) is `completed_with_warnings`."
+            "is `completed_with_warnings`."
         ),
     )
     warning_count: int = Field(
@@ -2856,7 +2856,7 @@ class WorkflowJobResponse(BaseModel):
     warnings: list[RunNoteResponse] = Field(
         default_factory=list,
         description=(
-            "What the steps flagged with `civex warn` / `civex fail`, in order. "
+            "What the steps flagged, in order. "
             "Notes on the run only: they never held back a record change."
         ),
     )
@@ -3338,7 +3338,7 @@ class WorkflowRunResponse(BaseModel):
     chunks_done: int | None = None
     chunks_total: int | None = None
     warning_count: int = Field(
-        default=0, description="How many warnings the run's steps left (`civex warn`)."
+        default=0, description="How many warnings the run's steps left."
     )
     warnings: list[RunNoteResponse] | None = Field(
         default=None,

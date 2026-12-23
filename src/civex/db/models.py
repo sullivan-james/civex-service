@@ -874,7 +874,7 @@ class WorkflowJob(Base):
     created_at: Mapped[datetime] = mapped_column(_UTCDateTime(), default=_now)
     started_at: Mapped[datetime | None] = mapped_column(_UTCDateTime(), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(_UTCDateTime(), nullable=True)
-    # How many warnings (`civex warn`) the run's steps left; a run that
+    # How many warnings the run's steps left; a run that
     # completed with some is "completed with warnings". The warnings themselves
     # are `JobWarning` rows.
     warning_count: Mapped[int] = mapped_column(
@@ -979,8 +979,7 @@ class JobAffectedSchema(Base):
 
 
 class JobWarning(Base):
-    """A note a workflow step left with `civex warn` (level "warn") or `civex
-    fail` (level "fail"), kept apart from the step's JSON so "what was flagged
+    """A note a workflow step left (`level` "warn" or "fail"), kept apart from the step's JSON so "what was flagged
     on record X" is a lookup. `record_id` is not a FK: it is what the step
     named. A note never holds back or undoes a record change."""
 

@@ -1977,7 +1977,7 @@ class WorkflowJobDTO:
     # "caused_by": {job_id, workflow} | None}. None for a run started by hand,
     # or one that predates this field.
     trigger_detail: dict[str, Any] | None = None
-    # What the steps flagged (`civex warn`/`civex fail`): [{level: "warn" |
+    # What the steps flagged: [{level: "warn" |
     # "fail", step, message, record}], in order; `warning_count` is how many are
     # warnings. A completed run with some is "completed with warnings".
     warnings: list[dict[str, Any]] = field(default_factory=list)

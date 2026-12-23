@@ -102,7 +102,7 @@ RUN_FIELDS: list[RunField] = [
         "warnings",
         "Warnings",
         "integer",
-        "How many warnings the run's steps left (`civex warn`); more than 0 is "
+        "How many warnings the run's steps left; more than 0 is "
         "'completed with warnings'.",
         None,
         _NUMBER_OPS,

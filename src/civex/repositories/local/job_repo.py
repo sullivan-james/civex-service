@@ -711,7 +711,7 @@ class LocalWorkflowJobRepository:
     def run_notes(
         self, job_ids: list[uuid.UUID], record_ids: list[str]
     ) -> dict[tuple[uuid.UUID, str], str]:
-        """The last note (`civex warn` / `civex fail`) each of these runs left
+        """The last note each of these runs left
         on each of these records, for a page of a batch's records."""
         out: dict[tuple[uuid.UUID, str], str] = {}
         if not job_ids or not record_ids:

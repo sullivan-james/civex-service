@@ -131,7 +131,7 @@ class HostRun:
     # What the run came to, as named counts (`records`: what it ran on,
     # `changed`: what it created or updated); empty until the host knows.
     counts: dict[str, int] = field(default_factory=dict)
-    # How many warnings (`civex warn`) the run's steps left. A completed run
+    # How many warnings the run's steps left. A completed run
     # with some shows as "completed with warnings"; 0: none, or the host does
     # not say.
     warning_count: int = 0
@@ -334,7 +334,7 @@ class HostFailedRecord:
 
 @dataclass(frozen=True)
 class HostWarning:
-    """One warning a step left (`civex warn`), with the record it is about."""
+    """One warning a step left, with the record it is about."""
 
     message: str
     # The record it is about, when the step named one.
@@ -606,7 +606,7 @@ class HostTrialRecord:
 
     What the page shows beyond that, all optional: each step's `outputs` may
     carry `log` (lines it printed), `warnings` ({level warn|fail, message,
-    record}: `civex warn`/`civex fail`) and `environment` (what it ran in), as
+    record}) and `environment` (what it ran in), as
     in a run's steps; each change may carry `previews` ({sha256 of a file it
     stores: {kind: "text", text} or {kind: "image", data_url}}, small files
     only; civex drops any that are too large or not text/raster images) and
