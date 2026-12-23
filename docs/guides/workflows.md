@@ -247,7 +247,6 @@ A command step is told where its records are by environment variables:
 | `CIVEX_IN` | a folder of what the step is given |
 | `CIVEX_OUT` | a folder of this step's own: what it changes (the `civex` command, `set.json`) |
 | `CIVEX_PRIOR_OUT` | the folders earlier steps of the run left, joined by the path separator, so a step sees what they asked for |
-| `CIVEX_ARTIFACTS` | the run's folder for [artifacts](#artifacts) |
 | each name in `permissions: secrets:` | on a host, the secret's value |
 
 `CIVEX_WORKSPACE`, `CIVEX_WORKFLOW`, `CIVEX_STEP` and `CIVEX_RUN_ID` are set too.
@@ -503,13 +502,12 @@ defaults. Through the API, send them as `values` (`{"cutoff": 55}`) to `/run`,
 
 Three groups, as the app shows them:
 
-- **Bring in**: [Files](../reference/plugins/files.md) (chosen when run, a folder on
-  this computer, or a field of the record) and [Table](../reference/plugins/table.md)
-  (CSV, TSV or Excel).
+- **Bring in**: [Records](../reference/plugins/records.md) (records of one kind as a
+  table, and the files they hold) and [Table](../reference/plugins/table.md) (CSV, TSV
+  or Excel).
 - **Work out**: [Value from the file name](../reference/plugins/value_from_filename.md).
-- **Save**: [Save as records](../reference/plugins/save_records.md) (rows or files;
-  update, skip or add another when a matching record exists) and
-  [Set fields on this record](../reference/plugins/set_fields.md).
+- **Save**: [Save](../reference/plugins/save.md) (rows or files as records, all
+  together when the run ends; the only step that changes records).
 
 Any setting of any step may take its value from a field of the record the workflow
 runs on, written `{from_field: name}`.
