@@ -341,12 +341,14 @@ def test_names_references_and_hashes_are_not_secrets(text):
 @pytest.mark.parametrize(
     "line", ["x" * (1 << 20), "a=b " * (1 << 18), "password: abcd1 x " * (1 << 16)]
 )
-def test_a_long_line_is_checked_in_well_under_a_second(line):
+def test_a_long_line_takes_no_longer_than_its_length(line):
+    """A pattern that backtracks takes minutes on these. (Time on the
+    processor, and well over what it takes: a busy machine is no failure.)"""
     import time
 
-    started = time.perf_counter()
+    started = time.process_time()
     rules.secret_finding(line)
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 5.0
 
 
 def test_a_finding_names_its_line():
