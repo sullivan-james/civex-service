@@ -2519,7 +2519,10 @@ class SyncService:
         same order ends in the same place. Changes of this device's own that
         were numbered later are already applied here, but are taken again, since
         that is their order; taking a step twice is harmless. What came before
-        the thing was said whole, or deleted for good, no longer matters."""
+        the thing was said whole, or deleted for good, no longer matters.
+
+        A record goes straight to where the last step to move it puts it: one
+        it only passed through may be gone for good by now."""
         first = self._repo.waiting_from(*thing)
         steps = self._repo.numbered_entries(*thing, first) if first is not None else []
         whole = [
@@ -2527,7 +2530,11 @@ class SyncService:
             for k, e in enumerate(steps)
             if e.action == "purge" or (e.action in PLACING and e.delta is None)
         ]
-        for step in steps[whole[-1] if whole else 0 :]:
+        placed: dict[str, Any] = {}
+        for step in (taken := steps[whole[-1] if whole else 0 :]):
+            placed.update((k, v) for k, v in _said(step).items() if k in _SITS_IN)
+        for step in taken:
+            step = _placed_at(step, placed)
             if missing := self._lacks(step) or self._overtakes(step):
                 raise ValidationError(missing)
             self._applier.apply_entry(step)
@@ -2539,11 +2546,7 @@ class SyncService:
         first: the database only looks for a record's parent at the commit.)"""
         if entry.action not in PLACING:
             return None
-        state = (
-            {k: v.get(AFTER) for k, v in entry.delta.items()}
-            if entry.delta is not None
-            else entry.new_data or {}
-        )
+        state = _said(entry)
         for key, (kind, called) in _SITS_IN.items():
             above = state.get(key)
             if not above or self._repo.existing_ids(kind, {str(above)}):
@@ -2554,12 +2557,10 @@ class SyncService:
         return None
 
     def _overtakes(self, entry: SyncEntry) -> str | None:
-        """Whether a collection or kind would be deleted ahead of an earlier
-        change to a record in it that is still kept here: deleting takes what it
-        holds here, and the record may have left it, or be yet to come."""
-        if entry.entity_type not in ("dataset", "schema") or (
-            entry.action not in ("delete", "purge")
-        ):
+        """Whether a collection or kind would be deleted for good ahead of an
+        earlier change to a record in it that is still kept here: that takes
+        what it holds here, and the record may have left it, or be yet to come."""
+        if entry.entity_type not in ("dataset", "schema") or entry.action != "purge":
             return None
         if self._repo.record_waits_in(
             entry.entity_type, entry.entity_id, entry.hub_seq or 0
@@ -2807,9 +2808,36 @@ class SyncService:
         for entry_id, entries in folded.items():
             if not any(e.id == entry_id for e in ready):
                 self._repo.mark_folded(entries, "synced")
+                self._keep_in_refusal([e for e in pending if e.id in entries])
         # (each value of one sent whole keeps the unit it was entered in)
         self._repo.stamp_units(ready, whole={e.id for e in ready if e.id in folded})
         return ready, {k: v for k, v in folded.items() if any(e.id == k for e in ready)}
+
+    def _keep_in_refusal(self, edits: list[SyncEntry]) -> None:
+        """These edits are to a thing the authority refused and that has since
+        gone from here too, so its item to review is all there is of it: what
+        they gave is kept there."""
+        for item in self._repo.find_open_conflicts(
+            kind="rejected", entity_id=edits[0].entity_id
+        )[-1:]:
+            if item.op_id is None:
+                continue
+            yours = item.yours
+            for e in edits:
+                yours = (
+                    e.new_data
+                    if e.delta is None
+                    else apply_delta(yours, e.delta, AFTER)
+                )
+            self._repo.renew_refusal(
+                item.id,
+                item.op_id,
+                item.message,
+                yours,
+                item.theirs,
+                item.field,
+                item.code,
+            )
 
     @_closes_transports
     def send_files(
@@ -4162,12 +4190,16 @@ class SyncService:
         self._flags_stale = True  # (everything was rewritten as the authority has it)
 
     def _own_work(self) -> set[tuple[str, str]]:
-        """What copying again must not remove: this device's own work, not sent
-        or refused. Any other item (a clash, a flag) is about a thing the
-        authority held, and goes when it goes there."""
-        return {(kind, str(i)) for kind, i in self._repo.dirty_entities()} | {
-            (c.entity_type, str(c.entity_id))
+        """What copying again must not remove: this device's own work, not sent,
+        or refused when it was made. Any other item (a refused edit, a clash, a
+        flag) is about a thing the authority held, and stays without it."""
+        refused = {
+            (c.entity_type, c.entity_id)
             for c in self._repo.find_open_conflicts(kind="rejected")
+        }
+        untaken = self._repo.never_taken(refused)
+        return {(kind, str(i)) for kind, i in self._repo.dirty_entities()} | {
+            (kind, str(i)) for kind, i in refused if i in untaken
         }
 
     def _send_back(
@@ -5593,6 +5625,28 @@ def _as_purge(kind: str, thing: uuid.UUID) -> SyncEntry:
         timestamp=datetime.now(timezone.utc).isoformat(),
         actor="sync",
     )
+
+
+def _said(entry: SyncEntry) -> dict[str, Any]:
+    """What a change that makes, edits or restores a thing says of it: all of
+    it, or what it changed."""
+    if entry.action not in PLACING:
+        return {}
+    if entry.delta is not None:
+        return {k: v.get(AFTER) for k, v in entry.delta.items()}
+    return entry.new_data or {}
+
+
+def _placed_at(entry: SyncEntry, placed: dict[str, Any]) -> SyncEntry:
+    """The change, putting its thing at `placed` where it puts it anywhere."""
+    said = _said(entry)
+    moved = {k: v for k, v in placed.items() if k in said and said[k] != v}
+    if not moved:
+        return entry
+    if entry.delta is not None:
+        to = {k: {**entry.delta[k], AFTER: v} for k, v in moved.items()}
+        return replace(entry, delta={**entry.delta, **to})
+    return replace(entry, new_data={**said, **moved})
 
 
 def _still_refused(before: Any, yours: Any, entry: SyncEntry) -> Any:

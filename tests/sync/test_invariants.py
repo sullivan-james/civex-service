@@ -13,7 +13,7 @@ from civex.testing.invariants import act, broken_rules, populate, scenario
 
 from .known_seeds import INVARIANTS, seeds
 
-SEEDS = seeds(INVARIANTS)
+SEEDS = seeds(INVARIANTS, also=(522, 588, 593, 855, 1319, 1463))
 
 
 # The real "a collection only holds records of its listed schemas" rule, which

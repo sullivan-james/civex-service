@@ -2486,9 +2486,37 @@ class LocalSyncRepository:
                 flag_modified(row, "updated_at")
         self._s.flush()
 
-    def soft_delete(self, kind: str, id: uuid.UUID, stamp: datetime) -> None:
+    def _not_there_by(self, at: int) -> Any:
+        """The records the authority hadn't got by number `at` (made here and
+        not sent yet, or numbered later, or refused when they were made), as a
+        condition: nothing it said by then is about them."""
+        refused = {
+            ("record", c.entity_id)
+            for c in self.find_open_conflicts(kind="rejected")
+            if c.entity_type == "record"
+        }
+        waiting = select(AuditLog.entity_id).where(
+            AuditLog.entity_type == "record",
+            AuditLog.action == "create",
+            or_(
+                AuditLog.hub_seq > at,
+                AuditLog.hub_seq.is_(None)
+                & AuditLog.sync_state.in_(("pending", "seeding")),
+            ),
+        )
+        return or_(Record.id.in_(waiting), Record.id.in_(self.never_taken(refused)))
+
+    def soft_delete(
+        self, kind: str, id: uuid.UUID, stamp: datetime, at: int | None = None
+    ) -> None:
         """Delete as a person's delete does, but stamped `stamp`: a schema or
-        collection takes its live records with it, stamped the same."""
+        collection takes its live records with it, stamped the same (with
+        `at`, of those just `_not_there_by` it)."""
+        among = (
+            [self._not_there_by(at)]
+            if at is not None and kind in ("schema", "dataset")
+            else []
+        )
         row = self._s.get(_MODELS[kind], id)
         if row is None:
             return
@@ -2509,14 +2537,14 @@ class LocalSyncRepository:
             flag_modified(row, "updated_at")
         if kind == "schema":
             self._s.query(Record).filter(
-                Record.schema_id == id, Record.deleted_at.is_(None)
+                Record.schema_id == id, Record.deleted_at.is_(None), *among
             ).update(
                 {"deleted_at": stamp, "updated_at": Record.updated_at},
                 synchronize_session=False,
             )
         elif kind == "dataset":
             self._s.query(Record).filter(
-                Record.dataset_id == id, Record.deleted_at.is_(None)
+                Record.dataset_id == id, Record.deleted_at.is_(None), *among
             ).update(
                 {"deleted_at": stamp, "updated_at": Record.updated_at},
                 synchronize_session=False,
@@ -2525,10 +2553,11 @@ class LocalSyncRepository:
         if kind != "record":  # (a record takes no other record with it)
             self._s.expire_all()
 
-    def restore(self, kind: str, id: uuid.UUID) -> None:
+    def restore(self, kind: str, id: uuid.UUID, at: int | None = None) -> None:
         """Undo a delete as a person's restore does: a schema or collection
         brings back what its own restore brings back (the other repositories
-        own those rules, so they are used rather than repeated)."""
+        own those rules, so they are used rather than repeated; with
+        `at`, of those just `_not_there_by` it)."""
         from civex.repositories.local.dataset_repo import LocalDatasetRepository
         from civex.repositories.local.schema_repo import LocalSchemaRepository
 
@@ -2536,9 +2565,13 @@ class LocalSyncRepository:
         if row is None:
             return
         if kind == "schema":
-            LocalSchemaRepository(self._s).restore(id)
+            LocalSchemaRepository(self._s).restore(
+                id, None if at is None else self._not_there_by(at)
+            )
         elif kind == "dataset":
-            LocalDatasetRepository(self._s).restore(id)
+            LocalDatasetRepository(self._s).restore(
+                id, None if at is None else self._not_there_by(at)
+            )
         else:
             row.deleted_at = None
             if kind == "record":

@@ -32,6 +32,10 @@ def stamp_of(entry: SyncEntry) -> datetime:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
+# Past every number: the authority as it is now.
+NOW = 2**62
+
+
 class SyncApplier:
     def __init__(
         self, repo: SyncRepository, audit: AuditRepository, schemas: SchemaService
@@ -43,11 +47,14 @@ class SyncApplier:
     def head(self, kind: str, entity_id: uuid.UUID) -> dict[str, Any] | None:
         return self._repo.snapshot(kind, entity_id)
 
-    def take(self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]) -> None:
-        """`apply_state` of what the authority says: it has the name it gives."""
+    def take(
+        self, kind: str, entity_id: uuid.UUID, state: dict[str, Any], at: int = NOW
+    ) -> None:
+        """`apply_state` of what the authority says, at number `at`: it has the
+        name it gives."""
         if aside := self._make_way(kind, state):
             self._repo.name_again(kind, aside)
-        self.apply_state(kind, entity_id, state)
+        self.apply_state(kind, entity_id, state, at)
 
     def write(self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]) -> None:
         """Write one thing of a copy of the authority: just as it is there, with
@@ -80,13 +87,18 @@ class SyncApplier:
         return holder
 
     def apply_state(
-        self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]
+        self,
+        kind: str,
+        entity_id: uuid.UUID,
+        state: dict[str, Any],
+        at: int | None = None,
     ) -> None:
         """Make the thing exactly `state`. Deleting and restoring go the way a
         person's do: if it is deleted here and `state` is not, it is restored
         first, so what was deleted with it comes back too; if it is live here
         and `state` is deleted, it is deleted first, so what goes with it (a
-        schema's or collection's records) goes too, stamped the same."""
+        schema's or collection's records) goes too, stamped the same.
+        `at`: see `apply_delete`."""
         current = self._repo.snapshot(kind, entity_id)
         if kind == "field" and current is not None:
             # Values written here and not sent yet keep the unit they were
@@ -98,9 +110,9 @@ class SyncApplier:
             if state.get("name") != current.get("name"):
                 # (first: something live may have the name it was deleted with)
                 self._repo.apply_snapshot(kind, {**current, "name": state["name"]})
-            self._repo.restore(kind, entity_id)
+            self._repo.restore(kind, entity_id, at)
         elif current and not current.get("deleted_at") and state.get("deleted_at"):
-            self.apply_delete(kind, entity_id, _stamp(state["deleted_at"]))
+            self.apply_delete(kind, entity_id, _stamp(state["deleted_at"]), at)
         if (
             kind != "record"  # (a record takes no other with it)
             and current
@@ -110,11 +122,17 @@ class SyncApplier:
             self._repo.forget_held()
         self._repo.apply_snapshot(kind, state)
 
-    def apply_delete(self, kind: str, entity_id: uuid.UUID, stamp: datetime) -> None:
+    def apply_delete(
+        self, kind: str, entity_id: uuid.UUID, stamp: datetime, at: int | None = None
+    ) -> None:
+        """`at`: this is the authority's delete, with that number, followed
+        here. What it did to each record it held is an entry of its own, so of
+        the records in a schema or collection only those it hadn't got by then
+        go too."""
         if kind in ("view", "dashboard"):
             self._repo.delete_view(entity_id, kind)
         else:
-            self._repo.soft_delete(kind, entity_id, stamp)
+            self._repo.soft_delete(kind, entity_id, stamp, at)
 
     def apply_purge(
         self, kind: str, entity_id: uuid.UUID, elsewhere: bool = True
@@ -140,11 +158,19 @@ class SyncApplier:
                 entry.entity_type,
                 entry.entity_id,
                 apply_delta(current, entry.delta, AFTER),
+                entry.hub_seq or NOW,
             )
         elif entry.action in ("create", "update", "restore") and entry.new_data:
-            self.take(entry.entity_type, entry.entity_id, entry.new_data)
+            self.take(
+                entry.entity_type, entry.entity_id, entry.new_data, entry.hub_seq or NOW
+            )
         elif entry.action == "delete":
-            self.apply_delete(entry.entity_type, entry.entity_id, stamp_of(entry))
+            self.apply_delete(
+                entry.entity_type,
+                entry.entity_id,
+                stamp_of(entry),
+                entry.hub_seq or NOW,
+            )
         elif entry.action == "purge":
             self.apply_purge(entry.entity_type, entry.entity_id)
 

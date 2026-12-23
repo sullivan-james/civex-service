@@ -23,9 +23,11 @@ There is no "could not apply, moved on". A `waiting` item is never stored knowle
 
 Three things must not overtake a kept change:
 
-- **The delete or purge of its collection or kind** (`_overtakes`): deleting takes what is in it *here*, and the kept change may be the record leaving. It waits too.
+- **The purge of its collection or kind** (`_overtakes`): it takes what is in it *here*, and the kept change may be the record leaving. It waits too.
 - **A copy made while the person works** (`_keep_unsent`): what they changed since the copy began is left, and the authority's state is kept behind it.
 - **The device's own change, seen in the feed before its answer** (`mark_seq`): a lost answer. Only the answer says what clashed, so the change stays pending and is sent again; the authority repeats what it said.
+
+**A delete or restore of a collection or kind is not worked out again here.** The authority gives each record it touched an entry of its own, so a device follows those, whatever it held at the time. Of the records in it, only those the authority hadn't got by then (`_not_there_by`: unsent, numbered later, or refused when they were made) go or come back with it on the device. In the same way, a record goes straight to where the last kept change puts it: a collection it only passed through may be gone.
 
 What is unsent is asked again before each page is written (feed or copy), never once for a whole pass: people work while a page is on its way. A purge says what it had not seen *before* it erases the history that shows it (`_kept_for`).
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select
@@ -131,18 +132,20 @@ class LocalDatasetRepository:
         )
         self._s.flush()
 
-    def restore(self, id: uuid.UUID) -> DatasetDTO:
+    def restore(self, id: uuid.UUID, among: Any = None) -> DatasetDTO:
         """Undo delete(): clears the dataset's deleted_at and restores the
         records deleted *with* it -- those stamped with the same moment. A
         record deleted on its own beforehand stays in Recently Deleted. One
-        whose kind is deleted too stays with that: restoring it brings it back."""
+        whose kind is deleted too stays with that: restoring it brings it back.
+        `among`: a condition on which records it may bring back."""
         row = self._s.query(Dataset).filter_by(id=id).first()
         if row is None:
             raise NotFoundError(f"Dataset '{id}' not found")
         cascade = self._cascade_query(id, row.deleted_at)
         stamp, row.deleted_at = row.deleted_at, None
         if cascade is not None:
-            cascade.update(
+            may = [] if among is None else [among]
+            cascade.filter(*may).update(
                 {"deleted_at": None, "updated_at": Record.updated_at},
                 synchronize_session=False,
             )
@@ -150,7 +153,7 @@ class LocalDatasetRepository:
                 Schema.id == Record.schema_id, Schema.deleted_at.is_not(None)
             )
             self._s.query(Record).filter(
-                Record.dataset_id == id, Record.deleted_at == stamp, also.exists()
+                Record.dataset_id == id, Record.deleted_at == stamp, also.exists(), *may
             ).update(
                 {"deleted_at": also.scalar_subquery(), "updated_at": Record.updated_at},
                 synchronize_session=False,
