@@ -590,7 +590,8 @@ class LocalAuditRepository:
         )
         below: dict[uuid.UUID, int] = {}
         for thing, seq in waiting:
-            below[thing] = min(below.get(thing, seq), (seq or 1) - 1)
+            before = (seq or 1) - 1
+            below[thing] = min(below.get(thing, before), before)
         if entity_type != "record" and below:
             cursor = min(cursor, *below.values())
         return lambda thing: max(min(cursor, below.get(thing, cursor)), 0)

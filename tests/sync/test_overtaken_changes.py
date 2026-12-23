@@ -5,6 +5,7 @@ left a copy different from the authority for good, or nothing to be done."""
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -13,9 +14,10 @@ from sqlalchemy import update
 from civex.context import build_context
 from civex.db.models import SyncConflict
 from civex.domain.exceptions import ValidationError
+from civex.domain.sync import SyncError
 from civex.services.sync_authority import SyncAuthorityService
 from civex.testing.convergence import differences, thin
-from civex.testing.peers import snapshots
+from civex.testing.peers import connect, device, flaky, snapshots
 
 from .test_total_apply import _refused_unit, _unit
 
@@ -197,3 +199,45 @@ def test_a_retry_of_something_since_purged_says_so(pair, authority):
             with pytest.raises(ValidationError, match="no longer"):
                 laptop.sync_svc.resolve_conflict(item.id, "retry")
     assert [c for c in laptop.sync_svc.conflicts() if c.resolution == "retrying"] == []
+
+
+def test_a_clash_whose_answer_was_lost_is_still_told(project, authority, two):
+    """The feed shows a device its own change before it has the answer to it,
+    and only the answer says what clashed."""
+    laptop, _, rid = two
+    tablet = device(project, authority, "tablet", flaky=True)
+    connect(tablet)
+    tablet.sync_svc.sync()
+    tablet.record_svc.patch(rid, {"site": "from the tablet"})
+    tablet.commit()
+    laptop.record_svc.patch(rid, {"site": "from the laptop"})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    flaky(tablet).fail("push", "lose_reply")
+    with pytest.raises(SyncError):
+        tablet.sync_svc.sync()
+    _agree(authority, tablet, laptop)
+    assert authority.record_svc.get(rid).data["site"] == "from the laptop"
+    assert [c.yours for c in tablet.sync_svc.conflicts()] == ["from the tablet"]
+
+
+@pytest.mark.parametrize("first", ["encounter", "study"])
+@pytest.mark.parametrize("back", ["encounter", "study"])
+def test_records_deleted_with_two_things_come_back_with_both(
+    two, authority, first, back
+):
+    """With the first restored they would sit in what is still deleted."""
+    laptop, phone, rid = two
+    of = {"encounter": laptop.schema_svc, "study": laptop.collection_svc}
+    second = {"encounter": "study", "study": "encounter"}
+    for name in (first, second[first]):
+        of[name].delete(name)
+        laptop.commit()
+    of[back].restore(back)
+    laptop.commit()
+    assert laptop.sync_repo.snapshot("record", uuid.UUID(rid))["deleted_at"]
+    _agree(authority, laptop, phone)
+    of[second[back]].restore(second[back])
+    laptop.commit()
+    _agree(authority, laptop, phone)
+    assert authority.record_svc.get(rid).deleted_at is None

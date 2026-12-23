@@ -3000,14 +3000,14 @@ class LocalSyncRepository:
         self, entry_id: uuid.UUID, seq: int, device: str | None = None
     ) -> None:
         """The authority has numbered a change made here: it is theirs now too,
-        and says which device it came through (this one, by its token's name)."""
+        and says which device it came through (this one, by its token's name).
+        One still to be sent was, and its answer lost: it is left to be sent
+        again, as only the answer says what clashed."""
         row = self._s.get(AuditLog, entry_id)
-        if row is not None:
+        if row is not None and row.sync_state != "pending":
             row.hub_seq = seq
             if device:
                 row.device = device
-            if row.sync_state == "pending":
-                row.sync_state = "synced"
             self._s.flush()
 
     def mark_seqs(self, items: list[tuple[uuid.UUID, int, str | None]]) -> None:
@@ -3024,14 +3024,10 @@ class LocalSyncRepository:
         table: Any = AuditLog.__table__
         self._s.execute(
             update(table)
-            .where(table.c.id == bindparam("b_id"))
+            .where(table.c.id == bindparam("b_id"), table.c.sync_state != "pending")
             .values(
                 hub_seq=bindparam("b_seq"),
                 device=func.coalesce(bindparam("b_dev"), table.c.device),
-                sync_state=case(
-                    (table.c.sync_state == "pending", "synced"),
-                    else_=table.c.sync_state,
-                ),
             )
             .execution_options(synchronize_session=False),
             [{"b_id": i, **v} for i, v in merged.items()],

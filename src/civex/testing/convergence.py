@@ -245,7 +245,23 @@ class Intended:
         wrote = self._wrote.get(key, [])
         there = {who for who, was, now in wrote if (was, now) == (value, held)}
         back = {who for who, was, now in wrote if (was, now) == (held, value)}
-        return bool(there & back) and len(there | back) > 1
+        if there & back and len(there | back) > 1:
+            return True
+        # Or another left it and somebody brought it back, neither being the
+        # writes that took one device from `value` to `held`.
+        for one in {who for who, _, _ in wrote}:
+            rest, at = list(wrote), value
+            for w in [w for w in wrote if w[0] == one]:
+                if w[1] == at and at != held:
+                    rest.remove(w)
+                    at = w[2]
+            if (
+                at == held
+                and any(was == value for _, was, _ in rest)
+                and any(now == value for _, _, now in rest)
+            ):
+                return True
+        return False
 
     def lost(self, authority, devices) -> list[str]:
         """The writes that stand but are neither on the authority nor in what a

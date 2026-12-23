@@ -269,6 +269,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   retrying a change to something that no longer exists says so.
 - Deleting many records for good is fast again in a project with a long
   history.
+- **A clash was never reported when the connection dropped before the server's
+  answer arrived.** The value that lost was gone without a word. The change is
+  now sent again until its answer is in.
+- **Restoring a collection could bring back records whose kind was still
+  deleted, and the other way round.** They now come back when both are
+  restored.
 - One action stays one action in the history of every other device.
 - **Two devices giving the same name to different fields, kinds of record,
   collections or views could stop one of them syncing.** The second was refused

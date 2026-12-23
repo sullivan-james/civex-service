@@ -3664,7 +3664,12 @@ class SyncService:
                         newest.id,
                         result.op_id,
                         result.message,
-                        _still_refused(newest.yours, yours, entry),
+                        # (one never taken is whole here, and stays)
+                        yours
+                        if self._repo.never_taken(
+                            {(entry.entity_type, entry.entity_id)}
+                        )
+                        else _still_refused(newest.yours, yours, entry),
                         answer.get("theirs"),
                         _refused_field(result),
                         _refused_code(result),
