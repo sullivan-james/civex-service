@@ -120,7 +120,7 @@ def test_only_what_was_deleted_before_the_cutoff_is_removed(ctx, survey):
     assert len(ctx.record_svc.list_deleted()) == 4
 
 
-def test_a_deleted_collection_goes_with_its_records_and_without_a_line_each(
+def test_a_deleted_collection_goes_with_its_records_each_leaving_a_tombstone(
     ctx, survey
 ):
     ctx.collection_svc.delete("humpback")
@@ -135,8 +135,8 @@ def test_a_deleted_collection_goes_with_its_records_and_without_a_line_each(
     purges, _ = ctx.history_svc.events(
         where={"and": [{"field": "change", "op": "eq", "value": "purge"}]}, limit=100
     )
-    # One purge for the collection; its records were not logged one by one.
-    assert sum(e.count for e in purges) == 1
+    # The collection and its four records, so every copy is told what went.
+    assert sum(e.count for e in purges) == 1 + 4
 
 
 def test_a_deleted_schema_is_removed_unless_it_cannot_be(ctx, survey):

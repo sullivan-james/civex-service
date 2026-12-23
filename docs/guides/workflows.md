@@ -247,33 +247,22 @@ A command step is told where its records are by environment variables:
 | `CIVEX_IN` | a folder of what the step is given |
 | `CIVEX_OUT` | a folder of this step's own: what it changes (the `civex` command, `set.json`) |
 | `CIVEX_PRIOR_OUT` | the folders earlier steps of the run left, joined by the path separator, so a step sees what they asked for |
-| `CIVEX_ARTIFACTS` | the run's folder for [artifacts](#artifacts) |
 | each name in `permissions: secrets:` | on a host, the secret's value |
 
 `CIVEX_WORKSPACE`, `CIVEX_WORKFLOW`, `CIVEX_STEP` and `CIVEX_RUN_ID` are set too.
 The step has a `civex` command on its `PATH` (standard library Python, so the
-environment needs `python3`; a step with no Python can use the plain files below):
+environment needs `python3`). It only reads:
 
 ```text
-civex records list [--schema S] [--ids]
-civex records get ID [--parent] [--field F]
 civex records find SCHEMA [--where F=V ...] [--limit N] [--fields A,B]
-civex records set ID field=text field:=json field@=file
-civex records create SCHEMA field=value ... [--collection C] [--parent ID]
-civex file get ID FIELD [--to PATH]         civex file put ID FIELD PATH [--name N]
-civex log MESSAGE...
-civex warn MESSAGE... [--record ID]         civex fail MESSAGE... [--record ID]
+civex records get ID [--parent] [--field F]
+civex file get ID FIELD [--to PATH]
 ```
 
-The command never talks to a server: it reads the files above and appends to
-`$CIVEX_OUT/changes.json` and `$CIVEX_OUT/files/`. Only its live reads ask
-anything, of a socket the host serves for the step when `needs.capabilities`
-lists `find_records` (or `read`): `records find`, and `records get` and
-`file get` of a record that isn't one of the step's own (any record the
-workflow's account may read; see [Steps](steps.md#related-records)). After the step, civex reads
-and checks them (a record the step wasn't given, a file that isn't there, an
-`@ref` nothing made fails that step with the reason), and keeps them. Nothing is
-written yet.
+It looks things up in the project while the step runs, so it works only in a step
+that says `lookups: true`. It sees any record the workflow's account may read, as
+saved: nothing this run will save is seen. What each lookup asked for is kept with
+the run (see [Steps](steps.md#related-records)).
 
 ### Saving, and what a workflow can change
 
@@ -513,13 +502,12 @@ defaults. Through the API, send them as `values` (`{"cutoff": 55}`) to `/run`,
 
 Three groups, as the app shows them:
 
-- **Bring in**: [Files](../reference/plugins/files.md) (chosen when run, a folder on
-  this computer, or a field of the record) and [Table](../reference/plugins/table.md)
-  (CSV, TSV or Excel).
+- **Bring in**: [Records](../reference/plugins/records.md) (records of one kind as a
+  table, and the files they hold) and [Table](../reference/plugins/table.md) (CSV, TSV
+  or Excel).
 - **Work out**: [Value from the file name](../reference/plugins/value_from_filename.md).
-- **Save**: [Save as records](../reference/plugins/save_records.md) (rows or files;
-  update, skip or add another when a matching record exists) and
-  [Set fields on this record](../reference/plugins/set_fields.md).
+- **Save**: [Save](../reference/plugins/save.md) (rows or files as records, all
+  together when the run ends; the only step that changes records).
 
 Any setting of any step may take its value from a field of the record the workflow
 runs on, written `{from_field: name}`.

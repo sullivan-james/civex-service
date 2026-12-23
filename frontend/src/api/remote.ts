@@ -266,12 +266,7 @@ export interface SyncConflict {
   /** waiting: a change from the server that can't go in here yet; it goes in,
    * and this clears, once what it waits for is here. */
   kind:
-    | 'conflict'
-    | 'rejected'
-    | 'edit_vs_delete'
-    | 'unfit'
-    | 'waiting'
-    | string
+    'conflict' | 'rejected' | 'edit_vs_delete' | 'unfit' | 'waiting' | string
   entity_type: string
   entity_id: string
   field: string | null

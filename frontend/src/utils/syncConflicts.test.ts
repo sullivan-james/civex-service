@@ -115,6 +115,7 @@ describe('a refused record', () => {
         kind: 'rejected',
         attempted: 'create',
         field: null,
+        theirs: null,
         message:
           "Field 'annotation': 'M (the stepped one)' must be one of: Y, M, N",
       }),

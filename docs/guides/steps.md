@@ -98,7 +98,6 @@ changes in a folder of its own:
 | `CIVEX_IN` | a folder of what the step is given |
 | `CIVEX_OUT` | a folder for what the step leaves: `set.json`, files to attach, and the `civex` command's own notes |
 | `CIVEX_PRIOR_OUT` | the folders earlier steps of the run left, so a step can read what they asked for |
-| `CIVEX_ARTIFACTS` | a folder for files the run keeps for people ([artifacts](workflows.md#artifacts)) |
 | a declared secret | on a host, each name in `permissions: secrets:` is a variable of that name |
 
 Other variables help with a single record (`CIVEX_RECORD_ID`) or the staged

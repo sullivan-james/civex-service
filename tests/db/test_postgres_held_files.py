@@ -168,6 +168,7 @@ def test_the_files_records_hold_and_the_values_an_edit_reads(session: Session) -
 
     # And what it writes: many records in one statement.
     stamp = datetime(2031, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    repo.lock_for_edit([first.id, second.id])
     repo.update_many(
         [(r.id, {**r.data, status: "checked"}) for r in (first, second)], stamp
     )

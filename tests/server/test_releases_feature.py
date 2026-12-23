@@ -18,6 +18,8 @@ from civex.server.app import create_app
 
 ON = f.LOCAL_FEATURES | {f.RELEASES}
 
+YANK = "/api/releases/v1/yank?confirm=v1"  # (it asks for the name)
+
 ROUTES = [
     ("get", "/api/releases", None),
     ("post", "/api/releases/plan", {}),
@@ -116,7 +118,7 @@ def test_release_alone_makes_corrects_withdraws_and_yanks_but_edits_no_structure
     assert only.patch("/api/releases/v1", json={"title": "New"}).status_code == 200
     gone = only.post("/api/releases/v1/withdraw", json={"reason": "r"})
     assert gone.status_code == 200
-    assert only.post("/api/releases/v1/yank", json={"reason": "r"}).status_code == 200
+    assert only.post(YANK, json={"reason": "r"}).status_code == 200
     assert only.post("/api/schemas", json={"name": "sample"}).status_code == 403
 
 
@@ -129,4 +131,4 @@ def test_a_reader_may_read_but_not_make_correct_withdraw_or_yank(project_dir: Pa
     assert reader.patch("/api/releases/v1", json={"title": "x"}).status_code == 403
     gone = reader.post("/api/releases/v1/withdraw", json={"reason": "r"})
     assert gone.status_code == 403
-    assert reader.post("/api/releases/v1/yank", json={"reason": "r"}).status_code == 403
+    assert reader.post(YANK, json={"reason": "r"}).status_code == 403

@@ -55,7 +55,7 @@ inside another record are not imported this way.
     column when the file may be imported more than once.
 
 The wizard runs the [Table](../reference/plugins/table.md) and
-[Save as records](../reference/plugins/save_records.md) steps, so the same
+[Save](../reference/plugins/save.md) steps, so the same
 import can be scripted as a workflow, as below.
 
 ## A folder or a drive
@@ -207,7 +207,7 @@ civex workflow run load-letters --record 2d69dc46 --input "scans=letters/*.pdf"
 Each new letter is created inside that author. To read values out of the
 file names as well, see [Fill fields from file names](fill-fields-from-filenames.md).
 For tables, the [Table](../reference/plugins/table.md) and
-[Save as records](../reference/plugins/save_records.md) steps do the same for
+[Save](../reference/plugins/save.md) steps do the same for
 CSV, TSV and Excel files; with **Match records by** (or a unique key on the kind of record) a
 row updates the record already there, so importing the same table again changes
 nothing.
