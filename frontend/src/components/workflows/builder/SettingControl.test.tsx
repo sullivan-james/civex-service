@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Schema } from '../../../api/schemas'
 import type { Setting } from '../../../utils/pluginSettings'
-import { SettingControl, type SettingContext } from './SettingControl'
+import { SettingControl } from './SettingControl'
 
 const field = (id: string, name: string, label: string) => ({
   id,
@@ -53,13 +53,12 @@ const MATCH_ON: Setting = {
   hint: { kind: 'field', of: 'schema', many: true },
 }
 
-const ctx = (config: Record<string, unknown>): SettingContext => ({
+const ctx = (config: Record<string, unknown>) => ({
   schema: 'recording',
   config,
   settings: [MATCH_ON],
   schemas: SCHEMAS,
   collections: [],
-  takesFiles: false,
 })
 
 describe('a setting naming several fields', () => {
@@ -116,24 +115,21 @@ function renderSetting(
 }
 
 describe('fields to set', () => {
-  it('chooses fields of the kind by label and sets a value or a copy', async () => {
+  it('chooses fields of the kind by label and sets a value', async () => {
     const onChange = vi.fn()
     renderSetting(FIELDS_TO_SET, { number: '3' }, onChange)
 
-    expect(screen.getByRole('combobox', { name: 'Field' })).toHaveValue(
-      'number',
-    )
+    expect(screen.getByLabelText('Number value')).toHaveValue('3')
     await userEvent.selectOptions(
       screen.getByRole('combobox', { name: 'Add a field to set' }),
       'Channel',
     )
     expect(onChange).toHaveBeenLastCalledWith({ number: '3', channel: '' })
 
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: 'How Number is set' }),
-      'copied from',
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Don’t set Number' }),
     )
-    expect(onChange).toHaveBeenLastCalledWith({ number: { from_field: '' } })
+    expect(onChange).toHaveBeenLastCalledWith({})
   })
 
   it('offers no free text before the kind of record is chosen', () => {

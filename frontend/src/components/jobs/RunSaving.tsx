@@ -95,14 +95,14 @@ export function ReviewBar({ run }: { run: RunRow }) {
   )
 }
 
-/** The changes a run left out because its workflow may not make them. */
+/** The changes that could not be saved once a held run was approved. */
 export function NotAllowed({ run }: { run: RunRow }) {
   const count = run.not_allowed_count ?? 0
   const { data } = useSaving(run, count > 0)
   if (count === 0) return null
   const list = data?.not_allowed ?? []
   return (
-    <Disclosure summary={`Not allowed: ${plural(count, 'change')}`}>
+    <Disclosure summary={`Not saved: ${plural(count, 'change')}`}>
       <ul className="flex flex-col gap-1 p-3 text-sm">
         {list.map((n, i) => (
           <li key={i}>

@@ -21,8 +21,7 @@ export const GLOSSARY = {
   /** What the host did for a step. */
   hostNotes: 'From the host',
   environment: 'Environment',
-  /** An old run's step that saved what the code steps changed (civex.apply). */
-  saveToRecord: 'Save to record',
+
   /** A run's last phase: saving what its steps changed. */
   saving: 'Saving',
 } as const

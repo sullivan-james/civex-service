@@ -33,53 +33,27 @@ const step = (id: string, extra: Record<string, unknown>) =>
 // A library's run: mark shelves, read covers in another image, save.
 const steps = [
   step('mark', {
-    plugin: 'civex.step',
+    plugin: 'run',
     built: built('python:3.12'),
     setup_log: ['Collecting shelfmark'],
     notes: ['cache restored'],
     log: ['marked 2 books'],
   }),
-  step('covers', { plugin: 'civex.step', built: built('covers:1') }),
-  step('apply', { plugin: 'civex.apply@1' }),
+  step('covers', { plugin: 'run', built: built('covers:1') }),
+  step('save', {
+    plugin: 'civex/save',
+    saved: { created: 0, updated: 2, unchanged: 0, not_saved: 0, unit: 'row' },
+  }),
 ]
 
 const flow = {
   step_id: 'mark',
-  plugin: 'civex.step',
+  plugin: 'run',
   status: 'success',
   duration_seconds: 1,
-  inputs: {
-    'civex:given': {
-      count: 2,
-      records: [
-        { id: 'b1', name: 'Book 01', schema: 'book', fields: {} },
-        { id: 'b2', name: 'Book 02', schema: 'book', fields: {} },
-      ],
-    },
-  },
+  inputs: { rows: { kind: 'table', count: 2, columns: ['title'] } },
   outputs: {
-    shelves: 2,
-    updates: {
-      records: 2,
-      kinds: [
-        {
-          kind: 'book',
-          created: 0,
-          updated: 2,
-          deleted: 0,
-          files: 0,
-          fields: ['shelf'],
-          rows: [
-            {
-              record: 'b1',
-              name: 'Book 01',
-              op: 'update',
-              values: { shelf: { old: null, new: 'B-01' } },
-            },
-          ],
-        },
-      ],
-    },
+    ports: { shelves: { kind: 'value', value: 'B-01' } },
   },
   job_id: 'j1',
   record_id: null,
@@ -104,7 +78,11 @@ function show() {
       }
     >
       <MemoryRouter>
-        <RunSteps steps={steps} runId="run-1" />
+        <RunSteps
+          steps={steps}
+          runId="run-1"
+          save={{ rows: [], more_rows: 0, saved: 2, unchanged: 0 }}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -122,11 +100,11 @@ describe('RunSteps', () => {
       'Save changes',
     ])
     expect(screen.getAllByText('Environment')).toHaveLength(1)
-    // Save to record is the last stage, not a numbered step.
-    expect(screen.queryByRole('region', { name: 'Step 3' })).toBeNull()
-    expect(
-      screen.getByRole('region', { name: 'Save to record' }),
-    ).toBeInTheDocument()
+    // The Save step is one of the steps; what it came to is said after them.
+    expect(screen.getByRole('region', { name: 'Step 3' })).toHaveTextContent(
+      'Saved 2 updated',
+    )
+    expect(screen.getByText('Saved 2 changes')).toBeInTheDocument()
   })
 
   it('keeps setup and runner notes out of a step’s own log', async () => {
@@ -157,10 +135,10 @@ describe('RunSteps', () => {
     show()
     const mark = screen.getByRole('region', { name: 'Step 1' })
     await userEvent.click(within(mark).getByRole('button', { name: /Mark/ }))
-    expect(await within(mark).findByText('2 records:')).toBeInTheDocument()
-    expect(within(mark).getByText(/B-01/)).toBeInTheDocument()
+    expect(await within(mark).findByText(/rows · 2 rows/)).toBeInTheDocument()
+    expect(within(mark).getByText('shelves: B-01')).toBeInTheDocument()
     expect(screen.getAllByLabelText('Passed on')[0]).toHaveTextContent(
-      'Passed shelves: 2 · Updates shelf on 2 books to Covers',
+      'Passed shelves: B-01 to Covers',
     )
   })
 
@@ -175,7 +153,7 @@ describe('RunSteps', () => {
           <RunSteps
             steps={[
               step('mark', {
-                plugin: 'civex.step',
+                plugin: 'run',
                 environment: { where: 'this machine', python: '3.12' },
               }),
             ]}

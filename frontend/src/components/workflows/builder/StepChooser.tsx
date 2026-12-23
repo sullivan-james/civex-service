@@ -3,23 +3,10 @@ import type { StepInfo } from '../../../api/steps'
 import { Button, Input } from '../../ui'
 
 /** What a new step is, chosen before it exists. */
-export type StepKind = { kind: 'code' } | { kind: 'plugin'; id: string }
-
-/** The groups of built-in steps, in the order they are offered. */
-export const CATEGORY_LABELS: Record<string, string> = {
-  'bring-in': 'Bring in',
-  'work-out': 'Work out',
-  save: 'Save',
-}
-export const GROUP_ORDER = [
-  ...Object.values(CATEGORY_LABELS),
-  'Other',
-  'Your plugins',
-]
+export type StepKind = { kind: 'code' } | { kind: 'uses'; id: string }
 
 interface Option {
   key: string
-  group: string
   name: string
   about: string
   pick: StepKind
@@ -32,28 +19,22 @@ function firstSentence(text: string | null | undefined): string {
   return end >= 0 ? t.slice(0, end + 1) : t
 }
 
-/** Every kind of step that can be added, grouped and in order. */
-export function stepOptions(plugins: StepInfo[]): Option[] {
-  const out: Option[] = [
+/** Every kind of step that can be added: a command, then civex's own. */
+export function stepOptions(infos: StepInfo[]): Option[] {
+  return [
     {
       key: 'code',
-      group: 'Code',
       name: 'Command',
       about: 'Runs a command or a script you write, in Python, R or shell.',
       pick: { kind: 'code' },
     },
-  ]
-  const builtins = plugins
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((p) => ({
+    ...infos.map((p) => ({
       key: p.id,
-      group: CATEGORY_LABELS[p.category] ?? 'Other',
       name: p.name,
       about: firstSentence(p.description),
-      pick: { kind: 'plugin', id: p.id } as StepKind,
-    }))
-    .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group))
-  return [...out, ...builtins]
+      pick: { kind: 'uses' as const, id: p.id },
+    })),
+  ]
 }
 
 /** Choose what a new step does, in place: picking makes the step, Cancel
@@ -73,12 +54,6 @@ export function StepChooser({
   const shown = all.filter((o) =>
     words.every((w) => `${o.name} ${o.about}`.toLowerCase().includes(w)),
   )
-  const groups: [string, Option[]][] = []
-  for (const o of shown) {
-    const g = groups.find(([name]) => name === o.group)
-    if (g) g[1].push(o)
-    else groups.push([o.group, [o]])
-  }
   return (
     <section
       aria-label="Choose a step"
@@ -111,31 +86,20 @@ export function StepChooser({
       {shown.length === 0 && (
         <p className="text-sm text-fg-muted">No step matches.</p>
       )}
-      <div className="flex max-h-96 flex-col gap-3 overflow-y-auto">
-        {groups.map(([group, items]) => (
-          <div key={group} role="group" aria-label={group}>
-            <h4 className="px-2 text-xs font-semibold text-fg-subtle">
-              {group}
-            </h4>
-            <ul>
-              {items.map((o) => (
-                <li key={o.key}>
-                  <button
-                    type="button"
-                    className="flex w-full flex-col rounded px-2 py-1 text-left hover:bg-canvas-subtle focus:bg-canvas-subtle focus:outline-none"
-                    onClick={() => onPick(o.pick)}
-                  >
-                    <span className="text-sm">{o.name}</span>
-                    {o.about && (
-                      <span className="text-xs text-fg-muted">{o.about}</span>
-                    )}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+      <ul className="max-h-96 overflow-y-auto">
+        {shown.map((o) => (
+          <li key={o.key}>
+            <button
+              type="button"
+              className="flex w-full flex-col rounded px-2 py-1 text-left hover:bg-canvas-subtle focus:bg-canvas-subtle focus:outline-none"
+              onClick={() => onPick(o.pick)}
+            >
+              <span className="text-sm">{o.name}</span>
+              <span className="text-xs text-fg-muted">{o.about}</span>
+            </button>
+          </li>
         ))}
-      </div>
+      </ul>
     </section>
   )
 }

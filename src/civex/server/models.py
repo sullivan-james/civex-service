@@ -3246,6 +3246,17 @@ class RunApprovalResponse(BaseModel):
     until: datetime | None = None
 
 
+class RunKeptResponse(BaseModel):
+    """An output a run keeps (`keep: true` in its workflow), of every record it
+    ran on: `GET /runs/{id}/kept/{port}` downloads it."""
+
+    step: str = Field(description="The step that gave it.")
+    port: str
+    kind: str = Field(description="table, files or value.")
+    files: int = Field(description="How many files: more than one come as a zip.")
+    size: int = Field(description="Bytes in all.")
+
+
 class WorkflowRunResponse(BaseModel):
     """One run of a workflow, as a host reads it (`GET /runs`): the stable,
     small form of a job. `log` and `steps` are only in the single-run read."""
@@ -3414,6 +3425,11 @@ class WorkflowRunResponse(BaseModel):
     )
     preparing_total: int | None = Field(
         default=None, description="Records to read in before its first step."
+    )
+    kept: list[RunKeptResponse] = Field(
+        default_factory=list,
+        description="The outputs it keeps to download, when the caller may see "
+        "what it did.",
     )
     has_setup: bool = Field(
         default=False,

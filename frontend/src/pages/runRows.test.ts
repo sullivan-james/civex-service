@@ -35,12 +35,12 @@ describe('runRows', () => {
           { level: 'warn', step: 'files', message: 'odd', record: null },
         ],
         steps: [
-          step('files', 'completed', { plugin: 'civex.step' }),
+          step('files', 'completed', { plugin: 'run' }),
           step('rows', 'completed', {
-            plugin: 'civex.step',
+            plugin: 'run',
             saved: { created: 1, updated: 0, unchanged: 0, not_saved: 2 },
           }),
-          step('tidy', 'completed', { plugin: 'civex.step' }),
+          step('tidy', 'completed', { plugin: 'run' }),
         ],
       }) as RunRow,
     )
@@ -60,18 +60,18 @@ describe('runRows', () => {
         total: 40,
         steps: [
           step('read', 'completed', {
-            plugin: 'civex.step',
+            plugin: 'run',
             duration_seconds: 4,
             built: { setup: [], packages: [], packages_more: 0 },
             prepared_seconds: 12,
           }),
           step('clean', 'running', {
             name: 'Clean names',
-            plugin: 'civex.step',
+            plugin: 'run',
             started_at: '2026-12-02T10:01:00Z',
             records: { success: 12 },
           }),
-          step('check', 'pending', { plugin: 'civex.step' }),
+          step('check', 'pending', { plugin: 'run' }),
         ],
       }),
     )
@@ -93,7 +93,7 @@ describe('runRows', () => {
     const r = run({
       status: 'pending',
       stage: 'waiting_for_runner',
-      steps: [step('clean', 'pending', { plugin: 'civex.step' })],
+      steps: [step('clean', 'pending', { plugin: 'run' })],
     })
     const rows = runRows(r)
     expect(notStarted(r)).toBe(true)
@@ -112,7 +112,7 @@ describe('runRows', () => {
         stage: 'preparing',
         stage_since: '2026-12-02T10:00:10Z',
         // A runner has claimed the step, which is setting up its environment.
-        steps: [step('clean', 'running', { plugin: 'civex.step' })],
+        steps: [step('clean', 'running', { plugin: 'run' })],
       }),
     )
     expect(rows.find((x) => x.id === 'step:clean')!.state).toBe('waiting')
@@ -182,23 +182,6 @@ describe('runRows', () => {
     expect(last(rows).state).toBe('warning')
   })
 
-  it('the saving step is the Save changes row, not a step', () => {
-    const rows = runRows(
-      run({
-        status: 'completed',
-        steps: [
-          step('a', 'completed'),
-          step('apply', 'completed', {
-            plugin: 'civex.apply@1',
-            duration_seconds: 2,
-          }),
-        ],
-      }),
-    )
-    expect(rows.map((r) => r.label)).toEqual(['Summary', 'A', 'Save changes'])
-    expect(last(rows).step?.step_id).toBe('apply')
-  })
-
   it('a queued run with program steps shows Set up environment waiting', () => {
     const rows = runRows(
       run({ status: 'pending', stage: 'queued', has_setup: true, steps: [] }),
@@ -220,14 +203,14 @@ describe('runRows', () => {
         status: 'failed',
         steps: [
           step('a', 'failed', {
-            plugin: 'civex.step',
+            plugin: 'run',
             built: {
               setup: [{ command: 'fetch deps', exit_code: 22 }],
               packages: [],
               packages_more: 0,
             },
           }),
-          step('b', 'skipped', { plugin: 'civex.step' }),
+          step('b', 'skipped', { plugin: 'run' }),
         ],
       }),
     )

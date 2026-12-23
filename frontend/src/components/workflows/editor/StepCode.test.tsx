@@ -3,7 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { WorkflowFilesProvider } from '../WorkflowFiles'
 import { ThemeProvider } from '../../../hooks/useTheme'
 import { StepCode, freeName, NEW_SCRIPT_LANGUAGES } from './StepCode'
-import type { DraftRun } from '../../../utils/workflowModel'
 
 vi.mock('../../../api/workflows', async (original) => ({
   ...(await original<typeof import('../../../api/workflows')>()),
@@ -14,9 +13,7 @@ vi.mock('../../../api/workflows', async (original) => ({
   },
 }))
 
-const base: DraftRun = { command: '', files: [] }
-
-function show(run: DraftRun, scripts: Record<string, string> = {}) {
+function show(run: string, scripts: Record<string, string> = {}) {
   const onScripts = vi.fn()
   const onChange = vi.fn()
   render(
@@ -46,20 +43,16 @@ beforeAll(() => {
 
 describe('a command step', () => {
   it('offers New script in R, Python and shell, and fills Run', () => {
-    const { onScripts, onChange } = show(base)
+    const { onScripts, onChange } = show('')
     fireEvent.click(screen.getByRole('button', { name: 'Python' }))
     expect(onScripts).toHaveBeenCalledWith({ 'steps/w/clean.py': '' })
-    expect(onChange).toHaveBeenCalledWith({
-      command: 'python clean.py',
-      files: [],
-    })
+    expect(onChange).toHaveBeenCalledWith('python clean.py')
   })
 
   it('opens the script its Run line names', async () => {
-    const { onScripts } = show(
-      { ...base, command: 'python clean.py' },
-      { 'steps/w/clean.py': 'print(1)' },
-    )
+    const { onScripts } = show('python clean.py', {
+      'steps/w/clean.py': 'print(1)',
+    })
     expect(await screen.findByText('clean.py')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Python' })).toBeNull()
     expect(onScripts).not.toHaveBeenCalled()

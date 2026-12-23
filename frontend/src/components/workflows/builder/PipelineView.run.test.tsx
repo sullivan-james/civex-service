@@ -15,7 +15,7 @@ const watchTry = vi.hoisted(() =>
 )
 vi.mock('../../../api/workflows', async (original) => ({
   ...(await original<typeof import('../../../api/workflows')>()),
-  workflowsApi: { sources: vi.fn().mockResolvedValue([]), tryMany, watchTry },
+  workflowsApi: { tryMany, watchTry },
 }))
 const record = {
   id: 'rec-1',
@@ -36,11 +36,12 @@ vi.mock('../../../hooks/useFeatures', () => ({
 
 const run = (id: string): DraftStep => ({
   id,
-  plugin: '',
+  uses: '',
   config: {},
-  inputs: {},
+  gets: {},
+  gives: {},
   condition: '',
-  run: { command: 'x', files: [] },
+  run: 'x',
 })
 
 const exec = (step_id: string, outputs: Record<string, unknown>) => ({
@@ -70,7 +71,7 @@ function show(
               draft={draft}
               kind="Recording"
               plugins={[]}
-              flows={flowOf(draft, [], [])}
+              flows={flowOf(draft, [])}
               loopOf={() => null}
               needs={() => false}
               startNeeds={false}
@@ -178,17 +179,18 @@ describe('running on the sample from the pipeline', () => {
             log: null,
             steps: [
               exec('read', {
-                table: {
-                  encoding: 'inline',
-                  columns: ['Selection', 'Annotation'],
-                  data: {
-                    Selection: [1, 2, 3, 4],
-                    Annotation: ['y', 'm', 'y', 'n'],
+                ports: {
+                  calls: {
+                    kind: 'table',
+                    count: 4,
+                    columns: ['Selection', 'Annotation'],
                   },
                 },
                 log: ['x'],
               }),
-              exec('clean', { Annotation: 'Y' }),
+              exec('clean', {
+                ports: { verdict: { kind: 'value', value: 'Y' } },
+              }),
             ],
           },
         },
@@ -207,7 +209,8 @@ describe('running on the sample from the pipeline', () => {
       expect(screen.getByRole('button', { name: /^Test$/ })).toBeEnabled(),
     )
     await user.click(screen.getByRole('button', { name: /^Test$/ }))
-    const line = await screen.findByText('table · 4 rows × 2 cols')
+    const line = await screen.findByText('calls · 4 rows × 2 cols')
+    expect(line).toHaveAttribute('title', 'Selection, Annotation')
     // Test is one trial of every step, as a real run is.
     expect(tryMany).toHaveBeenCalledWith(
       'v1',
@@ -220,11 +223,7 @@ describe('running on the sample from the pipeline', () => {
       {},
       expect.any(String),
     )
-    expect(screen.getByText('Annotation: Y')).toBeInTheDocument()
-    // One line by default; the first rows on a click.
-    expect(screen.queryByText('Selection')).toBeNull()
-    await user.click(line)
-    expect(screen.getByText('Selection')).toBeInTheDocument()
+    expect(screen.getByText('verdict: Y')).toBeInTheDocument()
     // A card's own Run runs up to that step.
     await user.click(screen.getByRole('button', { name: 'Test up to step 1' }))
     expect(tryMany).toHaveBeenLastCalledWith(
@@ -263,11 +262,7 @@ describe('a test as it goes', () => {
         { id: 'clean', state: 'waiting', seconds: null, log: [] },
       ],
     })
-    const built = {
-      ...run('read'),
-      run: { ...run('read').run!, setup: ['pip install pandas'] },
-    }
-    render(show('v1', [], [built, run('clean')]))
+    render(show('v1', [], [run('read'), run('clean')]))
     const user = userEvent.setup()
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /^Test$/ })).toBeEnabled(),

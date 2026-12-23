@@ -1,13 +1,10 @@
-import { useRef, useState } from 'react'
 import { useLocation } from 'react-router'
-import type { StepInfo, IOSpec } from '../../../api/steps'
-import { CheckRow, Field, Input, SegmentedControl, Select } from '../../ui'
+import type { StepInfo } from '../../../api/steps'
+import { CheckRow, Input, Select } from '../../ui'
 import {
-  brokenInputs,
-  inputLabel,
   missingSettings,
   settingsOf,
-  sourcesFor,
+  type Setting,
 } from '../../../utils/pluginSettings'
 import {
   CONDITION_OPS,
@@ -16,71 +13,44 @@ import {
   type ConditionOp,
 } from '../../../utils/stepCondition'
 import {
-  INPUT_SOURCE,
+  givesOf,
+  missingGets,
+  portNames,
+  portsAbove,
+  SAVE,
+  type Port,
+} from '../../../utils/stepPorts'
+import {
+  isCode,
+  renamePort,
   type DraftInput,
   type DraftStep,
 } from '../../../utils/workflowModel'
 import { SettingControl, type SettingContext } from './SettingControl'
-import { SaveSentence } from './SaveSentence'
+import { SaveSentence, SENTENCE_KEYS } from './SaveSentence'
 import { TABLE_KEYS, TableEditor } from './TableEditor'
-import { StepSays } from './StepSays'
 import { RunStepFields } from '../editor/RunStepFields'
-import { ComesFrom } from '../editor/ComesFrom'
-import { findSource, useSources } from '../editor/SourceChooser'
+import { Gets, Gives } from '../editor/StepPorts'
 import { useSample } from '../Sample'
 import { gaveOf } from '../../../utils/stepGave'
-import type { IoKind, StarterIo } from '../../../utils/starterCode'
 import type { Problems } from '../../../utils/workflowChecks'
 
-import { CATEGORY_LABELS, GROUP_ORDER } from './StepChooser'
+/** The Save settings that say something only when it gets what they are
+ * about. */
+const SAVE_NEEDS: Record<string, 'rows' | 'files' | 'value'> = {
+  columns: 'rows',
+  optional_columns: 'rows',
+  value_maps: 'rows',
+  file_field: 'files',
+  filename_pattern: 'files',
+  value_field: 'value',
+}
 
-/** What a step loaded without a kind says (nothing in the builder makes one). */
-export const KINDLESS =
-  "This step doesn't say what it does: choose it here or remove the step."
-
-/** The actions to choose from, grouped by what they do, each by its name. */
-export function ActionSelect({
-  value,
-  plugins,
-  onChange,
-  id,
-}: {
-  value: string
-  plugins: StepInfo[]
-  onChange: (pluginId: string) => void
-  id?: string
-}) {
-  const groups = new Map<string, StepInfo[]>()
-  const ordered = [...plugins].sort((a, b) => a.name.localeCompare(b.name))
-  for (const p of ordered) {
-    const group = CATEGORY_LABELS[p.category] ?? 'Other'
-    groups.set(group, [...(groups.get(group) ?? []), p])
-  }
-  return (
-    <Select
-      size="sm"
-      id={id}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      {/* Only a step loaded without a kind has none; nothing makes one. */}
-      {!value && <option value="">—</option>}
-      {value && !plugins.some((p) => p.id === value) && (
-        <option value={value}>{`${value} (not installed)`}</option>
-      )}
-      {[...groups]
-        .sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))
-        .map(([group, items]) => (
-          <optgroup key={group} label={group}>
-            {items.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-    </Select>
-  )
+/** Whether a Save step that gets these needs a setting shown. A table's rows
+ * name their own files, so only files without one need a field. */
+function saveShows(key: string, gets: Record<string, string>): boolean {
+  const need = SAVE_NEEDS[key]
+  return !need || (!!gets[need] && (need !== 'files' || !gets.rows))
 }
 
 interface Props {
@@ -92,22 +62,18 @@ interface Props {
   ctx: Omit<SettingContext, 'config' | 'settings'>
   errors: string[]
   onChange: (step: DraftStep) => void
-  onChangePlugin: (pluginId: string) => void
+  /** Several steps changed at once (a port renamed where it is taken too). */
+  onChangeSteps: (steps: DraftStep[]) => void
   /** Whether the settings left blank are shown as missing yet. */
   showMissing: boolean
   /** The line of the commands the last test failed on, and its setter. */
   failedLine?: number | null
-  /** What its script was given in the last test, by variable. */
-  given?: Record<string, string>
   onFailedLine?: (line: number | null) => void
-  /** The YAML on screen and the scripts being edited. */
-  content?: string
+  /** The scripts being edited. */
   scripts?: Record<string, string>
   onScripts?: (scripts: Record<string, string>) => void
   /** What a step that runs commands needs to know of its workflow. */
   runCtx?: {
-    fileFields: { value: string; label: string }[]
-    kind: string
     problems: Problems
     /** The workflow's secrets, by name. */
     secrets: string[]
@@ -116,26 +82,15 @@ interface Props {
 
 function ConditionEditor({
   step,
-  index,
-  steps,
-  inputs,
-  plugins,
+  ports,
   onChange,
-}: Pick<
-  Props,
-  'step' | 'index' | 'steps' | 'inputs' | 'plugins' | 'onChange'
->) {
+}: Pick<Props, 'step' | 'onChange'> & { ports: Port[] }) {
   const parsed = readCondition(step.condition)
   const on = step.condition.trim() !== ''
-  const { fitting } = sourcesFor(
-    { name: '', type: 'any', required: false, description: '' },
-    index,
-    steps,
-    inputs,
-    plugins,
+  // An `if:` reads values, by a name with no dash (that is a minus there).
+  const sources = ports.filter(
+    (p) => p.kind === 'value' && !p.name.includes('-'),
   )
-  // An `if:` reads `step.output`, so a step id with a dash can't be named.
-  const sources = fitting.filter((s) => /^[A-Za-z_]\w*\./.test(s.ref))
   const set = (ref: string, op: ConditionOp, value: string) =>
     onChange({ ...step, condition: writeCondition({ ref, op, value }) })
   return (
@@ -145,12 +100,12 @@ function ConditionEditor({
       title="Only run this step when…"
       onChange={(checked) => {
         if (!checked) onChange({ ...step, condition: '' })
-        else if (sources[0]) set(sources[0].ref, 'set', '')
+        else if (sources[0]) set(sources[0].name, 'set', '')
       }}
       disabled={!on && sources.length === 0}
       description={
         !on && sources.length === 0
-          ? 'A step can only depend on what an earlier step gives.'
+          ? 'It can depend on a value that is asked for or that a step above gives.'
           : undefined
       }
     >
@@ -162,12 +117,12 @@ function ConditionEditor({
             value={parsed.ref}
             onChange={(e) => set(e.target.value, parsed.op, parsed.value)}
           >
-            {!sources.some((s) => s.ref === parsed.ref) && (
+            {!sources.some((s) => s.name === parsed.ref) && (
               <option value={parsed.ref}>{parsed.ref}</option>
             )}
             {sources.map((s) => (
-              <option key={s.ref} value={s.ref}>
-                {s.label}
+              <option key={s.name} value={s.name}>
+                {s.name}
               </option>
             ))}
           </Select>
@@ -207,54 +162,110 @@ function ConditionEditor({
   )
 }
 
-export function StepCard(props: Props) {
-  const {
-    step,
-    index,
-    steps,
-    inputs,
-    plugins,
-    ctx,
-    errors,
-    onChange,
-    onChangePlugin,
-    showMissing,
-    runCtx,
-    content = '',
-    scripts = {},
-    onScripts = () => {},
-    failedLine = null,
-    given,
-    onFailedLine = () => {},
-  } = props
-  const plugin = plugins.find((p) => p.id === step.plugin)
-  const insertRef = useRef<((text: string) => void) | null>(null)
-  // What a commands step gets and gives, with each one's kind, for the code
-  // it can start from: the kinds come from the sources and the last Run.
-  const { data: sourceGroups } = useSources(content, scripts, index)
-  const ranHere = useSample().steps[step.id]
-  const io: StarterIo | undefined = step.run
-    ? (() => {
-        const gets = Object.entries(step.inputs)
-          .filter(([, ref]) => ref)
-          .map(([name, ref]) => {
-            const found = findSource(sourceGroups, ref)
-            return {
-              name,
-              kind: (found?.entry.kind ?? 'value') as IoKind,
-              from:
-                found?.group.origin === 'step'
-                  ? `step ${found.group.step}`
-                  : undefined,
-            }
-          })
-        const gives = gaveOf(ranHere?.exec).map((g) => ({
-          name: g.name,
-          kind: g.kind as IoKind,
-        }))
-        return { gets, gives }
-      })()
-    : undefined
+/** The settings of one of civex's own steps. Save's follow what it gets:
+ * rows go in fields by column, files in one field, and neither sets values on
+ * the records the workflow runs on. */
+function Settings({
+  step,
+  info,
+  ctx,
+  tested,
+  showMissing,
+  onChange,
+}: Pick<Props, 'step' | 'ctx' | 'showMissing' | 'onChange'> & {
+  info: StepInfo
+  /** The columns of the rows a Save step gets, in the last test. */
+  tested?: string[]
+}) {
+  const settings = settingsOf(info)
+  const missing = new Set(missingSettings(step, info).map((s) => s.key))
+  // Several settings change in one update, or the last would undo the others.
+  const setSome = (values: Record<string, unknown>) =>
+    onChange({ ...step, config: { ...step.config, ...values } })
+  const saves = step.uses === SAVE
+  const rows = saves && !!step.gets.rows
+  const unit = rows ? 'row' : saves && step.gets.files ? 'file' : null
+  const kind = String(step.config.schema || ctx.schema)
+  const shown = settings.filter(
+    (s) =>
+      !saves ||
+      (saveShows(s.key, step.gets) &&
+        !TABLE_KEYS.includes(s.key) &&
+        !(unit && SENTENCE_KEYS.includes(s.key)) &&
+        // (values alone are set on the records the workflow runs on)
+        (unit || !['if_exists', 'match_on'].includes(s.key))),
+  )
+  // What a Save step gets a value or files for has to be said.
+  const needed = (s: Setting) =>
+    missing.has(s.key) ||
+    (['value_field', 'file_field'].includes(s.key) && !step.config[s.key])
+  const more = (s: Setting) => s.hint.advanced && s.key !== 'value_field'
+  const control = (s: Setting) => (
+    <SettingControl
+      key={s.key}
+      setting={s}
+      value={step.config[s.key]}
+      onChange={(v) => setSome({ [s.key]: v })}
+      onChangeSome={setSome}
+      ctx={{ ...ctx, config: step.config, settings }}
+      missing={showMissing && needed(s)}
+    />
+  )
+  return (
+    <>
+      {unit && (
+        <SaveSentence
+          config={step.config}
+          kind={kind}
+          unit={unit}
+          schemas={ctx.schemas}
+          onChange={setSome}
+        />
+      )}
+      {rows && (
+        <TableEditor
+          config={step.config}
+          schema={ctx.schemas.find((x) => x.name === kind)}
+          schemas={ctx.schemas}
+          tested={tested}
+          onChange={setSome}
+        />
+      )}
+      {shown.filter((s) => !more(s)).map(control)}
+      {shown.filter(more).map(control)}
+    </>
+  )
+}
+
+/** What is inside a step's card: what it gets, what it does, what it gives
+ * and when it runs. (`PipelineView` has its number, name and actions.) */
+export function StepCard({
+  step,
+  index,
+  steps,
+  inputs,
+  plugins,
+  ctx,
+  errors,
+  onChange,
+  onChangeSteps,
+  showMissing,
+  runCtx,
+  scripts = {},
+  onScripts = () => {},
+  failedLine = null,
+  onFailedLine = () => {},
+}: Props) {
+  const info = plugins.find((p) => p.id === step.uses)
+  const sample = useSample()
+  const ports = portsAbove(index, steps, inputs, plugins)
+  const gives = givesOf(step, plugins)
+  const rows = ports.find((p) => p.name === step.gets.rows)
+  const table = gaveOf(
+    rows && rows.from !== null
+      ? sample.steps[steps[rows.from].id]?.exec
+      : undefined,
+  ).find((g) => g.name === rows?.name)
   // A step just added opens with its first control focused.
   const focusFirst = (useLocation().state as { focus?: boolean } | null)?.focus
   const firstControl = (el: HTMLDivElement | null) => {
@@ -263,227 +274,91 @@ export function StepCard(props: Props) {
         '.cm-content, select, input, textarea',
       )?.focus()
   }
-  const settings = settingsOf(plugin)
-  const missing = new Set(missingSettings(step, plugin).map((s) => s.key))
-  const broken = new Set(brokenInputs(step, index, steps).map(([k]) => k))
-  const settingCtx: SettingContext = { ...ctx, config: step.config, settings }
-  // Several settings change in one update, or the last would undo the others.
-  const setSome = (values: Record<string, unknown>) =>
-    onChange({ ...step, config: { ...step.config, ...values } })
-  const setConfig = (key: string, value: unknown) => setSome({ [key]: value })
-  // A setting that depends on another (the folder, once "A folder" is chosen)
-  // is shown only then.
-  const parts = {
-    fields: settings.some((s) => s.key === 'field_mapping'),
-    split: settings.some((s) => s.key === 'delimiters'),
-  }
-  // A step that saves either the rows of a table or files shows only the
-  // settings of the one chosen (`inputs` `rows`/`earlier` or `files`).
-  const twoModes = settings.some((s) => s.key === 'file_field')
-  const [filesMode, setFilesMode] = useState(
-    !!(step.inputs.files || step.config.file_field),
-  )
-  const modeKeys = (files: boolean) =>
-    files
-      ? ['field_mapping', 'optional_columns', 'as_written', 'first_row']
-      : ['file_field', 'filename_pattern']
-  const hasTable = (parts.fields && !(twoModes && filesMode)) || parts.split
-  const shown = settings.filter((s) => {
-    if (hasTable && TABLE_KEYS.includes(s.key)) return false // the table editor's
-    if (twoModes && modeKeys(filesMode).includes(s.key)) return false
-    // (the sentence owns these on the rows side)
-    if (twoModes && !filesMode && ['schema', 'match_on'].includes(s.key))
-      return false
-    const when = s.hint.when
-    if (!when) return true
-    const governing = settings.find((o) => o.key === when.setting)
-    const current = step.config[when.setting] ?? governing?.default
-    return when.is.includes(String(current ?? ''))
-  })
-  const more = (s: (typeof settings)[number]) =>
-    s.hint.advanced || (twoModes && s.key === 'if_exists')
-  const basic = shown.filter((s) => !more(s))
-  const advanced = shown.filter(more)
-  const control = (s: (typeof settings)[number]) => (
-    <SettingControl
-      key={s.key}
-      setting={s}
-      value={step.config[s.key]}
-      onChange={(v) => setConfig(s.key, v)}
-      onChangeSome={setSome}
-      ctx={settingCtx}
-      missing={showMissing && missing.has(s.key)}
-    />
-  )
-
-  // The card around it (`PipelineView`) carries the step's number, name and
-  // actions: this is only what is inside.
+  const needs = showMissing ? missingGets(step, plugins) : []
   return (
-    <>
-      <div className="space-y-3" data-step={step.id} ref={firstControl}>
-        <ComesFrom
-          step={step}
-          index={index}
-          content={content}
+    <div className="space-y-3" data-step={step.id} ref={firstControl}>
+      {!isCode(step) && !info && (
+        <p className="text-sm text-danger">
+          {step.uses
+            ? `This version of Civex has no step called ${step.uses}.`
+            : 'This step doesn’t say what it does. Remove it and add another.'}
+        </p>
+      )}
+      <Gets
+        step={step}
+        ports={ports}
+        slots={isCode(step) ? undefined : (info?.gets ?? [])}
+        onChange={onChange}
+      />
+      {needs.map((slot) => (
+        <p key={slot.name} className="text-xs text-danger">
+          Choose the {slot.name} it gets.
+        </p>
+      ))}
+      {step.run !== undefined && runCtx ? (
+        <RunStepFields
+          id={step.id}
+          run={step.run}
+          secrets={runCtx.secrets}
+          problems={runCtx.problems}
+          failedLine={failedLine}
+          io={{
+            gets: Object.entries(step.gets).map(([name, port]) => ({
+              name,
+              kind: ports.find((p) => p.name === port)?.kind ?? 'files',
+            })),
+            gives: gives.map((g) => ({
+              name: g.name,
+              kind: g.kind ?? 'files',
+            })),
+          }}
           scripts={scripts}
-          specs={
-            step.run !== undefined
-              ? undefined
-              : (plugin?.inputs ?? []).filter(
-                  (spec) =>
-                    // civex fills it with what is chosen at the run.
-                    spec.name !== 'provided' &&
-                    (!twoModes ||
-                      (filesMode
-                        ? spec.name === 'files'
-                        : spec.name === 'rows' ||
-                          (spec.name === 'earlier' && !!step.inputs.earlier))),
-                )
-          }
-          given={
-            plugin?.inputs?.some((i) => i.name === 'provided') &&
-            (step.config.source ?? 'run') === 'run'
-              ? 'The files chosen each time the workflow is run.'
-              : undefined
-          }
-          onChange={onChange}
+          onScripts={onScripts}
+          onChange={(run) => {
+            onFailedLine(null)
+            onChange({ ...step, run })
+          }}
         />
-        {step.run !== undefined && runCtx ? (
-          <RunStepFields
-            id={step.id}
-            run={step.run}
-            fileFields={runCtx.fileFields}
-            secrets={runCtx.secrets}
-            problems={runCtx.problems}
-            failedLine={failedLine}
-            given={given}
-            insertRef={insertRef}
-            io={io}
-            scripts={scripts}
-            onScripts={onScripts}
-            onChange={(run) => {
-              if (run.command !== step.run?.command) onFailedLine(null)
-              onChange({
-                ...step,
-                run,
-              })
-            }}
-          />
-        ) : (
-          <>
-            {!twoModes && (
-              <StepSays
-                step={step}
-                index={index}
-                steps={steps}
-                inputs={inputs}
-                plugins={plugins}
-                ctx={settingCtx}
-              />
-            )}
-            {!twoModes && (
-              <Field
-                label="What it does"
-                info={plugin?.description || undefined}
-                error={!step.plugin ? KINDLESS : undefined}
-              >
-                <ActionSelect
-                  value={step.plugin}
-                  plugins={plugins}
-                  onChange={onChangePlugin}
-                />
-              </Field>
-            )}
-
-            {twoModes && (
-              <SegmentedControl
-                label="What to save"
-                value={filesMode ? 'files' : 'rows'}
-                options={[
-                  { value: 'rows', label: 'Rows of a table' },
-                  { value: 'files', label: 'Files, one record each' },
-                ]}
-                onChange={(m) => {
-                  const files = m === 'files'
-                  setFilesMode(files)
-                  const drop = modeKeys(!files)
-                  onChange({
-                    ...step,
-                    config: Object.fromEntries(
-                      Object.entries(step.config).filter(
-                        ([k]) => !drop.includes(k),
-                      ),
-                    ),
-                    inputs: Object.fromEntries(
-                      Object.entries(step.inputs).filter(([k]) =>
-                        files ? k === 'files' : k !== 'files',
-                      ),
-                    ),
-                  })
-                }}
-              />
-            )}
-            {twoModes && !filesMode && (
-              <SaveSentence
-                config={step.config}
-                schemas={ctx.schemas}
-                onChange={setSome}
-              />
-            )}
-            {basic.map(control)}
-            {hasTable && (
-              <TableEditor
-                config={step.config}
-                schema={ctx.schemas.find((x) => x.name === step.config.schema)}
-                schemas={ctx.schemas}
-                recordKind={ctx.schema}
-                parts={parts}
-                content={content}
-                scripts={scripts}
-                index={index}
-                onChange={setSome}
-              />
-            )}
-          </>
-        )}
-
-        <div className="space-y-3">
-          {advanced.map(control)}
-          {step.inputs.earlier && (
-            <p className="flex flex-wrap items-center gap-2 text-sm">
-              Also treat the rows of {step.inputs.earlier.split('.')[1]} as
-              already saved
-              <button
-                type="button"
-                className="text-accent"
-                onClick={() => {
-                  const rest = { ...step.inputs }
-                  delete rest.earlier
-                  onChange({ ...step, inputs: rest })
-                }}
-              >
-                Remove
-              </button>
-            </p>
-          )}
-          <ConditionEditor
+      ) : (
+        info && (
+          <Settings
             step={step}
-            index={index}
-            steps={steps}
-            inputs={inputs}
-            plugins={plugins}
+            info={info}
+            ctx={ctx}
+            tested={table?.kind === 'table' ? table.columns : undefined}
+            showMissing={showMissing}
             onChange={onChange}
           />
-        </div>
-
-        {errors.length > 0 && (
-          <ul className="list-disc pl-5 text-xs text-danger">
-            {errors.map((e, i) => (
-              <li key={i}>{e}</li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </>
+        )
+      )}
+      <Gives
+        step={step}
+        shown={gives}
+        taken={portNames(steps, inputs, plugins)}
+        onRename={(from, to) => {
+          // One that gives all of its own names none: say them, then rename.
+          const named = steps.map((s) =>
+            s === step && !isCode(s) && Object.keys(s.gives).length === 0
+              ? {
+                  ...s,
+                  gives: Object.fromEntries(
+                    gives.map((g) => [g.name, { slot: g.name }]),
+                  ),
+                }
+              : s,
+          )
+          onChangeSteps(renamePort(named, from, to))
+        }}
+        onChange={onChange}
+      />
+      <ConditionEditor step={step} ports={ports} onChange={onChange} />
+      {errors.length > 0 && (
+        <ul className="list-disc pl-5 text-xs text-danger">
+          {errors.map((e, i) => (
+            <li key={i}>{e}</li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }

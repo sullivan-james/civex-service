@@ -154,17 +154,13 @@ function answer(extra: Record<string, unknown> = {}) {
         plugin: 'x',
         status: 'success',
         duration_seconds: 1,
-        inputs: {
-          title: 'old',
-          sheet: { file: 'a.csv', size: 1200, type: 'text/csv' },
-        },
-        outputs: { slope: 0.5 },
+        inputs: { calls: { kind: 'table', count: 2, columns: ['title'] } },
+        outputs: { ports: { slope: { kind: 'value', value: '0.5' } } },
         job_id: 'j1',
         record_id: 'rec-1',
         clipped: false,
       })
     if (url.includes('/undo')) return json(revert(2))
-    if (url.includes('/artifacts')) return json([])
     if (url.includes('/workflows')) return json([])
     return json({ ...run, ...extra })
   })
@@ -250,10 +246,8 @@ describe('RunPage', () => {
     expect(
       await within(step).findByText('Gave on this record'),
     ).toBeInTheDocument()
-    expect(
-      within(step).getByText('a.csv · 1.2KB · text/csv'),
-    ).toBeInTheDocument()
-    expect(within(step).getByText(/slope/)).toBeInTheDocument()
+    expect(within(step).getByText(/calls · 2 rows/)).toBeInTheDocument()
+    expect(within(step).getByText('slope: 0.5')).toBeInTheDocument()
   })
 
   it('says how long step details are kept once they are gone', async () => {
@@ -447,21 +441,15 @@ describe('RunPage', () => {
       ],
     }
 
-    it('shows each step as a card: what it got, from where, and what it saved', async () => {
+    it('shows each step as a card: what it got and what it saved', async () => {
       page(answer(ocean))
       await row(1)
       const first = await screen.findByLabelText('Step 1')
-      expect(
-        within(first).getByText('8 files from the upload'),
-      ).toBeInTheDocument()
+      expect(within(first).getByText('provided (8)')).toBeInTheDocument()
       await row(2)
       const second = screen.getByLabelText('Step 2')
-      expect(
-        within(second).getByText(/8 files from step 1/),
-      ).toBeInTheDocument()
-      expect(within(second).getByLabelText('Proposed')).toHaveTextContent(
-        'Proposed: 8 new',
-      )
+      expect(within(second).getByText('files (8)')).toBeInTheDocument()
+      expect(second).toHaveTextContent('Saved 8 new')
       expect(
         within(second).getByRole('link', { name: /rec-9/ }),
       ).toHaveAttribute('href', '/records/rec-9')
@@ -471,9 +459,7 @@ describe('RunPage', () => {
       page(answer(ocean))
       await row(3)
       const third = await screen.findByLabelText('Step 3')
-      expect(within(third).getByLabelText('Proposed')).toHaveTextContent(
-        '2 not saved · 6 files not for this step',
-      )
+      expect(third).toHaveTextContent('2 not saved · 6 files not for this step')
       const why = within(third).getByLabelText('Not saved')
       expect(why).toHaveTextContent('2 files not saved:')
       expect(why).toHaveTextContent('x_sel_01.ctr… and 1 more')
@@ -504,81 +490,6 @@ describe('RunPage', () => {
       await row(2)
       await screen.findByLabelText('Step 2')
       expect(screen.queryByRole('link', { name: /rec-9/ })).toBeNull()
-    })
-
-    it('says what each step does, in the builder’s words', async () => {
-      const yaml = [
-        'name: match',
-        'record_schema: recording',
-        'steps:',
-        '  - id: files',
-        '    plugin: civex.files@1',
-        '    config: {source: run}',
-        '  - id: save-wavs',
-        '    plugin: civex.save_records@1',
-        '    inputs: {files: files.files}',
-        "    config: {schema: selection, filename_pattern: 'sel_(\\d+)\\.wav$'}",
-        '  - id: save-ctr',
-        '    plugin: civex.save_records@1',
-        '    inputs: {files: files.files}',
-        "    config: {schema: selection, filename_pattern: 'sel_(\\d+)\\.ctr$'}",
-      ].join('\n')
-      const io = (name: string, type = 'list') => ({
-        name,
-        type,
-        required: true,
-        description: '',
-      })
-      const plugins = [
-        {
-          id: 'civex.files@1',
-          name: 'Files',
-          description: 'Takes files',
-          category: 'files',
-          capabilities: [],
-          inputs: [],
-          outputs: [io('files')],
-          config_schema: { properties: { source: { type: 'string' } } },
-        },
-        {
-          id: 'civex.save_records@1',
-          name: 'Save records',
-          description: 'Saves records',
-          category: 'records',
-          capabilities: ['create_record'],
-          inputs: [io('files')],
-          outputs: [
-            io('created', 'number'),
-            { ...io('not_saved'), detail: true },
-          ],
-          config_schema: {
-            properties: { schema: { type: 'string' } },
-            'x-civex-says': 'Saves {files} as {schema}',
-          },
-        },
-      ]
-      const base = answer({ ...ocean, workflow: 'match' })
-      page(
-        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = String(input)
-          if (url.includes('/workflows/match'))
-            return json({ name: 'match', stem: 'match', content: yaml })
-          if (url.endsWith('/workflows'))
-            return json([{ name: 'match', stem: 'match' }])
-          if (url.endsWith('/steps')) return json(plugins)
-          if (url.endsWith('/schemas') || url.endsWith('/collections'))
-            return json([])
-          return base(input, init)
-        }),
-      )
-      await row(2)
-      const second = await screen.findByLabelText('Step 2')
-      await within(second).findByText(/^Saves/)
-      expect(
-        within(second).getByText(/8 files from step 1/),
-      ).toBeInTheDocument()
-      expect(screen.queryByText(/\bwould\b/)).toBeNull()
-      expect(screen.queryByText(/^test$/)).toBeNull()
     })
   })
 })

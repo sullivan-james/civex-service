@@ -1,24 +1,22 @@
 import { api } from './client'
+import type { PortKind } from '../utils/workflowModel'
 
-export interface IOSpec {
+/** A port one of civex's own steps gets or gives. */
+export interface Slot {
   name: string
-  type: string
+  kind: PortKind
   required: boolean
   description: string
-  /** A result to show after a Try, not one a later step is offered. */
-  detail?: boolean
 }
 
+/** One of civex's own steps: its `step.yaml`. */
 export interface StepInfo {
+  /** What a step's `uses:` says (`civex/records`). */
   id: string
   name: string
   description: string
-  category: string
-  capabilities: string[]
-  // null = step declared no contract in this direction; [] = it declared
-  // it has none (see BuiltinStep.inputs)
-  inputs: IOSpec[] | null
-  outputs: IOSpec[] | null
+  gets: Slot[]
+  gives: Slot[]
   config_schema: {
     properties?: Record<string, ConfigProperty>
     required?: string[]

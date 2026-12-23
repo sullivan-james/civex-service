@@ -142,7 +142,9 @@ def test_replacing_a_file_and_pruning_its_old_version_frees_the_old_bytes(
             2,
         ) and first.sha256 != second.sha256
         assert ctx.file_svc.exists(first.sha256) and ctx.file_svc.exists(second.sha256)
-        # a version that exists keeps its bytes: collecting now frees nothing of either
+        # a version that exists keeps its bytes: collecting now frees nothing of either,
+        # nor once every reference has been worked out again
+        ctx.gc_svc.rebuild_references()
         ctx.gc_svc.run(dry_run=False, grace_days=0)
         assert ctx.file_svc.exists(first.sha256) and ctx.file_svc.exists(second.sha256)
         ctx.library_svc._repo.prune(SCRIPT, "steps/w/tool.jar", 1, set())  # noqa: SLF001

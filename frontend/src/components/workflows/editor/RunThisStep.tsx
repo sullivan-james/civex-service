@@ -1,10 +1,8 @@
 import { lazy, Suspense, useState } from 'react'
 import { Button } from '../../ui'
 import { runKey, typedValues, useSample } from '../Sample'
-import { GavePreview } from '../builder/StepGave'
-import { gaveOf as gaveList, gaveLine } from '../../../utils/stepGave'
+import { gaveOf, gaveLine } from '../../../utils/stepGave'
 import { Disclosure } from '../../ui'
-import { useSources } from './SourceChooser'
 import { useHasFeature } from '../../../hooks/useFeatures'
 import { Outcome } from '../Outcome'
 import type { StepInfo } from '../../../api/steps'
@@ -31,12 +29,12 @@ export function RunThisStep({
   content,
   scripts,
   plugins,
-  index,
+  before,
   onTest,
 }: {
   step: string
-  /** The step's place (from 0): earlier steps are what it may have to run. */
-  index: number
+  /** The steps above it, which it may have to run first. */
+  before: string[]
   content: string
   scripts: Record<string, string>
   plugins: StepInfo[]
@@ -61,13 +59,10 @@ export function RunThisStep({
   const printed = ((ran?.exec.outputs?.log as string[] | undefined) ?? []).join(
     '\n',
   )
-  const { data: groups } = useSources(content, scripts, index)
-  // What has to run first for this step to have its inputs for this sample.
-  const first = (groups ?? [])
-    .filter(
-      (g) => g.origin === 'step' && (g.step ?? 0) <= index && g.state !== 'ran',
-    )
-    .map((g) => g.step as number)
+  // What has to run first for this step to get its ports on this sample.
+  const first = before.flatMap((id, i) =>
+    steps[id]?.key === key && steps[id].exec.status !== 'failed' ? [] : [i + 1],
+  )
   const label =
     first.length === 0
       ? 'Test this step'
@@ -136,12 +131,18 @@ export function RunThisStep({
               Out of date: from before the last change.
             </p>
           )}
-          {gaveList(ran.exec).map((g) => (
-            <div key={g.name} className="space-y-1">
-              <p className="text-xs font-medium">{gaveLine(g)}</p>
-              {g.kind !== 'value' && <GavePreview gave={g} />}
-            </div>
-          ))}
+          <ul className="space-y-1 text-xs">
+            {gaveOf(ran.exec).map((g) => (
+              <li key={g.name}>
+                <span className="font-medium">{gaveLine(g)}</span>
+                {g.kind === 'table' && (
+                  <span className="block text-fg-muted [overflow-wrap:anywhere]">
+                    {g.columns.join(', ')}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {printed && (
