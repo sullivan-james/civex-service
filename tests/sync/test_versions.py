@@ -11,8 +11,12 @@ import pytest
 from sqlalchemy import delete, select, update
 
 import civex
-from civex.db.models import EntityDeparture, EntityVersion, SyncMeta
+from civex.db.models import EntityDeparture, EntityVersion, Record, SyncMeta
+from civex.project import Project
 from civex.repositories.local import _versions
+from civex.services import health_service
+from civex.testing.convergence import differences
+from civex.testing.peers import snapshots
 from civex.testing.versions import versions_wrong
 
 
@@ -119,3 +123,44 @@ def test_nothing_erases_history_before_it_is_read():
                 read = body.find("_versions.fold(")
                 assert 0 <= read < hit.start(), (path.name, body[:80])
     assert found >= 3
+
+
+def test_what_the_history_does_not_say_is_found_and_put_in_it(pair, authority):
+    """Written past the history (by hand, by a script): no device would ever
+    hear of it. Repair says it, and every device gets it like any change."""
+    laptop, phone, record = pair
+    study = authority.collection_svc.get("study").id
+    project = Project.local(authority.sync_svc._config)
+    assert health_service.check_health(project).unrecorded == []
+
+    kept = authority.record_svc.add("study", "encounter", {"site": "to go"})
+    authority.commit()
+    for ctx in (laptop, phone):
+        ctx.sync_svc.sync()
+    made = uuid.uuid4()
+    state = authority.sync_repo.snapshot("record", kept.id) | {"id": str(made)}
+    authority.sync_repo.insert_records([state])
+    authority._session.execute(delete(Record.__table__).where(Record.id == kept.id))
+    authority.commit()
+
+    report = health_service.check_health(project)
+    assert sorted(report.unrecorded) == sorted(
+        [
+            f"record {str(made)[:8]} added or put back",
+            f"record {str(kept.id)[:8]} removed",
+        ]
+    )
+    assert report.repairable and [p.kind for p in report.problems()][-1] == "sync"
+    assert health_service.repair_database(project).recorded == 2
+    assert health_service.repair_database(project).recorded == 0
+    assert health_service.check_health(project).unrecorded == []
+
+    for ctx in (laptop, phone):
+        ctx.sync_svc.sync()
+        assert differences(snapshots(authority), snapshots(ctx)) == []
+        assert {r["dataset_id"] for r in snapshots(ctx)["record"]} == {str(study)}
+        # (a device's own history says what it holds; nothing is checked there)
+        assert (
+            health_service.check_health(Project.local(ctx.sync_svc._config)).unrecorded
+            == []
+        )

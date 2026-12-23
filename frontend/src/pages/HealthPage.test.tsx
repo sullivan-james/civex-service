@@ -65,6 +65,7 @@ describe('the Health page', () => {
       '/api/health/repair': {
         backup: '/p/_civex/backups/x.db',
         added: ['audit_log'],
+        recorded: 0,
         health: FINE,
       },
       '/api/health': BROKEN,

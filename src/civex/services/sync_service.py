@@ -188,7 +188,7 @@ _SITS_IN = {
 # The actions that put a record somewhere (a place is checked before they apply).
 PLACING = ("create", "update", "restore")
 # What a pulled run applies as a set (record changes of these actions).
-RUN_ACTIONS = ("delete", "restore", "create", "update")
+RUN_ACTIONS = ("delete", "purge", "restore", "create", "update")
 SNAPSHOT_PAGE = 200
 # What a device copying asks for (the authority cuts pages by bytes).
 COPY_PAGE = SNAPSHOT_PAGE_MAX
@@ -2132,9 +2132,10 @@ class SyncService:
                     self._repo.set_readable(known | born)
                 mark = page.mark
                 self._repo.set_cursor(cursor, mark)
-                # What this page brought may be what a kept change waited for
-                # (a parent; this device's own change, now settled).
-                why = self._replay_held(dirty) if entries or not page.more else {}
+                # What came may be what a kept change waited for (a parent;
+                # this device's own change, now settled). Asked once all of it
+                # is in: reading what is kept again for each page adds up.
+                why = {} if page.more else self._replay_held(dirty)
                 self._records.follow_parents(touched)
                 lacks = not page.more and not copied and self._let_go_of(why)
                 if lacks:
@@ -2314,7 +2315,7 @@ class SyncService:
         owned: set[uuid.UUID],
     ) -> tuple[list[SyncEntry], int]:
         """Apply the run of changes from `start` that are of one kind (deletes,
-        restores, makes or edits of records) as a set, if they are plain: what
+        purges, restores, makes or edits of records) as a set, if they are plain: what
         `_take` does for each of them, with the reads and writes done once for
         the run. Answers the entries it took (none: the first goes the ordinary
         way) and how many it looked at.
@@ -2375,6 +2376,8 @@ class SyncService:
                     self._repo.soft_delete_records(
                         [(e.entity_id, stamp_of(e)) for e in run]
                     )
+                elif kind == "purge":
+                    self._applier.purge_records([e.entity_id for e in run])
                 else:
                     self._repo.apply_record_states(rows, states)
                 if self.fetches_files:
@@ -2403,7 +2406,7 @@ class SyncService:
             if e.entity_id in later:
                 run = run[:k]
                 break
-        if kind != "delete" and len(run) >= RUN_MIN:
+        if kind not in ("delete", "purge") and len(run) >= RUN_MIN:
             run = self._run_states(run, above, rows, states)
         return run
 
@@ -4016,13 +4019,19 @@ class SyncService:
     ) -> None:
         """What the authority holds no more goes here too: what this device has
         changed since, once that is sent, like anything of the authority's."""
+        free = []
         for thing in gone:
             if (kind, thing) in busy:
                 self._repo.insert_entry(
                     _as_purge(kind, thing), hub_seq=at, apply_state="held"
                 )
             else:
-                self._applier.apply_purge(kind, thing)
+                free.append(thing)
+        if kind == "record":
+            self._applier.purge_records(free)
+            return
+        for thing in free:
+            self._applier.apply_purge(kind, thing)
 
     def _catch_up_readable(self, transport: SyncTransport, hello: Hello) -> None:
         """Take the collections this device has been given access to since it

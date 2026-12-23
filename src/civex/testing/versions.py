@@ -48,4 +48,7 @@ def versions_wrong(authority) -> list[str]:
             if record == e.entity_id
         ):
             wrong.append(f"the move of change {e.hub_seq} is not kept")
+    for kind, thing, there in repo.unsaid():
+        what = "is there" if there else "is gone"
+        wrong.append(f"{kind} {str(thing)[:8]} {what} and the history does not say so")
     return wrong

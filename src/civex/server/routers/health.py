@@ -52,6 +52,7 @@ class HealthResponse(BaseModel):
 class RepairResponse(BaseModel):
     backup: str
     added: list[str]
+    recorded: int = Field(description="Changes added to the history.")
     health: HealthResponse
 
 
@@ -95,7 +96,8 @@ def check(project: Project = Depends(current_project)) -> HealthResponse:
     dependencies=[requires(features_.DB_ADMIN)],
 )
 def repair(project: Project = Depends(current_project)) -> RepairResponse:
-    """Back the database up, then add the tables and columns it lacks.
+    """Back the database up, then add the tables, columns and history
+    entries it lacks.
     409 while a sync is running or when no backup could be made."""
     try:
         result = health_service.repair_database(project)
@@ -104,5 +106,6 @@ def repair(project: Project = Depends(current_project)) -> RepairResponse:
     return RepairResponse(
         backup=str(result.backup),
         added=result.added,
+        recorded=result.recorded,
         health=_to_response(health_service.check_health(project), project),
     )

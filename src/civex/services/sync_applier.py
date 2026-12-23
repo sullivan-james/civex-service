@@ -140,12 +140,16 @@ class SyncApplier:
         """`elsewhere`: False on the authority, whose own purge it becomes
         (`AuditRepository.forget_records_in`)."""
         if kind == "record":
-            self._audit.forget_records([entity_id])
-        elif kind == "schema":
+            return self.purge_records([entity_id])
+        if kind == "schema":
             self._audit.forget_records_in(schema_id=entity_id, elsewhere=elsewhere)
         elif kind == "dataset":
             self._audit.forget_records_in(dataset_id=entity_id, elsewhere=elsewhere)
         self._repo.purge(kind, entity_id)
+
+    def purge_records(self, ids: list[uuid.UUID]) -> None:
+        self._audit.forget_records(ids)
+        self._repo.purge_records(ids)
 
     def apply_entry(self, entry: SyncEntry) -> None:
         """Do what an entry from the authority says. An edit that travels as

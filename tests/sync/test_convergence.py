@@ -12,7 +12,7 @@ from civex.testing.convergence import act, populate, scenario
 
 from .known_seeds import CONVERGENCE, seeds
 
-SEEDS = seeds(CONVERGENCE, also=(62, 77, 90, 278))
+SEEDS = seeds(CONVERGENCE, also=(62, 77, 90, 278, 734))
 
 
 @pytest.mark.parametrize("seed", SEEDS)
