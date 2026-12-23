@@ -328,13 +328,13 @@ def test_postgres_a_lock_that_runs_out_is_a_503_over_http(
         seen: dict[str, str] = {}
         real_feed = sync_authority.SyncAuthorityService.feed
 
-        def peeking(self, after, limit=200):
+        def peeking(self, after, limit=200, mark=None):
             session = self._repo._s
             seen["statement"] = session.execute(
                 text("SHOW statement_timeout")
             ).scalar_one()
             seen["lock"] = session.execute(text("SHOW lock_timeout")).scalar_one()
-            return real_feed(self, after, limit)
+            return real_feed(self, after, limit, mark)
 
         monkeypatch.setattr(sync_authority.SyncAuthorityService, "feed", peeking)
         assert (
