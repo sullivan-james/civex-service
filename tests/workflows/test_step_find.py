@@ -54,6 +54,7 @@ def world(ctx, make_schema, make_collection):
         go.row = row  # type: ignore[attr-defined]
         return row["outputs"].get("log") or []
 
+    go.ctx = ctx  # type: ignore[attr-defined]
     yield go, recs, hidden
     reader.close()
 
@@ -93,6 +94,59 @@ def test_every_lookup_is_noted_with_what_it_was_answered(world, monkeypatch) -> 
     go(f"{find}; {find}")
     kept = go.row["provenance"]
     assert len(kept["lookups"]) == 1 and kept["more_lookups"] == 1
+
+
+def test_a_file_read_twice_and_a_refusal_are_noted_too(world, tmp_path) -> None:
+    go, recs, _ = world
+    get = "civex file get {} att"
+    # The second has the first's bytes, so none of them is sent again.
+    go(f"{get.format(recs[0].id)}; {get.format(recs[1].id)}")
+    looked = go.row["provenance"]["lookups"]
+    assert [x["query"]["record"] for x in looked] == [str(r.id) for r in recs[:2]]
+    assert len({x["sha256"] for x in looked}) == 1
+    go(f"civex records find nope || {get.format('0' * 32)} || true")
+    find, file = go.row["provenance"]["lookups"]
+    assert (find["verb"], find["rows"], file["verb"], file["rows"]) == (
+        "find", 0, "file", 0,
+    )  # fmt: skip
+    assert file["query"] == {"record": "0" * 32, "field": "att"}
+
+
+ASK_TO_WRITE = """
+import json, os, socket
+for op in ("set", "update", "create", "delete", "put", "attach", "save"):
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(os.environ["CIVEX_SOCKET"])
+    s.sendall(json.dumps({"v": 1, "op": op, "record": "x"}).encode() + b"\\n")
+    print(json.loads(s.makefile().readline())["error"])
+"""
+
+
+def test_no_lookup_changes_anything(world, tmp_path) -> None:
+    go, recs, _ = world
+    svc = go.ctx.audit_svc
+    before = len(svc.list_audit(limit=1000))
+    rid = recs[0].id
+    (tmp_path / "ask.py").write_text(ASK_TO_WRITE)
+    go(
+        f"civex records find doc; civex records get {rid}; "
+        f"civex file get {rid} att; python3 {tmp_path}/ask.py"
+    )
+    said = [x for x in go.row["outputs"]["log"] if x.startswith("unknown request")]
+    assert len(said) == 7 and len(svc.list_audit(limit=1000)) == before
+
+
+def test_a_step_reads_a_records_parent(world, make_schema) -> None:
+    go, recs, _ = world
+    make_schema("part", fields=[("title", "string")], parent="doc")
+    part = go.ctx.record_svc.add(
+        "open", "part", {"title": "in"}, parent_record_id=str(recs[1].id)
+    )
+    go.ctx.commit()
+    get = "civex records get {} --parent --field title"
+    assert go(get.format(part.id)) == ["t1"]
+    with pytest.raises(StepExecutionError, match="has no parent"):
+        go(get.format(recs[1].id))
 
 
 def test_a_step_reads_a_records_file(world, tmp_path) -> None:

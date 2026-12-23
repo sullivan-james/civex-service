@@ -1,6 +1,6 @@
 """Live, read-only record lookups for a step: the server side of
-``civex records find``, of ``records get`` and ``file get`` for a record that
-isn't one of the step's own (`workflows.step_cli` defines the protocol).
+``civex records find``, ``records get`` and ``file get`` (`workflows.step_cli`
+defines the protocol).
 
 Whoever runs the step serves one unix socket for as long as it runs: civex's own
 runner (`LocalStepRunner`), or a host's, which calls `serve_find(ctx, path, run)`
@@ -107,8 +107,6 @@ def _serve_one(ctx: Any, conn: socket.socket) -> None:
             if len(raw) > MAX_REQUEST_BYTES:
                 raise _Refused(f"the request is over {MAX_REQUEST_BYTES} bytes")
             answer = _answer(ctx, raw)
-        except _Refused as e:
-            answer = _reply([], {"ok": False, "error": str(e)})
         except CivexError as e:
             answer = _reply([], {"ok": False, "error": str(e)})
         except Exception:  # noqa: BLE001 - the step gets a message, the log the cause
@@ -143,7 +141,7 @@ def note_lookup(ctx: Any, verb: str, query: Any, rows: int, sha256: str) -> None
     ctx.lookups.append({"verb": verb, "query": query, "rows": rows, "sha256": sha256})
 
 
-class _Refused(Exception):
+class _Refused(CivexError):
     pass
 
 
@@ -170,9 +168,16 @@ def _request(raw: bytes) -> dict[str, Any]:
 def _answer(ctx: Any, raw: bytes) -> bytes:
     req = _request(raw)
     op, asked = req["op"], {k: v for k, v in req.items() if k not in ("v", "op")}
-    if op == "file":
-        return _file(ctx, req)
-    lines, trailer = (_get if op == "get" else _find)(ctx, req)
+    if op == "file":  # its pieces are one lookup
+        asked = {k: asked.get(k) for k in ("record", "field")}
+    try:
+        if op == "file":
+            return _file(ctx, req, asked)
+        lines, trailer = (_get if op == "get" else _find)(ctx, req)
+    except CivexError as e:  # told no: an answer it may act on
+        sha = hashlib.sha256(str(e).encode()).hexdigest()
+        note_lookup(ctx, op, asked, 0, sha)
+        raise
     sha = hashlib.sha256(b"".join(lines)).hexdigest()
     note_lookup(ctx, op, asked, len(lines), sha)
     return _reply(lines, {"ok": True, "count": len(lines), **trailer})
@@ -222,7 +227,7 @@ def _get(ctx: Any, req: dict[str, Any]) -> tuple[list[bytes], dict[str, Any]]:
     return lines, {"next": None}
 
 
-def _file(ctx: Any, req: dict[str, Any]) -> bytes:
+def _file(ctx: Any, req: dict[str, Any], asked: dict[str, Any]) -> bytes:
     """One piece of the file a readable record holds in a field: the sha is
     the record's, never the client's, so nothing else is reachable."""
     (rid,) = _ids([req.get("record")])
@@ -270,8 +275,8 @@ def _file(ctx: Any, req: dict[str, Any]) -> bytes:
             f"the file in '{field}' of record {rid} isn't here: its bytes "
             "haven't reached this place"
         ) from None
-    if offset == 0 and (length or not size):  # once: not its head, nor each piece
-        note_lookup(ctx, "file", {"record": rid, "field": field}, 1, sha)
+    if want is None:  # the first request: those for the rest name the content
+        note_lookup(ctx, "file", asked, 1, sha)
     head = {
         "ok": True,
         "size": size,
