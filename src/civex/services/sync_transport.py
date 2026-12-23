@@ -61,6 +61,7 @@ from civex.domain.sync import (
     SessionGrant,
     PushResult,
     SnapshotPage,
+    ChangesPage,
     SyncEntry,
     SyncError,
     UploadSource,
@@ -386,6 +387,22 @@ class HttpSyncTransport:
                 query["left_after"] = left_after
         return SnapshotPage.from_dict(
             self._json("GET", f"/snapshot/{kind}?{urllib.parse.urlencode(query)}")
+        )
+
+    def changes(
+        self,
+        after: int,
+        start: str | None,
+        limit: int,
+        collection: str | None = None,
+    ) -> ChangesPage:
+        query: dict[str, Any] = {"after": after, "limit": limit}
+        if start:
+            query["start"] = start
+        if collection:
+            query["collection"] = collection
+        return ChangesPage.from_dict(
+            self._json("GET", f"/changes?{urllib.parse.urlencode(query)}")
         )
 
     def missing_files(self, shas: list[str]) -> list[str]:

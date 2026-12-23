@@ -63,6 +63,35 @@ def test_snapshot_pages_follow_on_with_a_cursor(serving, ctx):
     assert sorted(seen) == ["one", "three", "two"]
 
 
+def test_changes_are_read_a_page_at_a_time(serving, ctx):
+    client, headers = serving
+    for name in ("one", "two"):
+        ctx.schema_svc.create(name)
+    ctx.commit()
+    url = "/api/sync/v1/changes"
+
+    def read(after: int) -> tuple[list[dict], int]:
+        items, start = [], None
+        while True:
+            params = {"after": after, "limit": 1} | ({"start": start} if start else {})
+            page = client.get(url, params=params, headers=headers).json()
+            assert page["reset"] is None
+            items += page["items"]
+            if (start := page["next"]) is None:
+                return items, page["head_seq"]
+
+    items, head = read(0)
+    assert sorted(i["state"]["name"] for i in items) == ["one", "two"]
+    ctx.schema_svc.update("two", description="changed")
+    ctx.commit()
+    (item,), _ = read(head)
+    assert item["seq"] == head + 1 and item["state"]["description"] == "changed"
+    for wrong in ({"start": "nonsense"}, {"collection": "x"}, {"after": -1}):
+        assert client.get(url, params=wrong, headers=headers).status_code == 422
+    unsigned = {k: v for k, v in headers.items() if k != "Authorization"}
+    assert client.get(url, headers=unsigned).status_code == 401
+
+
 def test_a_cursor_that_is_not_one_is_refused(serving):
     client, headers = serving
     reply = client.get(

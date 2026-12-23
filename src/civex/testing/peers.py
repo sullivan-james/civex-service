@@ -237,6 +237,15 @@ class Loopback:
         )
         return SnapshotPage.from_dict(self._done(page.to_dict()))
 
+    def changes(self, after, start, limit, collection=None):
+        from civex.domain.sync import ChangesPage
+
+        self._net("changes")
+        page = self._svc().changes(
+            after, start, limit, uuid.UUID(collection) if collection else None
+        )
+        return ChangesPage.from_dict(self._done(page.to_dict()))
+
     def missing_files(self, shas):
         self._net("missing_files")
         return self._done(self._svc().missing_files(list(shas)))

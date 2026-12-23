@@ -103,7 +103,6 @@ from civex.domain.sync import (
     SyncError,
     SyncProgress,
     agree,
-    kinds_for,
     plain_failure,
     protocol_mismatch,
     retiring_notice,
@@ -3966,7 +3965,7 @@ class SyncService:
         size = [
             SNAPSHOT_PAGE_BIG if SNAPSHOT_PAGES in hello.capabilities else SNAPSHOT_PAGE
         ]
-        for kind in kinds_for(hello.protocol_version):
+        for kind in ENTITY_ORDER:
             # Things that sit under another of their kind that has not arrived
             # yet (it was made later, on a clock that was ahead): the database
             # refuses them until it has, so they wait for it, by its id.
@@ -4077,8 +4076,6 @@ class SyncService:
             ("note", cursor),
         ]
         for kind, left_after in passes:
-            if kind not in kinds_for(protocol):
-                continue
             after: str | None = None
             # Things under another of their kind that is on a later page wait
             # for it across pages (as in `_copy_state`).
@@ -4208,7 +4205,7 @@ class SyncService:
         """Make again, to be sent, everything here the authority does not hold
         (nor this device already has to send or settle)."""
         own = None if hello.readable is None else {str(c["id"]) for c in hello.readable}
-        for kind in kinds_for(hello.protocol_version):
+        for kind in ENTITY_ORDER:
             there = held.get(kind, set())
             for snap in self._seed_snapshots(kind, there.__contains__):
                 thing = str(snap["id"])
@@ -5228,7 +5225,7 @@ class SyncService:
 
         # Only the kinds the authority reads (one on an older protocol has no
         # Analytics page to take, say).
-        for kind in kinds_for(protocol):
+        for kind in ENTITY_ORDER:
             for snap in self._seed_snapshots(kind, answered(kind) if acked else None):
                 if skip and (kind, str(snap["id"])) in skip:
                     continue  # a resumed upload leaves other devices' things

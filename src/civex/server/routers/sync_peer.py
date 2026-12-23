@@ -60,6 +60,7 @@ from civex.domain.library import (
     LibraryItemDTO,
 )
 from civex.domain.sync import (
+    ENTITY_ORDER,
     FILE_NOT_STORED,
     SNAPSHOT_PAGE_MAX,
     DIRECT_FILES,
@@ -68,7 +69,6 @@ from civex.domain.sync import (
     FILE_PART_MIN,
     FILE_PARTS,
     MAX_FILE_PARTS,
-    NOT_SYNCED_AFTER,
     PACK_DOWNLOAD_FILE_MAX,
     PACK_DOWNLOAD_MAX_BYTES,
     PACK_DOWNLOAD_MAX_FILES,
@@ -77,23 +77,16 @@ from civex.domain.sync import (
     PACK_FILE_MAX,
     PACK_MAX_BYTES,
     PACK_MAX_FILES,
-    NOT_SYNCED_KINDS,
     PROTOCOL_MAX,
     PROTOCOL_MIN,
-    SCOPED_PROTOCOL,
-    STAGED_PROTOCOL,
-    FeedPage,
     PushAccepted,
     PushResult,
     Principal,
     SyncEntry,
     SyncError,
     agree,
-    entry_for,
-    kinds_for,
     protocol_mismatch,
     protocol_range,
-    snapshot_for,
 )
 from civex.server.deps import current_project, get_ctx
 from civex.server.errors import volume_unavailable
@@ -227,6 +220,20 @@ class SyncFeedResponse(BaseModel):
         "again: `floor`, changes after it are no longer held; `log`, that number "
         "is not the change it knew (the authority was restored from a backup).",
     )
+
+
+class SyncChangedThing(BaseModel):
+    kind: str
+    id: str
+    seq: int
+    state: dict[str, Any] | None = None
+
+
+class SyncChangesResponse(BaseModel):
+    items: list[SyncChangedThing]
+    head_seq: int
+    next: str | None = None
+    reset: str | None = None
 
 
 class SyncSnapshotResponse(BaseModel):
@@ -587,22 +594,6 @@ def _serving(request: Request) -> int:
                 "protocol_max": PROTOCOL_MAX,
             },
         )
-    if protocol < SCOPED_PROTOCOL and not (
-        current_project(request).permissions.read_scope().unrestricted
-    ):
-        # An older device cannot be told where the authority looked past what
-        # it may not see (`through`), so it would read the same hidden tail at
-        # every sync, and cannot learn of a collection it is given: it must
-        # update before it syncs a project it may only partly read.
-        raise HTTPException(
-            426,
-            detail={
-                "message": "Syncing a project you can only partly read needs a "
-                "newer civex on this device: update it.",
-                "protocol_min": SCOPED_PROTOCOL,
-                "protocol_max": PROTOCOL_MAX,
-            },
-        )
     return protocol
 
 
@@ -820,32 +811,7 @@ def feed(
     call: Peer = Depends(peer),
 ):
     """Everyone's changes past `after`, in the order the authority numbered them."""
-    return SyncFeedResponse(**_feed_for(call, after, limit, mark).to_dict())
-
-
-def _feed_for(call: Peer, after: int, limit: int, mark: str | None) -> FeedPage:
-    """The feed as a device on the agreed protocol can read it (`entry_for`):
-    on an older one, entries about a kind it doesn't know are left out and
-    fields it doesn't know are cut. A page left empty while there is more is
-    read past, so a run of such entries can't hold the device in place."""
-    svc = call.ctx.authority_svc
-    page = svc.feed(after, limit, mark)
-    reset = page.reset
-    if call.protocol >= PROTOCOL_MAX:
-        return page
-    while True:
-        kept = [
-            e
-            for entry in page.entries
-            if (e := entry_for(call.protocol, entry)) is not None
-        ]
-        if kept or not page.more or not page.entries:
-            # (`mark` is of the last change read, sent or not: so is `through`)
-            read = page.entries[-1].hub_seq if page.entries else None
-            return FeedPage(
-                kept, page.head_seq, page.more, page.through or read, page.mark, reset
-            )
-        page = svc.feed(page.entries[-1].hub_seq or after, limit)
+    return SyncFeedResponse(**call.ctx.authority_svc.feed(after, limit, mark).to_dict())
 
 
 @router.get("/snapshot/{kind}", response_model=SyncSnapshotResponse)
@@ -875,9 +841,7 @@ def snapshot(
     """One kind of thing as it is now, a page at a time, for a device joining
     the project: schema, field, dataset, view, dashboard, record (in that
     order). Only what the caller may read."""
-    if kind not in kinds_for(call.protocol) and not (
-        kind in NOT_SYNCED_KINDS and call.protocol <= NOT_SYNCED_AFTER
-    ):
+    if kind not in ENTITY_ORDER:
         raise HTTPException(422, detail=f"Unknown kind '{kind}'")
     try:
         wanted = None
@@ -889,10 +853,41 @@ def snapshot(
         if left_after is not None and wanted is None:
             raise HTTPException(422, detail="`left_after` needs `dataset`")
         page = call.ctx.authority_svc.snapshot(kind, after, limit, wanted, left_after)
-        page.items = [snapshot_for(call.protocol, kind, i) or {} for i in page.items]
         return SyncSnapshotResponse(**page.to_dict())
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
+
+
+@router.get("/changes", response_model=SyncChangesResponse)
+def changes(
+    after: int = Query(
+        default=0,
+        ge=0,
+        description="The last number the device has (0: none, it wants it all).",
+    ),
+    start: str | None = Query(
+        default=None,
+        max_length=200,
+        description="The previous page's `next`; omit for the first.",
+    ),
+    limit: int = Query(default=500, ge=1, le=SNAPSHOT_PAGE_MAX),
+    collection: uuid.UUID | None = Query(
+        default=None,
+        description="Everything this collection holds now, whenever it changed, "
+        "and the records that left it after `after`: how a device catches up on "
+        "a collection it has been given access to since it last synced.",
+    ),
+    call: Peer = Depends(peer),
+):
+    """Everything that changed after `after`, each thing once and as it is now,
+    and what is gone: how a device copies the project, or catches up when the
+    feed is long or no longer goes back that far. Only what the caller may
+    read."""
+    try:
+        page = call.ctx.authority_svc.changes(after, start, limit, collection)
+    except ValidationError as e:
+        raise HTTPException(422, detail=str(e))
+    return SyncChangesResponse(**page.to_dict())
 
 
 @router.post("/files/missing", response_model=SyncFilesResponse)
@@ -1226,7 +1221,6 @@ async def _send_pack(
 def _direct_ready(call: Peer) -> None:
     if DIRECT_FILES not in call.ctx.features:
         raise FeatureUnavailableError(DIRECT_FILES)
-    _needs_staged(call)
 
 
 @router.post("/files/uploads", response_model=SyncUploadsResponse)
@@ -1400,7 +1394,6 @@ def upload_target(
     _a_sha(sha256)
     if DIRECT_FILES not in call.ctx.features:
         raise FeatureUnavailableError(DIRECT_FILES)
-    _needs_staged(call)
     # (A file this device may not read is offered an upload like a missing one.)
     if call.ctx.file_svc.exists(sha256) and call.ctx.file_svc.readable(sha256):
         return Response(status_code=204)
@@ -1428,7 +1421,6 @@ def resume_upload(
     _a_sha(sha256)
     if DIRECT_FILES not in call.ctx.features:
         raise FeatureUnavailableError(DIRECT_FILES)
-    _needs_staged(call)
     try:
         resumed = call.ctx.file_svc.resume_upload(body.ticket, sha256)
     except ValidationError as e:
@@ -1438,21 +1430,6 @@ def resume_upload(
     if resumed is None:
         raise HTTPException(410, detail="That upload is gone: send the file again")
     return SyncResumeUploadResponse(**resumed.to_dict())
-
-
-def _needs_staged(call: Peer) -> None:
-    """A device too old to finish an upload with its ticket is refused before
-    it sends a byte (its upload could never be finished)."""
-    if call.protocol < STAGED_PROTOCOL:
-        raise HTTPException(
-            426,
-            detail={
-                "message": "Sending files to this server needs a newer Civex "
-                "Desktop on this computer: update it.",
-                "protocol_min": STAGED_PROTOCOL,
-                "protocol_max": PROTOCOL_MAX,
-            },
-        )
 
 
 @router.post("/files/{sha256}/complete", status_code=204)
@@ -1466,7 +1443,6 @@ def complete_upload(
     _a_sha(sha256)
     if DIRECT_FILES not in call.ctx.features:
         raise FeatureUnavailableError(DIRECT_FILES)
-    _needs_staged(call)
     if not body.ticket:
         raise HTTPException(422, detail="An upload is finished with its ticket")
     try:

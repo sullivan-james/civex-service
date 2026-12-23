@@ -4,8 +4,6 @@ answers a device on protocol 5 or 6 that still asks about them."""
 
 from __future__ import annotations
 
-import uuid
-from datetime import datetime, timezone
 
 import pytest
 
@@ -13,9 +11,7 @@ from civex.config import load_config, save_config
 from civex.domain.sync import (
     NOT_SYNCED_KINDS,
     PROTOCOL_MAX,
-    SyncEntry,
-    entry_for,
-    kinds_for,
+    ENTITY_ORDER,
 )
 from civex.testing import releases
 from civex.testing.peers import build_study
@@ -33,25 +29,14 @@ def test_the_protocol_moved_on_and_release_is_no_kind_any_more():
     assert PROTOCOL_MAX == 9
     # Releases, and the project citation they are made from, are a host's.
     assert NOT_SYNCED_KINDS == {"release", "citation"}
-    assert all("release" not in kinds_for(p) for p in range(3, PROTOCOL_MAX + 1))
+    assert "release" not in ENTITY_ORDER
 
 
-def test_a_release_entry_is_never_offered_to_any_protocol(project):
+def test_a_release_is_never_sent(project):
     ctx = project("p")
     build_study(ctx)
-    made = ctx.release_svc.create("v1", "A release")
+    ctx.release_svc.create("v1", "A release")
     ctx.commit()
-    entry = SyncEntry(
-        id=uuid.uuid4(),
-        action="create",
-        entity_type="release",
-        entity_id=made.id,
-        old_data=None,
-        new_data=made.to_dict(),
-        timestamp=datetime.now(timezone.utc).isoformat(),
-    )
-    assert all(entry_for(p, entry) is None for p in range(3, PROTOCOL_MAX + 1))
-    # And what this computer would send leaves it out.
     assert "release" not in {e.entity_type for e in ctx.sync_repo.pending_entries(100)}
     assert ctx.sync_repo.count_pending() == len(ctx.sync_repo.pending_entries(100))
 

@@ -2279,6 +2279,40 @@ class LocalSyncRepository:
         _versions.fold(self._s)
         return self._meta_row().versions_from or 0
 
+    def latest_after(
+        self,
+        kind: str,
+        gone: bool,
+        after: int,
+        start: tuple[int, uuid.UUID] | None,
+        limit: int,
+    ) -> list[tuple[uuid.UUID, int, uuid.UUID | None]]:
+        return _versions.latest_after(self._s, kind, gone, after, start, limit)
+
+    def moved_since(
+        self, after: int, start: tuple[int, uuid.UUID] | None, limit: int
+    ) -> list[tuple[uuid.UUID, uuid.UUID, int]]:
+        return _versions.moved_since(self._s, after, start, limit)
+
+    def latest_seqs(self, ids: set[uuid.UUID]) -> dict[str, int]:
+        """By id, the number of each of these things' latest change."""
+        return _versions.latest_seqs(self._s, ids)
+
+    def states(self, kind: str, ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:
+        """`snapshot` of each of these that is here (and may be read)."""
+        model = _MODELS[kind]
+        found: dict[uuid.UUID, Any] = {}
+        for at in range(0, len(ids), _ID_CHUNK):
+            rows = (
+                self._s.query(model)
+                .filter(model.id.in_(ids[at : at + _ID_CHUNK]))
+                .all()
+            )
+            found.update(
+                zip((r.id for r in rows), self._dicts(kind, rows), strict=True)
+            )
+        return found
+
     @staticmethod
     def _left(dataset: uuid.UUID, after: int) -> Any:
         """The records moved out of `dataset` after number `after`. (They may

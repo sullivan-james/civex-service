@@ -217,3 +217,13 @@ def test_the_unsettled_and_action_queries_can_use_their_partial_indexes(pg_autho
         plan = " | ".join(r[0] for r in rows)
         # (audit_log is partitioned: each partition's copy has a generated name)
         assert "hub_seq_idx1" in plan or "op_id_hub_seq_idx" in plan, plan
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_the_changes_since_any_number_on_postgresql(pg_authority, seed):
+    """The pages' order and cursors are the database's (`services/sync_changes`)."""
+    from .test_changes import (
+        test_whatever_was_held_the_changes_since_make_it_what_is_there as same,
+    )
+
+    same(lambda _name: pg_authority, seed)

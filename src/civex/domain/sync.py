@@ -38,14 +38,6 @@ from civex.domain import hlc
 # authority and its devices update together.
 PROTOCOL_MIN = 9
 PROTOCOL_MAX = 9
-# The first version whose feed tells a device how far the authority looked
-# (`FeedPage.through`) and whose hello lists the collections it may read: what a
-# device whose person may not read the whole project needs to sync it.
-SCOPED_PROTOCOL = 5
-# The first version whose direct uploads (`direct_files`) are staged and finished
-# with a ticket (`upload_tickets`): an authority that hands out direct uploads
-# refuses an older device's, which would never send the ticket.
-STAGED_PROTOCOL = 7
 # The oldest version this civex still serves but its next release will not, so
 # devices still on it are told to update before they are cut off (`Hello.
 # protocol_retiring`). None while nothing is being retired. Raise
@@ -151,10 +143,6 @@ ENTITY_ORDER = (
 # or snapshots one and refuses one it is sent (`REFUSAL_NOT_SYNCED`). Kept out
 # of `ENTITY_ORDER`, so nothing seeds, joins or counts them.
 NOT_SYNCED_KINDS = frozenset({"release", CITATION_KIND})
-# Releases were part of protocols 4 and 5, so a device on either may still ask
-# for their snapshot: it is answered with an empty page, never an error.
-NOT_SYNCED_AFTER = 5
-
 # What of each kind travels, and nothing else: a column added for this machine
 # alone (a cache, a search index) stays off the wire, and adding one here is a
 # protocol change (`tests/sync/test_wire_shapes.py` holds the two together).
@@ -243,55 +231,6 @@ WIRE_FIELDS: dict[str, frozenset[str]] = {
         }
     ),
 }
-
-# What each protocol version added, so a server still answers a device on an
-# older one with only what it can read (`kinds_for`, `entry_for`,
-# `snapshot_for`; applied in the peer router, never in the core): a kind, or a
-# kind's field, and the version it travels from.
-KINDS_SINCE: dict[str, int] = {"dashboard": 4, "note": 4}
-FIELDS_SINCE: dict[str, dict[str, int]] = {"schema": {"charts": 4}}
-
-
-def kinds_for(protocol: int) -> tuple[str, ...]:
-    """The kinds a peer on `protocol` knows, in `ENTITY_ORDER`."""
-    return tuple(k for k in ENTITY_ORDER if KINDS_SINCE.get(k, 0) <= protocol)
-
-
-def snapshot_for(
-    protocol: int, kind: str, snapshot: dict[str, Any] | None
-) -> dict[str, Any] | None:
-    """A snapshot without the fields a peer on `protocol` can't read."""
-    newer = {f for f, v in FIELDS_SINCE.get(kind, {}).items() if v > protocol}
-    if snapshot is None or not newer:
-        return snapshot
-    return {k: v for k, v in snapshot.items() if k not in newer}
-
-
-def entry_for(protocol: int, entry: SyncEntry) -> SyncEntry | None:
-    """An entry as a peer on `protocol` can read it: None for a kind it
-    doesn't know, else without the fields it doesn't (an edit of only those
-    leaves an edit of nothing, which applies as no change)."""
-    if entry.entity_type in NOT_SYNCED_KINDS or entry.entity_type not in kinds_for(
-        protocol
-    ):
-        return None
-    kind = entry.entity_type
-    newer = {f for f, v in FIELDS_SINCE.get(kind, {}).items() if v > protocol}
-    if not newer:
-        return entry
-    return dataclasses.replace(
-        entry,
-        old_data=snapshot_for(protocol, kind, entry.old_data),
-        new_data=snapshot_for(protocol, kind, entry.new_data),
-        delta=(
-            None
-            if entry.delta is None
-            else {
-                p: c for p, c in entry.delta.items() if p.split(".", 1)[0] not in newer
-            }
-        ),
-    )
-
 
 # Actions whose snapshots are the thing itself (a purge carries a tombstone).
 _STATE_ACTIONS = frozenset({"create", "update", "delete", "restore"})
@@ -995,6 +934,49 @@ class SnapshotPage:
         )
 
 
+@dataclass(frozen=True)
+class ChangedThing:
+    """A thing as the authority has it now, and the number of its latest
+    change. `state` None: it is gone for good, or out of the caller's sight."""
+
+    kind: str
+    id: str
+    seq: int
+    state: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+
+@dataclass
+class ChangesPage:
+    """What changed after a number, each thing once, as it is now
+    (`services/sync_changes.py`). `next` is where the following page starts
+    (None: that was all). What changes while a device reads is in the feed past
+    the first page's `head_seq`. `reset`: the authority no longer knows all that
+    went after that number, so the device has to read everything (`after` 0)."""
+
+    items: list[ChangedThing]
+    head_seq: int
+    next: str | None = None
+    reset: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ChangesPage:
+        items = [
+            ChangedThing(i["kind"], str(i["id"]), int(i["seq"]), i.get("state"))
+            for i in d["items"]
+        ]
+        for item in items:  # (as for a snapshot: before anything is written)
+            dtype = unreadable_field_type(item.kind, item.state or {})
+            if dtype is not None:
+                raise newer_field_type(dtype)
+        return cls(items, int(d["head_seq"]), d.get("next"), d.get("reset"))
+
+
 def snapshot_cursor(snapshot: dict[str, Any]) -> str:
     """Where a page that ends on `snapshot` continues: things are read in order
     of when they were made, then id, so this names a place in that order."""
@@ -1452,6 +1434,13 @@ class SyncTransport(Protocol):
         dataset: str | None = None,
         left_after: int | None = None,
     ) -> SnapshotPage: ...
+    def changes(
+        self,
+        after: int,
+        start: str | None,
+        limit: int,
+        collection: str | None = None,
+    ) -> ChangesPage: ...
     def missing_files(self, shas: list[str]) -> list[str]: ...
     def upload_file(self, sha256: str, source: UploadSource, size: int) -> None:
         """Send `size` bytes read from `source` (from where it is now; read

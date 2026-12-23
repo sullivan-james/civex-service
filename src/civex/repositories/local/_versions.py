@@ -18,7 +18,19 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import Table, and_, bindparam, exists, false, func, or_, select, update
+from sqlalchemy import (
+    Table,
+    and_,
+    bindparam,
+    exists,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
@@ -177,6 +189,56 @@ def _fold_moves(session: Session, numbered: Any) -> None:
             ),
             [{"record_id": r, "dataset_id": d, "seq": s} for (r, d), s in left.items()],
         )
+
+
+def latest_after(
+    session: Session,
+    kind: str,
+    gone: bool,
+    after: int,
+    start: tuple[int, uuid.UUID] | None,
+    limit: int,
+) -> list[tuple[uuid.UUID, int, uuid.UUID | None]]:
+    """The things of a kind that are there, or `gone`, whose latest change is
+    after `after`, in the order of those changes from `start` on: each with its
+    number and, for a record that is gone, the collection it was in."""
+    v = _VERSIONS.c
+    query = select(v.id, v.last_seq, v.was_in).where(
+        v.kind == kind, v.gone.is_(gone), v.last_seq > after
+    )
+    if start is not None:
+        query = query.where(tuple_(v.last_seq, v.id) > tuple_(*_bound(start)))
+    rows = session.execute(query.order_by(v.last_seq, v.id).limit(limit))
+    return [(i, seq, was_in) for i, seq, was_in in rows]
+
+
+def moved_since(
+    session: Session, after: int, start: tuple[int, uuid.UUID] | None, limit: int
+) -> list[tuple[uuid.UUID, uuid.UUID, int]]:
+    """The records moved after `after`, in that order from `start` on: each
+    with a collection it left and when it last did."""
+    d = _DEPARTURES.c
+    query = select(d.record_id, d.dataset_id, d.seq).where(d.seq > after)
+    if start is not None:
+        query = query.where(tuple_(d.seq, d.record_id) > tuple_(*_bound(start)))
+    rows = session.execute(query.order_by(d.seq, d.record_id).limit(limit))
+    return [(record, left, seq) for record, left, seq in rows]
+
+
+def latest_seqs(session: Session, ids: set[uuid.UUID]) -> dict[str, int]:
+    v, wanted = _VERSIONS.c, list(ids)
+    return {
+        str(i): seq
+        for at in range(0, len(wanted), 500)
+        for i, seq in session.execute(
+            select(v.id, v.last_seq).where(v.id.in_(wanted[at : at + 500]))
+        )
+    }
+
+
+def _bound(start: tuple[int, uuid.UUID]) -> tuple[Any, Any]:
+    seq, thing = start
+    return literal(seq, _VERSIONS.c.last_seq.type), literal(thing, _VERSIONS.c.id.type)
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
