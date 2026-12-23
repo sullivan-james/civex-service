@@ -2360,6 +2360,43 @@ class LocalSyncRepository:
                 row.delta = {**(row.delta or {}), "name": change}
         self._s.flush()
 
+    def name_again(self, kind: str, holder: uuid.UUID) -> None:
+        """This thing stepped aside for an earlier change of the authority's,
+        which has it by its name: it is in the way only for now (what took the
+        name moves on), so the change that named it is applied again after. One
+        with a change still to be sent says its new name there instead."""
+        if (kind, holder) in self.dirty_entities():
+            return
+        for said in self._s.scalars(
+            select(AuditLog)
+            .where(
+                AuditLog.entity_id == holder,
+                AuditLog.hub_seq.is_not(None),
+                AuditLog.apply_state == "applied",
+                AuditLog.action.in_(("create", "update", "restore")),
+            )
+            .order_by(AuditLog.hub_seq.desc())
+        ):
+            if said.delta is None or "name" in said.delta:
+                said.apply_state = "held"
+                break
+        self._s.flush()
+
+    def name_as_taken(self, entry: SyncEntry) -> None:
+        """`entry` is a change made here, as the feed shows the authority took
+        it, though its answer was lost. If its thing was given another name here
+        since (`rename_unsent`), it is too late to say so: the change is again
+        what the authority has, and is applied so once it is answered."""
+        row = self._s.get_one(AuditLog, entry.id)
+        if row.sync_state != "pending":
+            return
+        here = entry_snapshots(row.old_data, row.new_data, row.delta)[1] or {}
+        there = entry_snapshots(entry.old_data, entry.new_data, entry.delta)[1] or {}
+        if here.get("name") != there.get("name"):
+            row.old_data, row.new_data = entry.old_data, entry.new_data
+            row.delta, row.apply_state = entry.delta, "held"
+            self._s.flush()
+
     def apply_snapshot(self, kind: str, snap: dict[str, Any]) -> None:
         """Make the thing in `snap` exist as it describes, with its own id."""
         model = _MODELS[kind]
@@ -2757,6 +2794,21 @@ class LocalSyncRepository:
             .distinct()
         )
         return {(t, i) for t, i in rows}
+
+    def changed_not_made(self, kind: str, things: set[uuid.UUID]) -> set[uuid.UUID]:
+        """Those of these things with a change waiting to be sent, but for the
+        ones the authority never had: made here and not sent, or refused."""
+        rows = self._s.execute(
+            select(AuditLog.entity_id, AuditLog.action).where(
+                AuditLog.entity_type == kind,
+                AuditLog.sync_state.in_(("pending", "seeding")),
+                AuditLog.hub_seq.is_(None),
+            )
+        )
+        changed = [(thing, action) for thing, action in rows if thing in things]
+        made = {thing for thing, action in changed if action == "create"}
+        found = {thing for thing, _ in changed} - made
+        return found - self.never_taken({(kind, thing) for thing in found})
 
     def unsent_record_parents(self) -> dict[uuid.UUID, uuid.UUID | None]:
         """The parent of each record that has a change waiting to be sent (those
@@ -3284,6 +3336,19 @@ class LocalSyncRepository:
         )
         self._s.flush()
         newest_stamp.note(self._s, entry.hlc)
+
+    def held_things(self) -> set[tuple[str, uuid.UUID]]:
+        """What `held_entries` are about."""
+        rows = self._s.execute(
+            select(AuditLog.entity_type, AuditLog.entity_id)
+            .where(
+                _UNSETTLED,
+                AuditLog.apply_state == "held",
+                AuditLog.hub_seq.is_not(None),
+            )
+            .distinct()
+        )
+        return {(kind, thing) for kind, thing in rows}
 
     def held_entries(self) -> list[SyncEntry]:
         """Changes from the authority kept but not applied yet, oldest first

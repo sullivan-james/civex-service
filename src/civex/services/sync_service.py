@@ -2073,6 +2073,8 @@ class SyncService:
                     ):
                         # Ours, now numbered, and stamped with the device
                         # it came through.
+                        if entry.entity_type != "record":
+                            self._repo.name_as_taken(entry)
                         if owned is not None:
                             numbered.append((entry.id, entry.hub_seq, entry.device))
                         else:
@@ -2656,6 +2658,7 @@ class SyncService:
         # (Together: SQLite takes the end of a savepoint nothing is around for a
         # commit, and checks there that each record is with the one above it.)
         moved = bool(left)
+        known = {(e.entity_type, e.entity_id) for e in every}
         with self._repo.savepoint():
             while moved:
                 moved = False
@@ -2667,6 +2670,10 @@ class SyncService:
                     moved = True
                     if thing[0] == "record":
                         self._records.follow_parents([thing[1]])
+                # (one going in can make another step aside: `name_again`)
+                aside = self._repo.held_things() - known if moved else set()
+                known |= aside
+                left.update(dict.fromkeys(aside - dirty, ""))
         return left
 
     def _push(self, transport: SyncTransport, report: SyncReport) -> int:
@@ -3628,6 +3635,9 @@ class SyncService:
         refused = self._repo.with_open_refusals(
             e.entity_id for r in results if (e := sent.get(r.op_id)) is not None
         )
+        # What was refused, as it was here before any of it was put back
+        # (`_park`): a thing can be refused more than once in one answer.
+        refusals: dict[tuple[str, uuid.UUID], dict[str, Any] | None] = {}
         for result in results:
             entry = sent.get(result.op_id)
             if entry is None:
@@ -3654,8 +3664,13 @@ class SyncService:
                     # record comes back in the feed, with its notes.)
                     self._repo.copy_again()
             if result.status == REJECTED:
-                yours = self._repo.snapshot(entry.entity_type, entry.entity_id)
-                yours = yours or entry.new_data
+                thing = (entry.entity_type, entry.entity_id)
+                if thing not in refusals:
+                    refusals[thing] = self._repo.snapshot(*thing)
+                yours = refusals[thing]
+                if yours is None:  # (not here any more: what the change gave)
+                    change = (entry.old_data, entry.new_data, entry.delta)
+                    yours = entry_snapshots(*change)[1]
                 if park and "theirs" in answer:
                     self._park(entry, answer["theirs"])
                     if entry.entity_type == "record":
@@ -4092,6 +4107,8 @@ class SyncService:
             self._forget_numbers(None)
             self._commit()
         report.pushed += self._push(transport, report)
+        self._repo.drop_waiting()  # (nor what the answers kept, `_park`)
+        self._commit()
         head, held = self._copy_state(transport, hello)
         if lost:
             self._send_back(hello, held, self._own_work())
@@ -4103,6 +4120,14 @@ class SyncService:
                 for thing in sorted(gone):
                     if (kind, thing) not in keep:
                         self._applier.apply_purge(kind, uuid.UUID(thing))
+                # (what the authority had and this device has changed since
+                # goes once that is sent, like anything of the authority's)
+                for thing_id in self._repo.changed_not_made(
+                    kind, {uuid.UUID(t) for t in gone}
+                ):
+                    self._repo.insert_entry(
+                        _as_purge(kind, thing_id), hub_seq=head, apply_state="held"
+                    )
                 self._commit()
         self._repo.set_cursor(head)
         if hello.readable is not None:
@@ -5525,6 +5550,20 @@ def _as_change(kind: str, state: dict[str, Any]) -> SyncEntry:
         entity_id=uuid.UUID(str(state["id"])),
         old_data=None,
         new_data=state,
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        actor="sync",
+    )
+
+
+def _as_purge(kind: str, thing: uuid.UUID) -> SyncEntry:
+    """That the authority holds a thing no more, as a change."""
+    return SyncEntry(
+        id=uuid.uuid4(),
+        action="purge",
+        entity_type=kind,
+        entity_id=thing,
+        old_data=None,
+        new_data=None,
         timestamp=datetime.now(timezone.utc).isoformat(),
         actor="sync",
     )

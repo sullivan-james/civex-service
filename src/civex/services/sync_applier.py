@@ -45,7 +45,8 @@ class SyncApplier:
 
     def take(self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]) -> None:
         """`apply_state` of what the authority says: it has the name it gives."""
-        self._make_way(kind, state)
+        if aside := self._make_way(kind, state):
+            self._repo.name_again(kind, aside)
         self.apply_state(kind, entity_id, state)
 
     def write(self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]) -> None:
@@ -54,13 +55,13 @@ class SyncApplier:
         self._make_way(kind, state)
         self._repo.apply_snapshot(kind, state)
 
-    def _make_way(self, kind: str, state: dict[str, Any]) -> None:
+    def _make_way(self, kind: str, state: dict[str, Any]) -> uuid.UUID | None:
         """Free the name the authority gives this. What has it here takes
         another: it is this device's own (not sent yet, or refused), and goes
-        in beside this one, or, in a copy, is not yet as the authority has it."""
+        in beside this one, or is not yet as the authority has it. Returns it."""
         holder = self._repo.name_holder(kind, state)
         if holder is None:
-            return
+            return None
         name = self._repo.free_name(kind, state["name"])
         mine = self._repo.dirty_entities() if kind == "field" else set()
         owner = (
@@ -76,6 +77,7 @@ class SyncApplier:
             else nullcontext()
         ):
             self._repo.rename_unsent(kind, holder, name)
+        return holder
 
     def apply_state(
         self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]

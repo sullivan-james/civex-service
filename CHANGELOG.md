@@ -271,6 +271,15 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   history.
 - **An edit made while a sync was running could go back to the old value on that
   device**, though the server took it.
+- **A refused value could be missing from its review item** when the record's
+  move was refused with it, or the record was gone from the device by then.
+- **A field could be left as `name_2` on one device** when its name had been
+  another field's for a while.
+- **Permanently deleting a collection or a kind could take an edit made
+  elsewhere that its device had received but not shown yet.** The server now
+  refuses it.
+- Something deleted while the project was being copied again could stay in that
+  device's trash for ever.
 - **A clash was never reported when the connection dropped before the server's
   answer arrived.** The value that lost was gone without a word. The change is
   now sent again until its answer is in.

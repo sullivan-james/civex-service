@@ -21,7 +21,11 @@ def test_devices_end_up_agreeing_whatever_the_order(project, seed):
     assert not problems, f"seed {seed}:\n" + "\n".join(problems)
 
 
-@pytest.mark.parametrize("seed", seeds({}))
+# Seeds of the rough form that found a bug once.
+ROUGH = (59, 78, 160, 246, 398, 484, 493, 592, 605)
+
+
+@pytest.mark.parametrize("seed", seeds({}, also=ROUGH))
 def test_devices_agree_though_collections_go_and_people_work_meanwhile(project, seed):
     problems = scenario(project, project("authority"), seed, rough=True)
     assert not problems, f"seed {seed}:\n" + "\n".join(problems)

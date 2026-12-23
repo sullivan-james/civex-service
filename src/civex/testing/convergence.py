@@ -286,6 +286,13 @@ class Intended:
                 return True
         return False
 
+    def _thought_better(self, key: tuple[str, str], value: Any) -> bool:
+        """Whoever wrote it wrote another value over what they found there
+        later: where it was refused, the item to review is about the later one."""
+        wrote = self._wrote.get(key, [])
+        last = {who: now for who, _, now in wrote}
+        return all(last[who] != value for who, _, now in wrote if now == value)
+
     def lost(self, authority, devices) -> list[str]:
         """The writes that stand but are neither on the authority nor in what a
         device tells its person."""
@@ -304,6 +311,7 @@ class Intended:
             for value in stand
             if held.get(rid, {}).get(what) != value
             and (rid not in told if what[0] == "@" else value not in told.get(rid, []))
+            and not (rid in told and self._thought_better((rid, what), value))
             and not self._there_and_back(
                 (rid, what), value, held.get(rid, {}).get(what)
             )

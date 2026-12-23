@@ -27,6 +27,8 @@ Three things must not overtake a kept change:
 - **A copy made while the person works** (`_keep_unsent`): what they changed since the copy began is left, and the authority's state is kept behind it.
 - **The device's own change, seen in the feed before its answer** (`mark_seq`): a lost answer. Only the answer says what clashed, so the change stays pending and is sent again; the authority repeats what it said.
 
+What is unsent is asked again before each page is written (feed or copy), never once for a whole pass: people work while a page is on its way. A purge says what it had not seen *before* it erases the history that shows it (`_kept_for`).
+
 A change to something this copy let go of (it was in a collection purged here, and had left it on the authority) can never go in: the device copies again (`_let_go_of`).
 
 **A refused schema or field change is parked.** The authority's answer carries what it holds of the thing; the device takes that (a thing the authority never had goes to the trash) and the refused version stays in the open item. *Retry* (the person, or the device itself with growing gaps) sends it again without putting it in the live tables; it goes in when it is accepted.

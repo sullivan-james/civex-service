@@ -264,3 +264,146 @@ def test_records_deleted_with_two_things_come_back_with_both(
     laptop.commit()
     _agree(authority, laptop, phone)
     assert authority.record_svc.get(rid).deleted_at is None
+
+
+def test_a_value_refused_beside_a_refused_move_stays_in_the_item(two, authority):
+    """Both refused in one answer: the move is put back, and what the record
+    held when it was sent is still what the item keeps."""
+    laptop, phone, rid = two
+    laptop.schema_svc.add_field("encounter", "len", "float", restrictions={"unit": "m"})
+    laptop.commit()
+    _agree(authority, laptop, phone)
+    phone.record_svc.move("other", ids=[rid])
+    phone.commit()
+    phone.record_svc.patch(rid, {"len": 36.0})
+    phone.commit()
+    laptop.schema_svc.update_field("encounter", "len", restrictions={"unit": "cm"})
+    laptop.commit()
+    _drop(laptop, "other")
+    laptop.sync_svc.sync()
+    _agree(authority, phone, laptop)
+    kept = [c.yours["data"] for c in phone.sync_svc.conflicts() if c.kind == "rejected"]
+    assert any(36.0 in data.values() for data in kept)
+
+
+def test_a_field_already_taken_keeps_its_name_though_the_answer_was_lost(
+    project, authority, two
+):
+    """Its name was another field's for a while, which the feed says first: the
+    new one steps aside here, but the authority has it as it was sent."""
+    laptop, _, _ = two
+    tablet = device(project, authority, "tablet", flaky=True)
+    connect(tablet)
+    tablet.sync_svc.sync()
+    tablet.schema_svc.add_field("encounter", "size", "float")
+    tablet.commit()
+    for name, new in (("depth", "size"), ("size", "deep")):
+        laptop.schema_svc.update_field("encounter", name, new_name=new)
+        laptop.commit()
+    laptop.sync_svc.sync()
+    flaky(tablet).fail("feed", "refuse")
+    with pytest.raises(SyncError):
+        tablet.sync_svc.sync()
+    pull, tablet.sync_svc._svc._pull = tablet.sync_svc._svc._pull, lambda *a, **k: 0
+    flaky(tablet).clear()
+    flaky(tablet).fail("push", "lose_reply")
+    with pytest.raises(SyncError):
+        tablet.sync_svc.sync()
+    tablet.sync_svc._svc._pull = pull
+    _agree(authority, tablet, laptop)
+    assert {f.name for f in tablet.schema_svc.get("encounter").fields} >= {
+        "size",
+        "deep",
+    }
+
+
+def test_a_field_steps_aside_only_until_the_name_is_free(two, authority):
+    """The authority has the new field by its name. A change from before it,
+    kept here till then, gave another field that name for a while."""
+    laptop, phone, _ = two
+    phone.schema_svc.update_field("encounter", "depth", label="Depth")
+    phone.commit()  # (unsent: what the laptop does to `depth` waits)
+    phone.schema_svc.add_field("encounter", "size", "float")
+    phone.commit()
+    for name, new in (("depth", "size"), ("size", "deep")):
+        laptop.schema_svc.update_field("encounter", name, new_name=new)
+        laptop.commit()
+    laptop.sync_svc.sync()
+    _agree(authority, phone, laptop)
+    names = {f.name for f in phone.schema_svc.get("encounter").fields}
+    assert names >= {"size", "deep"}
+
+
+@pytest.mark.parametrize("what", ["record", "study", "encounter"])
+@pytest.mark.parametrize("change", ["edit", "note"])
+def test_a_purge_owns_up_to_a_change_it_had_kept_back(two, authority, what, change):
+    """The change came in while the thing was deleted here and not sent: it was
+    kept, not shown. Purged then, its history goes, and the purge must still
+    say it had not seen it."""
+    laptop, phone, rid = two
+    if change == "edit":
+        phone.record_svc.patch(rid, {"site": "weeks of work"})
+    else:
+        note = str(phone.note_svc.add(rid, "a note").id)
+        phone.commit()
+        _agree(authority, phone, laptop)
+        laptop.note_svc.edit(note, "typed on the laptop")
+        phone.note_svc.edit(note, "weeks of work")
+    phone.commit()
+    phone.sync_svc.sync()
+    of = {"study": laptop.collection_svc, "encounter": laptop.schema_svc}
+    svc, name = of.get(what, laptop.record_svc), rid if what == "record" else what
+    svc.delete(name)
+    laptop.commit()
+    laptop.sync_svc.pull()
+    svc.purge(name)
+    laptop.commit()
+    _settle(laptop, phone)
+    if change == "edit":
+        # (in the trash with its collection or kind, or live)
+        kept = authority.sync_repo.snapshot("record", uuid.UUID(rid))
+        assert "weeks of work" in kept["data"].values()
+    else:
+        notes = authority.sync_repo.snapshots_page("note", None, 10)
+        assert [n["body"] for n in notes] == ["weeks of work"]
+    assert [c.kind for c in laptop.sync_svc.conflicts()] == ["edit_vs_delete"]
+    _agree(authority, laptop, phone)
+
+
+@pytest.mark.parametrize("what", ["delete", "edit"])
+def test_what_is_changed_while_copying_goes_if_it_was_purged_there(
+    two, authority, monkeypatch, what
+):
+    laptop, phone, rid = two
+    phone.record_svc.delete(rid)
+    phone.commit()
+    phone.record_svc.purge(rid)
+    phone.commit()
+    phone.sync_svc.sync()
+    laptop.sync_repo.copy_again()
+    laptop.commit()
+    wire = laptop._holder["inner"]
+    real, done = wire.snapshot, []
+
+    def snapshot(kind, *args, **kwargs):
+        if kind == "record" and not done:
+            done.append(kind)
+            if what == "delete":
+                laptop.record_svc.delete(rid)
+            else:
+                laptop.record_svc.patch(rid, {"site": "typed meanwhile"})
+            made = laptop.record_svc.add("study", "encounter", {"site": "new"})
+            done.append(made.id)
+            laptop.commit()
+        return real(kind, *args, **kwargs)
+
+    monkeypatch.setattr(wire, "snapshot", snapshot)
+    _settle(laptop, phone)
+    assert laptop.sync_repo.snapshot("record", done[1])  # (its own new one stays)
+    assert authority.sync_repo.snapshot("record", done[1])
+    items = laptop.sync_svc.conflicts()
+    if what == "edit":
+        assert "typed meanwhile" in items[0].yours["data"].values()
+    else:
+        assert items == []
+        _agree(authority, laptop, phone)
