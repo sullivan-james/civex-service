@@ -370,6 +370,28 @@ def test_a_purge_owns_up_to_a_change_it_had_kept_back(two, authority, what, chan
     _agree(authority, laptop, phone)
 
 
+def test_records_purged_together_each_own_up(two, authority):
+    laptop, phone, rid = two
+    rids = [rid, str(laptop.record_svc.add("study", "encounter", {"site": "b"}).id)]
+    laptop.commit()
+    _agree(authority, laptop, phone)
+    for i in rids:
+        phone.record_svc.patch(i, {"site": "weeks of work"})
+    phone.commit()
+    phone.sync_svc.sync()
+    for i in rids:
+        laptop.record_svc.delete(i)
+    laptop.commit()
+    laptop.sync_svc.pull()
+    laptop.record_svc.purge_records([uuid.UUID(i) for i in rids])
+    laptop.commit()
+    _settle(laptop, phone)
+    for i in rids:
+        kept = authority.sync_repo.snapshot("record", uuid.UUID(i))
+        assert "weeks of work" in kept["data"].values()
+    _agree(authority, laptop, phone)
+
+
 @pytest.mark.parametrize("what", ["delete", "edit"])
 def test_what_is_changed_while_copying_goes_if_it_was_purged_there(
     two, authority, monkeypatch, what

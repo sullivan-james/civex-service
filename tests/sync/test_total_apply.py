@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -434,12 +435,9 @@ def test_an_action_reaches_other_devices_as_one(pair, authority):
 # -- a late re-send -------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C3: nothing says a purged id is gone once its answer is pruned",
-)
+@pytest.mark.parametrize("op", [None, "action"])
 def test_a_change_sent_again_long_after_does_not_bring_back_what_was_purged(
-    pair, authority
+    pair, authority, op
 ):
     """The answer to a create was lost and the authority has since forgotten it
     (`prune_ops`); the record was purged there. The device sends the create
@@ -448,6 +446,8 @@ def test_a_change_sent_again_long_after_does_not_bring_back_what_was_purged(
     made = phone.record_svc.add("study", "encounter", {"site": "late"})
     phone.commit()
     sent = phone.sync_repo.pending_entries(10)
+    if op:
+        sent = [replace(e, op=str(uuid.uuid4())) for e in sent]
     phone._holder["inner"].push(sent)  # (the answer never reached the phone)
     laptop.sync_svc.sync()
     laptop.record_svc.delete(str(made.id))
@@ -465,6 +465,26 @@ def test_a_change_sent_again_long_after_does_not_bring_back_what_was_purged(
         authority.commit()
     phone._holder["inner"].push(sent)
     assert authority.sync_repo.snapshot("record", made.id) is None
+    _same(authority, phone, laptop)
+    assert phone.sync_svc.conflicts() == []
+
+
+@pytest.mark.parametrize("by", ["another", "itself"])
+def test_what_was_purged_can_be_made_again_on_purpose(pair, authority, by):
+    """The same id, made after the delete was seen: brought in from an export."""
+    laptop, phone, record = pair
+    whole = laptop.sync_repo.snapshot("record", record.id)
+    purger = laptop if by == "another" else phone
+    purger.record_svc.delete(str(record.id))
+    purger.record_svc.purge(str(record.id))
+    purger.commit()
+    if by == "another":
+        _same(authority, laptop, phone)
+    phone.sync_repo.apply_snapshot("record", whole)
+    phone.record_svc._audit.log_change("create", "record", record.id, None, whole)
+    phone.commit()
+    _same(authority, phone, laptop)
+    assert laptop.record_svc.get(str(record.id)) is not None
 
 
 def test_open_items_are_the_devices_own_refused_work_and_what_waits(pair, authority):

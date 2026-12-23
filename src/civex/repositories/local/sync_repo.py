@@ -194,6 +194,8 @@ class LocalSyncRepository:
         self._s = session
         # Ops known for the length of one push (`ops_known`), else None.
         self._ops: dict[uuid.UUID, OpResult | None] | None = None
+        # The things a push names that were deleted for good, for its length.
+        self._purged: dict[uuid.UUID, dict[uuid.UUID | None, int]] = {}
         # Records known not to be there, for the length of one push.
         self._absent: set[uuid.UUID] | None = None
         # The records the push names; `_absent` is read again from these when
@@ -1323,7 +1325,8 @@ class LocalSyncRepository:
           where the database has it, so an edit made on this instance itself
           can't slip in between reading a record and writing it back); those
           not there are known to be absent, so `snapshot` and `apply_snapshot`
-          don't look for each again."""
+          don't look for each again;
+        - which of the things were deleted for good (`purged_after`)."""
         batch = list(entries)
         wanted = list(dict.fromkeys(e.id for e in batch))
         known: dict[uuid.UUID, OpResult | None] = {i: None for i in wanted}
@@ -1349,7 +1352,9 @@ class LocalSyncRepository:
             ):
                 held.append(record)
                 absent.discard(record.id)
+        purged = self._purges_of({e.entity_id for e in batch})
         # Only now that everything was read: nothing is left set if it failed.
+        self._purged = purged
         self._ops, self._absent, self._held, self._meta_held = (
             known,
             absent,
@@ -1361,7 +1366,7 @@ class LocalSyncRepository:
             yield
         finally:
             self._ops = self._absent = self._meta_held = None
-            self._held = []
+            self._held, self._purged = [], {}
 
     def forget_held(self) -> None:
         """What a push read at its start is read again when next needed: the
@@ -1480,6 +1485,42 @@ class LocalSyncRepository:
         self._s.flush()
         if self._ops is not None:
             self._ops[entry.id] = result
+
+    def _purges_of(
+        self, things: set[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[uuid.UUID | None, int]]:
+        """Those of these that were deleted for good: the number of the last
+        such delete from each device."""
+        found: dict[uuid.UUID, dict[uuid.UUID | None, int]] = {}
+        ids = list(things)
+        for at in range(0, len(ids), 500):
+            for thing, device, seq in self._s.execute(
+                select(
+                    AuditLog.entity_id, AuditLog.device_id, func.max(AuditLog.hub_seq)
+                )
+                .where(
+                    AuditLog.entity_id.in_(ids[at : at + 500]),
+                    AuditLog.action == "purge",
+                    AuditLog.hub_seq.is_not(None),
+                    AuditLog.apply_state != "superseded",
+                )
+                .group_by(AuditLog.entity_id, AuditLog.device_id)
+            ):
+                found.setdefault(thing, {})[device] = seq or 0
+        return found
+
+    def purged_after(self, entry: SyncEntry) -> bool:
+        """Whether the thing this change of the push makes was deleted for good
+        by anyone else, and whoever made it had not seen that (`base_seq`).
+        They had it from here, so the change was taken once, whatever is still
+        known of its answer (`prune_ops`). One made again on purpose has seen
+        the delete; a device's own are sent in the order made."""
+        sender = _uuid_or_none(entry.device_id)
+        return any(
+            seq > (entry.base_seq or 0)
+            for device, seq in self._purged.get(entry.entity_id, {}).items()
+            if device is None or device != sender
+        )
 
     def record_absent(self, id: uuid.UUID) -> bool:
         """Whether this push has found no record with this id (so a lookup of
