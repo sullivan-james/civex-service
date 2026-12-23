@@ -281,8 +281,7 @@ If the person is **given more** later, the device asks for it by itself: the
 authority says which collections the device may read (sync protocol 5), and the
 device reads the ones it did not have as they are now, then carries on with the
 feed. That includes a record that moved out of a collection it could not read
-into one it can, while it was away: such a record is read too (`snapshot` with
-`dataset` and `left_after`), so the feed's later changes to it apply. A device that
+into one it can, while it was away: such a record is read too, so the feed's later changes to it apply. A device that
 was never told what it could read (it synced on an older protocol) reads any
 collection it lacks the first time it is.
 

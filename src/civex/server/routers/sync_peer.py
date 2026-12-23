@@ -60,7 +60,6 @@ from civex.domain.library import (
     LibraryItemDTO,
 )
 from civex.domain.sync import (
-    ENTITY_ORDER,
     FILE_NOT_STORED,
     SNAPSHOT_PAGE_MAX,
     DIRECT_FILES,
@@ -234,22 +233,6 @@ class SyncChangesResponse(BaseModel):
     head_seq: int
     next: str | None = None
     reset: str | None = None
-
-
-class SyncSnapshotResponse(BaseModel):
-    kind: str
-    items: list[dict[str, Any]] = Field(
-        description="Things of this kind as they are now, in the shape a history "
-        "entry stores them."
-    )
-    more: bool
-    head_seq: int = Field(
-        description="Taken before reading: what changes meanwhile is in the feed past it."
-    )
-    next: str | None = Field(
-        default=None,
-        description="Pass as `after` for the next page; null on the last page.",
-    )
 
 
 class SyncFilesRequest(BaseModel):
@@ -812,50 +795,6 @@ def feed(
 ):
     """Everyone's changes past `after`, in the order the authority numbered them."""
     return SyncFeedResponse(**call.ctx.authority_svc.feed(after, limit, mark).to_dict())
-
-
-@router.get("/snapshot/{kind}", response_model=SyncSnapshotResponse)
-def snapshot(
-    kind: str,
-    after: str | None = Query(
-        default=None, description="The previous page's `next`; omit for the first."
-    ),
-    limit: int = Query(default=200, ge=1, le=SNAPSHOT_PAGE_MAX),
-    dataset: str | None = Query(
-        default=None,
-        description="Only this collection's own things (the collection, its "
-        "records, their notes): how a device catches up on a collection it "
-        "has been given access to since it last synced (protocol 5).",
-    ),
-    left_after: int | None = Query(
-        default=None,
-        ge=0,
-        description="With `dataset`, for `record` and `note`: instead of the "
-        "collection's own things, those of its records that left it after this "
-        "feed number and that the caller can read where they are now (a device "
-        "given the collection reads them, or it would never hold a record "
-        "moved out of it while it could not read it; protocol 5).",
-    ),
-    call: Peer = Depends(peer),
-):
-    """One kind of thing as it is now, a page at a time, for a device joining
-    the project: schema, field, dataset, view, dashboard, record (in that
-    order). Only what the caller may read."""
-    if kind not in ENTITY_ORDER:
-        raise HTTPException(422, detail=f"Unknown kind '{kind}'")
-    try:
-        wanted = None
-        if dataset is not None:
-            try:
-                wanted = uuid.UUID(dataset)
-            except ValueError:
-                raise HTTPException(422, detail="Not a collection id")
-        if left_after is not None and wanted is None:
-            raise HTTPException(422, detail="`left_after` needs `dataset`")
-        page = call.ctx.authority_svc.snapshot(kind, after, limit, wanted, left_after)
-        return SyncSnapshotResponse(**page.to_dict())
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
 
 
 @router.get("/changes", response_model=SyncChangesResponse)

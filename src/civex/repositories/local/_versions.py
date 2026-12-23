@@ -213,12 +213,18 @@ def latest_after(
 
 
 def moved_since(
-    session: Session, after: int, start: tuple[int, uuid.UUID] | None, limit: int
+    session: Session,
+    after: int,
+    start: tuple[int, uuid.UUID] | None,
+    limit: int,
+    left: uuid.UUID | None = None,
 ) -> list[tuple[uuid.UUID, uuid.UUID, int]]:
     """The records moved after `after`, in that order from `start` on: each
-    with a collection it left and when it last did."""
+    with a collection it left (`left`, when given) and when it last did."""
     d = _DEPARTURES.c
     query = select(d.record_id, d.dataset_id, d.seq).where(d.seq > after)
+    if left is not None:
+        query = query.where(d.dataset_id == left)
     if start is not None:
         query = query.where(tuple_(d.seq, d.record_id) > tuple_(*_bound(start)))
     rows = session.execute(query.order_by(d.seq, d.record_id).limit(limit))

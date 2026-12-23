@@ -23,7 +23,7 @@ def test_a_join_misses_nothing_when_the_authority_removes_something_meanwhile(
     two of them must not shift the next page past a record that never changed
     (nothing in the feed would bring it back)."""
     monkeypatch.setattr(sync_service, "SNAPSHOT_PAGE", 2)
-    monkeypatch.setattr(sync_service, "SNAPSHOT_PAGE_BIG", 2)
+    monkeypatch.setattr(sync_service, "COPY_PAGE", 2)
     build_study(authority)
     made = [
         authority.record_svc.add("study", "encounter", {"site": f"s{i}"})
@@ -32,30 +32,31 @@ def test_a_join_misses_nothing_when_the_authority_removes_something_meanwhile(
     authority.commit()
     phone = device(project, authority, "phone")
 
-    original = sync_service.SyncService._join
+    original, done = sync_service.SyncService._join, []
 
     def join_and_purge_after_first_page(self, transport, *rest):
-        real = transport.snapshot
+        real = transport.changes
 
-        def snapshot(kind, after, limit):
-            page = real(kind, after, limit)
-            if kind == "record" and not after:
-                # the first page is read; the oldest record goes for good
+        def changes(*args):
+            page = real(*args)
+            if not done and str(made[0].id) in {i.id for i in page.items}:
+                done.append(True)
+                # its page is read; the oldest record goes for good
                 authority.record_svc.delete(str(made[0].id))
                 authority.record_svc.purge(str(made[0].id))
                 authority.commit()
             return page
 
-        transport.snapshot = snapshot
+        transport.changes = changes
         try:
             return original(self, transport, *rest)
         finally:
-            del transport.snapshot
+            del transport.changes
 
     monkeypatch.setattr(
         sync_service.SyncService, "_join", join_and_purge_after_first_page
     )
-    assert connect(phone) == "joined"
+    assert connect(phone) == "joined" and done
 
     assert _record_ids(phone) == _record_ids(authority)
 

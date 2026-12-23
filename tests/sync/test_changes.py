@@ -28,7 +28,7 @@ def _read(ctx, after: int, limit: int = 500, collection=None) -> list:
         ctx.commit()
         assert page.reset is None
         # (a record come into sight brings all its notes at once)
-        assert len(page.items) <= limit or {i.kind for i in page.items} == {"note"}
+        assert len({i.id for i in page.items if i.kind != "note"}) <= limit
         items += page.items
         if page.next is None:
             return items

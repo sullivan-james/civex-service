@@ -42,27 +42,6 @@ def test_a_device_is_not_told_done_when_saving_failed(serving, monkeypatch):
     assert reply.status_code == 500
 
 
-def test_snapshot_pages_follow_on_with_a_cursor(serving, ctx):
-    client, headers = serving
-    for name in ("one", "two", "three"):
-        ctx.schema_svc.create(name)
-    ctx.commit()
-
-    seen: list[str] = []
-    after = None
-    while True:
-        params = {"limit": 2} | ({"after": after} if after else {})
-        page = client.get(
-            "/api/sync/v1/snapshot/schema", params=params, headers=headers
-        ).json()
-        seen += [item["name"] for item in page["items"]]
-        if not page["more"]:
-            assert page["next"] is None
-            break
-        after = page["next"]
-    assert sorted(seen) == ["one", "three", "two"]
-
-
 def test_changes_are_read_a_page_at_a_time(serving, ctx):
     client, headers = serving
     for name in ("one", "two"):
@@ -90,14 +69,6 @@ def test_changes_are_read_a_page_at_a_time(serving, ctx):
         assert client.get(url, params=wrong, headers=headers).status_code == 422
     unsigned = {k: v for k, v in headers.items() if k != "Authorization"}
     assert client.get(url, headers=unsigned).status_code == 401
-
-
-def test_a_cursor_that_is_not_one_is_refused(serving):
-    client, headers = serving
-    reply = client.get(
-        "/api/sync/v1/snapshot/schema", params={"after": "nonsense"}, headers=headers
-    )
-    assert reply.status_code == 422
 
 
 def test_an_authority_with_drives_does_not_hand_out_upload_targets(serving):

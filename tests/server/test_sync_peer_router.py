@@ -165,12 +165,6 @@ def test_a_malformed_push_is_refused(serve, client: TestClient):
     assert resp.status_code == 422
 
 
-def test_an_unknown_snapshot_kind_is_refused(serve, client: TestClient):
-    token = serve(client)
-    resp = client.get("/api/sync/v1/snapshot/bogus", headers=_headers(token))
-    assert resp.status_code == 422
-
-
 def test_files_are_stored_by_hash_and_can_be_fetched(serve, client: TestClient):
     import hashlib
 

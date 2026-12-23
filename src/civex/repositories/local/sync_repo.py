@@ -49,7 +49,6 @@ from civex.db.models import (
     AuditBatch,
     AuditLog,
     Dataset,
-    EntityDeparture,
     RecordNote,
     Field,
     FileReference,
@@ -2207,47 +2206,14 @@ class LocalSyncRepository:
         after: str | None,
         limit: int,
         dataset: uuid.UUID | None = None,
-        left_after: int | None = None,
     ) -> list[dict[str, Any]]:
         """Up to `limit` things of `kind` in the order they were made, starting
         after the `snapshot_cursor` `after` (None: from the first). With
         `dataset`, only what belongs to that collection: the collection, its
-        records and their notes (nothing of any other kind belongs to one). With
-        `left_after` as well, instead the records that left that collection
-        after that feed number (and are elsewhere now), and their notes."""
+        records and their notes (nothing of any other kind belongs to one)."""
         model = _MODELS[kind]
         query = self._s.query(model)
-        if dataset is not None and left_after is not None:
-            left = self._left(dataset, left_after)
-            if kind == "record":
-                # The records that left, and what each sits under (one made
-                # since the device's cursor is not held yet, and the record
-                # cannot be written without it).
-                rec = Record.__table__
-                chain = (
-                    select(rec.c.id, rec.c.parent_record_id)
-                    .where(rec.c.id.in_(left))
-                    .cte("left_chain", recursive=True)
-                )
-                chain = chain.union(
-                    select(rec.c.id, rec.c.parent_record_id).where(
-                        rec.c.id == chain.c.parent_record_id
-                    )
-                )
-                query = query.filter(
-                    Record.id.in_(select(chain.c.id)), Record.dataset_id != dataset
-                )
-            elif kind == "note":
-                query = query.filter(
-                    RecordNote.record_id.in_(
-                        select(Record.id).where(
-                            Record.id.in_(left), Record.dataset_id != dataset
-                        )
-                    )
-                )
-            else:
-                return []
-        elif dataset is not None:
+        if dataset is not None:
             if kind == "dataset":
                 query = query.filter(Dataset.id == dataset)
             elif kind == "record":
@@ -2290,9 +2256,13 @@ class LocalSyncRepository:
         return _versions.latest_after(self._s, kind, gone, after, start, limit)
 
     def moved_since(
-        self, after: int, start: tuple[int, uuid.UUID] | None, limit: int
+        self,
+        after: int,
+        start: tuple[int, uuid.UUID] | None,
+        limit: int,
+        left: uuid.UUID | None = None,
     ) -> list[tuple[uuid.UUID, uuid.UUID, int]]:
-        return _versions.moved_since(self._s, after, start, limit)
+        return _versions.moved_since(self._s, after, start, limit, left)
 
     def latest_seqs(self, ids: set[uuid.UUID]) -> dict[str, int]:
         """By id, the number of each of these things' latest change."""
@@ -2312,14 +2282,6 @@ class LocalSyncRepository:
                 zip((r.id for r in rows), self._dicts(kind, rows), strict=True)
             )
         return found
-
-    @staticmethod
-    def _left(dataset: uuid.UUID, after: int) -> Any:
-        """The records moved out of `dataset` after number `after`. (They may
-        be back: the caller keeps only what is elsewhere now.)"""
-        return select(EntityDeparture.record_id).where(
-            EntityDeparture.dataset_id == dataset, EntityDeparture.seq > after
-        )
 
     def record_seed_order(self) -> list[str]:
         """Every record's id, each after the records it needs to exist first: the
@@ -3553,9 +3515,19 @@ class LocalSyncRepository:
             query = query.filter(AuditLog.hub_seq <= upto)
         return self._entries(query.order_by(AuditLog.hub_seq).limit(limit).all())
 
+    def settled_to(self, cursor: int) -> int:
+        """Device: the number up to which all the authority said went in: the
+        cursor, or just before the first change still kept."""
+        first = self._s.scalar(
+            select(func.min(AuditLog.hub_seq)).where(
+                _UNSETTLED, AuditLog.apply_state.in_(("held", "arriving", "arrhold"))
+            )
+        )
+        return min(cursor, first - 1) if first else cursor
+
     def drop_waiting(self) -> None:
-        """Nothing held or still arriving is applied any more: the copy of the
-        authority just written is past all of it."""
+        """Nothing held or still arriving is applied any more: what is read of
+        the authority next covers all of it."""
         self._s.execute(
             update(AuditLog)
             .where(

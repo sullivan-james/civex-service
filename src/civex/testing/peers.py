@@ -228,15 +228,6 @@ class Loopback:
         page = self._svc().feed(after, limit, mark)
         return FeedPage.from_dict(self._done(page.to_dict()))
 
-    def snapshot(self, kind, after, limit, dataset=None, left_after=None):
-        from civex.domain.sync import SnapshotPage
-
-        self._net("snapshot")
-        page = self._svc().snapshot(
-            kind, after, limit, uuid.UUID(dataset) if dataset else None, left_after
-        )
-        return SnapshotPage.from_dict(self._done(page.to_dict()))
-
     def changes(self, after, start, limit, collection=None):
         from civex.domain.sync import ChangesPage
 

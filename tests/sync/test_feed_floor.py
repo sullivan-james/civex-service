@@ -6,8 +6,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
+import civex.services.sync_service as sync_service
+from civex.domain.sync import SyncError
+from civex.testing.convergence import differences, thin
 from civex.testing.peers import snapshots
-from civex.testing.convergence import differences
 
 
 def _prune_everything(authority) -> None:
@@ -55,6 +59,77 @@ def test_a_device_that_kept_up_is_not_copied_again(pair, authority):
     phone.sync_svc.sync()
     _prune_everything(authority)
     calls = phone._holder["inner"].calls
-    before = calls.count("snapshot")
+    before = calls.count("changes")
     phone.sync_svc.sync()
-    assert calls.count("snapshot") == before
+    assert calls.count("changes") == before
+
+
+def _away(pair, authority, monkeypatch):
+    """The phone was away; since then much was done, and its history is gone."""
+    laptop, phone, record = pair
+    for i in range(30):
+        laptop.record_svc.add("study", "encounter", {"site": f"old{i}"})
+    laptop.commit()
+    laptop.record_svc.patch(str(record.id), {"site": "the last it read"})
+    laptop.commit()
+    for ctx in (laptop, phone, laptop):
+        ctx.sync_svc.sync()
+    for i in range(6):
+        laptop.record_svc.add("study", "encounter", {"site": f"new{i}"})
+    laptop.record_svc.patch(str(record.id), {"site": "changed since"})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    thin(authority)
+    wire, pages = phone._holder["inner"], []
+    real = wire.changes
+
+    def changes(*args, **kwargs):
+        pages.append(page := real(*args, **kwargs))
+        return page
+
+    monkeypatch.setattr(wire, "changes", changes)
+    return phone, pages
+
+
+def test_a_device_that_was_away_reads_what_changed_and_no_more(
+    pair, authority, monkeypatch
+):
+    phone, pages = _away(pair, authority, monkeypatch)
+    phone.sync_svc.sync()
+    assert sum(len(p.items) for p in pages) == 7
+    assert differences(snapshots(authority), snapshots(phone)) == []
+    phone.sync_svc.sync()
+    assert len(pages) == 1
+
+
+def test_a_catch_up_cut_short_is_done_again_from_where_it_began(
+    pair, authority, monkeypatch
+):
+    phone, pages = _away(pair, authority, monkeypatch)
+    monkeypatch.setattr(sync_service, "COPY_PAGE", 2)
+    wire = phone._holder["inner"]
+    real = wire.changes
+
+    def cut(*args, **kwargs):
+        if len(pages) == 2:
+            pages.append(None)
+            raise SyncError("the connection dropped")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(wire, "changes", cut)
+    with pytest.raises(SyncError):
+        phone.sync_svc.sync()
+    phone.sync_svc.sync()
+    assert differences(snapshots(authority), snapshots(phone)) == []
+    assert phone.sync_repo.meta().cursor == authority.sync_repo.head_seq()
+
+
+def test_a_device_whose_place_is_forgotten_reads_everything(
+    pair, authority, monkeypatch
+):
+    """Whether the number it was at is this history's can't be told."""
+    phone, pages = _away(pair, authority, monkeypatch)
+    _prune_everything(authority)
+    phone.sync_svc.sync()
+    assert sum(len(p.items) for p in pages) > 36
+    assert differences(snapshots(authority), snapshots(phone)) == []

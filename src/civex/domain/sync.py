@@ -51,14 +51,8 @@ CAPABILITIES: tuple[str, ...] = (
     "file_packs",
     "file_pack_downloads",
     "gzip_requests",
-    "snapshot_pages",
 )
-# Snapshot pages measured in bytes: `GET /snapshot/<kind>?limit=` may ask for
-# up to `SNAPSHOT_PAGE_MAX` things and the page is cut at
-# `SNAPSHOT_PAGE_BYTES` of payload instead of at 200 things. Only a device
-# that sees this in `Hello` asks for more than 500 (an older authority
-# refuses it); an older device keeps asking for 200 and is served as before.
-SNAPSHOT_PAGES = "snapshot_pages"
+# The most things a page of `/changes` holds, and the most bytes.
 SNAPSHOT_PAGE_MAX = 10000
 SNAPSHOT_PAGE_BYTES = 8 * 1024 * 1024
 # JSON request bodies (a push) may be sent `Content-Encoding: gzip`; the
@@ -374,6 +368,7 @@ STRUCTURE = frozenset({"schema", "field"})
 # Why a page of the feed sends its reader back to copying (`FeedPage.reset`).
 RESET_FLOOR = "floor"
 RESET_LOG = "log"
+RESET_ALL = "all"
 # `sync_meta.log_mark` of a device that has let go of what the authority kept.
 COPY_AGAIN = "copy again"
 
@@ -711,7 +706,9 @@ class FeedPage:
     # next request, so the authority can tell it is still the same one.
     mark: str | None = None
     # Why nothing is sent: the reader can't go on from where it is and copies
-    # again. `RESET_FLOOR`: changes after it are no longer held. `RESET_LOG`:
+    # again. `RESET_FLOOR`: changes after it are no longer held (`/changes` says
+    # what they came to). `RESET_ALL`: nor is it known whether the device's
+    # number is this history's, so it reads everything. `RESET_LOG`:
     # its number is not the change it knew (restored from a backup).
     reset: str | None = None
 
@@ -892,48 +889,6 @@ class SyncProgress:
         }
 
 
-@dataclass
-class SnapshotPage:
-    """A page of one kind of thing as it is now, for a device joining the
-    project. Read with the authority's `head_seq` taken *first*, so anything
-    that changes while a device reads is picked up from the feed afterwards.
-
-    `next` is where the following page starts (`snapshot_cursor` of the last
-    item): pages follow on from a thing, not from a count, so something removed
-    meanwhile can't shift a page past something that never changed."""
-
-    kind: str
-    items: list[dict[str, Any]]
-    more: bool
-    head_seq: int
-    next: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "items": self.items,
-            "more": self.more,
-            "head_seq": self.head_seq,
-            "next": self.next,
-        }
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> SnapshotPage:
-        # A field of a type this civex doesn't know stops a copy before
-        # anything of the page is written, as it stops the feed.
-        for item in d["items"]:
-            dtype = unreadable_field_type(d["kind"], item)
-            if dtype is not None:
-                raise newer_field_type(dtype)
-        return cls(
-            d["kind"],
-            list(d["items"]),
-            bool(d["more"]),
-            int(d["head_seq"]),
-            d.get("next"),
-        )
-
-
 @dataclass(frozen=True)
 class ChangedThing:
     """A thing as the authority has it now, and the number of its latest
@@ -960,6 +915,7 @@ class ChangesPage:
     head_seq: int
     next: str | None = None
     reset: str | None = None
+    mark: str | None = None  # which change `head_seq` is (`FeedPage.mark`)
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -970,11 +926,13 @@ class ChangesPage:
             ChangedThing(i["kind"], str(i["id"]), int(i["seq"]), i.get("state"))
             for i in d["items"]
         ]
-        for item in items:  # (as for a snapshot: before anything is written)
+        for item in items:  # (before anything is written)
             dtype = unreadable_field_type(item.kind, item.state or {})
             if dtype is not None:
                 raise newer_field_type(dtype)
-        return cls(items, int(d["head_seq"]), d.get("next"), d.get("reset"))
+        return cls(
+            items, int(d["head_seq"]), d.get("next"), d.get("reset"), d.get("mark")
+        )
 
 
 def snapshot_cursor(snapshot: dict[str, Any]) -> str:
@@ -1426,14 +1384,6 @@ class SyncTransport(Protocol):
     def hello(self) -> Hello: ...
     def push(self, entries: list[SyncEntry]) -> PushResult: ...
     def feed(self, after: int, limit: int, mark: str | None = None) -> FeedPage: ...
-    def snapshot(
-        self,
-        kind: str,
-        after: str | None,
-        limit: int,
-        dataset: str | None = None,
-        left_after: int | None = None,
-    ) -> SnapshotPage: ...
     def changes(
         self,
         after: int,
