@@ -224,7 +224,7 @@ def test_filling_the_same_server_again_after_a_reset(
         forgot = []
         real_forget = repo.forget_numbers
         monkeypatch.setattr(
-            repo, "forget_numbers", lambda: forgot.append(1) or real_forget()
+            repo, "forget_numbers", lambda above=0: forgot.append(1) or real_forget()
         )
         laptop.sync_svc.sync()
         assert forgot  # it found the server empty and started over

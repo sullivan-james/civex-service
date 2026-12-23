@@ -1085,6 +1085,30 @@ class LocalSyncRepository:
         id = self._s.scalar(select(AuditLog.id).where(AuditLog.hub_seq == seq))
         return hashlib.sha256(id.bytes).hexdigest()[:16] if id else None
 
+    def numbers_held(self) -> list[int]:
+        """Device: the numbers of the changes held here, in order."""
+        q = select(AuditLog.hub_seq).where(AuditLog.hub_seq.is_not(None))
+        return [n for n in self._s.scalars(q.order_by(AuditLog.hub_seq)) if n]
+
+    def send_again_after(self, seq: int) -> int:
+        """Device: the changes numbered after `seq` are not the authority's any
+        more (it was restored from a backup): they are to be sent again under
+        their own ids, whoever made them, so two devices sending one change
+        send the same. Returns how many. None of them has seen more of the
+        authority than `seq`."""
+        done = self._s.execute(
+            update(AuditLog)
+            .where(
+                AuditLog.hub_seq > seq,
+                AuditLog.sync_state == "synced",
+                AuditLog.apply_state == "applied",
+            )
+            .values(sync_state="pending")
+            .execution_options(synchronize_session=False)
+        ).rowcount  # type: ignore[attr-defined]
+        self._expire_entries()
+        return int(done or 0)
+
     def set_seeded_by(self, device_id: str) -> None:
         self._meta_row().seeded_by = device_id
         self._s.flush()
@@ -1509,13 +1533,13 @@ class LocalSyncRepository:
                 found.setdefault(thing, {})[device] = seq or 0
         return found
 
-    def purged_after(self, entry: SyncEntry) -> bool:
+    def purged_after(self, entry: SyncEntry, device_id: str | None) -> bool:
         """Whether the thing this change of the push makes was deleted for good
-        by anyone else, and whoever made it had not seen that (`base_seq`).
+        by anyone but `device_id`, which sends it, and whoever made it had not seen that (`base_seq`).
         They had it from here, so the change was taken once, whatever is still
         known of its answer (`prune_ops`). One made again on purpose has seen
         the delete; a device's own are sent in the order made."""
-        sender = _uuid_or_none(entry.device_id)
+        sender = _uuid_or_none(device_id)
         return any(
             seq > (entry.base_seq or 0)
             for device, seq in self._purged.get(entry.entity_id, {}).items()
@@ -2923,14 +2947,14 @@ class LocalSyncRepository:
             or 0
         )
 
-    def clear_numbers(self, limit: int) -> int:
-        """Clear the authority's numbers from at most `limit` history entries
+    def clear_numbers(self, limit: int, above: int = 0) -> int:
+        """Clear the authority's numbers past `above` from at most `limit` history entries
         (what `forget_numbers` does, a part at a time, so a large history is
         cleared in short transactions). Returns how many it cleared: 0 when
         none are left."""
         some = (
             select(AuditLog.id)
-            .where(AuditLog.hub_seq.is_not(None))
+            .where(AuditLog.hub_seq > above)
             .limit(limit)
             .scalar_subquery()
         )
@@ -2944,10 +2968,11 @@ class LocalSyncRepository:
             self._expire_entries()
         return int(done or 0)
 
-    def forget_numbers(self) -> None:
+    def forget_numbers(self, above: int = 0) -> None:
         """Clear the numbers another authority gave this project's history (it
         now follows a different one, whose numbers mean other changes), and the
-        files it said it holds. A large history is cleared first with
+        files it said it holds. `above`: it is the same one, gone back to what
+        it was at that number, so only those past it. A large history is cleared first with
         `clear_numbers`, a part per transaction."""
         # First, the hold a file pass takes before it keeps what the old
         # server said (`project_id_now`): one that is keeping waits for this,
@@ -2955,16 +2980,16 @@ class LocalSyncRepository:
         self.project_id_now()
         self._s.execute(
             update(AuditLog)
-            .where(AuditLog.hub_seq.is_not(None))
+            .where(AuditLog.hub_seq > above)
             .values(hub_seq=None)
             .execution_options(synchronize_session=False)
         )
-        # What an unsent delete or purge says it had read is about the other
-        # one's numbers too: here it has read nothing.
+        # What an unsent change says it had read is about those numbers too:
+        # here it has read none of them.
         self._s.execute(
             update(AuditLog)
-            .where(AuditLog.sync_state == "pending", AuditLog.base_seq.is_not(None))
-            .values(base_seq=0)
+            .where(AuditLog.sync_state == "pending", AuditLog.base_seq > above)
+            .values(base_seq=above)
             .execution_options(synchronize_session=False)
         )
         # And which files it said it holds or lacks: the new one is asked afresh.

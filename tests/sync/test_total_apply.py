@@ -405,6 +405,66 @@ def test_an_authority_restored_from_a_backup_is_noticed(
     assert "after" in str(phone.sync_repo.snapshot("record", record.id))
 
 
+@pytest.fixture()
+def go_back(authority, tmp_path):
+    """Save the authority as it is now; called again, it goes back to that."""
+    live, saved = authority.config.project_root / "civex.db", tmp_path / "saved.db"
+
+    def copy(a, b) -> None:
+        authority.commit()
+        authority._session.close()
+        authority._session.get_bind().dispose()
+        with sqlite3.connect(a) as x, sqlite3.connect(b) as y:
+            x.backup(y)
+        authority._session.expire_all()
+
+    return lambda: copy(saved, live) if saved.exists() else copy(live, saved)
+
+
+@pytest.mark.parametrize("ahead", [0, 12])
+@pytest.mark.parametrize("first", ["laptop", "phone"])
+def test_what_a_restored_authority_lost_is_sent_to_it_again(
+    pair, authority, go_back, ahead, first
+):
+    """Edits, a delete and a purge it had taken since the backup, made on both
+    devices, and what was done to it since it was restored."""
+    laptop, phone, record = pair
+    made = [
+        laptop.record_svc.add("study", "encounter", {"site": s, "depth": 1.0})
+        for s in "abcd"
+    ]
+    laptop.commit()
+    _same(authority, laptop, phone)
+    go_back()
+    both, trashed, purged, clash = (str(r.id) for r in made)
+    laptop.record_svc.patch(both, {"site": "second"})
+    laptop.commit()
+    _same(authority, laptop, phone)
+    phone.record_svc.patch(both, {"site": "third"})
+    phone.record_svc.patch(clash, {"site": "lost edit"})
+    phone.record_svc.delete(trashed)
+    phone.record_svc.delete(purged)
+    phone.record_svc.purge(purged)
+    phone.commit()
+    _same(authority, laptop, phone)
+    go_back()
+    assert "third" not in str(authority.sync_repo.snapshot("record", made[0].id))
+    for n in range(ahead):
+        authority.record_svc.add("study", "encounter", {"site": f"after {n}"})
+    authority.record_svc.patch(both, {"depth": 9.0})
+    authority.record_svc.patch(clash, {"site": "typed since"})
+    authority.commit()
+    order = [laptop, phone] if first == "laptop" else [phone, laptop]
+    _same(authority, *order)
+    values = set(authority.sync_repo.snapshot("record", made[0].id)["data"].values())
+    assert values == {"third", 9.0}
+    assert authority.sync_repo.snapshot("record", made[1].id)["deleted_at"]
+    assert authority.sync_repo.snapshot("record", made[2].id) is None
+    # Both changed this one: a clash like any other, and told.
+    told = [c for ctx in order for c in ctx.sync_svc.conflicts()]
+    assert {str(c.entity_id) for c in told} == {clash}
+
+
 # -- one action stays one action ------------------------------------------------
 
 
