@@ -265,8 +265,8 @@ class LocalWorkflowJobRepository:
         step_executions: list[dict] | None = None,
         affected_records: list[dict] | None = None,
     ) -> None:
-        """Keep what a cancelled run got done: its log, the steps that ran, and
-        the records it touched. The status stays `cancelled`."""
+        """Keep what is known of a cancelled run: its log and the steps that ran
+        (it saved nothing). The status stays `cancelled`."""
         row = self._s.query(WorkflowJob).filter_by(id=job_id).first()
         if row:
             self._keep_cancelled(row, log, step_executions, affected_records)

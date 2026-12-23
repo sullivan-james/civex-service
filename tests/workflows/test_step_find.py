@@ -87,6 +87,8 @@ def test_every_lookup_is_noted_with_what_it_was_answered(world, monkeypatch) -> 
         wf_ctx, "find", {"schema": "doc", "where": ["x" * 3000]}, 0, ""
     )
     assert wf_ctx.lookups[0]["query"] == {"schema": "doc", "where": "…"}  # none is cut
+    step_find.note_lookup(wf_ctx, "find", {f"k{i}": i for i in range(999)}, 0, "")
+    assert wf_ctx.lookups[1]["query"] == {"…": 999}  # how many things it said
     monkeypatch.setattr(step_find, "MAX_NOTED", 1)
     go(f"{find}; {find}")
     kept = go.row["provenance"]

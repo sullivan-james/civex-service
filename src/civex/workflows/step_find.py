@@ -138,6 +138,8 @@ def note_lookup(ctx: Any, verb: str, query: Any, rows: int, sha256: str) -> None
     query = json.loads(json.dumps(query, default=str))
     if len(json.dumps(query)) > _QUERY_CHARS:
         query = {k: v if len(json.dumps(v)) <= _LONG else "…" for k, v in query.items()}
+    if len(json.dumps(query)) > _QUERY_CHARS:
+        query = {"…": len(query)}
     ctx.lookups.append({"verb": verb, "query": query, "rows": rows, "sha256": sha256})
 
 
