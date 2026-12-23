@@ -11,7 +11,7 @@ from rich.table import Table
 from civex.cli.utils import cli_load_config, drain_jobs, get_ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError, NotFoundError, WorkflowValidationError
-from civex.workflows.definition import WorkflowDef, load_workflow, run_inputs
+from civex.workflows.definition import WorkflowDef, load_workflow
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def _resolve_inputs(
     if not raw_args:
         return {}
 
-    declared = run_inputs(wf_def)
+    declared = wf_def.inputs or {}
     resolved: dict[str, Any] = {}
 
     for arg in raw_args:
@@ -114,7 +114,8 @@ def workflow_list() -> None:
         try:
             wf = load_workflow(path)
             inputs_summary = (
-                ", ".join(f"{k} ({v.type})" for k, v in run_inputs(wf).items()) or "—"
+                ", ".join(f"{k} ({v.type})" for k, v in (wf.inputs or {}).items())
+                or "—"
             )
             table.add_row(
                 wf.name,
@@ -185,13 +186,6 @@ def workflow_run(
         record = app_ctx.record_svc.get(record_id)
     except NotFoundError as e:
         console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-
-    if wf_def.record_schema and record.schema_name != wf_def.record_schema:
-        console.print(
-            f"[error]Workflow '{wf_def.name}' requires a {wf_def.record_schema} record, "
-            f"got {record.schema_name}[/error]"
-        )
         raise typer.Exit(1)
 
     initial_outputs = _resolve_inputs(wf_def, input_args, app_ctx)

@@ -5,20 +5,20 @@ and the default when left out or blank."""
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
+
 
 _WF = """\
+format: 2
 name: label
-record_schema: doc
+triggers: {record_created: {schema: doc}}
 inputs:
   word: {type: value, label: Word, default: plain}
-permissions: {data: [{kind: doc, fields: [title], can: [update]}]}
 steps:
-  - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: __input__.word
+  - id: say
+    run: cp in/word.txt out/said.txt
+    gets: [word]
+    gives: {said: value}
 """
 
 
@@ -44,8 +44,8 @@ def _tried(client: TestClient, rid: str, **extra) -> object:
         json={"content": _WF, "record_ids": [rid], **extra},
     )
     assert resp.status_code == 200, resp.text
-    [change] = resp.json()["trials"][0]["result"]["changes"]
-    return change["fields"][0]["after"]
+    [step] = resp.json()["trials"][0]["result"]["steps"]
+    return step["outputs"]["ports"]["said"]["value"]
 
 
 def test_a_test_takes_the_value_given_else_the_default(client: TestClient) -> None:
@@ -95,8 +95,12 @@ def test_a_run_and_a_run_on_many_take_the_values(client: TestClient) -> None:
         json={"record_ids": ids[1:], "values": {"word": "many"}},
     )
     assert r.status_code == 202, r.text
-    titles = [client.get(f"/api/records/{i}").json()["data"]["title"] for i in ids]
-    assert titles == ["one", "many", "many"]
+    jobs = [
+        client.get(f"/api/jobs/{j['id']}").json()
+        for j in client.get("/api/jobs").json()
+    ]
+    said = [j["step_executions"][0]["outputs"]["ports"]["said"]["value"] for j in jobs]
+    assert sorted(said) == ["many", "one"]  # one run holds the many
     r = client.post(
         "/api/workflows/label/run-many",
         json={"record_ids": ids, "values": {"nope": 1}},

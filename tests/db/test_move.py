@@ -168,7 +168,7 @@ def _add_sync_state(ctx: AppContext) -> None:
     from civex.domain.library import LibraryItemDTO
 
     shared = LibraryItemDTO.of(
-        "workflow", "tidy", "name: tidy\nsteps:\n  - id: a\n    plugin: civex.noop\n"
+        "workflow", "tidy", "format: 2\nname: tidy\nsteps:\n  - id: a\n    run: echo\n"
     )
     ctx.library_svc.accept(None, [shared])
     # The version that runs, and its History (a version chosen, then on).

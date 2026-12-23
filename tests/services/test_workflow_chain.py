@@ -10,13 +10,14 @@ from civex.domain.dtos import ErrorEnvelope
 from civex.domain.query import RecordQuery
 from civex.workflows.definition import parse_workflow
 
-_STEP = "steps:\n  - id: s\n    plugin: civex.files@1\n    config: {source: run}\n"
+
+_STEP = "steps:\n  - id: s\n    run: 'true'\n"
 
 
 def _write(ctx: AppContext, name: str, body: str) -> None:
     d = ctx.config.civex_dir / "workflows"
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"{name}.yaml").write_text(f"name: {name}\n{body}{_STEP}")
+    (d / f"{name}.yaml").write_text(f"format: 2\nname: {name}\n{body}{_STEP}")
 
 
 @pytest.fixture()
@@ -65,8 +66,8 @@ def _fail(ctx, job, place="device"):
 
 def test_a_workflow_can_follow_another_and_be_held_to_a_condition() -> None:
     wf = parse_workflow(
-        "name: b\nrecord_schema: doc\ntriggers:\n"
-        "  workflow_finished: {workflow: a}\n"
+        "format: 2\nname: b\ntriggers:\n"
+        "  workflow_finished: {workflow: a}\n  record_created: {schema: doc}\n"
         "  where: {field: note, op: is_null, value: false}\n" + _STEP
     )
     assert wf.triggers is not None and wf.triggers.workflow_finished is not None
@@ -86,13 +87,13 @@ def test_a_workflow_can_follow_another_and_be_held_to_a_condition() -> None:
 )
 def test_a_bad_trigger_is_refused(triggers: str) -> None:
     with pytest.raises(ValueError):
-        parse_workflow("name: b\nrecord_schema: doc\ntriggers:\n" + triggers + _STEP)
+        parse_workflow("format: 2\nname: b\ntriggers:\n" + triggers + _STEP)
 
 
 def test_a_condition_needs_a_kind_of_record() -> None:
-    with pytest.raises(ValueError, match="kind of record"):
+    with pytest.raises(ValueError, match="records of one kind"):
         parse_workflow(
-            "name: b\ntriggers:\n  workflow_finished: {workflow: a}\n"
+            "format: 2\nname: b\ntriggers:\n  workflow_finished: {workflow: a}\n"
             "  where: {field: note, op: is_null}\n" + _STEP
         )
 
@@ -111,7 +112,8 @@ def test_a_query_can_be_held_to_ids(ctx, docs) -> None:
 def test_passing_keeps_the_records_the_condition_lets_through(ctx, docs) -> None:
     ids = [r.id for r in docs]
     base = (
-        "name: b\nrecord_schema: doc\ntriggers:\n  workflow_finished: {workflow: a}\n"
+        "format: 2\nname: b\ntriggers:\n  workflow_finished: {workflow: a}\n"
+        "  record_created: {schema: doc}\n"
     )
     empty = parse_workflow(
         base + "  where: {field: note, op: is_null, value: true}\n" + _STEP
@@ -174,19 +176,20 @@ def test_a_manual_run_is_not_held_to_the_condition(ctx, docs) -> None:
     _write(
         ctx,
         "tag",
-        "record_schema: doc\ntriggers:\n  record_created: {schema: doc}\n"
+        "triggers:\n  record_created: {schema: doc}\n"
         "  where: {field: title, op: eq, value: go}\n",
     )
     job = ctx.job_svc.enqueue_manual("tag", docs[0])
     wf = ctx.job_svc.find_workflow("tag")
     assert wf is not None
     many = ctx.job_svc.enqueue_many(wf, [r.id for r in docs])
-    assert job.record_id == docs[0].id and len(many) == 3
+    assert job.record_id == docs[0].id
+    assert [j.batch_size for j in many] == [3]
 
 
 def test_a_schedule_is_held_to_both_conditions(ctx, docs) -> None:
     wf = parse_workflow(
-        "name: s\nsetup: {hub: {image: img:1}}\ntriggers:\n"
+        "format: 2\nname: s\nenvironment: {image: 'img:1'}\ntriggers:\n"
         "  schedule: {cron: '0 2 * * *', schema: doc, where: {field: note, op: is_null, value: false}}\n"
         "  where: {field: title, op: eq, value: '2'}\n" + _STEP
     )
@@ -199,7 +202,7 @@ def test_a_schedule_is_held_to_both_conditions(ctx, docs) -> None:
 
 def test_a_follower_runs_on_the_records_of_a_run_that_succeeded(ctx, docs) -> None:
     _write(ctx, "a", "")
-    _write(ctx, "b", "batch: true\ntriggers:\n  workflow_finished: {workflow: a}\n")
+    _write(ctx, "b", "triggers:\n  workflow_finished: {workflow: a}\n")
     _write(ctx, "c", "triggers:\n  workflow_finished: {workflow: a, when: finished}\n")
     parent = _run(ctx, "a", docs[:2])
     ctx.job_svc.mark_completed(parent.id)
@@ -208,10 +211,8 @@ def test_a_follower_runs_on_the_records_of_a_run_that_succeeded(ctx, docs) -> No
     assert b.trigger == "workflow_finished" and b.depth == 1
     assert b.trigger_detail["caused_by"] == {"job_id": str(parent.id), "workflow": "a"}
     assert b.trigger_detail["record_ids"] == [str(docs[0].id), str(docs[1].id)]
-    # Not batch: one run each.
-    assert sorted(str(j.record_id) for j in _pending(ctx, "c")) == sorted(
-        str(r.id) for r in docs[:2]
-    )
+    (c,) = _pending(ctx, "c")
+    assert c.trigger_detail["record_ids"] == b.trigger_detail["record_ids"]
 
 
 def test_a_failed_run_starts_only_what_follows_it_either_way(ctx, docs) -> None:
@@ -252,7 +253,7 @@ def test_run_pending_starts_followers_only_on_a_device(
     from civex.project import Project
     from civex.workflows.host import run_pending
 
-    runs_on = "setup: {hub: {image: img:1}}\n"
+    runs_on = "environment: {image: 'img:1'}\n"
     _write(ctx, "a", runs_on)
     _write(
         ctx,
@@ -285,14 +286,14 @@ def test_a_follower_is_held_to_its_condition(ctx, docs) -> None:
     _write(
         ctx,
         "b",
-        "record_schema: doc\ntriggers:\n  workflow_finished: {workflow: a}\n"
+        "triggers:\n  workflow_finished: {workflow: a}\n"
+        "  record_created: {schema: doc}\n"
         "  where: {field: note, op: is_null, value: false}\n",
     )
     ctx.job_svc.mark_completed(_run(ctx, "a", docs).id)
     ctx.commit()
-    assert sorted(str(j.record_id) for j in _pending(ctx, "b")) == sorted(
-        str(r.id) for r in docs[1:]
-    )
+    (b,) = _pending(ctx, "b")
+    assert b.trigger_detail["record_ids"] == [str(r.id) for r in docs[1:]]
 
 
 def test_a_follower_takes_the_records_a_run_made_of_its_own_kind(
@@ -303,16 +304,18 @@ def test_a_follower_takes_the_records_a_run_made_of_its_own_kind(
     make_schema("folder", fields=[("name", "string")])
     folder = ctx.record_svc.add("c", "folder", {"name": "f"})
     ctx.commit()
-    _write(ctx, "a", "record_schema: folder\n")
+    _write(ctx, "a", "triggers: {record_created: {schema: folder}}\n")
     _write(
         ctx,
         "b",
-        "record_schema: doc\nbatch: true\ntriggers:\n  workflow_finished: {workflow: a}\n",
+        "triggers:\n  workflow_finished: {workflow: a}\n"
+        "  record_created: {schema: doc}\n",
     )
     _write(
         ctx,
         "f",
-        "record_schema: folder\ntriggers:\n  workflow_finished: {workflow: a}\n",
+        "triggers:\n  workflow_finished: {workflow: a}\n"
+        "  record_created: {schema: folder}\n",
     )
     made = [
         {"action": "created", "record_id": str(docs[0].id), "schema_name": "doc"},
@@ -331,7 +334,9 @@ def test_passing_can_hold_ids_to_the_workflows_kind(ctx, docs, make_schema) -> N
     make_schema("folder", fields=[("name", "string")])
     folder = ctx.record_svc.add("c", "folder", {"name": "f"})
     ctx.commit()
-    wf = parse_workflow("name: b\nrecord_schema: doc\n" + _STEP)
+    wf = parse_workflow(
+        "format: 2\nname: b\ntriggers: {record_created: {schema: doc}}\n" + _STEP
+    )
     ids = [folder.id, docs[0].id]
     assert ctx.job_svc.passing(wf, ids) == ids  # no condition: as given
     assert ctx.job_svc.passing(wf, ids, same_kind=True) == [docs[0].id]
@@ -341,7 +346,10 @@ def test_a_run_about_no_record_starts_only_a_follower_with_no_kind(ctx, docs) ->
     _write(ctx, "a", "")
     _write(ctx, "b", "triggers:\n  workflow_finished: {workflow: a}\n")
     _write(
-        ctx, "k", "record_schema: doc\ntriggers:\n  workflow_finished: {workflow: a}\n"
+        ctx,
+        "k",
+        "triggers:\n  workflow_finished: {workflow: a}\n"
+        "  record_created: {schema: doc}\n",
     )
     ctx.job_svc.mark_completed(_run(ctx, "a", []).id)
     ctx.commit()

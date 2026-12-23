@@ -23,8 +23,9 @@ from civex.workflows.hosted_runs import (
     TrialRequest,
 )
 
+
 HOSTED = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.HOSTED_RUNS, f.ACCOUNTS})
-WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run: python a.py\n"
+WF = "format: 2\nname: w\ntriggers: {record_created: {schema: doc}}\nsteps:\n  - id: s\n    run: python a.py\n"
 
 
 class TrialHost:
@@ -152,7 +153,7 @@ def setup(project_dir: Path):
 
 def test_try_hands_the_unsaved_workflow_to_the_host_and_answers_at_once(setup) -> None:
     c, hook, ids, wrong = setup
-    edited = WF.replace("name: w", "name: w\ndescription: edited")
+    edited = WF.replace("name: w", "format: 2\nname: w\ndescription: edited")
     r = c.post(
         "/api/workflows/trials",
         json={
@@ -342,7 +343,7 @@ def test_a_made_up_record_goes_to_the_host_with_the_trial(setup) -> None:
 
 
 WF_FILES = (
-    "name: w\nrecord_schema: doc\ninputs:\n  scans: {type: files}\n"
+    "format: 2\nname: w\ntriggers: {record_created: {schema: doc}}\ninputs:\n  scans: {type: files}\n"
     "steps:\n  - id: s\n    run: python a.py\n"
 )
 

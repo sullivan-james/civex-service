@@ -8,24 +8,24 @@ from typer.testing import CliRunner
 from civex.context import AppContext
 from civex.main import app
 
+
 runner = CliRunner()
 
 _COPY = """\
+format: 2
 name: copy-subject
 triggers:
   record_updated:
     schema: doc
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {subject: title}}
 """
 
 

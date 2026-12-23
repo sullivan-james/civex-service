@@ -1,0 +1,102 @@
+name: Save
+description: Saves rows or files as records, all together when the run ends. The only step that changes records.
+config:
+  type: object
+  properties:
+    schema:
+      type: string
+      title: Kind of record
+      description: The kind of record to save. Left out, the kind the workflow runs on.
+      x-civex: {kind: schema}
+    collection:
+      type: string
+      title: Collection
+      description: The collection to save in. Left out, that of the record the workflow runs on.
+      x-civex: {kind: collection, advanced: true}
+    inside:
+      type: string
+      title: Inside record
+      description: >-
+        The record to match within and save inside. Left out, the row's parent_record_id
+        column, else the record the workflow runs on.
+      x-civex: {kind: record, advanced: true}
+    if_exists:
+      enum: [update, skip, add_new]
+      default: update
+      title: If a matching record already exists
+      description: >-
+        update: change only what the row brings. skip: leave it as it is. add_new:
+        always make a new record.
+    match_on:
+      type: array
+      items: {type: string}
+      title: Match records by
+      description: >-
+        The fields a row and a record must agree on to be the same record. Left out,
+        the table's id column (Civex's own record ids, in this collection), else the
+        kind's first unique key; with neither, every row makes a new record.
+      x-civex: {kind: field, of: schema, many: true}
+    columns:
+      type: object
+      additionalProperties: {type: string}
+      title: Columns to fields
+      description: >-
+        Which field each column goes in, by column. Left out, each column goes in the
+        field of the same name.
+      x-civex: {advanced: true}
+    optional_columns:
+      type: array
+      items: {type: string}
+      title: Optional columns
+      description: Columns that may be missing. Any other column named here that the table lacks is an error.
+      x-civex: {advanced: true}
+    value_maps:
+      type: object
+      title: Match values
+      description: >-
+        For a column, the value its field takes for each text it holds (case and spaces
+        are ignored), and what to do with any other value: keep, empty, skip_row or fail.
+      x-civex: {advanced: true}
+      additionalProperties:
+        type: object
+        additionalProperties: false
+        properties:
+          values: {type: object}
+          other: {enum: [keep, empty, skip_row, fail]}
+    fields:
+      type: object
+      title: Values to set
+      description: >-
+        Values put in every record saved. With no rows and no files, the records the
+        workflow runs on are the ones saved.
+      x-civex: {kind: field_values}
+    value_field:
+      type: string
+      title: Field for the value
+      description: The field the value port goes in, on every record saved.
+      x-civex: {kind: field, of: schema, advanced: true}
+    file_field:
+      type: string
+      title: Attach files to field
+      description: For files without a table, the field each file goes in.
+      x-civex: {kind: field, of: schema, dtypes: [file, file_list]}
+    filename_pattern:
+      type: string
+      title: Part of the file name to match
+      description: >-
+        For files without a table, the part of a file's name that says which record it
+        belongs to (a pattern with one group), compared with the field in Match records by.
+      x-civex: {kind: pattern, on: files, keys: true}
+gets:
+  - name: rows
+    kind: table
+    required: false
+    description: The rows to save, one record each.
+  - name: files
+    kind: files
+    required: false
+    description: The files a file column points into or, without a table, the files to save, one record each.
+  - name: value
+    kind: value
+    required: false
+    description: One value, for the field in Field for the value.

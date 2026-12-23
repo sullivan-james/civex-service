@@ -265,8 +265,8 @@ class LocalWorkflowJobRepository:
         step_executions: list[dict] | None = None,
         affected_records: list[dict] | None = None,
     ) -> None:
-        """Keep what a cancelled run got done: its log, the steps that ran, and
-        the records it touched. The status stays `cancelled`."""
+        """Keep what is known of a cancelled run: its log and the steps that ran
+        (it saved nothing). The status stays `cancelled`."""
         row = self._s.query(WorkflowJob).filter_by(id=job_id).first()
         if row:
             self._keep_cancelled(row, log, step_executions, affected_records)
@@ -462,7 +462,7 @@ class LocalWorkflowJobRepository:
         ]
 
     def warnings_for_record(self, record_id: str, limit: int = 50) -> list[dict]:
-        """What runs flagged about this record (`civex warn --record`), newest
+        """What runs flagged about this record, newest
         run first: [{job_id, workflow_name, status, finished_at, level, step,
         message, record}]."""
         record_id = _record_key(record_id) or ""
@@ -711,7 +711,7 @@ class LocalWorkflowJobRepository:
     def run_notes(
         self, job_ids: list[uuid.UUID], record_ids: list[str]
     ) -> dict[tuple[uuid.UUID, str], str]:
-        """The last note (`civex warn` / `civex fail`) each of these runs left
+        """The last note each of these runs left
         on each of these records, for a page of a batch's records."""
         out: dict[tuple[uuid.UUID, str], str] = {}
         if not job_ids or not record_ids:
@@ -996,6 +996,7 @@ def _replace_step_executions(
                 inputs=step.get("inputs"),
                 outputs=step.get("outputs"),
                 depends_on=step.get("depends_on"),
+                provenance=step.get("provenance"),
             )
         )
 
@@ -1046,6 +1047,7 @@ def _to_dto(row: WorkflowJob) -> WorkflowJobDTO:
                 "duration_seconds": s.duration_seconds,
                 "error": s.error,
                 "depends_on": s.depends_on,
+                "provenance": s.provenance,
             }
             for s in row.steps
         ]

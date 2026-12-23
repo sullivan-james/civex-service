@@ -23,14 +23,14 @@ IMAGE = "registry.internal.example/lab-image:7"
 CRED = "hunter2-LITERAL-secret"
 
 WORKFLOW = f"""
+format: 2
 name: clean-up
 description: Tidy the cores.
 needs:
   resources: {{cpu: 2}}
-setup:
-  hub:
-    image: {IMAGE}
-    commands: ["pip install internal-tool"]
+environment:
+  image: {IMAGE}
+  layers: ["pip install internal-tool"]
 permissions:
   secrets: [{SECRET_NAME}]
 steps:
@@ -141,7 +141,7 @@ def test_the_copy_of_the_records_is_an_allowlist_of_a_bundle(study):
                 for n in src.namelist():
                     z.writestr(n, src.read(n))
                 z.writestr("audit.jsonl", b'{"actor": "x"}')
-                z.writestr("workflows/a.yaml", b"name: a")
+                z.writestr("workflows/a.yaml", b"format: 2\nname: a")
                 z.writestr("steps/a/run.sh", b"curl https://lab:hunter2@db.example/x")
                 z.writestr(
                     "release.json",
@@ -153,7 +153,7 @@ def test_the_copy_of_the_records_is_an_allowlist_of_a_bundle(study):
     assert {"audit.jsonl", "steps/a/run.sh"} <= set(left)
     assert "workflows/a.yaml" not in left
     out = zipfile.ZipFile(io.BytesIO(buf.getvalue()))
-    assert out.read("workflows/a.yaml") == b"name: a"
+    assert out.read("workflows/a.yaml") == b"format: 2\nname: a"
     assert "mallory" not in out.read("release.json").decode()
     assert b"a@x" not in out.read("release.json")
     assert b"secret" not in out.read("release.json")
@@ -163,7 +163,7 @@ def test_the_copy_of_the_records_is_an_allowlist_of_a_bundle(study):
 def _bundle_with_code(extra: dict[str, bytes]) -> zipfile.ZipFile:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("workflows/a.yaml", b"name: a")
+        z.writestr("workflows/a.yaml", b"format: 2\nname: a")
         z.writestr("steps/a/run.sh", b"line one\nPGPASSWORD=hunter2 psql\n")
         for name, data in extra.items():
             z.writestr(name, data)

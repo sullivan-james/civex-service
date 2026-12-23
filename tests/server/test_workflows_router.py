@@ -6,15 +6,16 @@ characterization.
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
+
 
 _VALID_YAML = """\
+format: 2
 name: parse-audio-dates
 description: A workflow
 steps:
   - id: step-one
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: 'true'
 """
 
 
@@ -44,60 +45,6 @@ def test_save_then_list_and_get(client: TestClient) -> None:
     assert get_resp.json()["content"] == _VALID_YAML
 
 
-def test_get_workflow_includes_a_readable_step_summary(client: TestClient) -> None:
-    """CIVEX-263: the UI renders steps/inputs/outputs without parsing YAML
-    itself, so the detail response carries a structured step list alongside
-    the raw `content`."""
-    content = """\
-name: two-step
-description: A workflow
-triggers:
-  record_created:
-    schema: doc
-steps:
-  - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
-  - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
-"""
-    client.put("/api/workflows/two-step", json={"content": content})
-    resp = client.get("/api/workflows/two-step")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["step_list"] == [
-        {
-            "id": "read",
-            "plugin": "civex.value_from_filename@1",
-            "config": {"field": "subject"},
-            "inputs": {},
-            "condition": None,
-            "run": None,
-        },
-        {
-            "id": "save",
-            "plugin": "civex.set_fields@1",
-            "config": {"field": "title"},
-            "inputs": {"value": "read.value"},
-            "condition": None,
-            "run": None,
-        },
-    ]
-    assert body["triggers"] == {
-        "record_created": {
-            "schema_name": "doc",
-            "fields": None,
-            "workflow": None,
-            "when": None,
-        }
-    }
-
-
 def test_save_rejects_bad_stem(client: TestClient) -> None:
     resp = client.put("/api/workflows/bad stem!", json={"content": _VALID_YAML})
     assert resp.status_code == 422
@@ -121,28 +68,16 @@ def test_save_rejects_a_contract_violation_with_structured_per_step_errors(
         "/api/workflows/broken",
         json={
             "content": """\
+format: 2
 name: broken
 steps:
-  - id: one
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
-      fileds: subject
+  - {id: one, run: cat in/x.txt, gets: [x]}
 """
         },
     )
     assert resp.status_code == 422
-    detail = resp.json()["detail"]
-    assert detail == [
-        {
-            "step": "one",
-            "message": (
-                "Step 'one' config has unknown key 'fileds' for plugin "
-                "'civex.value_from_filename@1' (accepts: date_format, field, output_type, pattern). "
-                "Remove 'fileds' from this step's settings, or rename it to one of those."
-            ),
-        }
-    ]
+    (problem,) = resp.json()["detail"]
+    assert problem["step"] == "one" and "'x'" in problem["message"]
 
 
 def test_get_unknown_stem_returns_404(client: TestClient) -> None:
@@ -176,17 +111,13 @@ def test_run_with_a_files_input_actually_seeds_input_data(client: TestClient) ->
     import io
 
     content = """\
+format: 2
 name: import-files
 inputs:
   files:
     type: files
 steps:
-  - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: attachments
-    inputs:
-      value: __input__.files
+  - {id: list, run: ls in/files, gets: [files]}
 """
     client.put("/api/workflows/import-files", json={"content": content})
     client.post("/api/schemas", json={"name": "doc", "description": None})
@@ -210,9 +141,8 @@ steps:
 
     job = client.get(f"/api/jobs/{resp.json()['id']}").json()
     assert job["status"] == "completed", job
-    # The old `inputs: files` was upgraded to a Files step named `files`.
-    assert job["step_executions"][0]["plugin"] == "civex.files@1"
-    assert job["step_executions"][1]["inputs"]["value"][0]["filename"] == "f.csv"
+    (step,) = job["step_executions"]
+    assert step["outputs"]["log"] == ["f.csv"] and step["inputs"]["files"]["count"] == 1
 
 
 def test_delete_blocked_by_pending_job_returns_422(client: TestClient) -> None:
@@ -253,13 +183,12 @@ def test_delete_blocked_by_pending_job_returns_422(client: TestClient) -> None:
 
 
 _PER_RECORD = """\
+format: 2
 name: stamp
-record_schema: doc
+triggers: {record_created: {schema: doc}}
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: title
+    run: 'true'
 """
 
 
@@ -280,19 +209,18 @@ def _doc_records(client: TestClient, n: int) -> list[str]:
     ]
 
 
-def test_run_many_queues_one_run_per_record_in_one_request(client: TestClient) -> None:
-    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
+def test_run_many_is_one_run_of_them_all(client: TestClient) -> None:
     ids = _doc_records(client, 3)
+    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
 
     resp = client.post("/api/workflows/stamp/run-many", json={"record_ids": ids})
 
     assert resp.status_code == 202
     body = resp.json()
-    assert [j["record_id"] for j in body["started"]] == ids
-    assert body["skipped"] == []
-    runs = client.get("/api/jobs").json()
-    assert sorted(j["record_id"] for j in runs) == sorted(ids)
-    assert {j["status"] for j in runs} == {"completed"}
+    assert body["skipped"] == [] and body["records"] == 3
+    (run,) = client.get("/api/jobs").json()
+    assert run["trigger_detail"]["record_ids"] == ids
+    assert run["status"] == "completed"
 
 
 def test_run_many_says_which_records_it_could_not_run_on_and_why(
@@ -323,8 +251,8 @@ def test_run_many_refuses_a_workflow_that_needs_files(client: TestClient) -> Non
     client.put(
         "/api/workflows/needs-files",
         json={
-            "content": "name: needs-files\ninputs:\n  files:\n    type: files\n"
-            "steps:\n  - id: a\n    plugin: civex.value_from_filename@1\n    config:\n      field: x\n"
+            "content": "format: 2\nname: needs-files\ninputs:\n  files:\n    type: files\n"
+            "steps:\n  - {id: a, run: ls in/files, gets: [files]}\n"
         },
     )
     ids = _doc_records(client, 1)
@@ -343,7 +271,7 @@ def test_run_many_unknown_workflow_is_404(client: TestClient) -> None:
 
 _BATCH = _PER_RECORD.replace(
     "name: stamp",
-    "name: stamp-all\nbatch: true\ntriggers:\n  record_created:\n    schema: doc",
+    "name: stamp-all\ntriggers:\n  record_created:\n    schema: doc",
 )
 
 
@@ -363,12 +291,12 @@ def test_run_many_on_a_filter_goes_past_500_records(
     from civex.workflows import selection
 
     monkeypatch.setattr(selection, "PAGE_RECORDS", 100)  # several pages
-    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
     _doc_records(client, 0)
     ids = _more_docs(client, 520)
     other = client.post(
         "/api/collections/study/records", json={"schema_name": "doc", "data": {}}
     ).json()["id"]
+    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
 
     resp = client.post(
         "/api/workflows/stamp/run-many",
@@ -381,15 +309,10 @@ def test_run_many_on_a_filter_goes_past_500_records(
 
     assert resp.status_code == 202, resp.text
     body = resp.json()
-    assert body["runs"] == 520 and body["records"] == 520
-    assert len(body["started"]) == 500  # the answer lists the first 500
-    done = [
-        *client.get("/api/jobs?limit=500&offset=0").json(),
-        *client.get("/api/jobs?limit=500&offset=500").json(),
-    ]
-    assert other not in {j["record_id"] for j in done}
-    assert {j["record_id"] for j in done} <= set(ids)
-    assert len(done) == 520
+    assert body["runs"] == 1 and body["records"] == 520
+    (run,) = client.get("/api/jobs").json()
+    held = run["trigger_detail"]["record_ids"]
+    assert sorted(held) == sorted(ids) and other not in held
 
 
 def test_run_many_batch_workflow_splits_by_the_run_limit(
@@ -423,10 +346,7 @@ def test_run_many_batch_workflow_splits_by_the_run_limit(
 def test_run_many_needs_ids_or_a_kind(client: TestClient) -> None:
     client.put(
         "/api/workflows/any",
-        json={
-            "content": "name: any\nsteps:\n  - id: r\n    plugin: civex.value_from_filename@1\n"
-            "    config:\n      field: title\n"
-        },
+        json={"content": "format: 2\nname: any\nsteps:\n  - {id: r, run: 'true'}\n"},
     )
     assert client.post("/api/workflows/any/run-many", json={}).status_code == 422
 
@@ -437,8 +357,8 @@ def test_run_many_refuses_more_than_the_cap_before_queueing(
     from civex.workflows import selection
 
     monkeypatch.setattr(selection, "MAX_RUN_MANY_RECORDS", 5)
-    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
     _doc_records(client, 6)
+    client.put("/api/workflows/stamp", json={"content": _PER_RECORD})
 
     resp = client.post(
         "/api/workflows/stamp/run-many",
@@ -459,15 +379,13 @@ def test_run_many_ids_can_be_more_than_500(client: TestClient) -> None:
 
 def test_a_workflow_that_follows_another_says_which(client: TestClient) -> None:
     content = """\
+format: 2
 name: after
-record_schema: doc
 triggers:
   workflow_finished: {workflow: first, when: finished}
-  where: {field: title, op: is_null, value: false}
 steps:
   - id: s
-    plugin: civex.set_fields@1
-    config: {field: title}
+    run: 'true'
 """
     assert (
         client.put("/api/workflows/after", json={"content": content}).status_code == 200
@@ -481,3 +399,26 @@ steps:
     }
     (row,) = [w for w in client.get("/api/workflows").json() if w["name"] == "after"]
     assert row["runs_on"] == ["after first finishes"]
+
+
+def test_a_workflows_steps_are_listed_without_reading_its_yaml(
+    client: TestClient,
+) -> None:
+    content = """\
+format: 2
+name: two-step
+steps:
+  - id: read
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
+  - id: save
+    uses: civex/save
+    gets: [rows]
+    config: {columns: {subject: title}}
+"""
+    client.put("/api/workflows/two-step", json={"content": content})
+    read, save = client.get("/api/workflows/two-step").json()["step_list"]
+    assert (read["id"], read["plugin"]) == ("read", "civex/records")
+    assert read["config"] == {"fields": ["subject"]} and read["inputs"] == {}
+    assert (save["id"], save["inputs"]) == ("save", {"rows": "rows"})

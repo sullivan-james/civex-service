@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import sys
 import time
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Callable
 
 import typer
+from rich.markup import escape
 
 from civex.config import Config, load_config
 from civex.console import console
-from civex.domain.dtos import ErrorEnvelope, WorkflowJobDTO
-from civex.domain.exceptions import ConfigError, JobCancelled
+from civex.domain.dtos import WorkflowJobDTO
+from civex.domain.exceptions import ConfigError
 
 if TYPE_CHECKING:
     from civex.context import AppContext
@@ -149,186 +150,45 @@ def get_ctx() -> AppContext:
         raise typer.Exit(1)
 
 
-def run_job(job: WorkflowJobDTO, ctx: AppContext) -> tuple[list[dict], str, Any, bool]:
-    """Execute one workflow job. Returns (per-step execution records,
-    captured log output, the run's `WorkflowContext`, whether it is held for
-    review), for `run.finish_job` to record. Raises on failure -- the
-    exception carries whatever per-step records did complete as
-    `.step_executions` (CIVEX-117)."""
-    import contextlib
-    import io
-    import logging as _logging
+def work_job(ctx: AppContext, job: WorkflowJobDTO) -> bool:
+    """Run one claimed job (`run.process_job`) and print how it went. False
+    when its outcome could not be recorded: it is tried again next time."""
+    from civex.workflows.run import process_job
 
-    from civex.workflows.builtins import BUILTINS
-    from civex.workflows import executor
-    from civex.workflows.may_change import ChangeGate
-    from civex.workflows.run import Held, bring_files_here, prepare_context
-
-    config = cli_load_config()
-
-    wf_def = ctx.job_svc.find_workflow(job.workflow_name)
-    if wf_def is None:
-        raise ValueError(
-            f"Workflow '{job.workflow_name}' not found in _civex/workflows/"
-        )
-
-    _NOISY = (
-        "sqlalchemy",
-        "uvicorn",
-        "fastapi",
-        "httpx",
-        "asyncio",
-        "urllib3",
-        "watchfiles",
-        "h11",
+    console.print(
+        f"  [dim]→ workflow '{job.workflow_name}' (trigger: {job.trigger})[/dim]"
     )
-
-    buf = io.StringIO()
-    handler = _logging.StreamHandler(buf)
-    handler.setLevel(_logging.DEBUG)
-    handler.setFormatter(_logging.Formatter("%(levelname)-8s %(name)s: %(message)s"))
-    handler.addFilter(
-        type(
-            "F",
-            (_logging.Filter,),
-            {
-                "filter": staticmethod(
-                    lambda r: not any(r.name.startswith(p) for p in _NOISY)
-                )
-            },
-        )()
-    )
-    root = _logging.getLogger()
-    prev_level = root.level
-    root.addHandler(handler)
-    root.setLevel(min(prev_level, _logging.DEBUG))
-    try:
-        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-            # job_depth is what ends a chain of workflows that keep triggering
-            # each other; without it every hop here would start again at 0.
-            wf_ctx = prepare_context(ctx, job)
-            bring_files_here(ctx, wf_def, wf_ctx)
-            wf_ctx.gate = ChangeGate(wf_def.permissions.data)
-            held = False
-            try:
-                # Whatever the run writes is one event in history, and is
-                # kept only if the run gets to the end.
-                with (
-                    ctx.all_or_nothing(),
-                    ctx.history_svc.batch("workflow", job.workflow_name, str(job.id)),
-                ):
-                    step_executions = executor.run(
-                        wf_def,
-                        wf_ctx,
-                        BUILTINS,
-                        initial_outputs=job.input_data or None,
-                        default_timeout_seconds=config.workflows.step_timeout,
-                        should_stop=lambda: ctx.job_svc.should_stop(job.id),
-                    )
-                    if wf_def.permissions.review and wf_ctx.gate.ops:
-                        # Held for review: undone here, saved when approved.
-                        raise Held()
-            except Held:
-                held = True
-            except JobCancelled as e:
-                # Stopped on purpose: what it touched before stopping is kept.
-                e.affected_records = wf_ctx.affected_records  # type: ignore[attr-defined]
-                raise
-    finally:
-        root.removeHandler(handler)
-        root.setLevel(prev_level)
-
-    return step_executions, buf.getvalue(), wf_ctx, held
+    if not process_job(ctx, job, ctx.job_svc.find_workflow):
+        console.print("    [error]✗ failed to record how this job went[/error]")
+        return False
+    done = ctx.job_svc.get_job(job.id) or job
+    if done.status == "review":
+        console.print("    [warning]⏸ waiting for review[/warning]")
+    elif done.status == "cancelled":
+        console.print("    [warning]■ stopped[/warning]")
+    elif done.status == "failed":
+        why = done.error_details or {}
+        where = escape(f" [{why['step']}]") if why.get("step") else ""
+        retry_hint = " [dim](retryable)[/dim]" if why.get("retryable") else ""
+        said = escape(f"{why.get('kind', 'error')}: {done.error}")
+        console.print(f"    [error]✗{where} {said}[/error]{retry_hint}")
+    elif warned := sum(
+        len((x.get("outputs") or {}).get("warnings") or [])
+        for x in done.step_executions or []
+    ):
+        console.print(f"    [warning]⚠ done with {warned} warning(s)[/warning]")
+    else:
+        console.print("    [success]✓ done[/success]")
+    return True
 
 
 def drain_jobs(ctx: AppContext) -> None:
     """Run all pending jobs inline. Prints a line per job."""
     from civex.workflows.review import expire_held
-    from civex.workflows.run import finish_job
 
     expire_held(ctx)
-    while True:
-        job = ctx.job_svc.claim_pending()
-        if job is None:
-            break
-        console.print(
-            f"  [dim]→ workflow '{job.workflow_name}' (trigger: {job.trigger})[/dim]"
-        )
-        failure: Exception | None = None
-        step_executions: list[dict] = []
-        log = ""
-        wf_ctx = None
-        held = False
-        try:
-            step_executions, log, wf_ctx, held = run_job(job, ctx)
-        except Exception as e:
-            failure = e
-
-        if isinstance(failure, JobCancelled):
-            # Stopped on purpose: keep what it got done, and carry on with
-            # whatever is still queued (which is nothing after a Stop).
-            try:
-                ctx.job_svc.mark_cancelled(
-                    job.id,
-                    step_executions=getattr(failure, "step_executions", None),
-                    affected_records=getattr(failure, "affected_records", None),
-                )
-                ctx.commit()
-                console.print(f"    [warning]■ stopped: {failure}[/warning]")
-            except Exception as e:
-                console.print(f"    [error]✗ failed to record the stop: {e}[/error]")
-                break
-            continue
-
-        # Persisting the outcome is deliberately outside the try/except
-        # above: a DB error here must not be mistaken for this job's own
-        # failure, and must not crash the whole drain with a raw traceback
-        # -- leaving every other still-pending job unprocessed until the
-        # user re-runs the command (CIVEX-296 stability review).
-        try:
-            if failure is None:
-                finish_job(
-                    ctx,
-                    job.id,
-                    wf_ctx,
-                    held,
-                    log=log or None,
-                    step_executions=step_executions,
-                )
-                ctx.commit()
-                if held:
-                    console.print("    [warning]⏸ waiting for review[/warning]")
-                    continue
-                warned = sum(
-                    len((x.get("outputs") or {}).get("warnings") or [])
-                    for x in step_executions or []
-                )
-                if warned:
-                    console.print(
-                        f"    [warning]⚠ done with {warned} warning(s)[/warning]"
-                    )
-                else:
-                    console.print("    [success]✓ done[/success]")
-            else:
-                envelope = getattr(
-                    failure, "envelope", None
-                ) or ErrorEnvelope.from_exception(failure)
-                ctx.job_svc.mark_failed(
-                    job.id,
-                    envelope,
-                    step_executions=getattr(failure, "step_executions", None),
-                    affected_records=getattr(failure, "affected_records", None),
-                )
-                ctx.commit()
-                where = f" [{envelope.step}]" if envelope.step else ""
-                console.print(f"    [error]✗{where} {envelope.kind}: {failure}[/error]")
-        except Exception as e:
-            console.print(
-                f"    [error]✗ failed to record this job's outcome: {e}[/error]"
-            )
-            console.print(
-                "[dim]Stopping -- remaining jobs will be picked up on the next run.[/dim]"
-            )
+    while (job := ctx.job_svc.claim_pending()) is not None:
+        if not work_job(ctx, job):
             break
 
 

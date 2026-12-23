@@ -10,37 +10,39 @@ import time
 import uuid
 
 from fastapi.testclient import TestClient
+import pytest
+
 
 FILE = {"sha256": "a" * 64, "filename": "contour.csv", "size": 10}
 
 WATCH_FILE = """\
+format: 2
 name: compute
 triggers:
   record_updated:
     schema: selection
     fields: [contour_file]
-permissions: {data: [{kind: selection, fields: [duration], can: [update]}]}
 steps:
+  - id: read
+    uses: civex/records
+    config: {fields: [seed]}
+    gives: {rows: {slot: records}}
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      fields:
-        duration: {from_field: seed}
+    uses: civex/save
+    gets: [rows]
+    config: {schema: selection, columns: {seed: duration}}
 """
 
 WATCH_DURATION = """\
+format: 2
 name: follow-up
 triggers:
   record_updated:
     schema: selection
     fields: [duration]
-permissions: {data: [{kind: selection, fields: [seed], can: [update]}]}
 steps:
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      fields:
-        seed: {from_field: duration}
+    run: 'true'
 """
 
 

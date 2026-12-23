@@ -149,8 +149,8 @@ else:
     @router.websocket("/step")
     async def step_terminal_ws(websocket: WebSocket) -> None:
         """A shell in a commands step's own environment (`workflows.terminal`):
-        its image or this machine, its `$CIVEX_IN` as the last Try left it, the
-        workflow's files as the workspace. The first message is JSON
+        its image or this machine, its `in/` as the last Try left it, the
+        workflow's files around it. The first message is JSON
         `{content, step, record_id?, scripts?, values?}`. One session for each person: a
         new one ends the one before; 15 minutes without a keystroke ends it."""
         from civex.context import build_context

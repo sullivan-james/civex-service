@@ -252,7 +252,7 @@ class WorkflowJobService:
         no query, when it has none. What every automatic start (a record
         trigger, a schedule, a finished workflow) is held to; a run started by
         hand is not. `same_kind` also keeps only records that exist and are of
-        the workflow's kind (`record_schema`), for ids that may be of any kind
+        the workflow's kind (`record_kind`), for ids that may be of any kind
         (a finished workflow's records). A filter that can't be run (a field
         since renamed) is a ValidationError."""
         from civex.domain.query import RecordQuery
@@ -364,9 +364,9 @@ class WorkflowJobService:
         cause: dict | None = None,
     ) -> list[WorkflowDef]:
         """Enqueue the runs for many records that changed together (a push,
-        an import, a bulk edit): a `batch: true` workflow gets one run holding
-        every matching record (`trigger_detail["record_ids"]`, the first as its
-        anchor), any other one run per record, as `trigger_for_record`. Returns
+        an import, a bulk edit): each workflow gets one run holding every
+        matching record (`trigger_detail["record_ids"]`, the first as its
+        anchor). Returns
         the workflows that were started."""
         if self.is_paused() or depth >= MAX_JOB_DEPTH or not records:
             return []
@@ -381,28 +381,18 @@ class WorkflowJobService:
                 if not chosen:
                     continue
                 started[wf.name] = wf
-                if wf.batch:
-                    for i in range(0, len(chosen), MAX_RUN_RECORDS):
-                        part = chosen[i : i + MAX_RUN_RECORDS]
-                        self._repo.enqueue(
-                            wf.name,
-                            part[0].id,
-                            event,
-                            depth=depth,
-                            trigger_detail={
-                                "record_ids": [str(r.id) for r in part],
-                                "caused_by": cause,
-                            },
-                        )
-                else:
-                    for r in chosen:
-                        self._repo.enqueue(
-                            wf.name,
-                            r.id,
-                            event,
-                            depth=depth,
-                            trigger_detail={"caused_by": cause},
-                        )
+                for i in range(0, len(chosen), MAX_RUN_RECORDS):
+                    part = chosen[i : i + MAX_RUN_RECORDS]
+                    self._repo.enqueue(
+                        wf.name,
+                        part[0].id,
+                        event,
+                        depth=depth,
+                        trigger_detail={
+                            "record_ids": [str(r.id) for r in part],
+                            "caused_by": cause,
+                        },
+                    )
         return list(started.values())
 
     def triggered_by(
@@ -453,18 +443,12 @@ class WorkflowJobService:
         record_ids: list[uuid.UUID],
         input_data: dict | None = None,
     ) -> list[WorkflowJobDTO]:
-        """Queue a manual run of `wf` for these records: a `batch: true`
-        workflow gets runs of up to `MAX_RUN_RECORDS` records each (the first
-        record is the anchor, all are in `trigger_detail["record_ids"]`), any
-        other one run per record. Ids only, so a caller can go a page at a
+        """Queue a manual run of `wf` for these records: runs of up to
+        `MAX_RUN_RECORDS` records each (the first record is the anchor, all are
+        in `trigger_detail["record_ids"]`). Ids only, so a caller can go a page at a
         time; the caller commits. `input_data`: what each run starts with."""
         if self.is_paused():
             raise ValidationError(PAUSED_MESSAGE)
-        if not wf.batch:
-            return [
-                self._repo.enqueue(wf.name, rid, "manual", input_data=input_data)
-                for rid in record_ids
-            ]
         return [
             self._repo.enqueue(
                 wf.name,
@@ -528,8 +512,7 @@ class WorkflowJobService:
         """Queue the run(s) a workflow's schedule asks for now (the host's tick
         decides *when*, see `workflows.schedule`). With the schedule's `schema`
         the run is about the records of that kind that match its `where`, at most
-        its `limit`: one run holding them all for a `batch` workflow, else one
-        each; nothing matching, nothing runs. Without `schema` there is one run
+        its `limit`, all in one run; nothing matching, nothing runs. Without `schema` there is one run
         about no record. Paused automation queues nothing."""
         from civex.domain.query import RecordQuery
 
@@ -556,14 +539,12 @@ class WorkflowJobService:
         )
         if not records:
             return []
-        if wf.batch:
-            return [
-                self.enqueue_run(
-                    wf, records[i : i + MAX_RUN_RECORDS], "schedule", place=place
-                )
-                for i in range(0, len(records), MAX_RUN_RECORDS)
-            ]
-        return [self.enqueue_run(wf, [r], "schedule", place=place) for r in records]
+        return [
+            self.enqueue_run(
+                wf, records[i : i + MAX_RUN_RECORDS], "schedule", place=place
+            )
+            for i in range(0, len(records), MAX_RUN_RECORDS)
+        ]
 
     def claim_pending(
         self,
@@ -826,14 +807,10 @@ class WorkflowJobService:
             chosen = self._passes(wf, records, same_kind=True)
             if not chosen:
                 continue
-            parts = (
-                [
-                    chosen[i : i + MAX_RUN_RECORDS]
-                    for i in range(0, len(chosen), MAX_RUN_RECORDS)
-                ]
-                if wf.batch
-                else [[r] for r in chosen]
-            )
+            parts = [
+                chosen[i : i + MAX_RUN_RECORDS]
+                for i in range(0, len(chosen), MAX_RUN_RECORDS)
+            ]
             for part in parts:
                 detail: dict[str, Any] = {"caused_by": cause}
                 if len(part) > 1:

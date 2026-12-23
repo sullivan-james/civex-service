@@ -122,6 +122,10 @@ What each open standard does with each part of a civex project. *Supported* stan
 | `bundle` | lossy | `a zipped Data Package` | notes, views, charts, workflows and history: a bundle is civex's lossless form | [yes](https://datapackage.org/standard/data-package/) |
 | `history` | none |  | a package is one state, with no history | [yes](https://datapackage.org/standard/data-package/) |
 | `workflow` | none |  | workflows are civex's own | [yes](https://datapackage.org/standard/data-package/) |
+| `workflow.port` | extension | `civex:ports` | every port, its kind and its sha256, listed on the package; each resource names its port in civex:port | [yes](https://datapackage.org/standard/glossary/) |
+| `workflow.port.table` | exact | `a Data Resource with type: table and a Table Schema, made from <name>.types.csv` |  | [yes](https://datapackage.org/standard/data-resource/) |
+| `workflow.port.files` | extension | `civex:port` | a folder: one resource per file, each naming the port in civex:port | [yes](https://datapackage.org/standard/glossary/) |
+| `workflow.port.value` | extension | `civex:port` | a text/plain resource holding one value | [yes](https://datapackage.org/standard/glossary/) |
 | `note` | none |  | notes on records are civex's own | [yes](https://datapackage.org/standard/data-package/) |
 | `release` | exact | `a Data Package` |  | [yes](https://datapackage.org/standard/data-package/) |
 | `release.citation_file` | none |  | CITATION.cff and the citation text are worked out from the release; they travel beside the package | [yes](https://datapackage.org/standard/data-package/) |
@@ -158,7 +162,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 
 ## JSON Schema
 
-- Unless listed below, `collection`, `collection.*`, `release`, `release.*`, `citation.*`, `creator.*`, `project`, `bundle`, `history`, `workflow`, `note`: **none**. JSON Schema describes the shape of values, not a set of records or a published work
+- Unless listed below, `collection`, `collection.*`, `release`, `release.*`, `citation.*`, `creator.*`, `project`, `bundle`, `history`, `workflow`, `workflow.*`, `note`: **none**. JSON Schema describes the shape of values, not a set of records or a published work
 - Unless listed below, `file`, `file.*`: **none**. A schema holds no inventory of files; a file field's value is under field.file
 
 | civex | Grade | Term | Lost, or why | Checked |
@@ -246,6 +250,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 
 ## RO-Crate
 
+- Unless listed below, `workflow.*`: **extension**. a port is a FormalParameter; a later sub-phase writes the run crate
 - Unless listed below, `creator.*`: **exact**.
 
 | civex | Grade | Term | Lost, or why | Checked |
@@ -375,7 +380,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 
 ## DataCite Metadata Schema
 
-- Unless listed below, `field.*`, `schema`, `schema.*`, `record`, `record.*`, `collection`, `collection.*`, `note`, `history`, `workflow`: **none**. DataCite describes a whole work; none of its properties models tables, fields or records (the release's data dictionary is written as text, a Description of type TechnicalInfo)
+- Unless listed below, `field.*`, `schema`, `schema.*`, `record`, `record.*`, `collection`, `collection.*`, `note`, `history`, `workflow`, `workflow.*`: **none**. DataCite describes a whole work; none of its properties models tables, fields or records (the release's data dictionary is written as text, a Description of type TechnicalInfo)
 - Unless listed below, `file`, `file.*`: **none**. DataCite has Size and Format for the whole work only, nothing per file
 
 | civex | Grade | Term | Lost, or why | Checked |
@@ -419,7 +424,7 @@ What each open standard does with each part of a civex project. *Supported* stan
 
 ## BagIt (RFC 8493)
 
-- Unless listed below, `field.*`, `schema`, `schema.*`, `record`, `record.*`, `collection`, `collection.*`, `note`, `history`, `workflow`: **none**. BagIt carries files and their checksums, not what is inside them
+- Unless listed below, `field.*`, `schema`, `schema.*`, `record`, `record.*`, `collection`, `collection.*`, `note`, `history`, `workflow`, `workflow.*`: **none**. BagIt carries files and their checksums, not what is inside them
 - Unless listed below, `citation.*`, `creator.*`: **none**. bag-info carries a contact, not a citation
 
 | civex | Grade | Term | Lost, or why | Checked |
@@ -497,6 +502,8 @@ Where a standard has no place for something, civex writes it under its own name.
 | `civex:max` | `field.date.restriction.max`, `field.datetime.restriction.max` |
 | `civex:maxSize` | `field.file.restriction.max_size`, `field.file_list.restriction.max_size` |
 | `civex:min` | `field.date.restriction.min`, `field.datetime.restriction.min` |
+| `civex:port` | `workflow.port.files`, `workflow.port.value` |
+| `civex:ports` | `workflow.port` |
 | `civex:precision` | `field.date.restriction.precision` |
 | `civex:scope` | `collection.scope`, `release.scope` |
 | `civex:targetSchema` | `field.reference.restriction.schema`, `field.reference_list.restriction.schema` |

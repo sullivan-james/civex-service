@@ -18,24 +18,18 @@ from civex.server.app import create_app
 from civex.workflows.host import list_definitions, match_triggers
 
 _GOOD = """\
+format: 2
 name: Tidy titles
-record_schema: doc
 triggers:
   record_created:
     schema: doc
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: echo
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
+    run: echo
 """
-_OLD = _GOOD.replace("name: Tidy titles", "name: Old one\nruns_on: hub")
+_OLD = _GOOD.replace("format: 2\nname: Tidy titles", "format: 2\nname: Old one\nruns_on: hub")
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.HOSTED_RUNS, f.ACCOUNTS})
 
 
@@ -52,13 +46,13 @@ def _check_listed_opened_fixed(client: TestClient) -> None:
     assert rows["good"]["cant_read"] is None
     old = rows["old"]
     assert old["name"] == "Old one" and old["enabled"] is False
-    assert "'runs_on' isn't a workflow setting any more" in old["cant_read"]
+    assert "runs_on: Extra inputs are not permitted" in old["cant_read"]
     assert "\n" not in old["cant_read"]
 
     got = client.get("/api/workflows/old")
     assert got.status_code == 200, got.text
     body = got.json()
-    assert _OLD in body["content"] and body["cant_read"] == old["cant_read"]
+    assert _OLD.split("name:", 1)[1] in body["content"] and body["cant_read"] == old["cant_read"]
 
     # it never runs
     assert client.post("/api/workflows/Old one/run", json={}).status_code in (404, 422)
@@ -104,7 +98,7 @@ def test_a_host_lists_opens_and_fixes_one_it_cant_read(project_dir: Path) -> Non
     # a trigger scan simply leaves it out
     defs, problems = list_definitions(project)
     assert [d.name for d in defs] == ["Tidy titles"]
-    assert "'runs_on' isn't a workflow setting any more" in problems["old"]
+    assert "runs_on: Extra inputs are not permitted" in problems["old"]
     scan = match_triggers(project, defs, 0, place="server")
     assert all(m.workflow != "Old one" for m in scan.matches)
 

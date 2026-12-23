@@ -8,21 +8,23 @@ directly.
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
+
 
 _FAILING_YAML = """\
+format: 2
 name: failing
 steps:
   - id: load-the-attachment
-    plugin: civex.table@1
-    config: {field: attachment}
+    run: exit 1
 """
 
 _FINE_YAML = """\
+format: 2
 name: fine
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config: {field: name}
+    run: 'true'
 """
 
 
@@ -146,13 +148,13 @@ def test_step_failure_counts_generalizes_the_worker_stats_aggregate(
     assert body["bucket"] == "day"
     assert len(body["items"]) == 1
     item = body["items"][0]
-    assert item["plugin"] == "civex.table@1"
+    assert item["plugin"] == "run"
     assert item["count"] == 2
 
     # Narrowed to a plugin that never failed.
     resp = client.get(
         "/api/analytics/jobs/failures-by-step",
-        params={"plugin_id": "civex.value_from_filename@1"},
+        params={"plugin_id": "./steps/other"},
     )
     assert resp.json()["items"] == []
 
@@ -184,9 +186,9 @@ def test_job_duration_stats(client: TestClient) -> None:
 
     resp = client.get(
         "/api/analytics/jobs/duration",
-        params={"plugin_id": "civex.value_from_filename@1"},
+        params={"plugin_id": "run"},
     )
-    assert resp.json()["count"] == 1
+    assert resp.json()["count"] == 3
 
     resp = client.get("/api/analytics/jobs/duration", params={"status": "failed"})
     assert resp.json()["count"] == 2

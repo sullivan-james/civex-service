@@ -1,29 +1,19 @@
-# `civex.table@1`  (Table)
+# `civex/table`  (Table)
 
-Read a table from a spreadsheet or text file: **CSV, TSV or Excel** (`.xlsx`).
-The file comes from this step's `files` input: a file of the record the workflow
-runs on (`__record__.<file field>`), or the files of an earlier step (a **Files**
-step's `files`). Several files are read and their rows put one after another.
-
-Its output, `table`, feeds **Save as records** (`rows`).
-
-> Uses pandas, which ships with civex. It is imported when the step runs, so the
-> step registers quickly without loading pandas.
+Reads a table from a spreadsheet or text file: **CSV, TSV or Excel** (`.xlsx`).
+Several files are read in order of name and their rows put one after another.
 
 <!-- civex:tables -->
 
 ```yaml
 - id: sheet
-  plugin: civex.table@1
-  inputs:
-    files: __record__.sample_sheet     # the file field of this record
+  uses: civex/table
+  gets: {files: sheets}
 
-- id: save
-  plugin: civex.save_records@1
-  config:
-    schema: Sample
-  inputs:
-    rows: sheet.table
+- id: keep
+  uses: civex/save
+  gets: {rows: table}
+  config: {schema: Sample}
 ```
 
 ## Text files

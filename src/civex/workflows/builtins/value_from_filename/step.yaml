@@ -1,0 +1,31 @@
+name: Value from the file name
+description: Takes a piece of a file's name, such as a date or a number written in it.
+config:
+  type: object
+  properties:
+    pattern:
+      type: string
+      default: "(.+)"
+      title: The part of the name to take
+      description: A pattern matched against the name; its first group (else all it matched) is taken.
+      x-civex: {kind: pattern, on: files, date_format: date_format, read_as: read_as}
+    read_as:
+      enum: [string, integer, float, date, datetime]
+      default: string
+      title: Read it as
+      description: "What the text is read as: text, a whole number, a number, a date, or a date and time."
+    date_format:
+      type: string
+      title: Date format
+      description: >-
+        How a date is written in the name, e.g. YYYYMMDD-HHmmSS (YYYY MM DD HH mm SS;
+        anything else is a pattern). Needed for a date.
+      x-civex: {kind: date_format, pattern: pattern}
+gets:
+  - name: files
+    kind: files
+    description: The file whose name is read (the first, by name, of several).
+gives:
+  - name: value
+    kind: value
+    description: "The value it took: text, a number or a date."

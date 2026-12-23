@@ -1,6 +1,17 @@
+"""A workflow file, format 2 (`workflows.upgrades` checks the format).
+
+A workflow is one list of `steps`, run top to bottom. Data flows only down, as
+named ports of three kinds: a Table, some Files or a Value. A step gets ports
+given above it and gives ports of its own; port names are unique in a
+workflow, and the workflow's `inputs` are ports given before the first step.
+A step is either `uses:` (a built-in, `civex/records`, or a shared step of the
+project, `./steps/<name>@sha256:<hash>`, whose `step.yaml` says what it gets
+and gives: `workflows.interface`) or `run:` (one shell command line). Whether
+the ports fit together is checked by `workflows.contract_validation`.
+"""
+
 from __future__ import annotations
 
-import copy
 import re
 from pathlib import Path
 
@@ -12,13 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from civex.domain.exceptions import ValidationError as CivexValidationError
 from civex.domain.filters import parse_filter_tree
 from civex.workflows import upgrades
-from civex.workflows.may_change import ChangeRule
 from civex.workflows.schedule import parse_cron
-
-
-#: The plugin id of a step that is a program (`StepDef.run`), run through a
-#: `StepRunner` (`workflows.step_contract`) rather than a plugin.
-RUN_STEP_PLUGIN = "civex.step"
 
 
 def size_bytes(text: str) -> int:
@@ -31,8 +36,26 @@ def size_bytes(text: str) -> int:
 MAX_RUN_RECORDS = 10_000
 
 _IMAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$")
-#: Most characters one shell step's commands may hold.
+#: Most characters one command line may hold.
 MAX_COMMAND_CHARS = 64 * 1024
+#: Most lines the environment may hold.
+MAX_LAYERS = 100
+
+#: What a port is: a table (CSV and its column types), a folder of files, or
+#: one value (a line of text, a number or a date).
+Kind = Literal["table", "files", "value"]
+KINDS: tuple[str, ...] = ("table", "files", "value")
+
+#: A port's or a step's name: it names files (`in/<name>.csv`), so plain.
+_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+
+
+def check_name(what: str, v: str) -> str:
+    if not _NAME.match(v):
+        raise ValueError(
+            f"{what} '{v}': letters, digits, '-' and '_', starting with a letter"
+        )
+    return v
 
 
 def check_image(v: str | None) -> str | None:
@@ -49,182 +72,166 @@ MULTI_LINE_RUN_MESSAGE = (
     "folder and run it, e.g. `Rscript analysis.R`"
 )
 
-REFUSED_PLUGIN_MESSAGE = (
-    "custom plugins were removed; write this as a `run:` step "
-    "(docs/guides/steps.md#from-a-plugin)"
-)
+
+def check_line(what: str, v: str) -> str:
+    """`v` as one command line, or ValueError naming `what`."""
+    if not v.strip():
+        raise ValueError(f"{what} is empty")
+    if "\n" in v.strip() or "\r" in v.strip():
+        raise ValueError(MULTI_LINE_RUN_MESSAGE)
+    if "\0" in v or len(v) > MAX_COMMAND_CHARS:
+        raise ValueError(
+            f"{what} holds a NUL or is over {MAX_COMMAND_CHARS // 1024} KB of text"
+        )
+    return v
 
 
-#: What a `run:` step may say besides its command: the file fields it is given.
-STEP_KEYS = {"command", "files"}
-
-#: Where the settings a step or workflow once had went.
-_MOVED = {
-    "image": "the image goes in `setup: {hub: {image: ...}}`",
-    "setup": "setup commands go in the workflow's `setup:` (`hub:` with an `image` and `commands`)",
-    "env": "set variables in the command or a script",
-    "cache": "setup is kept between runs by itself; there is no `cache`",
-    "children": "`children` was removed",
-    "for_each": "`for_each` was removed: loop in the script",
-    "outputs": "`outputs` was removed: write results to $CIVEX_OUT",
-    "params": "`params` was removed: give a script its options on its command line",
-    "context": "`context` was removed",
-    "lookup": "`lookup` was removed",
-    "group_by": "`group_by` was removed",
-    "continue-on-error": "`continue-on-error` was removed",
-    "uses": "`uses:` was removed: run a script of the workflow's folder",
-    "with": "`with:` was removed: give a script its options on its command line",
-    "shell": "a step runs its command with bash",
-    "file": "run the file: `run: bash steps.sh`",
-    "working-directory": "`cd` in the command",
-    "may_change": "it is `permissions: {data: [...]}`",
-    "review": "it is `permissions: {review: true}`",
-    "network": "it is `permissions: {network: {setup: [sites], steps: none | any | [sites]}}`",
-    "secrets": "it is `permissions: {secrets: [...]}`",
-    "runs_on": "a workflow runs wherever it can: the hub with a `setup.hub`, computers always",
-}
+#: Where `split: row` stops: the most chunks one step is cut into.
+MAX_CHUNKS = 1_000
 
 
-def removed_key_message(key: str) -> str:
-    """Why `key` is refused in a workflow's text: it was removed or moved."""
-    hint = _MOVED.get(key)
-    if hint is None:
-        return f"'{key}' isn't a setting of a step"
-    return f"'{key}' isn't a workflow setting any more: {hint}"
+class SplitRows(BaseModel):
+    """`split: {rows: N}`: the step's table cut into chunks of N rows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows: int = Field(ge=1)
 
 
-MAX_SETUP_LINES = 100
+Split = Literal["row"] | SplitRows
 
 
-class StepRun(BaseModel):
-    """A step that is one command line (`run: Rscript analysis.R`; pipes and
-    `&&` are fine), run by a `StepRunner` with `bash -e` in the workspace, the
-    workflow's own files, as the working directory. Code lives in files of the
-    workflow's folder, never in the workflow itself. stdout and stderr go to
-    the log; the step passes when the command exits 0. What it changes it says
-    with the `civex` command or files in `$CIVEX_OUT` (`workflows.step_cli`).
+def chunk_count(split: Split, rows: int) -> int:
+    """How many tasks a step split by `split` runs for a table of `rows` rows,
+    or ValueError past `MAX_CHUNKS`."""
+    size = 1 if split == "row" else split.rows  # type: ignore[union-attr]
+    count = -(-rows // size)
+    if count > MAX_CHUNKS:
+        raise ValueError(
+            f"this would cut the table into {count} chunks; the most is "
+            f"{MAX_CHUNKS}: split it into more rows per chunk"
+        )
+    return count
 
-    `image` and `setup` are never written in a step: they are the workflow's
-    `setup.hub`, filled in by `effective_run` for whatever runs the step."""
 
-    command: str
-    # Which file fields are staged for the step: only these (default: all of
-    # them). Name them, so a step that needs one audio field is not given every
-    # large file on the record.
-    files: list[str] | None = None
-    image: str | None = None
-    setup: list[str] = []
+class Port(BaseModel):
+    """A port a step gives. A `run:` step names its `kind`; a `uses:` step
+    names the `slot` of its interface the port is (by default the port's own
+    name), and the kind comes from there. `keep`: the run keeps it for
+    people to open."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(extra="forbid")
 
-    @model_validator(mode="before")
-    @classmethod
-    def _refuse_removed_kinds(cls, data: Any) -> Any:
-        if isinstance(data, dict) and ("script" in data or "cmd" in data):
-            raise ValueError(REFUSED_PLUGIN_MESSAGE)
-        return data
-
-    @field_validator("command")
-    @classmethod
-    def _command(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("`run` has no commands in it")
-        if "\n" in v.strip() or "\r" in v.strip():
-            raise ValueError(MULTI_LINE_RUN_MESSAGE)
-        if "\0" in v or len(v) > MAX_COMMAND_CHARS:
-            raise ValueError(
-                f"`run` holds a NUL or is over {MAX_COMMAND_CHARS // 1024} KB of text"
-            )
-        return v
-
-    def setup_hash(self) -> str | None:
-        """What names the image built by `setup`: a hash of the base image and
-        the lines; None when there is no setup (the image runs as it is)."""
-        if not self.setup:
-            return None
-        import hashlib
-        import json
-
-        data = json.dumps([self.image, self.setup], separators=(",", ":"))
-        return hashlib.sha256(data.encode()).hexdigest()
+    kind: Kind | None = None
+    slot: str | None = None
+    keep: bool = False
 
 
 class StepDef(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    """One step: `uses:` or `run:`, never both.
+
+    `gets`: the ports it takes, as a list of port names, or a mapping of
+    slot to port (`{rows: votes}`: the port `votes` as the slot `rows`).
+    `gives`: the ports it makes, a mapping of port name to kind for a `run:`
+    step (`{votes: table}`), or to the slot it is for a `uses:` step (left
+    out: every port its interface gives, under the slot's name)."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     id: str
-    # What the step is called on screen; `id` stays what other steps name it by.
+    # What the step is called on screen; `id` stays what it is named by.
     name: str | None = None
-    plugin: str = RUN_STEP_PLUGIN
-    # Set: the step is a program (see StepRun), not a plugin.
-    run: StepRun | None = None
-    config: dict = {}
-    inputs: dict[str, str] = {}  # input_name → "step_id.output_name"
+    uses: str | None = None
+    run: str | None = None
+    config: dict[str, Any] = {}
+    gets: dict[str, str] = {}
+    gives: dict[str, Port] = {}
+    # Restricted boolean expression over Value ports (`workflows.conditions`):
+    # the step runs only when it is true. "if" is a Python keyword.
+    if_: str | None = Field(default=None, alias="if")
+    split: Split | None = None
+    # May it look things up in the project while it runs (read-only, every
+    # query logged on the run)?
+    lookups: bool = False
     # Wall-clock budget in seconds for this step; overrides
     # [workflows].step_timeout from config.toml when set.
     timeout: int | None = None
-    # Restricted boolean expression (see workflows/conditions.py) gating
-    # whether the executor dispatches this step at all. "if" is a Python
-    # keyword, hence the alias.
-    if_: str | None = Field(default=None, alias="if")
 
     @model_validator(mode="before")
     @classmethod
-    def _shell_form(cls, data: Any) -> Any:
-        """`run: <command>`: the step's own other keys (`files`) go into its
-        `run:` block; a key that was removed or moved is refused, saying where
-        it went."""
+    def _ports(cls, data: Any) -> Any:
+        """The short forms: `gets` as a list, `gives` as a list or a mapping
+        to a kind (`run:`) or a slot (`uses:`)."""
         if not isinstance(data, dict):
             return data
-        if "uses" in data:
-            raise ValueError(f"step '{data.get('id')}': {removed_key_message('uses')}")
-        if "run" in data and data["run"] is None:
-            # A dumped built-in step (`model_dump` writes `run: None`).
-            data = {k: v for k, v in data.items() if k != "run"}
-        if (
-            isinstance(data.get("run"), dict)
-            and set(data["run"]) <= set(StepRun.model_fields)
-            and not data["run"].get("image")
-            and not data["run"].get("setup")
-        ):
-            # A dumped `run:` step: already the block this validator makes,
-            # so a dump validates again (a save that edits the model).
-            return data
-        if "run" in data and not isinstance(data["run"], str):
-            raise ValueError(f"step '{data.get('id')}': `run` is one command line")
-        if "run" not in data:
-            return data
-        own = {
-            "id",
-            "name",
-            "plugin",
-            "run",
-            "config",
-            "inputs",
-            "timeout",
-            "if",
-        }
         data = dict(data)
-        block: dict[str, Any] = {}
-        if "run" in data:
-            block["command"] = data.pop("run")
-        for key in list(data):
-            if key not in own:
-                block[key] = data.pop(key)
-        unknown = sorted(set(block) - STEP_KEYS)
-        if unknown:
-            raise ValueError(
-                f"step '{data.get('id')}': {removed_key_message(unknown[0])}"
-            )
-        data["run"] = block
+        gets = data.get("gets")
+        if isinstance(gets, list):
+            data["gets"] = {str(p): str(p) for p in gets}
+        gives = data.get("gives")
+        if isinstance(gives, list):
+            gives = {str(p): None for p in gives}
+        if isinstance(gives, dict):
+            key = "slot" if data.get("uses") is not None else "kind"
+            data["gives"] = {
+                name: {key: port}
+                if isinstance(port, str)
+                else ({} if port is None else port)
+                for name, port in gives.items()
+            }
         return data
 
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        return check_name("step id", v)
+
+    @field_validator("run")
+    @classmethod
+    def _run(cls, v: str | None) -> str | None:
+        return None if v is None else check_line("`run`", v)
+
+    @field_validator("uses")
+    @classmethod
+    def _uses(cls, v: str | None) -> str | None:
+        from civex.workflows.interface import parse_uses
+
+        if v is not None:
+            parse_uses(v)
+        return v
+
+    @field_validator("gets")
+    @classmethod
+    def _gets(cls, v: dict[str, str]) -> dict[str, str]:
+        for port in v.values():
+            check_name("port", port)
+        return v
+
+    @field_validator("gives")
+    @classmethod
+    def _gives(cls, v: dict[str, Port]) -> dict[str, Port]:
+        for port in v:
+            check_name("port", port)
+        return v
+
     @model_validator(mode="after")
-    def _run_or_plugin(self) -> "StepDef":
-        if (self.run is not None) != (self.plugin == RUN_STEP_PLUGIN):
+    def _uses_or_run(self) -> "StepDef":
+        if (self.uses is None) == (self.run is None):
             raise ValueError(
-                f"step '{self.id}': give either `plugin` or `run`, not both or neither"
+                f"step '{self.id}': give either `uses` or `run`, not both or neither"
             )
+        if self.run is not None:
+            if self.config:
+                raise ValueError(
+                    f"step '{self.id}': a `run:` step takes no `config`: give "
+                    "its options on its command line"
+                )
+            for name, port in self.gives.items():
+                if port.kind is None or port.slot is not None:
+                    raise ValueError(
+                        f"step '{self.id}': say what kind of port '{name}' is "
+                        f"({' | '.join(KINDS)})"
+                    )
         return self
 
 
@@ -244,8 +251,8 @@ class ScheduleTrigger(BaseModel):
     cron: str
     # The records a fired run is about: those of this kind (and matching
     # `where`, a filter tree), at most `limit`. Without `schema` the run is
-    # about no record. One run holds them all when the workflow is `batch`,
-    # else there is one run each. With `schema` and nothing matching, nothing runs.
+    # about no record. One run holds them all. With `schema` and nothing
+    # matching, nothing runs.
     schema_name: str | None = Field(default=None, alias="schema")
     where: dict | None = None
     limit: int = Field(default=1000, ge=1, le=10_000)
@@ -300,17 +307,15 @@ class Triggers(BaseModel):
 
 
 class WorkflowInput(BaseModel):
-    """Declares a named input that can be supplied when running a workflow manually.
+    """A port given when the workflow is started: files chosen, a value typed
+    (a `value` nobody gave takes `default`), or a table. Steps get it by its
+    name, like any port."""
 
-    type: "files"  → list of FileRef dicts (resolved from paths/globs by the caller)
-          "value"  → arbitrary scalar passed through as-is
-    """
+    model_config = ConfigDict(extra="forbid")
 
-    type: str  # "files" | "value"
+    type: Kind
     label: str | None = None
     description: str | None = None
-    # A `value` input nobody gave takes this (a threshold the workflow is set up
-    # with, changed per run); a step reads it as `inputs: {x: __input__.name}`.
     default: Any = None
 
 
@@ -328,63 +333,47 @@ class Resources(BaseModel):
 
 
 class Needs(BaseModel):
-    """What the workflow declares it needs, so whoever runs it can grant
-    exactly that and refuse the rest.
+    """What each step may use where it runs (a host enforces all of it; the
+    time limit holds everywhere)."""
 
-    `capabilities`: when given, the most any of its plugins may ask of the data
-    (`read`, `write_records`, ...); civex refuses a workflow whose plugin asks
-    for more. Left out, nothing is checked. What a run is allowed beyond
-    that is in the workflow's `permissions:`."""
+    model_config = ConfigDict(extra="forbid")
 
-    capabilities: list[str] | None = None
-    #: What each step may use where it runs (a host enforces all of it; the
-    #: time limit holds everywhere).
     resources: Resources = Resources()
 
 
-def _setup_lines(v: Any) -> Any:
-    if isinstance(v, str):
-        raise ValueError("`commands` is a list of commands, one per line")
-    return v
-
-
-def _one_line_each(v: list[str]) -> list[str]:
-    if len(v) > MAX_SETUP_LINES:
-        raise ValueError(f"at most {MAX_SETUP_LINES} setup commands")
-    for line in v:
-        if not line.strip():
-            raise ValueError("a setup command is empty")
-        if "\n" in line.strip() or "\r" in line.strip():
-            raise ValueError(
-                "a setup command is one line: give each command its own entry"
-            )
-        if "\0" in line or len(line) > MAX_COMMAND_CHARS:
-            raise ValueError("a setup command is too long")
-    return v
-
-
-class HubSetup(BaseModel):
-    """How a host prepares for the workflow's `run:` steps: an `image` (pinned
-    by digest when saved on a host) and `commands`, run in order on top of it,
-    each one line run with bash, with the workflow's folder there (as the
-    working directory). Each line's result is kept, so a change builds again
-    from the first line that changed."""
+class Environment(BaseModel):
+    """Where the `run:` steps run, on a computer and on the hub alike: an
+    `image`, then `layers`, each one command line run with bash on top of
+    the one before, with the workflow's folder as the working directory.
+    Each layer is kept, so a change builds again from the first line that
+    changed."""
 
     model_config = ConfigDict(extra="forbid")
 
     image: str
-    commands: list[str] = []
+    layers: list[str] = []
 
     @field_validator("image")
     @classmethod
     def _image_ref(cls, v: str) -> str:
         checked = check_image(v)
         if not checked:
-            raise ValueError("`setup.hub.image` names an image")
+            raise ValueError("`environment.image` names an image")
         return checked
 
-    _lines = field_validator("commands", mode="before")(_setup_lines)
-    _each = field_validator("commands")(_one_line_each)
+    @field_validator("layers", mode="before")
+    @classmethod
+    def _lines(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            raise ValueError("`layers` is a list of commands, one per line")
+        return v
+
+    @field_validator("layers")
+    @classmethod
+    def _each(cls, v: list[str]) -> list[str]:
+        if len(v) > MAX_LAYERS:
+            raise ValueError(f"at most {MAX_LAYERS} layers")
+        return [check_line("a layer", line) for line in v]
 
 
 #: A site a workflow may reach: a host name (`example.com`), every name under
@@ -395,8 +384,6 @@ _SITE = re.compile(
 MAX_SITES = 50
 #: A secret's name: what the step sees it as, an environment variable.
 SECRET_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
-#: The most characters a secret's value holds.
-MAX_SECRET_CHARS = 16 * 1024
 
 
 def _sites(v: Any) -> list[str]:
@@ -474,9 +461,7 @@ class Network(BaseModel):
 
 class Permissions(BaseModel):
     """What a workflow's runs are allowed, in one place, shared by every place
-    it runs. `data`: what its runs change (`workflows.may_change`); None (left
-    out): built-in steps save what their settings name, code nothing; empty:
-    nothing. `review`: hold what a run would save until someone approves it.
+    it runs (what they may change is what their Save steps name). `review`: hold what a run would save until someone approves it.
     `network`: what its setup and steps may reach (`Network`); a host always
     lets setup reach its package sites. `secrets`: names of
     values a hub gives its steps (a computer has none). `computer`: on a
@@ -485,7 +470,6 @@ class Permissions(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    data: list[ChangeRule] | None = None
     review: bool = False
     network: Network = Network()
     secrets: list[str] = []
@@ -503,88 +487,49 @@ class Permissions(BaseModel):
         return list(dict.fromkeys(v))
 
 
-class Setup(BaseModel):
-    """What is prepared before the steps run on a host. A computer uses its own
-    tools: whoever installs the workflow there sets that up."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    hub: HubSetup | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _no_computer_list(cls, v: Any) -> Any:
-        """A file saved when a computer had a list of its own still reads: the list
-        is dropped (a computer uses its own tools) and goes at the next save."""
-        if isinstance(v, dict) and "computer" in v:
-            v = {k: x for k, x in v.items() if k != "computer"}
-        return v
+#: A top-level key reserved for later, refused until then.
+_NOT_YET = {"secrets": "`secrets:` isn't supported yet"}
 
 
 class WorkflowDef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal[2]
     name: str
     description: str | None = None
     # Whether its triggers start runs. Off, it runs only when someone starts
     # it (or tries it): a new workflow is made off, so its first run on real
-    # data is one someone chose, after trying it. A file without the key is
-    # on, as every workflow was before the key existed.
+    # data is one someone chose, after trying it.
     enabled: bool = True
-    # A trigger that matches many records at once (a push, an import, a bulk
-    # edit) starts one run holding all of them, not one run per record.
-    batch: bool = False
     needs: Needs = Needs()
-    # How each place prepares for its `run:` steps (`Setup`).
-    setup: Setup | None = None
+    # Where its `run:` steps run (`Environment`).
+    environment: Environment | None = None
     triggers: Triggers | None = None
-    record_schema: str | None = (
-        None  # schema the anchor record must have; enforced on manual runs
-    )
+    # Ports given when it is started, before the first step.
     inputs: dict[str, WorkflowInput] | None = None
+    # The ports a run gives as its result, by name.
+    outputs: list[str] = []
     # What its runs are allowed (`Permissions`).
     permissions: Permissions = Permissions()
     steps: list[StepDef]
 
     @model_validator(mode="before")
     @classmethod
-    def _no_apply_steps(cls, v: Any) -> Any:
-        """A run saves when it ends: an Apply step (`civex.apply@1`) written by
-        an older editor is dropped."""
-        if isinstance(v, dict) and isinstance(v.get("steps"), list):
-            steps = [
-                s
-                for s in v["steps"]
-                if not (
-                    isinstance(s, dict)
-                    and str(s.get("plugin") or s.get("uses") or "").startswith(
-                        "civex.apply"
-                    )
-                )
-            ]
-            if len(steps) != len(v["steps"]):
-                v = {**v, "steps": steps}
-        return v
-
-    @model_validator(mode="before")
-    @classmethod
-    def _refuse_removed(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        for key in (
-            "image",
-            "env",
-            "cache",
-            "children",
-            "may_change",
-            "review",
-            "runs_on",
-        ):
-            if key in data:
-                raise ValueError(removed_key_message(key))
-        needs = data.get("needs")
-        for key in ("network", "secrets"):
-            if isinstance(needs, dict) and key in needs:
-                raise ValueError(removed_key_message(key))
+    def _reserved(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for key, why in _NOT_YET.items():
+                if key in data:
+                    raise ValueError(why)
         return data
+
+    @field_validator("inputs")
+    @classmethod
+    def _input_names(
+        cls, v: dict[str, WorkflowInput] | None
+    ) -> dict[str, WorkflowInput] | None:
+        for name in v or {}:
+            check_name("input", name)
+        return v
 
     @property
     def resources(self) -> Resources:
@@ -600,32 +545,20 @@ class WorkflowDef(BaseModel):
 
     @property
     def setup_sites(self) -> list[str]:
-        """Sites the setup may reach besides a host's package sites."""
+        """Sites the environment's layers may reach besides a host's package sites."""
         return list(self.permissions.network.setup)
 
     @property
-    def hub_setup(self) -> HubSetup | None:
-        return self.setup.hub if self.setup else None
-
-    @property
     def places(self) -> list[str]:
-        """Where this version can run: `hub` (it has no commands, or has a hub
-        setup) and `computers` (always: a computer uses its own tools)."""
+        """Where this version can run: `hub` (it has no commands, or has an
+        environment) and `computers` (always: a computer uses its own tools
+        when there is no environment)."""
         commands = any(s.run is not None for s in self.steps)
-        return (["hub"] if not commands or self.hub_setup else []) + ["computers"]
+        return (["hub"] if not commands or self.environment else []) + ["computers"]
 
     @model_validator(mode="after")
     def _consistent(self) -> "WorkflowDef":
         t = self.triggers
-        if self.batch and (
-            t is None
-            or not (t.record_created or t.record_updated or t.workflow_finished)
-        ):
-            raise ValueError(
-                "`batch: true` groups the records a record_created, "
-                "record_updated or workflow_finished trigger starts it on, and "
-                "this workflow has none"
-            )
         if t is not None and t.workflow_finished is not None:
             if t.workflow_finished.workflow == self.name:
                 raise ValueError(
@@ -634,21 +567,19 @@ class WorkflowDef(BaseModel):
                 )
         if t is not None and t.where is not None and record_kind(self) is None:
             raise ValueError(
-                "`triggers.where` needs a kind of record (`record_schema`) to filter"
+                "`triggers.where` filters records of one kind, and no trigger "
+                "names one (`schema`)"
             )
         if self.permissions.secrets and "hub" not in self.places:
             raise ValueError(
-                "secrets are given only on the hub, and this workflow has no hub setup"
+                "secrets are given only on the hub, and this workflow has no environment"
             )
         return self
 
 
 def record_kind(wf: WorkflowDef) -> str | None:
-    """The kind of record the workflow works on: its `record_schema`, else the
-    kind one of its triggers names; None when it has none."""
+    """The kind of record the workflow's triggers name; None when none does."""
     t = wf.triggers
-    if wf.record_schema:
-        return wf.record_schema
     if t is None:
         return None
     for trig in (t.record_created, t.record_updated, t.schedule):
@@ -659,37 +590,11 @@ def record_kind(wf: WorkflowDef) -> str | None:
 
 def can_run_in(wf: WorkflowDef, place: str) -> bool:
     """Whether `wf` runs in `place` ("server": a host; "device": a computer).
-    One workflow runs in both: a host runs whatever has no commands or has a
-    hub setup; a computer runs every workflow with its own tools."""
+    One workflow runs in both: a host runs whatever has no commands or has an
+    environment; a computer runs every workflow."""
     if place == "server":
         return "hub" in wf.places
     return "computers" in wf.places
-
-
-def effective_run(wf: WorkflowDef, spec: StepRun) -> StepRun:
-    """The step's `run:` as it is run on a host: in the workflow's hub setup
-    (its image and commands). The one place a host and the executor read these
-    from."""
-    hub = wf.hub_setup
-    if hub is None:
-        return spec
-    return spec.model_copy(update={"image": hub.image, "setup": list(hub.commands)})
-
-
-def run_inputs(wf: WorkflowDef) -> dict[str, WorkflowInput]:
-    """What a person is asked for when starting the workflow: the Files steps
-    set to be chosen at run time (named by their step id, whose files they
-    become), then any plain `inputs` the workflow declares."""
-    asked: dict[str, WorkflowInput] = {}
-    for step in wf.steps:
-        if upgrades.split_step(step.plugin)[0] != "civex.files":
-            continue
-        if step.config.get("source", "run") != "run":
-            continue
-        asked[step.id] = WorkflowInput(
-            type="files", label=step.config.get("label") or step.id
-        )
-    return {**asked, **(wf.inputs or {})}
 
 
 #: The most text one value given at start may hold.
@@ -763,14 +668,11 @@ def set_enabled_text(content: str, enabled: bool) -> str:
 
 
 def parse_workflow(text: str) -> WorkflowDef:
-    """A workflow from its YAML text, upgraded in memory to this civex's steps
-    first (`workflows.upgrades`), nothing written. Raises `NeedsNewerCivex` for
-    a step version this civex doesn't have, `WorkflowUpgradeError` for an old
-    workflow that can't be upgraded by itself."""
+    """A workflow from its YAML text. Raises `OldWorkflowFormat` or
+    `NeedsNewerCivex` for a file not in this civex's format
+    (`workflows.upgrades`), else ValueError for one that doesn't validate."""
     raw = yaml.safe_load(text)
-    if isinstance(raw, dict):
-        raw = copy.deepcopy(raw)
-        upgrades.upgrade_raw(raw)
+    upgrades.check_format(raw)
     return WorkflowDef.model_validate(raw)
 
 
@@ -804,8 +706,5 @@ def name_in_text(text: str, default: str) -> str:
 
 
 def load_workflow(path: Path) -> WorkflowDef:
-    """The workflow in a file. A file written for older steps is upgraded and
-    rewritten here (its old text kept as `<name>.yaml.bak`): see
-    `workflows.upgrades`."""
-    raw, _ = upgrades.upgrade_file(path, path.read_text(encoding="utf-8"))
-    return WorkflowDef.model_validate(raw)
+    """The workflow in a file (`parse_workflow`)."""
+    return parse_workflow(path.read_text(encoding="utf-8"))

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from civex.workflows.builtins import table as t
 
@@ -65,11 +64,6 @@ def test_a_multi_character_separator(tmp_path):
 def test_auto_picks_the_separator_the_lines_use(tmp_path):
     df = _read(tmp_path, "a|b\n1|2\n3|4\n")
     assert list(df.columns) == ["a", "b"]
-
-
-def test_an_empty_separator_is_refused():
-    with pytest.raises(ValueError):
-        t.Step.Config(delimiters=[""])
 
 
 def test_a_workflow_folder_takes_source_and_build_files_but_not_binaries():

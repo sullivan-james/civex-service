@@ -22,7 +22,6 @@ it is made (`Bagging-Date` is the release's own date).
 
 from __future__ import annotations
 
-import csv
 import dataclasses
 import hashlib
 import json
@@ -47,6 +46,7 @@ from civex.domain.file_refs import media_type_of
 from civex.domain.release import CitationFacts, public_structure
 from civex.domain.tables import TableSpec
 from civex.domain.file_access import FilePlan
+from civex.services.table_files import csv_dicts, csv_rows
 
 #: Where the stored files go in a bag, and what `FileAccessService.export`
 #: is given as its prefix.
@@ -203,7 +203,7 @@ def write_tables(
             path = folder / name
             Path(written).replace(path)
             with open(path, encoding="utf-8", newline="") as f:
-                header = next(csv.reader(f), [])
+                header = next(csv_rows(f), [])
             g = generated(TABLES + name, path)
             out.append(
                 (
@@ -274,7 +274,7 @@ def _links(tables: list[fl.Table], design: dict[str, Any]) -> dict[str, dict[str
 
 def _rows(path: Path) -> Iterator[dict[str, str]]:
     with open(path, encoding="utf-8", newline="") as f:
-        yield from csv.DictReader(f)
+        yield from csv_dicts(f)
 
 
 def _outside(

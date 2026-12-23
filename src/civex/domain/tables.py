@@ -227,6 +227,8 @@ def cell(
     if isinstance(value, (list, dict)):
         return json.dumps(value)
     if fmt in TEXT_FORMATS:
+        if isinstance(value, date):  # and datetime: ISO 8601, never str()'s space
+            return value.isoformat()
         return "" if value is None else value
     return value
 

@@ -35,7 +35,7 @@ from civex.workflows.definition import (
     parse_workflow,
     set_enabled_text,
 )
-from civex.workflows.upgrades import NeedsNewerCivex, WorkflowUpgradeError, upgrade_text
+from civex.workflows.upgrades import NeedsNewerCivex
 
 if TYPE_CHECKING:
     from civex.services.library_service import LibraryService
@@ -66,7 +66,7 @@ class LibraryWorkflowService(WorkflowService):
         for stem in self._stems():
             try:
                 out.append((self._named(stem), parse_workflow(self._text(stem) or "")))
-            except (NeedsNewerCivex, WorkflowUpgradeError, ValueError):
+            except ValueError:
                 continue
             except Exception:  # not one this civex reads: left out, as a file is
                 continue
@@ -204,7 +204,7 @@ class LibraryWorkflowService(WorkflowService):
     ) -> tuple[Path, WorkflowDef]:
         content = self.pin_images(content)
         wf = self.validate(stem, content)
-        self._store(stem, upgrade_text(content)[0], base_version)
+        self._store(stem, content, base_version)
         # Its `enabled:` line, as saved, says whether it is on.
         self.library.set_on(stem, wf.enabled, self.library.author())
         return self._named(stem), wf

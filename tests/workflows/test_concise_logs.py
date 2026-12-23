@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import logging
 
-from civex.workflows.builtins._table_rows import skipped_summary
 from civex.workflows.logs import (
     capture_output,
     collapse,
@@ -45,19 +44,6 @@ def test_engine_lines_are_plain_words_without_level_or_module() -> None:
         "  [run] ✗ the commands exited with 1 (clean.py line 3)",
         "WARNING other.lib: careful",
     ]
-
-
-def test_skipped_rows_are_one_line_with_each_reason_once() -> None:
-    rows = [
-        f"Row {n}: Field 'annotation': 'no' must be one of: Y, M, N" for n in (1, 2, 3)
-    ]
-    rows.append("Row 9: Field 'view' is required")
-    assert skipped_summary(rows) == (
-        "Skipped 4 rows: Field 'annotation': 'no' must be one of: Y, M, N (rows 1-3); "
-        "Field 'view' is required (row 9)"
-    )
-    many = [f"Row {n}: reason {n}" for n in range(1, 6)]
-    assert skipped_summary(many).endswith("and 2 more reasons")
 
 
 def test_a_hosts_whole_log_is_in_step_order_with_every_line() -> None:

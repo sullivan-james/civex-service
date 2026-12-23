@@ -46,8 +46,6 @@ from civex.workflows.hosted_runs import (
     STAGE_RUNNING,
 )
 from civex.workflows import run_steps
-from civex.workflows.definition import RUN_STEP_PLUGIN
-from civex.workflows.pending import APPLY_STEP, with_implicit_apply
 from civex.workflows.progress import RUNS
 from civex.domain.exceptions import CivexError
 from civex.domain.permissions import WRITE_RECORDS
@@ -55,7 +53,7 @@ from civex.workflows import review
 from civex.server.models import run_stories
 from civex.workflows.step_counts import COUNTS_KEY
 from civex.workflows.logs import in_step_order, is_step_mark, step_lines
-from civex.workflows.step_flow import narrow_to_record, readable_given, step_flow
+from civex.workflows.step_flow import step_flow
 from civex.workflows.trial import clip_value
 
 # The records a run's step cards are read from (what each got, saved and gave).
@@ -113,9 +111,7 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
     hosted = _hosted(ctx)
     if hosted is not None:
         found = _host_run(hosted, run_id)
-        out = WorkflowRunResponse.from_host(
-            found.run, found.log, found.artifacts, found
-        )
+        out = WorkflowRunResponse.from_host(found.run, found.log, found)
         jobs = _host_jobs(hosted, run_id, found)
         if jobs:
             sizes = _batch_sizes(ctx, jobs)
@@ -257,12 +253,8 @@ def _local_run(ctx: AppContext, run_id: str) -> WorkflowRunResponse:
     job = _local_job(ctx, run_id)
     out = WorkflowRunResponse.from_dto(job, detail=True)
     wf = ctx.job_svc.find_workflow(job.workflow_name)
-    # With the saves the run makes between its steps, so that while it saves
-    # the steps before are done and those after wait.
-    defined = (
-        [(s.id, s.plugin, s.name) for s in with_implicit_apply(wf).steps] if wf else []
-    )
-    out.has_setup = any(d[1] == RUN_STEP_PLUGIN for d in defined)
+    defined = [(s.id, s.uses or "run", s.name) for s in wf.steps] if wf else []
+    out.has_setup = any(s.run is not None for s in wf.steps) if wf else False
     current = next(iter(RUNS.of([str(job.id)])), None)
     since = (
         datetime.fromtimestamp(current.started, UTC) if current is not None else None
@@ -273,9 +265,8 @@ def _local_run(ctx: AppContext, run_id: str) -> WorkflowRunResponse:
         run_status=job.status,
         current=current.step if current is not None else None,
         current_since=since,
+        saving=current is not None and current.saving is not None,
     )
-    ran = {str(x.get("step_id")) for x in job.step_executions or []}
-    listed = [x for x in listed if x.plugin != APPLY_STEP or x.id in ran]
     have = {st.step_id: st for st in out.steps or []}
     out.steps = [
         have.get(x.id)
@@ -358,13 +349,14 @@ def run_changes(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
 
 MAX_NOT_ALLOWED_SHOWN = 200
 MAX_HELD_SHOWN = 50
-_HELD_ACTION = {"set": "changed", "create": "added", "delete": "deleted"}
+_HELD_ACTION = {"set": "changed", "create": "added"}
 
 
 def _add_saving(
     ctx: AppContext, out: RunChangesResponse, jobs: list[uuid.UUID]
 ) -> None:
-    """What `may_change` refused, and what a run waiting for review holds."""
+    """What the runs saved, what approving one left out, and what one waiting
+    for review holds."""
     saves: list[dict[str, Any]] = []
     for status, saving in ctx.job_svc.savings_of(jobs):
         if saving.get("save"):
@@ -415,9 +407,9 @@ def _held_change(ctx: AppContext, op: dict) -> RunHeldChangeResponse:
 
 @router.post("/{run_id}/approve", response_model=WorkflowRunResponse)
 def approve_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
-    """Save what a run waiting for review holds: each change checked again
-    against the workflow's `may_change` and the caller's rights (one that no
-    longer passes is left out and listed as not allowed)."""
+    """Save what a run waiting for review holds: each change checked
+    against the caller's rights (one that does not pass is left out and listed
+    as not allowed)."""
     hosted = _hosted(ctx)
     if hosted is not None:
         if not isinstance(hosted, ReviewsRuns):
@@ -597,9 +589,7 @@ def run_step(
         and found.flow_hours is not None
         and isinstance(hosted, KeepsStepFlow)
     ):
-        return _kept_step(
-            hosted, run_id, step_id, record, found.flow_hours, _can_read(ctx)
-        )
+        return _kept_step(hosted, run_id, step_id, record, found.flow_hours)
     record_id = None
     if record:
         try:
@@ -622,9 +612,6 @@ def run_step(
         # Only counts kept: the host kept what it took in and gave.
         raise HTTPException(410, detail="Step details are not kept here.")
     (kept,) = step_flow([step])
-    if record:
-        kept = narrow_to_record(kept, record)
-    kept = readable_given(kept, _can_read(ctx))
     return RunStepDetailResponse(
         job_id=str(job.id),
         record_id=str(job.record_id) if job.record_id else None,
@@ -640,27 +627,16 @@ def run_step(
     )
 
 
-def _can_read(ctx: AppContext) -> Any:
-    """Whether the caller may read a collection (None: every one): a step's
-    records are shown only from those."""
-    scope = ctx.project.permissions.read_scope()
-    return lambda c: scope.unrestricted if c is None else scope.sees(c)
-
-
 def _kept_step(
     hosted: KeepsStepFlow,
     run_id: str,
     step_id: str,
     record: str | None,
     hours: float,
-    can_read: Any,
 ) -> RunStepDetailResponse:
     kept = hosted.step_flow(run_id, step_id, record)
     if kept is None:
         raise HTTPException(410, detail=f"Step details are kept for {hours:g} hours.")
-    if record:
-        kept = narrow_to_record(kept, record)
-    kept = readable_given(kept, can_read)
     return RunStepDetailResponse(
         job_id=str(kept.get("job_id") or ""),
         record_id=kept.get("record_id"),

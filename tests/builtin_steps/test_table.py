@@ -1,22 +1,18 @@
-"""`civex.table@1`: reading CSV, TSV and other delimited text, one separator or
+"""`civex/table`: reading CSV, TSV and other delimited text, one separator or
 several the file may use."""
 
 from __future__ import annotations
 
+import pandas as pd
 import pytest
-from civex.workflows.io_convert import to_invoke_form
-from pydantic import ValidationError as PydanticValidationError
 
 from civex.domain.exceptions import StepExecutionError
 from civex.workflows.builtins.table import (
-    Step,
     detect_delimiter,
     resolve_delimiter,
 )
 from civex.workflows.workflow_context import WorkflowContext
-from builtin_steps._steps import get_plugin
-
-Config = Step.Config
+from builtin_steps._steps import run_step
 
 
 @pytest.fixture()
@@ -27,16 +23,13 @@ def wf_ctx(ctx, make_collection, make_schema, make_record) -> WorkflowContext:
     return WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
 
 
-def _read(wf_ctx, raw: bytes, name: str = "table.csv", **config):
-    ref = wf_ctx._app_ctx.file_svc.store_bytes(raw, name)
-    registration = get_plugin("civex.table@1")
-    result = registration.invoke(
-        {"files": [ref.to_dict()]},
-        registration.config_model(**config),
-        wf_ctx,
-        60.0,
-    )
-    return to_invoke_form("table", result.outputs["table"])
+def _read(wf_ctx, raw: bytes, name: str = "table.csv", **config) -> pd.DataFrame:
+    return _table(wf_ctx, {name: raw}, config)
+
+
+def _table(wf_ctx, files, config=None) -> pd.DataFrame:
+    types, rows = run_step(wf_ctx, "civex/table", config, files=files).table()
+    return pd.DataFrame(rows, columns=list(types))
 
 
 CSV = b"name,age\nAlice,30\nBob,25\n"
@@ -116,15 +109,7 @@ def test_delimiters_overrides_delimiter(wf_ctx) -> None:
     assert list(df.columns) == ["name", "age"]
 
 
-def test_a_separator_in_the_list_cannot_be_empty() -> None:
-    with pytest.raises(PydanticValidationError, match="can't be empty"):
-        Config(delimiters=[",", ""])
-    with pytest.raises(PydanticValidationError, match="at least one"):
-        Config(delimiters=[])
-
-
 def test_empty_and_undecodable_input_are_reported_plainly(wf_ctx) -> None:
-    """The plugin's own ValidationError keeps its kind through the protocol."""
     with pytest.raises(StepExecutionError, match="no data") as e:
         _read(wf_ctx, b"", delimiters=[",", "tab"])
     assert e.value.kind == "validation_error"
@@ -169,39 +154,30 @@ def test_it_reads_an_excel_file_and_a_named_sheet(wf_ctx, tmp_path) -> None:
     assert _read(wf_ctx, raw, "t.xlsx", sheet="second")["name"].tolist() == ["Bob"]
 
 
-def test_it_reads_the_file_in_a_field_of_the_record(
-    ctx, make_collection, make_schema, make_record
-) -> None:
-    dataset = make_collection("study")
-    make_schema("doc", fields=[("table", "file")])
-    ref = ctx.file_svc.store_bytes(CSV, "t.csv")
-    record = make_record("study", "doc", {"table": ref.to_dict()})
-    wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
-    registration = get_plugin("civex.table@1")
-    result = registration.invoke(
-        {"files": record.data["table"]}, registration.config_model(), wf_ctx, 60.0
-    )
-    assert to_invoke_form("table", result.outputs["table"])["age"].tolist() == [30, 25]
-
-
 def test_several_files_are_put_one_after_another(wf_ctx) -> None:
-    a = wf_ctx._app_ctx.file_svc.store_bytes(CSV, "a.csv").to_dict()
-    b = wf_ctx._app_ctx.file_svc.store_bytes(b"name,age\nCy,9\n", "b.csv").to_dict()
-    registration = get_plugin("civex.table@1")
-    result = registration.invoke(
-        {"files": [a, b]}, registration.config_model(), wf_ctx, 60.0
-    )
-    assert to_invoke_form("table", result.outputs["table"])["name"].tolist() == [
-        "Alice",
-        "Bob",
-        "Cy",
-    ]
+    df = _table(wf_ctx, {"b.csv": b"name,age\nCy,9\n", "a.csv": CSV})
+    assert df["name"].tolist() == ["Alice", "Bob", "Cy"]
 
 
-def test_without_files_or_a_field_it_says_what_to_connect(wf_ctx) -> None:
-    registration = get_plugin("civex.table@1")
-    with pytest.raises(StepExecutionError, match="Say where the table is"):
-        registration.invoke({}, registration.config_model(), wf_ctx, 60.0)
+def test_with_no_file_it_says_so(wf_ctx) -> None:
+    with pytest.raises(StepExecutionError, match="no file to read a table from"):
+        _table(wf_ctx, {})
+
+
+def test_the_columns_types_go_with_the_table(wf_ctx) -> None:
+    raw = b"id,n,x,ok,day\n007,1,1.5,true,2021-02-18\n008,,2,false,2021-02-19\n"
+    ran = run_step(wf_ctx, "civex/table", files={"t.csv": raw})
+    types, rows = ran.table()
+    assert types["n"] == "integer" and types["x"] == "float" and rows[1]["n"] is None
+    types, rows = run_step(
+        wf_ctx, "civex/table", {"as_text": True}, files={"t.csv": raw}
+    ).table()
+    assert set(types.values()) == {"string"} and rows[0]["id"] == "007"
+
+
+def test_two_columns_with_one_heading_are_refused_or_told_apart(wf_ctx) -> None:
+    df = _read(wf_ctx, b"a,a\n1,2\n")
+    assert df.columns.is_unique
 
 
 def test_by_default_commas_tabs_and_semicolons_are_told_apart(wf_ctx) -> None:
@@ -209,22 +185,3 @@ def test_by_default_commas_tabs_and_semicolons_are_told_apart(wf_ctx) -> None:
         df = _read(wf_ctx, raw)
         assert list(df.columns) == ["name", "age"]
         assert df["age"].tolist() == [30, 25]
-
-
-def test_a_table_reads_the_file_its_input_names_not_a_field(
-    ctx, make_collection, make_schema, make_record
-) -> None:
-    """The input is the one source: with a file from elsewhere it reads that."""
-    dataset = make_collection("study")
-    make_schema("doc", fields=[("table", "file")])
-    mine = ctx.file_svc.store_bytes(b"a\n1\n", "mine.csv")
-    other = ctx.file_svc.store_bytes(b"a\n9\n", "other.csv")
-    record = make_record("study", "doc", {"table": mine.to_dict()})
-    wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
-    registration = get_plugin("civex.table@1")
-    result = registration.invoke(
-        {"files": [other.to_dict()]}, registration.config_model(), wf_ctx, 60.0
-    )
-    assert to_invoke_form("table", result.outputs["table"])["a"].tolist() == [9]
-    with pytest.raises(Exception, match="Say where the table is"):
-        registration.invoke({}, registration.config_model(), wf_ctx, 60.0)

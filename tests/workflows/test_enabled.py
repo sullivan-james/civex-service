@@ -8,6 +8,7 @@ from civex.workflows.definition import WorkflowDef, set_enabled_text
 
 _BASE = """\
 # A comment people wrote
+format: 2
 name: >
   A folded
   name
@@ -25,7 +26,7 @@ def test_a_file_without_the_key_is_on() -> None:
 
 def test_the_key_goes_before_name_and_comments_stay() -> None:
     off = set_enabled_text(_BASE, False)
-    assert off == "# A comment people wrote\nenabled: false\n" + _BASE.split("\n", 1)[1]
+    assert off == _BASE.replace("name: >", "enabled: false\nname: >")
     assert _parsed(off).enabled is False
     assert _parsed(off).name == "A folded name\n"
 

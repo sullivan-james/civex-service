@@ -48,7 +48,6 @@ from civex.server.models import (
     WorkflowRuleChoice,
     WorkflowRulesRequest,
     WorkflowRulesResponse,
-    SourcesRequest,
     FileRefResponse,
     FilePreviewRequest,
     FilePreviewRow,
@@ -85,7 +84,6 @@ from civex.server.models import (
     WorkflowTrialManyRequest,
     WorkflowTrialManyResponse,
     WorkflowTrialRequest,
-    RunNotAllowedResponse,
     WorkflowTrialResponse,
     SaveStageResponse,
     WorkflowStepResponse,
@@ -110,7 +108,7 @@ from civex.workflows.definition import (
     WorkflowDef,
     given_values,
     name_in_text,
-    run_inputs,
+    record_kind,
     trigger_summaries,
 )
 from civex.workflows import live as live_mod
@@ -140,11 +138,11 @@ def _step_list(wf: WorkflowDef) -> list[WorkflowStepResponse]:
     return [
         WorkflowStepResponse(
             id=s.id,
-            plugin=s.plugin,
+            plugin=s.uses or "run",
             config=s.config,
-            inputs=s.inputs,
+            inputs=s.gets,
             condition=s.if_,
-            run=s.run.model_dump(exclude_none=True) if s.run else None,
+            run={"command": s.run} if s.run else None,
         )
         for s in wf.steps
     ]
@@ -177,7 +175,7 @@ def _inputs(wf: WorkflowDef) -> dict[str, WorkflowInputResponse] | None:
         k: WorkflowInputResponse(
             type=v.type, label=v.label, description=v.description, default=v.default
         )
-        for k, v in run_inputs(wf).items()
+        for k, v in (wf.inputs or {}).items()
     } or None
 
 
@@ -197,14 +195,13 @@ def _detail(
         steps=len(wf.steps),
         filename=filename,
         stem=stem,
-        record_schema=wf.record_schema,
+        record_schema=record_kind(wf),
         inputs=_inputs(wf),
         enabled=wf.enabled,
         content=content,
         step_list=_step_list(wf),
         triggers=_triggers(wf),
         places=wf.places,
-        batch=wf.batch,
         needs=wf.needs.model_dump(exclude_defaults=True) or None,
     )
 
@@ -279,7 +276,7 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
             steps=len(wf.steps),
             filename=path.name,
             stem=path.stem,
-            record_schema=wf.record_schema,
+            record_schema=record_kind(wf),
             inputs=_inputs(wf),
             enabled=wf.enabled,
             runs_on=trigger_summaries(wf),
@@ -498,104 +495,6 @@ def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
         raise HTTPException(422, detail=str(e))
 
 
-def _sample(ctx: AppContext, body: SourcesRequest):
-    """The workflow, its sample record and what the last Try kept for it."""
-    from civex.workflows import trial_cache
-
-    try:
-        wf = ctx.workflow_svc.check(body.content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
-    scripts = _scripts(body.scripts)
-    record: Any = None
-    if body.record_id:
-        try:
-            record = ctx.record_svc.get(body.record_id)
-        except (NotFoundError, ValueError):
-            raise HTTPException(404, detail="No such record.")
-    else:
-        found = (
-            ctx.record_svc.recently_changed(wf.record_schema, 1)
-            if wf.record_schema
-            else []
-        )
-        record = found[0] if found else None
-    kept = {}
-    info: dict[str, Any] = {}
-    if record is not None:
-        try:
-            values = given_values(wf, body.values)
-        except ValueError:
-            values = {}
-        fps = trial_cache.fingerprints(wf, record, scripts, values)
-        kept = trial_cache.seed((wf.name, str(record.id)), wf, fps)
-        info = {
-            "status": trial_cache.status((wf.name, str(record.id)), wf, fps),
-        }
-    return wf, record, kept, info
-
-
-@router.post("/sources", dependencies=[reads_whole_project(), edits_workflows()])
-def step_sources(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
-    """Everything step `step` could refer to, by where it comes from, with the
-    last Try's previews (`workflows.sources`): the editor's one chooser."""
-    from civex.workflows.builtins import BUILTINS
-    from civex.workflows.sources import sources_for
-
-    wf, record, kept, info = _sample(ctx, body)
-    schema = ctx.schema_svc.get(wf.record_schema) if wf.record_schema else None
-    children = []
-    if schema is not None and record is not None:
-        for child in ctx.schema_svc.list_all():
-            if getattr(child, "parent_id", None) != schema.id or child.deleted_at:
-                continue
-            found = ctx.record_svc.find(
-                record.dataset_name,
-                schema_name=child.name,
-                parent_record_id=str(record.id),
-                limit=1000,
-            )
-            children.append(
-                {
-                    "schema": child.name,
-                    "name": child.name.lower() + "s",
-                    "count": len(found),
-                    "columns": [f.name for f in child.fields][:8],
-                }
-            )
-    return sources_for(
-        wf,
-        body.step,
-        record=record,
-        schema=schema,
-        plugins=BUILTINS,
-        kept=kept,
-        want=body.want,
-        children=children,
-        status=info.get("status"),
-    )
-
-
-@router.post("/input-columns", dependencies=[reads_whole_project(), edits_workflows()])
-def input_columns(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
-    """The columns of the table a step gets (`input`, default `rows`) from the
-    last Try, with three values of each; `columns` is null when no Try has kept
-    that table (the editor then asks for a sample file)."""
-    from civex.workflows.sources import sample_columns
-
-    wf, _, kept, _ = _sample(ctx, body)
-    if not 0 <= body.step < len(wf.steps):
-        raise HTTPException(422, detail="There is no such step.")
-    ref = wf.steps[body.step].inputs.get(body.input or "rows", "")
-    src, _, name = ref.partition(".")
-    got = sample_columns(kept.get(src, {}).get(name)) if ref else None
-    return {
-        "source": ref or None,
-        "rows": got["rows"] if got else None,
-        "columns": got["columns"] if got else None,
-    }
-
-
 @router.post(
     "/preview-files",
     response_model=list[FilePreviewRow],
@@ -604,7 +503,7 @@ def input_columns(body: SourcesRequest, ctx: AppContext = Depends(get_ctx)):
 def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
     """Which record each example file name would be attached to by Save as
     records (files), with the save step's own matching: nothing is changed."""
-    from civex.workflows.builtins._file_rows import preview_files as preview
+    from civex.workflows.builtins.save import preview_files as preview
     from civex.workflows.workflow_context import WorkflowContext
 
     found = (
@@ -615,15 +514,16 @@ def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
     if not found:
         raise HTTPException(422, detail="There is no record to match within yet.")
     record = found[0]
-    dataset = ctx.collection_svc._datasets.get_by_id(record.dataset_id)
-    wf_ctx = WorkflowContext(record=record, dataset=dataset, _app_ctx=ctx)
+    wf_ctx = WorkflowContext(record=record, dataset=None, _app_ctx=ctx)
     try:
         rows = preview(
             wf_ctx,
             body.names,
-            schema_name=body.schema_name,
+            kind=body.schema_name,
+            collection=record.dataset_name or "",
             match_on=body.match_on,
             pattern=body.pattern,
+            parent_id=str(record.id),
         )
     except ValueError as e:
         raise HTTPException(422, detail=str(e))
@@ -894,7 +794,7 @@ def _folder_choices(raw: Any, wf_def: WorkflowDef, ctx: AppContext) -> dict[str,
         return {}
     if not features.enabled(ctx.features, features.SERVER_PATH_IMPORT):
         raise FeatureUnavailableError(features.SERVER_PATH_IMPORT)
-    asked = {k for k, v in run_inputs(wf_def).items() if v.type == "files"}
+    asked = {k for k, v in (wf_def.inputs or {}).items() if v.type == "files"}
     chosen: dict[str, Any] = {}
     for step_id, spec in dict(raw).items():
         if step_id not in asked or not isinstance(spec, dict) or not spec.get("folder"):
@@ -942,7 +842,7 @@ async def _form_inputs(
     except json.JSONDecodeError as e:
         raise HTTPException(422, detail=f"Invalid folders: {e}")
     resolved.update(folders)
-    for input_name, input_decl in run_inputs(wf_def).items():
+    for input_name, input_decl in (wf_def.inputs or {}).items():
         if input_decl.type != "files" or input_name in folders:
             continue
         refs = []
@@ -991,7 +891,7 @@ def _given_inputs(
     as the `__input__` outputs a run starts with (None when there are none)."""
     if not given:
         return None
-    asked = {k for k, v in run_inputs(wf_def).items() if v.type == "files"}
+    asked = {k for k, v in (wf_def.inputs or {}).items() if v.type == "files"}
     resolved: dict[str, Any] = {}
     for name, refs in given.items():
         if name not in asked:
@@ -1217,14 +1117,12 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
     if body.made_up is not None:
         ids: list[str] = []
     elif sampled:
-        if not wf_def.record_schema:
+        kind = record_kind(wf_def)
+        if not kind:
             raise HTTPException(
                 422, detail="Choose the kind of record it runs on to try it."
             )
-        ids = [
-            str(r.id)
-            for r in ctx.record_svc.recently_changed(wf_def.record_schema, body.sample)
-        ]
+        ids = [str(r.id) for r in ctx.record_svc.recently_changed(kind, body.sample)]
     else:
         ids = body.record_ids
     trials: list[TrialOnRecord] = []
@@ -1344,14 +1242,9 @@ def _host_row(r: HostTrialRecord) -> TrialOnRecord:
             steps=clamp_steps(r.steps),
             changes=[TrialRecordChange.model_validate(c) for c in changes],
             more_changes=more,
-            unapplied=r.unapplied,
             would_start=r.would_start,
             error=r.error,
             log=r.log[-MAX_LOG_CHARS:] if r.log else r.log,
-            not_allowed=[
-                RunNotAllowedResponse.model_validate(n) for n in r.not_allowed[:200]
-            ],
-            wanted=r.wanted,
             save=SaveStageResponse.from_saved(r.save),
         ),
     )
@@ -1408,14 +1301,12 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             raise HTTPException(422, detail="The made-up record's id is not valid.")
         ids: list[str] = []
     elif sampled:
-        if not wf_def.record_schema:
+        kind = record_kind(wf_def)
+        if not kind:
             raise HTTPException(
                 422, detail="Choose the kind of record it runs on to try it."
             )
-        ids = [
-            str(r.id)
-            for r in ctx.record_svc.recently_changed(wf_def.record_schema, body.sample)
-        ]
+        ids = [str(r.id) for r in ctx.record_svc.recently_changed(kind, body.sample)]
     else:
         ids = list(dict.fromkeys(body.record_ids))
     given = _started_with(wf_def, _given_inputs(body.inputs, wf_def, ctx), body.values)
@@ -1433,9 +1324,9 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             continue
         if record.deleted_at is not None:
             problem = "That record is deleted, so a workflow can't run on it."
-        elif wf_def.record_schema and record.schema_name != wf_def.record_schema:
+        elif record_kind(wf_def) and record.schema_name != record_kind(wf_def):
             problem = (
-                f"This workflow runs on {wf_def.record_schema} records; that one "
+                f"This workflow runs on {record_kind(wf_def)} records; that one "
                 f"is a {record.schema_name}."
             )
         else:
@@ -1571,7 +1462,7 @@ def run_workflow_on_many(
     wf_def = ctx.workflow_svc.find_by_name(name)
     if wf_def is None:
         raise HTTPException(404, detail=f"Workflow '{name}' not found")
-    if any(i.type == "files" for i in run_inputs(wf_def).values()):
+    if any(i.type == "files" for i in (wf_def.inputs or {}).values()):
         raise HTTPException(
             422,
             detail=f"Workflow '{name}' needs files for each run, so it can't be "
@@ -1588,11 +1479,11 @@ def run_workflow_on_many(
             except (NotFoundError, ValueError):
                 skipped.append(SkippedJob(id=raw, reason="No such record."))
                 continue
-            if wf_def.record_schema and record.schema_name != wf_def.record_schema:
+            if record_kind(wf_def) and record.schema_name != record_kind(wf_def):
                 skipped.append(
                     SkippedJob(
                         id=raw,
-                        reason=f"Not a {wf_def.record_schema} record "
+                        reason=f"Not a {record_kind(wf_def)} record "
                         f"(it is a {record.schema_name}).",
                     )
                 )
@@ -1600,12 +1491,12 @@ def run_workflow_on_many(
             valid.append(str(record.id))
         chunks: Iterator[list[str]] = iter([valid] if valid else [])
     else:
-        kind = body.schema_name or wf_def.record_schema
-        if not kind or (wf_def.record_schema and kind != wf_def.record_schema):
+        kind = body.schema_name or record_kind(wf_def)
+        if not kind or (record_kind(wf_def) and kind != record_kind(wf_def)):
             raise HTTPException(
                 422,
                 detail=f"Choose the records: 'record_ids', or a query for "
-                f"{wf_def.record_schema or 'one kind of record'} records.",
+                f"{record_kind(wf_def) or 'one kind of record'} records.",
             )
         query = body.model_copy(update={"schema_name": kind}).to_query()
         try:
@@ -1615,10 +1506,8 @@ def run_workflow_on_many(
             raise HTTPException(404, detail=str(e))
         chunks = matching_record_ids(ctx, query)
 
-    # A host gets, and a batch workflow runs on, whole runs of up to
-    # MAX_RUN_RECORDS records; any other workflow is queued a page at a time.
-    if hosted is not None or wf_def.batch:
-        chunks = regroup(chunks)
+    # Whole runs of up to MAX_RUN_RECORDS records.
+    chunks = regroup(chunks)
     started: list[WorkflowJobResponse] = []
     first: HostedRunResponse | None = None
     runs = records = 0
@@ -1713,10 +1602,10 @@ async def run_workflow(
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
 
-    if wf_def.record_schema and record.schema_name != wf_def.record_schema:
+    if record_kind(wf_def) and record.schema_name != record_kind(wf_def):
         raise HTTPException(
             422,
-            detail=f"Workflow '{name}' requires a {wf_def.record_schema} record, "
+            detail=f"Workflow '{name}' requires a {record_kind(wf_def)} record, "
             f"got {record.schema_name}",
         )
 

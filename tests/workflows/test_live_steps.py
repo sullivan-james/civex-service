@@ -16,7 +16,7 @@ from civex.workflows.definition import WorkflowDef
 from civex.workflows.step_runner import LocalStepRunner
 from civex.workflows.workflow_context import WorkflowContext
 
-from workflows.may import anything_in, one_line_runs
+from workflows.may import one_line_runs
 
 
 def test_states_end_once_and_the_answer_is_bounded() -> None:
@@ -58,9 +58,9 @@ def world(ctx, make_schema, make_collection):
         (ctx.config.civex_dir / "steps" / "w").mkdir(parents=True, exist_ok=True)
         wf_def = WorkflowDef.model_validate(
             {
+                "format": 2,
                 "name": "w",
                 "steps": one_line_runs(steps),
-                "permissions": {"data": anything_in("study")},
                 **wf,
             }
         )
@@ -72,7 +72,7 @@ def world(ctx, make_schema, make_collection):
             workflow_name="w",
         )
         with live.watching(watched):
-            return executor.run(wf_def, wf_ctx, {})
+            return executor.run(wf_def, wf_ctx)
 
     return go
 
@@ -92,20 +92,22 @@ class _Tails(live.LiveSteps):
 _SLOW = 'echo first\nsleep 1.2\necho "socket:${CIVEX_SOCKET:+yes}"\n'
 
 
-@pytest.mark.parametrize("needs", [{}, {"needs": {"capabilities": ["read"]}}])
-def test_a_step_says_what_it_printed_while_it_runs(world, needs) -> None:
+@pytest.mark.parametrize("lookups", [False, True])
+def test_a_step_says_what_it_printed_while_it_runs(world, lookups) -> None:
     """Also with the records socket served, where the step runs in a thread of
     its own (`step_find.serve_find`)."""
     watched = _Tails()
     out = world(
-        [{"id": "slow", "run": _SLOW}, {"id": "after", "run": "true"}],
+        [
+            {"id": "slow", "run": _SLOW, "lookups": lookups},
+            {"id": "after", "run": "true"},
+        ],
         watched,
-        **needs,
     )
     assert [s["status"] for s in out] == ["success"] * 2
     assert ["first"] in watched.told  # before it printed the rest
     served = "socket:yes" in out[0]["outputs"]["log"]
-    assert served == bool(needs)
+    assert served == lookups
     assert [s["state"] for s in watched.snapshot()] == ["done"] * 2
     assert watched.snapshot()[0]["seconds"] >= 1.0
 
@@ -139,15 +141,11 @@ def _records(client: TestClient) -> str:
 
 
 _WF = """\
+format: 2
 name: label
-record_schema: doc
+triggers: {record_created: {schema: doc}}
 steps:
-  - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: __record__.title
+  - {id: say, run: echo hi}
 """
 
 
@@ -174,7 +172,7 @@ def test_the_page_follows_a_local_test_by_its_token(client: TestClient) -> None:
     finally:
         live.WATCHES.close = original  # type: ignore[method-assign]
     assert resp.status_code == 200, resp.text
-    assert [(s["id"], s["state"]) for s in seen["steps"]] == [("save", "done")]
+    assert [(s["id"], s["state"]) for s in seen["steps"]] == [("say", "done")]
     # Ended: nothing is held for it any more.
     assert client.get(url).json()["steps"] == []
     bad = client.post(

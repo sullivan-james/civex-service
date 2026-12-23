@@ -8,32 +8,31 @@ import uuid
 
 from fastapi.testclient import TestClient
 
+
 _COPY = """\
+format: 2
 name: copy-subject
-record_schema: doc
+triggers: {record_created: {schema: doc}}
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {subject: title}}
 """
 
 _ON_CREATE = """\
+format: 2
 name: on-create
 triggers:
   record_created:
     schema: doc
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: 'true'
 """
 
 

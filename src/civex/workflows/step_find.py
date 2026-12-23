@@ -1,15 +1,14 @@
 """Live, read-only record lookups for a step: the server side of
-``civex records find``, of ``records get`` and ``file get`` for a record that
-isn't one of the step's own (`workflows.step_cli` defines the protocol).
+``civex records find``, ``records get`` and ``file get`` (`workflows.step_cli`
+defines the protocol).
 
-A host serves one unix socket for the duration of one step. civex's own runner
-does it (`LocalStepRunner`); a host with a runner of its own calls
-`serve_find(request, path, run)` around the process it starts, then puts the
-socket where the step can reach it (a bind mount, a relay) and names it
-``CIVEX_SOCKET``. It is offered only when the workflow's ``needs.capabilities``
-lists ``find_records`` or ``read`` (`offered`); the answers are the run's own
-context's, so the workflow account's permissions apply to every record, as to
-the rest of the run. No network port is ever opened.
+Whoever runs the step serves one unix socket for as long as it runs: civex's own
+runner (`LocalStepRunner`), or a host's, which calls `serve_find(ctx, path, run)`
+around the process it starts, with the `Desk.lookups` it was handed, and puts
+the socket where the step can reach it (a bind mount, a relay). A step has one
+only when it says `lookups: true` (`CIVEX_SOCKET` in its task's `env`); the
+answers are the run's own context's, so the workflow account's permissions apply
+to every record, as to the rest of the run. No network port is ever opened.
 
 Threads: the database session belongs to the thread that calls `serve_find`, which
 accepts and answers here while `run()` (the step's process) waits on another.
@@ -22,13 +21,12 @@ as a missing one), and a file only through the record that holds it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
-import secrets
 import socket
 import threading
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -50,48 +48,12 @@ MAX_CURSOR = 4096
 IDLE_SECONDS = 10.0  # a client that connects and says nothing is dropped
 SEND_SECONDS = 60.0  # a client that doesn't read is dropped
 
-_OFFERED: dict[str, Any] = {}  # token -> the WorkflowContext it is for
 
-
-def find_allowed(ctx: Any) -> bool:
-    """Whether the run's workflow lets its steps find records live:
-    `needs.capabilities` is declared and grants `find_records` (a listed `read`
-    does, or the function's name). Not declared: no."""
-    from civex.workflows.host_api import granted
-
-    caps = getattr(ctx, "capabilities", None)
-    return caps is not None and "find_records" in granted(caps)
-
-
-@contextmanager
-def offered(ctx: Any) -> Iterator[str | None]:
-    """Around a step: a token naming `ctx` for the request
-    (``context["find"]``), or None when the workflow doesn't allow finding.
-    Only a runner in this process can use it, which is why it isn't a path."""
-    if not find_allowed(ctx) or not hasattr(socket, "AF_UNIX"):
-        yield None
-        return
-    token = secrets.token_hex(16)
-    _OFFERED[token] = ctx
-    try:
-        yield token
-    finally:
-        _OFFERED.pop(token, None)
-
-
-def wanted(request: dict[str, Any]) -> bool:
-    """Whether this request's step is to be given a socket."""
-    return request.get("context", {}).get("find") in _OFFERED
-
-
-def serve_find(request: dict[str, Any], path: str | Path, run: Callable[[], T]) -> T:
-    """Serve the step's socket at `path` while `run()` runs, and return what it
-    returns (or raise what it raised). Without an offer in `request` it is
-    just `run()`. `path`'s folder must exist and be private to the step's user;
-    a unix socket path is short (about 100 bytes)."""
-    ctx = _OFFERED.get(request.get("context", {}).get("find"))
-    if ctx is None:
-        return run()
+def serve_find(ctx: Any, path: str | Path, run: Callable[[], T]) -> T:
+    """Answer the step's lookups from the run's context `ctx`, on a socket at
+    `path`, while `run()` runs, and return what it returns (or raise what it
+    raised). `path`'s folder must exist and be private to the step's user; a
+    unix socket path is short (about 100 bytes)."""
     path = str(path)
     if len(path.encode()) > 100:
         raise StepExecutionError(
@@ -145,19 +107,41 @@ def _serve_one(ctx: Any, conn: socket.socket) -> None:
             if len(raw) > MAX_REQUEST_BYTES:
                 raise _Refused(f"the request is over {MAX_REQUEST_BYTES} bytes")
             answer = _answer(ctx, raw)
-        except _Refused as e:
-            answer = _reply([], {"ok": False, "error": str(e)})
         except CivexError as e:
             answer = _reply([], {"ok": False, "error": str(e)})
         except Exception:  # noqa: BLE001 - the step gets a message, the log the cause
             log.exception("step find failed")
             answer = _reply([], {"ok": False, "error": "the lookup failed"})
+        ctx.let_go()  # no transaction stays open while the step works
         conn.sendall(answer)
     except OSError:
         return  # the step went away; nothing to tell
 
 
-class _Refused(Exception):
+#: Lookups one step's record names; the rest are counted.
+MAX_NOTED = 1000
+_QUERY_CHARS = 2000
+_LONG = 200
+
+
+def note_lookup(ctx: Any, verb: str, query: Any, rows: int, sha256: str) -> None:
+    """Keep on the run what a step asked the project and what it was told, as
+    the answer's hash: the one way a run says what it read beside its ports. The
+    query is kept as it was asked, never a text cut short, so a host's mask
+    finds what it hides in it (`step_flow`); one too long loses its long parts
+    whole."""
+    if len(ctx.lookups) >= MAX_NOTED:
+        ctx.more_lookups += 1
+        return
+    query = json.loads(json.dumps(query, default=str))
+    if len(json.dumps(query)) > _QUERY_CHARS:
+        query = {k: v if len(json.dumps(v)) <= _LONG else "…" for k, v in query.items()}
+    if len(json.dumps(query)) > _QUERY_CHARS:
+        query = {"…": len(query)}
+    ctx.lookups.append({"verb": verb, "query": query, "rows": rows, "sha256": sha256})
+
+
+class _Refused(CivexError):
     pass
 
 
@@ -183,11 +167,20 @@ def _request(raw: bytes) -> dict[str, Any]:
 
 def _answer(ctx: Any, raw: bytes) -> bytes:
     req = _request(raw)
-    if req["op"] == "get":
-        return _get(ctx, req)
-    if req["op"] == "file":
-        return _file(ctx, req)
-    return _find(ctx, req)
+    op, asked = req["op"], {k: v for k, v in req.items() if k not in ("v", "op")}
+    if op == "file":  # its pieces are one lookup
+        asked = {k: asked.get(k) for k in ("record", "field")}
+    try:
+        if op == "file":
+            return _file(ctx, req, asked)
+        lines, trailer = (_get if op == "get" else _find)(ctx, req)
+    except CivexError as e:  # told no: an answer it may act on
+        sha = hashlib.sha256(str(e).encode()).hexdigest()
+        note_lookup(ctx, op, asked, 0, sha)
+        raise
+    sha = hashlib.sha256(b"".join(lines)).hexdigest()
+    note_lookup(ctx, op, asked, len(lines), sha)
+    return _reply(lines, {"ok": True, "count": len(lines), **trailer})
 
 
 def _fields(fields: Any) -> list[str] | None:
@@ -224,17 +217,17 @@ def _records(ctx: Any, ids: list[str], size: int) -> Any:
     return svc.query_records_page(RecordQuery(ids=ids), limit=size, as_stored=True)
 
 
-def _get(ctx: Any, req: dict[str, Any]) -> bytes:
+def _get(ctx: Any, req: dict[str, Any]) -> tuple[list[bytes], dict[str, Any]]:
     ids, fields = _ids(req.get("ids")), _fields(req.get("fields"))
     lines = [_line(r, fields) for r in _records(ctx, ids, len(ids)).items]
     if sum(map(len, lines)) > MAX_RESPONSE_BYTES:
         raise _Refused(
             f"the records are over {MAX_RESPONSE_BYTES} bytes: ask for fewer"
         )
-    return _reply(lines, {"ok": True, "count": len(lines), "next": None})
+    return lines, {"next": None}
 
 
-def _file(ctx: Any, req: dict[str, Any]) -> bytes:
+def _file(ctx: Any, req: dict[str, Any], asked: dict[str, Any]) -> bytes:
     """One piece of the file a readable record holds in a field: the sha is
     the record's, never the client's, so nothing else is reachable."""
     (rid,) = _ids([req.get("record")])
@@ -282,6 +275,8 @@ def _file(ctx: Any, req: dict[str, Any]) -> bytes:
             f"the file in '{field}' of record {rid} isn't here: its bytes "
             "haven't reached this place"
         ) from None
+    if want is None:  # the first request: those for the rest name the content
+        note_lookup(ctx, "file", asked, 1, sha)
     head = {
         "ok": True,
         "size": size,
@@ -293,7 +288,7 @@ def _file(ctx: Any, req: dict[str, Any]) -> bytes:
     return _reply([], head) + data
 
 
-def _find(ctx: Any, req: dict[str, Any]) -> bytes:
+def _find(ctx: Any, req: dict[str, Any]) -> tuple[list[bytes], dict[str, Any]]:
     from civex.domain.query import RecordQuery
 
     schema, where, fields = req.get("schema"), req.get("where") or [], req.get("fields")
@@ -329,7 +324,7 @@ def _find(ctx: Any, req: dict[str, Any]) -> bytes:
         if size == 1:
             raise _Refused(f"a record is over {MAX_RESPONSE_BYTES} bytes")
         size //= 2  # fewer records, so the page fits
-    return _reply(lines, {"ok": True, "count": len(lines), "next": page.next_cursor})
+    return lines, {"next": page.next_cursor}
 
 
 def _line(rec: Any, fields: list[str] | None) -> bytes:

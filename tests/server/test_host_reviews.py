@@ -124,14 +124,12 @@ def test_a_computer_following_no_server_shows_no_reviews(client) -> None:
 
 
 _WF = """\
+format: 2
 name: tidy
 enabled: false
-record_schema: doc
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: echo
 """
 
 

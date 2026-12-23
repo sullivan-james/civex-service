@@ -116,11 +116,10 @@ nav:
       - Examples: guides/automation-examples.md
       - Steps: guides/steps.md
       - Step types:
-          - Files: reference/plugins/files.md
+          - Records: reference/plugins/records.md
           - Table: reference/plugins/table.md
           - Value from the file name: reference/plugins/value_from_filename.md
-          - Save as records: reference/plugins/save_records.md
-          - Set fields on this record: reference/plugins/set_fields.md
+          - Save: reference/plugins/save.md
   - Command line:
       - Overview: reference/cli/index.md
       - Top-level commands: reference/cli/top-level.md

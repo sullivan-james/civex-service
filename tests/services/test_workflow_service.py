@@ -12,13 +12,12 @@ from civex.context import AppContext
 from civex.domain.exceptions import NotFoundError, ValidationError
 
 _VALID_YAML = """\
+format: 2
 name: parse-audio-dates
 description: A workflow
 steps:
   - id: step-one
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: echo hi
 """
 
 
@@ -94,31 +93,6 @@ def test_validate_does_not_write_anything(ctx: AppContext) -> None:
 def test_save_rejects_bad_stem_without_writing(ctx: AppContext) -> None:
     with pytest.raises(ValidationError):
         ctx.workflow_svc.save("bad stem!", _VALID_YAML)
-    assert ctx.workflow_svc.list_defs() == []
-
-
-_CYCLE_YAML = """\
-name: cyclic
-steps:
-  - id: a
-    plugin: civex.table@1
-    inputs:
-      files: b.table
-  - id: b
-    plugin: civex.table@1
-    inputs:
-      files: a.table
-"""
-
-
-def test_validate_rejects_dependency_cycle(ctx: AppContext) -> None:
-    with pytest.raises(ValidationError, match="dependency cycle"):
-        ctx.workflow_svc.validate("cyclic", _CYCLE_YAML)
-
-
-def test_save_rejects_dependency_cycle_without_writing(ctx: AppContext) -> None:
-    with pytest.raises(ValidationError, match="dependency cycle"):
-        ctx.workflow_svc.save("cyclic", _CYCLE_YAML)
     assert ctx.workflow_svc.list_defs() == []
 
 

@@ -191,20 +191,22 @@ def test_query_records_unknown_schema_returns_error(ctx: AppContext) -> None:
 
 
 def test_list_workflows_tool_reads_via_workflow_service(ctx: AppContext) -> None:
-    ctx.workflow_svc.save("my-wf", "name: my-wf\nsteps: []\n")
+    ctx.workflow_svc.save("my-wf", "format: 2\nname: my-wf\nsteps: []\n")
     result = json.loads(dispatch("list_workflows", {}, _tool_ctx(ctx)))
-    assert result == [{"filename": "my-wf.yaml", "content": "name: my-wf\nsteps: []\n"}]
+    assert result == [
+        {"filename": "my-wf.yaml", "content": "format: 2\nname: my-wf\nsteps: []\n"}
+    ]
 
 
 def test_list_steps_tool_lists_the_builtins(ctx: AppContext) -> None:
     """list_steps returns structured metadata for every built-in step
-    (category, config_schema)."""
+    (what it gets and gives, config_schema)."""
     result = json.loads(dispatch("list_steps", {}, _tool_ctx(ctx)))
     registered = {p["id"]: p for p in result["registered"]}
     assert registered
-    assert all(pid.startswith("civex.") for pid in registered)
+    assert all(pid.startswith("civex/") for pid in registered)
     builtin = next(iter(registered.values()))
-    assert isinstance(builtin["category"], str) and builtin["category"]
+    assert builtin["description"] and {"gets", "gives"} <= set(builtin)
     assert "properties" in builtin["config_schema"]
 
 
@@ -212,7 +214,7 @@ def test_save_workflow_tool_validates_without_writing(ctx: AppContext) -> None:
     result = json.loads(
         dispatch(
             "save_workflow",
-            {"stem": "my-wf", "content": "name: my-wf\nsteps: []\n"},
+            {"stem": "my-wf", "content": "format: 2\nname: my-wf\nsteps: []\n"},
             _tool_ctx(ctx),
         )
     )

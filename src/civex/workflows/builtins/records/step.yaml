@@ -1,0 +1,39 @@
+name: Records
+description: Records of one kind as a table, one row per record, and the files they hold.
+config:
+  type: object
+  properties:
+    schema:
+      type: string
+      title: Kind of record
+      description: Which records to read. Left out, the records the workflow runs on.
+      x-civex: {kind: schema}
+    collection:
+      type: string
+      title: Collection
+      description: Only records in this collection. Left out, every collection.
+      x-civex: {kind: collection}
+    where:
+      type: object
+      title: Only records where
+      description: A filter, written as a trigger's `where` is.
+    inside_run:
+      type: boolean
+      default: false
+      title: Only inside the workflow's records
+      description: Only records inside the ones the workflow runs on, at any depth.
+    fields:
+      type: array
+      items: {type: string}
+      title: Fields
+      description: The columns to give, beside the id. Left out, every field.
+      x-civex: {kind: field, of: schema, many: true}
+gives:
+  - name: records
+    kind: table
+    description: >-
+      One row per record, with an id column and a column per chosen field. A file's
+      cell is its path in the files port.
+  - name: files
+    kind: files
+    description: The files of the chosen fields.

@@ -1,14 +1,6 @@
-"""`may_change` for tests whose workflow writes: everything, in a collection."""
+"""Commands as one `run:` line, and running a test's steps on this machine."""
 
 from __future__ import annotations
-
-from typing import Any
-
-from civex.workflows.may_change import OPS
-
-
-def anything_in(*collections: str) -> list[dict[str, Any]]:
-    return [{"collection": c, "can": list(OPS)} for c in collections]
 
 
 def python_line(code: str) -> str:
@@ -22,7 +14,7 @@ def python_line(code: str) -> str:
 
 def on_this_machine(runner):
     """Run a host test's steps here, not in the (absent) image."""
-    runner._can_use_containers = lambda: False
+    runner._in_image = lambda doc: False
     return runner
 
 

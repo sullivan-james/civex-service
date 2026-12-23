@@ -20,17 +20,19 @@ from civex.domain.exceptions import NotAllowedError
 from civex.domain.library import SCRIPT, WORKFLOW, name_problem
 from civex.domain.permissions import Permissions
 from civex.workflows.workflow_context import WorkflowContext
+from workflows.tasks import FakeRunner
 from civex.project import Project
 from civex.server.app import create_app
 from civex.services import progress as progress_module
 from civex.workflows.step_files import is_safe_output
+
 
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
 
 
 def _wf(extra: str = "", script: str = "steps/a.py") -> str:
     return (
-        "name: w\nsetup: {hub: {image: img:1}}\nrecord_schema: doc\nsteps:\n  - id: s\n"
+        "format: 2\nname: w\nenvironment: {image: 'img:1'}\ntriggers: {record_created: {schema: doc}}\nsteps:\n  - id: s\n"
         f"    run: echo {script}\n{extra}"
     )
 
@@ -129,7 +131,11 @@ def test_a_device_needs_edit_workflows_to_publish_or_withdraw_code_on_a_host() -
         _require_edit_workflows,
     )
 
-    items = [LibraryItemDTO.of(WORKFLOW, "w", "name: w\nenabled: true\nsteps: []\n")]
+    items = [
+        LibraryItemDTO.of(
+            WORKFLOW, "w", "format: 2\nname: w\nenabled: true\nsteps: []\n"
+        )
+    ]
     with pytest.raises(NotAllowedError):
         _hosted_library_items(_peer(Permissions.of(p.READ, p.CHANGE_STRUCTURE)), items)
     with pytest.raises(NotAllowedError):
@@ -386,54 +392,30 @@ def test_a_trial_runs_in_a_worker_thread_not_on_the_event_loop(
     rid = host.post(
         "/api/collections/study/records", json={"schema_name": "doc", "data": {}}
     ).json()["id"]
-    wf = "name: w\nrecord_schema: doc\nsteps:\n  - id: a\n    plugin: civex.value_from_filename@1\n    config: {field: subject}\n"
+    wf = "format: 2\nname: w\ntriggers: {record_created: {schema: doc}}\nsteps:\n  - id: a\n    run: 'true'\n"
     host.post("/api/workflows/try", json={"content": wf, "record_id": rid})
     host.post("/api/workflows/try-many", json={"content": wf, "record_ids": [rid]})
     assert seen and not any(seen)
 
 
-def test_the_request_carries_the_declared_resources(tmp_path: Path, ctx) -> None:
-    from civex.workflows.step_contract import build_request
-
-    wf_ctx = WorkflowContext(record=None, dataset=None, _app_ctx=ctx)
-    res = {"cpu": 2.0, "memory": "2g", "timeout": 600}
-    request = build_request(
-        wf_ctx,
-        [],
-        tmp_path,
-        workflow="w",
-        step="s",
-        params={},
-        inputs={},
-        resources=res,
-    )
-    assert request["context"]["resources"] == res
-    bare = build_request(
-        wf_ctx, [], tmp_path, workflow="w", step="s", params={}, inputs={}
-    )
-    assert bare["context"]["resources"] == {}
-
-
-def test_a_run_and_a_trial_send_what_the_workflow_declared(tmp_path: Path, ctx) -> None:
+def test_a_run_sends_what_the_workflow_declared(ctx) -> None:
     from civex.workflows import executor
     from civex.workflows.definition import parse_workflow
 
-    sent: list[dict] = []
-
-    class Spy:
-        def run(self, spec, request, work, timeout):
-            sent.append(request["context"]["resources"])
-            return {"contract": 1}
-
+    runner = FakeRunner()
     ctx.schema_svc.create("doc")
     ctx.collection_svc.create("c")
     rec = ctx.record_svc.add("c", "doc", {})
     wf = parse_workflow(
-        "name: w\nneeds: {resources: {cpu: 2, memory: 2g, timeout: 90}}\n"
+        "format: 2\nname: w\nneeds: {resources: {cpu: 2, memory: 2g, timeout: 90}}\n"
         "steps:\n  - id: s\n    run: ls\n"
     )
     wf_ctx = WorkflowContext(
-        record=rec, dataset=ctx.collection_svc.get("c"), _app_ctx=ctx, step_runner=Spy()
+        record=rec,
+        dataset=ctx.collection_svc.get("c"),
+        _app_ctx=ctx,
+        step_runner=runner,
     )
-    executor.run(wf, wf_ctx, {}, default_timeout_seconds=60)
-    assert sent == [{"cpu": 2.0, "memory": "2g", "timeout": 90}]
+    executor.run(wf, wf_ctx, default_timeout_seconds=60)
+    assert runner.docs[0]["resources"] == {"cpu": 2.0, "memory": "2g"}
+    assert runner.docs[0]["timeout"] == 60

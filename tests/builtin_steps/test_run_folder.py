@@ -12,15 +12,12 @@ import pytest
 from civex.workflows import run_folder as runtime
 
 
-def test_the_executor_removes_the_run_folder_when_the_run_ends() -> None:
+def test_the_executor_removes_the_run_folder_when_the_run_ends(ctx) -> None:
     from civex.workflows import executor
     from civex.workflows.definition import WorkflowDef
+    from civex.workflows.workflow_context import WorkflowContext
 
-    class Ctx:
-        run_dir = None
-        record = type("R", (), {"id": "r"})()
-
-    ctx = Ctx()
+    run_ctx = WorkflowContext(None, None, ctx)
     seen: list[Path] = []
     real = executor._run
 
@@ -31,10 +28,10 @@ def test_the_executor_removes_the_run_folder_when_the_run_ends() -> None:
 
     executor._run = spy  # type: ignore[assignment]
     try:
-        executor.run(WorkflowDef(name="wf", steps=[]), ctx, {})  # type: ignore[arg-type]
+        executor.run(WorkflowDef(format=2, name="wf", steps=[]), run_ctx)
     finally:
         executor._run = real  # type: ignore[assignment]
-    assert seen and not seen[0].exists() and ctx.run_dir is None
+    assert seen and not seen[0].exists() and run_ctx.run_dir is None
 
 
 def test_folders_a_crashed_run_left_are_removed_once_a_day_old(

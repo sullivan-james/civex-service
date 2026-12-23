@@ -19,7 +19,6 @@ from typing import Any, Protocol, runtime_checkable
 
 __all__ = [
     "CancelsRuns",
-    "HostArtifact",
     "HostChainLink",
     "HostEnvironment",
     "HostSetupCommand",
@@ -89,7 +88,7 @@ class SavingProgress:
     # through so far, saved or left out, of those the save holds.
     done: int
     total: int
-    # The save stage so far (`ChangeGate.save_stage`); None: not known.
+    # What it has saved so far (`Changes.save_stage`); None: not known.
     save: dict[str, Any] | None = None
 
     @classmethod
@@ -132,7 +131,7 @@ class HostRun:
     # What the run came to, as named counts (`records`: what it ran on,
     # `changed`: what it created or updated); empty until the host knows.
     counts: dict[str, int] = field(default_factory=dict)
-    # How many warnings (`civex warn`) the run's steps left. A completed run
+    # How many warnings the run's steps left. A completed run
     # with some shows as "completed with warnings"; 0: none, or the host does
     # not say.
     warning_count: int = 0
@@ -149,10 +148,10 @@ class HostRun:
     # For a run made in chunks: how many are done, and how many there are.
     chunks_done: int | None = None
     chunks_total: int | None = None
-    # Changes the workflow's `may_change` did not let it save.
+    # Changes left out when it was approved (`workflows.review`).
     not_allowed_count: int = 0
     # A run held for review (status `review`): how many changes it holds, and
-    # until when (`may_change.REVIEW_DAYS`); None otherwise.
+    # until when (`review.REVIEW_DAYS`); None otherwise.
     held_count: int | None = None
     held_until: datetime | None = None
     # A run waiting for approval to run (status `approval`): nothing of it
@@ -335,7 +334,7 @@ class HostFailedRecord:
 
 @dataclass(frozen=True)
 class HostWarning:
-    """One warning a step left (`civex warn`), with the record it is about."""
+    """One warning a step left, with the record it is about."""
 
     message: str
     # The record it is about, when the step named one.
@@ -362,18 +361,6 @@ RERUN_FRESH = "fresh"
 
 
 @dataclass(frozen=True)
-class HostArtifact:
-    """A file set a run's jobs kept (`workflows.artifacts`), where the host
-    serves it."""
-
-    name: str
-    size: int
-    # Where to download it (an address the signed-in person's browser can fetch,
-    # as the host serves it), as one zip.
-    url: str
-
-
-@dataclass(frozen=True)
 class HostChainLink:
     """A run before or after this one in a chain of workflows
     (`triggers.workflow_finished`)."""
@@ -390,8 +377,6 @@ class HostChainLink:
 class HostRunDetail:
     run: HostRun
     log: list[str] = field(default_factory=list)
-    # The run's artifacts, when the host keeps them; None: it has none to show.
-    artifacts: list[HostArtifact] | None = None
     # What the page may offer; each is the host's to decide (who may, and
     # whether the run is in a state that allows it).
     can_cancel: bool = False
@@ -621,7 +606,7 @@ class HostTrialRecord:
 
     What the page shows beyond that, all optional: each step's `outputs` may
     carry `log` (lines it printed), `warnings` ({level warn|fail, message,
-    record}: `civex warn`/`civex fail`) and `environment` (what it ran in), as
+    record}) and `environment` (what it ran in), as
     in a run's steps; each change may carry `previews` ({sha256 of a file it
     stores: {kind: "text", text} or {kind: "image", data_url}}, small files
     only; civex drops any that are too large or not text/raster images) and
@@ -640,15 +625,9 @@ class HostTrialRecord:
     log: str | None = None
     problem: str | None = None
     more_changes: int = 0
-    # `TrialResult.unapplied`: the changes are pending, no Apply ran after them.
-    unapplied: bool = False
     # The record was made up for the trial (`TrialRequest.made_up`).
     made_up: bool = False
-    # `TrialResult.not_allowed` / `.wanted`: what `may_change` would refuse,
-    # and what the trial wanted to change.
-    not_allowed: list[dict[str, Any]] = field(default_factory=list)
-    wanted: list[dict[str, Any]] = field(default_factory=list)
-    # `TrialResult.save`: the save stage a run would have (`ChangeGate.save_stage`).
+    # `TrialResult.save`: what a run would save (`Changes.save_stage`).
     save: dict[str, Any] | None = None
 
 
@@ -701,7 +680,7 @@ class ListsReviews(Protocol):
 class TriesWorkflows(Protocol):
     """What a host adds to `HostedRuns` to let the editor's Try run on its
     runner. A trial is not a run: it is not listed with them, applies nothing,
-    keeps no artifacts and saves no cache, and the host limits how long it may
+    saves no cache, and the host limits how long it may
     take."""
 
     def start_trial(self, request: TrialRequest) -> HostRun:

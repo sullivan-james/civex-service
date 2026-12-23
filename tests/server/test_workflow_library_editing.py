@@ -18,24 +18,22 @@ from civex.project import Project
 from civex.server.app import create_app
 
 _WF = """\
+format: 2
 name: copy-subject
-record_schema: doc
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {subject: title}}
 """
 _PROGRAM = """\
+format: 2
 name: prog
-record_schema: doc
-setup: {hub: {image: img:1}}
+environment: {image: img:1}
 steps:
   - id: s
     run: "true"

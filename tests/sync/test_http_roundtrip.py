@@ -111,7 +111,7 @@ def test_the_library_over_a_socket(project, server):
     laptop = project("laptop")
     laptop.sync_svc.connect(url, invite)
     laptop.commit()
-    text = "name: tidy\nsteps:\n  - id: a\n    plugin: civex.value_from_filename@1\n    config:\n      field: site\n"
+    text = "format: 2\nname: tidy\nsteps:\n  - id: a\n    run: echo\n"
     laptop.workflow_svc.save("tidy", text)
 
     with pytest.raises(NotAllowedError, match="may not publish"):
@@ -120,7 +120,7 @@ def test_the_library_over_a_socket(project, server):
     authority.device_keys.allow_publish("laptop", True)
     authority.commit()
     assert laptop.library_svc.publish(WORKFLOW, "tidy").items[0].version == 1
-    laptop.workflow_svc.save("tidy", text.replace("site", "depth"))
+    laptop.workflow_svc.save("tidy", text.replace("echo", "ls"))
     assert laptop.library_svc.publish(WORKFLOW, "tidy").items[0].version == 2
 
     first = laptop.library_svc.show(WORKFLOW, "tidy", version=1)
@@ -152,7 +152,7 @@ def test_a_workflows_files_install_back_through_the_real_routes(project, server)
     (folder / "lib" / "data.txt").write_text("rows\n")
     laptop.workflow_svc.save(
         "build",
-        "name: build\nsteps:\n  - id: a\n    run: sh run.sh\nsetup:\n  hub: {image: x}\n",
+        "format: 2\nname: build\nsteps:\n  - id: a\n    run: sh run.sh\nenvironment: {image: x}\n",
     )
     laptop.library_svc.publish(WORKFLOW, "build")
     (folder / "run.sh").unlink()

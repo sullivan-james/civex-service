@@ -9,7 +9,7 @@ from civex.services.workflow_service import WorkflowService
 
 PINNED = "python:3.12-slim@sha256:" + "a" * 64
 YAML = (
-    "name: w\nsetup: {{hub: {{image: {image}}}}}\nsteps:\n  - id: s\n    run: echo hi\n"
+    "format: 2\nname: w\nenvironment: {{image: {image}}}\nsteps:\n  - id: s\n    run: echo hi\n"
 )
 
 

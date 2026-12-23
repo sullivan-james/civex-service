@@ -56,6 +56,7 @@ def test_field_restricted_trigger_only_fires_when_field_set_on_create(
     workflows_dir.mkdir(parents=True, exist_ok=True)
     (workflows_dir / "on_status.yaml").write_text(
         """
+format: 2
 name: on_status
 triggers:
   record_updated:
@@ -63,9 +64,7 @@ triggers:
     fields: [status]
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: status
+    run: echo
 """
     )
 
@@ -83,6 +82,7 @@ def _watch_file_field(ctx: AppContext) -> None:
     workflows_dir.mkdir(parents=True, exist_ok=True)
     (workflows_dir / "on_scan.yaml").write_text(
         """
+format: 2
 name: on_scan
 triggers:
   record_updated:
@@ -90,9 +90,7 @@ triggers:
     fields: [scan]
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: scan
+    run: echo
 """
     )
 
@@ -254,7 +252,7 @@ def test_undoing_a_run_starts_other_workflows_but_not_its_own(
     workflows_dir.mkdir(parents=True, exist_ok=True)
     for name in ("mark", "other"):
         (workflows_dir / f"{name}.yaml").write_text(
-            f"name: {name}\ntriggers:\n  record_updated:\n    schema: trial\n"
+            f"format: 2\nname: {name}\ntriggers:\n  record_updated:\n    schema: trial\n"
             "    fields: [status]\nsteps:\n  - id: s\n    run: ls\n"
         )
     rec = ctx.record_svc.add("study", "trial", {})

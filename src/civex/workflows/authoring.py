@@ -12,31 +12,20 @@ from typing import TYPE_CHECKING
 
 from civex.domain.dtos import RecordDTO
 from civex.domain.exceptions import ValidationError
+from civex.workflows.definition import record_kind
 
 if TYPE_CHECKING:
     from civex.context import AppContext
     from civex.workflows.definition import WorkflowDef
 
 
-def trigger_schema(wf: WorkflowDef) -> str | None:
-    """The kind of record a workflow is for: its `record_schema`, else the
-    schema of its first record trigger."""
-    if wf.record_schema:
-        return wf.record_schema
-    t = wf.triggers
-    for trigger in (t.record_created, t.record_updated) if t else ():
-        if trigger is not None:
-            return trigger.schema_name
-    return None
-
-
 def sample_records(ctx: AppContext, wf: WorkflowDef, n: int) -> list[RecordDTO]:
     """Up to `n` of the records the workflow is for, most recently changed first."""
-    schema = trigger_schema(wf)
+    schema = record_kind(wf)
     if schema is None:
         raise ValidationError(
             "This workflow doesn't say what kind of record it is for "
-            "(`record_schema` or a record trigger), so there is nothing to sample."
+            "(a trigger's `schema`), so there is nothing to sample."
         )
     return ctx.record_svc.recently_changed(schema, limit=n)
 

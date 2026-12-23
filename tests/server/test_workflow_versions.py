@@ -21,20 +21,14 @@ from civex.server.app import create_app
 HOST = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.ACCOUNTS})
 
 _WF = """\
+format: 2
 name: tidy
 enabled: false
-record_schema: doc
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    run: echo
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
+    run: echo
 """
 
 

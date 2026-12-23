@@ -376,18 +376,10 @@ class AppContext:
         """Keep everything done inside it, or, when it raises, nothing: a SQL
         SAVEPOINT, rolled back on an exception and released otherwise.
         Nothing is committed either way, so what came before it (a workflow
-        run's claim) stays, and the caller commits once with the outcome.
-        `JobCancelled` keeps what was done: a run stopped on purpose keeps
-        what it got through."""
-        from civex.domain.exceptions import JobCancelled
-
+        run's claim) stays, and the caller commits once with the outcome."""
         nested = self._session.begin_nested()
         try:
             yield
-        except JobCancelled:
-            if nested.is_active:
-                nested.commit()
-            raise
         except BaseException:
             if nested.is_active:
                 nested.rollback()

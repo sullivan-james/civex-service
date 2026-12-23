@@ -1,40 +1,35 @@
 """A run's writes are kept when it gets to the end and all undone when a step
-fails (`AppContext.all_or_nothing`, used by both drains); a run stopped on
-purpose keeps what it got through. Plugins don't commit."""
+fails or the run is stopped (`AppContext.all_or_nothing`, used by both
+drains)."""
 
 from __future__ import annotations
 
 import pytest
 
-WORKFLOW = """
-name: half
-permissions: {data: [{collection: study, can: [update]}]}
-steps:
-  - id: read
-    plugin: civex.value_from_filename@1
-    config: {field: source}
-  - id: save
-    plugin: civex.set_fields@1
-    config: {field: title}
-    inputs: {value: read.value}
-  - id: then-fail
-    plugin: civex.table@1
-    if: "read.value == 'after'"
-    inputs: {files: __record__.attachment}
-"""
 
 WORKS = """
+format: 2
 name: whole
-permissions: {data: [{collection: study, can: [update]}]}
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config: {field: source}
+    uses: civex/records
+    config: {fields: [source]}
+    gives: {rows: {slot: records}}
   - id: save
-    plugin: civex.set_fields@1
-    config: {field: title}
-    inputs: {value: read.value}
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {source: title}}
 """
+
+WORKFLOW = (
+    WORKS.replace("whole", "half")
+    + """
+  - id: then-fail
+    uses: civex/value_from_filename
+    gets: {files: held}
+    config: {pattern: "^(nothing)$"}
+"""
+).replace("{rows: {slot: records}}", "{rows: {slot: records}, held: {slot: files}}")
 
 
 @pytest.fixture
@@ -69,11 +64,9 @@ def test_a_failed_run_keeps_nothing_it_wrote(ctx, record, drain) -> None:
     assert job.status == "failed"
     assert job.error_details["step"] == "then-fail"
     ran = [s["step_id"] for s in job.step_executions]
-    assert ran == ["read", "save", "then-fail"]  # the save happened, then was undone
+    assert ran == ["read", "save", "then-fail"]  # the save was only queued
     assert _title(ctx, record) == "before"
     assert not job.affected_records
-    if drain == "server":
-        assert "Nothing this run changed was kept" in (job.log or "")
 
 
 @pytest.mark.parametrize("drain", ["cli", "server"])

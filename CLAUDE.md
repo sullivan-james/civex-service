@@ -44,7 +44,7 @@ src/civex/
     protocols.py # Protocol interfaces
     local/       # SQLAlchemy implementations; s3/ for the bucket store
   db/            # models.py (SQLAlchemy 2.0 ORM), engine/session, migrations
-  workflows/builtins/  # civex's own steps: plain `invoke(inputs, config, ctx: WorkflowContext)`; `BUILTINS` is the fixed mapping
+  workflows/builtins/  # civex's own steps: `<name>/step.yaml` (the contract) + `<name>.py` (`step(call)`)
   workflows/     # definition.py (YAML models), executor.py (Kahn's topological sort)
   server/        # FastAPI app factory, routers/ (one per resource)
   testing/       # shipped test harness (Projects, sync peers, scenarios, FakeS3); no pytest import
@@ -95,7 +95,7 @@ Per-subsystem detail lives in `docs/design/` (moved verbatim from this file). Re
 - **Notes on records**: Notes are their own kind in `domain/notes.py` + `NoteService`. [docs/design/analysis-and-releases.md](docs/design/analysis-and-releases.md)
 - **Bundles**: `BundleService` exports/imports a zip of schemas, collections and records. [docs/design/analysis-and-releases.md](docs/design/analysis-and-releases.md)
 - **Retention**: `RetentionService` runs only when started by a person or cron. [docs/design/analysis-and-releases.md](docs/design/analysis-and-releases.md)
-- **Workflows and steps**: `executor.run()` commits nothing; what a step may ask of the records is one table (`workflows/host_api.HOST_API`); `workflows/run.py::process_job` is the one execution path. [docs/design/workflows-and-steps.md](docs/design/workflows-and-steps.md)
+- **Workflows and steps**: `executor.run()` commits nothing; a step is run one way, as a task document (`workflows/contract.py`) by a `StepRunner`; what it gets and gives are ports on disk (`workflows/ports.py`); `workflows/run.py::process_job` is the one execution path; only `civex/save` writes records, all Saves together when the run ends (`workflows/pending.py`). [docs/design/workflows-and-steps.md](docs/design/workflows-and-steps.md)
 
 ## Frontend
 
@@ -121,7 +121,7 @@ React + TypeScript (Vite), React Router, TanStack Query v5. `api/` typed fetch w
 | Add a CLI command | `src/civex/cli/<group>.py` + register in `src/civex/main.py` |
 | Add business logic | `src/civex/services/<name>_service.py` |
 | Add a DB table | `src/civex/db/models.py` + `repositories/protocols.py` + `repositories/local/` + a migration |
-| Add a built-in step | `src/civex/workflows/builtins/<name>.py` + `docs/_prose/plugins/<slug>.md` |
+| Add a built-in step | `src/civex/workflows/builtins/<name>/step.yaml` + `<name>.py` (listed in `builtins._steps`) + `docs/_prose/plugins/<slug>.md` |
 | Add an API endpoint | `src/civex/server/routers/<resource>.py` |
 | New domain types | `src/civex/domain/dtos.py` or `domain/exceptions.py` |
 | Add a frontend API call | `frontend/src/api/<resource>.ts` + `frontend/src/hooks/use<Resource>.ts` |
@@ -136,7 +136,7 @@ The docs site is under `docs/` (MkDocs Material). Some pages are generated; edit
 |---|---|
 | `docs/reference/cli/*` | Generated from `civex.main:app` by `docs/_gen/_cli.py` |
 | `docs/reference/http-api.md` + `openapi.json` | Generated from `create_app().openapi()` |
-| `docs/reference/plugins/*` | Generated from `BUILTINS` + `docs/_prose/plugins/*.md` |
+| `docs/reference/plugins/*` | Generated from each `step.yaml` + `docs/_prose/plugins/*.md` |
 | `docs/reference/standards.md` | Generated from `src/civex/domain/crosswalk/registry.yaml` by `docs/_gen/standards.py` (committed; a test checks it) |
 | everything else under `docs/` | Hand-written |
 

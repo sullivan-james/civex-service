@@ -10,32 +10,27 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from workflows.may import on_this_machine, python_line
+from workflows.may import on_this_machine
 from civex.config import FileConfigStore, load_config_at
 from civex.context import build_context, build_local_context
 from civex.domain import features, permissions as p
 from civex.domain.permissions import Permissions
 from civex.project import Project, scaffold_project
 from civex.workflows.definition import WorkflowDef
+from civex.workflows.host import list_definitions, save_capabilities
 from civex.workflows.run import run_pending
 from civex.workflows.step_runner import LocalStepRunner
 
-_CODE = (
-    "import json, os\n"
-    "ids = [json.loads(l)['id'] for l in open(os.environ['CIVEX_RECORDS'])]\n"
-    "out = os.path.join(os.environ['CIVEX_OUT'], 'set.json')\n"
-    "json.dump({i: {'label': 'seen'} for i in ids}, open(out, 'w'))\n"
-)
 
 _WF = {
+    "format": 2,
     "name": "tag",
-    "setup": {"hub": {"image": "img:1"}},
+    "environment": {"image": "img:1"},
     "triggers": {"record_created": {"schema": "sample"}},
-    "batch": True,
-    "steps": [{"id": "s", "run": python_line(_CODE)}],
-    "permissions": {
-        "data": [{"kind": "sample", "fields": ["label"], "can": ["update"]}]
-    },
+    "steps": [
+        {"id": "s", "run": "echo ran"},
+        {"id": "keep", "uses": "civex/save", "config": {"fields": {"label": "seen"}}},
+    ],
 }
 
 
@@ -57,7 +52,7 @@ def host(tmp_path: Path):
             actor=actor,
             permissions=perms,
             features=frozenset({features.WORKFLOW_RUNS}),  # no LOCAL_WORKFLOWS
-            step_runner=on_this_machine(LocalStepRunner(root / "_civex")),
+            step_runner=on_this_machine(LocalStepRunner()),
         )
 
     yield owner, recs, project, root
@@ -85,6 +80,36 @@ def test_a_host_runs_a_batch_with_its_actor_and_gets_run_records(host) -> None:
     check = build_local_context(load_config_at(owner.config.project_root))
     assert [check.record_svc.get(str(r.id)).data["label"] for r in recs] == ["seen"] * 3
     check.close()
+
+
+def test_what_a_save_takes_is_enough_to_replace_a_file(host) -> None:
+    owner, _, project, _ = host
+    owner.schema_svc.add_field("sample", "scan", "file")
+    held = owner.file_svc.store_bytes(b"old", "a.txt").to_dict()
+    rec = owner.record_svc.add("c", "sample", {"label": "7", "scan": held})
+    owner.commit()
+    text = """
+format: 2
+name: tag
+environment: {image: "img:1"}
+steps:
+  - {id: s, run: "mkdir -p out/d; printf new > out/d/n_7.txt", gives: {d: {kind: files}}}
+  - id: keep
+    uses: civex/save
+    gets: {files: d}
+    config: {schema: sample, match_on: [label], file_field: scan, filename_pattern: "_([0-9]+)"}
+"""
+    (d,), problems = list_definitions({"tag": text})
+    assert problems == {}
+    may = project(Permissions.of(p.READ, *save_capabilities(d)))
+    ctx = build_context(may)
+    ctx.job_svc.enqueue_run(d.workflow, [rec], place="server")
+    ctx.commit()
+    ctx.close()
+    (run,) = run_pending(may, workflows={"tag": d.workflow}, place="server")
+    assert run.status == "completed", run.error
+    owner.rollback()
+    assert owner.record_svc.get(str(rec.id)).data["scan"]["filename"] == "n_7.txt"
 
 
 def test_a_host_without_write_permission_gets_a_failed_run_and_no_change(host) -> None:

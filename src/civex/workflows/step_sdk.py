@@ -12,7 +12,6 @@ from pathlib import Path
 #: (`bin` is its folder). A host marks it executable (a tar from a host that
 #: cannot keep modes needs the runner to do it): see `workflows.step_cli`.
 CLI_PATH = "bin/civex"
-CLI_FOLDER = "bin"
 
 
 def cli_source(python: str | None = None) -> bytes:

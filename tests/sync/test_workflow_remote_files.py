@@ -10,21 +10,30 @@ from civex.domain.file_access import FileSelection
 from civex.domain.query import RecordQuery
 from civex.workflows import remote_files
 from civex.workflows.trial import try_workflow
+from civex.workflows.workflow_context import WorkflowContext
+
 
 READS_SCAN = """
+format: 2
 name: read-scan
 steps:
+  - id: records
+    uses: civex/records
+    gives: {held: {slot: files}}
   - id: table
-    plugin: civex.table@1
-    inputs: {files: __record__.scan}
+    uses: civex/table
+    gets: {files: held}
 """
 
 LEAVES_IT = """
+format: 2
 name: no-files
 steps:
+  - id: records
+    uses: civex/records
   - id: title
-    plugin: civex.set_fields@1
-    config: {field: site, value: y}
+    uses: civex/save
+    config: {fields: {site: y}}
 """
 
 
@@ -90,9 +99,17 @@ def test_a_run_downloads_the_file_it_needs_and_says_so(phone_without_the_file):
 
 
 def test_a_run_whose_steps_take_no_file_downloads_nothing(phone_without_the_file):
+    """Reading records names their files; only a step that gets them needs them."""
     phone, record, ref = phone_without_the_file
-    wf = phone.job_svc.find_workflow("no-files")
-    assert remote_files.needed(wf, [phone.record_svc.get(str(record.id))]) == []
+
+    def refuse(**kw):
+        raise AssertionError("nothing needs a file")
+
+    phone.sync_svc.fetch_files = refuse
+    result = try_workflow(
+        phone, phone.job_svc.find_workflow("no-files"), str(record.id)
+    )
+    assert result.ok, result.error
 
 
 def test_a_test_stops_and_names_the_file_instead_of_downloading(
@@ -109,12 +126,12 @@ def test_a_test_stops_and_names_the_file_instead_of_downloading(
     result = try_workflow(phone, wf, str(record.id))
 
     assert not result.ok
-    assert result.steps == []
+    assert result.steps[-1]["step_id"] == "table"
     assert result.error["kind"] == "files_not_here"
     assert result.error["message"] == "scan.csv isn't on this computer."
-    assert [
-        (f["record_id"], f["sha256"], f["filename"]) for f in result.files_not_here
-    ] == [(str(record.id), ref.sha256, "scan.csv")]
+    assert [(f["sha256"], f["filename"]) for f in result.files_not_here] == [
+        (ref.sha256, "scan.csv")
+    ]
     assert not phone.file_svc.exists(ref.sha256)
 
 
@@ -135,9 +152,7 @@ def test_once_the_person_downloads_it_the_test_runs(phone_without_the_file):
 
 
 def test_a_host_has_nothing_to_download_from(authority):
-    assert (
-        remote_files.not_here(
-            authority, [{"sha256": "0" * 64, "filename": "x", "record_id": "r"}]
-        )
-        == []
-    )
+    wf_ctx = WorkflowContext(record=None, dataset=None, _app_ctx=authority)
+    away = {"sha256": "0" * 64, "path": "files/x", "size": 1}
+    remote_files.bring(wf_ctx, [away])  # nothing asked, nothing raised
+    assert wf_ctx.files_not_here == []

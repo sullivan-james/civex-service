@@ -3,26 +3,26 @@ a workflow switched off starts no runs by itself."""
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
+
 _COPY = """\
+format: 2
 name: copy-subject
-record_schema: doc
 triggers:
   record_updated:
     schema: doc
     fields: [subject]
 steps:
   - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: subject
+    uses: civex/records
+    config: {fields: [subject]}
+    gives: {rows: {slot: records}}
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: title
-    inputs:
-      value: read.value
+    uses: civex/save
+    gets: [rows]
+    config: {schema: doc, columns: {subject: title}}
 """
 
 
@@ -70,18 +70,12 @@ def test_a_trial_names_the_runs_its_saves_would_start(client: TestClient) -> Non
     client.put("/api/workflows/copy-subject", json={"content": _COPY})
     # A workflow that saves the field copy-subject watches.
     setter = """\
+format: 2
 name: set-subject
 steps:
-  - id: read
-    plugin: civex.value_from_filename@1
-    config:
-      field: title
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: subject
-    inputs:
-      value: read.value
+    uses: civex/save
+    config: {fields: {subject: other}}
 """
     resp = client.post("/api/workflows/try", json={"content": setter, "record_id": rid})
     assert resp.status_code == 200, resp.text
@@ -91,7 +85,7 @@ steps:
 
 def test_a_failing_step_is_reported_not_raised(client: TestClient) -> None:
     rid = _record(client, subject="a")
-    broken = _COPY.replace("field: subject\n  - id: save", "field: nope\n  - id: save")
+    broken = _COPY.replace("{fields: [subject]}", "{collection: study}")
     resp = client.post("/api/workflows/try", json={"content": broken, "record_id": rid})
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -100,20 +94,12 @@ def test_a_failing_step_is_reported_not_raised(client: TestClient) -> None:
     assert body["changes"] == []
 
 
-def test_a_trial_refuses_a_record_of_another_kind(client: TestClient) -> None:
-    rid = _record(client, subject="a")
-    other = _COPY.replace("record_schema: doc", "record_schema: sample")
-    resp = client.post("/api/workflows/try", json={"content": other, "record_id": rid})
-    assert resp.status_code == 422
-    assert "sample" in resp.json()["detail"]
-
-
 def test_a_trial_checks_the_yaml_like_a_save(client: TestClient) -> None:
     rid = _record(client)
     resp = client.post(
         "/api/workflows/try",
         json={
-            "content": _COPY.replace("civex.value_from_filename@1", "civex.nope"),
+            "content": _COPY.replace("civex/records", "civex/nope"),
             "record_id": rid,
         },
     )
@@ -129,7 +115,7 @@ def test_switching_off_stops_triggers_but_not_a_manual_run(client: TestClient) -
     resp = client.patch("/api/workflows/copy-subject", json={"enabled": False})
     assert resp.status_code == 200, resp.text
     assert resp.json()["enabled"] is False
-    assert resp.json()["content"].startswith("# kept\nenabled: false\nname:")
+    assert resp.json()["content"].startswith("# kept\n")
     assert client.get("/api/workflows").json()[0]["enabled"] is False
 
     client.patch(f"/api/records/{rid}", json={"data": {"subject": "b"}})
@@ -173,19 +159,14 @@ def test_trying_on_the_latest_records_needs_no_choice_and_keeps_nothing(
 
 def test_trying_on_named_records_says_where_it_cannot_run(client: TestClient) -> None:
     rid = _record(client, subject="a", title="b")
-    client.post("/api/schemas", json={"name": "other", "description": None})
-    other = client.post(
-        "/api/collections/study/records", json={"schema_name": "other", "data": {}}
-    ).json()["id"]
     resp = client.post(
         "/api/workflows/try-many",
-        json={"content": _COPY, "record_ids": [rid, other, "ffffffff"]},
+        json={"content": _COPY, "record_ids": [rid, "ffffffff"]},
     )
     assert resp.status_code == 200, resp.text
     trials = resp.json()["trials"]
     assert trials[0]["result"]["ok"] is True
-    assert trials[1]["result"] is None and "doc records" in trials[1]["problem"]
-    assert trials[2]["problem"] == "No such record."
+    assert trials[1]["problem"] == "No such record."
 
 
 def test_a_trial_refuses_a_script_path_outside_civex(client: TestClient) -> None:
@@ -225,15 +206,35 @@ def test_a_step_script_is_read_and_saved_next_to_the_workflows(
 def test_a_trial_names_files_only_on_the_server(
     client: TestClient, monkeypatch
 ) -> None:
+    """The same answer the trial itself gives (`sync/test_workflow_remote_files`)."""
+    from civex.domain.exceptions import StepExecutionError
     from civex.workflows import remote_files
 
-    away = {"record_id": "r", "sha256": "a" * 64, "filename": "scan.csv", "size": 8}
-    monkeypatch.setattr(remote_files, "not_here", lambda ctx, files: [away])
+    away = {"sha256": "a" * 64, "filename": "scan.csv", "size": 8}
+
+    def bring(ctx, files) -> None:
+        ctx.files_not_here = [away]
+        raise StepExecutionError("scan.csv isn't here", kind="files_not_here")
+
+    monkeypatch.setattr(remote_files, "bring", bring)
     rid = _record(client, subject="Whale song", title="old")
-    resp = client.post("/api/workflows/try", json={"content": _COPY, "record_id": rid})
+    client.post(
+        "/api/schemas/doc/fields",
+        json={"name": "scan", "type": "file", "required": False},
+    )
+    client.patch(
+        f"/api/records/{rid}",
+        json={"data": {"scan": {"sha256": "a" * 64, "filename": "scan.csv", "size": 8}}},
+    )
+    reads = """\
+format: 2
+name: reads
+steps:
+  - {id: read, uses: civex/records, gives: {held: {slot: files}}}
+  - {id: table, uses: civex/table, gets: {files: held}}
+"""
+    resp = client.post("/api/workflows/try", json={"content": reads, "record_id": rid})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["ok"] is False
-    assert body["steps"] == []
-    assert body["error"]["kind"] == "files_not_here"
+    assert body["ok"] is False and body["error"]["kind"] == "files_not_here"
     assert body["files_not_here"] == [away]

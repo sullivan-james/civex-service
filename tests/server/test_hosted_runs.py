@@ -26,8 +26,9 @@ from civex.workflows.hosted_runs import (
     RunRequest,
 )
 
+
 HOSTED = frozenset({f.WORKFLOW_LIBRARY, f.WORKFLOW_RUNS, f.HOSTED_RUNS, f.ACCOUNTS})
-WF = "name: w\nrecord_schema: doc\nsteps:\n  - id: s\n    run: echo ok\n"
+WF = "format: 2\nname: w\ntriggers: {record_created: {schema: doc}}\nsteps:\n  - id: s\n    run: echo ok\n"
 
 
 class FakeHost:
@@ -371,7 +372,6 @@ def test_changing_jobs_stays_local_only_on_a_host(setup) -> None:
         ("post", "/api/jobs/drain"),
         ("post", "/api/jobs/delete"),
         ("delete", f"/api/jobs/{job_id}"),
-        ("get", f"/api/jobs/{job_id}/artifacts"),
     ):
         assert getattr(c, method)(path).status_code in (404, 405, 501), path
     assert c.post("/api/automation/stop").status_code in (404, 405, 501)

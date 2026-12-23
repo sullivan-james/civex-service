@@ -1,14 +1,14 @@
 """Trying a workflow on a record without keeping anything it does.
 
 A trial runs the workflow exactly as a real run would (the same executor, the
-same plugins, the same checks on every write), inside a SAVEPOINT that is
+same runner, the same checks on every write), inside a SAVEPOINT that is
 always rolled back (`AppContext.validation_scope`), and reports what the run
 *would* have done: each record it created, changed or deleted with its fields
 before and after, the runs its saves would have started, and the steps as a
 run's page shows them. Nothing it writes stays: not the records, not their
 history, not the runs its saves queue.
 
-What a rollback can't take back: a plugin that reaches outside civex (sends a
+What a rollback can't take back: a step that reaches outside civex (sends a
 request, writes a file of its own) does so for real, and the bytes of a file a
 step stores stay in the object store with nothing pointing at them, for the
 next clean-up to remove.
@@ -16,10 +16,12 @@ next clean-up to remove.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from civex.domain.crosswalk.frictionless import Port
 from civex.domain.dtos import ErrorEnvelope, RecordDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.features import LOCAL_WORKFLOWS
@@ -42,7 +44,7 @@ MAX_FIELDS = 100  # changed values per record
 MAX_VALUE_CHARS = 2000  # of one text value
 MAX_VALUE_ITEMS = 100  # of one list value
 MAX_LOG_LINES = 1000  # a step's printed lines, per step
-MAX_NOTES = 200  # `civex warn` / `civex fail` notes, per step
+MAX_NOTES = 200  # warnings, per step
 MAX_LOG_CHARS = 200_000  # of the trial's own log
 MAX_PREVIEWS = 5  # file previews per record
 PREVIEW_TEXT_BYTES = 4096  # a text file is previewed by its first bytes
@@ -120,20 +122,11 @@ class TrialResult:
     log: str | None = None
     # Records the run touched beyond `MAX_CHANGES`, not shown.
     more_changes: int = 0
-    # The changes shown are what the steps tried would change: no Apply step
-    # ran after them (a test of one code step), so a run would write them
-    # only at its Apply.
-    unapplied: bool = False
     # Files the steps need that are only on the server this project follows
-    # (`{record_id, sha256, filename, size}`): the test didn't run, since
-    # downloading them is a change the person chooses.
+    # (`{sha256, filename, size}`): the test stopped at the step that gets them,
+    # since downloading them is a change the person chooses.
     files_not_here: list[dict[str, Any]] = field(default_factory=list)
-    # Changes the workflow's `permissions.data` does not let a run save (left
-    # out of `changes`, as a run leaves them out), and what the trial wanted to change, as
-    # `may_change` entries ("Use what the test changed").
-    not_allowed: list[dict[str, Any]] = field(default_factory=list)
-    wanted: list[dict[str, Any]] = field(default_factory=list)
-    # What a run would save, per kind and field (`ChangeGate.save_stage`).
+    # What a run would save, per kind and field (`Changes.save_stage`).
     save: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -142,13 +135,10 @@ class TrialResult:
             "steps": self.steps,
             "changes": [c.to_dict() for c in self.changes],
             "more_changes": self.more_changes,
-            "unapplied": self.unapplied,
             "would_start": self.would_start,
             "error": self.error,
             "log": self.log,
             "files_not_here": self.files_not_here,
-            "not_allowed": self.not_allowed,
-            "wanted": self.wanted,
             "save": self.save,
         }
 
@@ -178,49 +168,20 @@ def try_workflow(
     the workflow isn't for (the same rule as a manual run). A workflow that
     fails part way is not an error here: the result says which step and why,
     with what the steps before it did."""
-    from civex.workflows.builtins import BUILTINS
     from civex.workflows.workflow_context import WorkflowContext
     from civex.workflows import executor
     from civex.workflows.live import watching
     from civex.workflows.logs import capture_output, concise
+    from civex.workflows.run_folder import new_run_dir
 
     record = ctx.record_svc.get(record_id)
     if record.deleted_at is not None:
         raise ValidationError("That record is deleted, so a workflow can't run on it.")
-    if wf.record_schema and record.schema_name != wf.record_schema:
-        raise ValidationError(
-            f"This workflow runs on {wf.record_schema} records; that one is a "
-            f"{record.schema_name}."
-        )
     if only_step is not None and only_step not in {s.id for s in wf.steps}:
         raise ValidationError(f"There is no step '{only_step}' to run.")
     dataset = ctx.collection_svc._datasets.get_by_id(record.dataset_id)
     if dataset is None:
         raise NotFoundError("The record's collection was not found")
-
-    # A test changes nothing without asking, downloading included: when the
-    # steps need files that are only on the server, it says which and stops
-    # before anything runs.
-    from civex.workflows import remote_files
-
-    away = remote_files.not_here(ctx, remote_files.needed(wf, [record], only_step))
-    if away:
-        n = len(away)
-        return TrialResult(
-            ok=False,
-            steps=[],
-            changes=[],
-            would_start={},
-            error=ErrorEnvelope(
-                kind="files_not_here",
-                message=(
-                    f"{away[0]['filename']} isn't on this computer."
-                    if n == 1
-                    else f"{n} files aren't on this computer."
-                ),
-            ).to_dict(),
-            files_not_here=away,
-        )
 
     key = (wf.name, str(record.id))
     given = (input_data or {}).get("__input__") or {}
@@ -229,19 +190,14 @@ def try_workflow(
         k: v for k, v in given.items() if k in declared and declared[k].type == "value"
     }
     fps = trial_cache.fingerprints(wf, record, scripts, values)
-    store = getattr(ctx.project, "trial_cache_dir", None)
-    kept = (
-        trial_cache.seed(key, wf, fps, only_step, store)
-        if only_step is not None
-        else {}
-    )
+    root = getattr(ctx.project, "trial_cache_dir", None)
+    gave: dict[str, dict[str, Port]] = {}
+    run_dir = new_run_dir()
     steps: list[dict[str, Any]] = []
     error: dict[str, Any] | None = None
-    unapplied = False
     after: dict[str, RecordDTO | None] = {}
     would_start: dict[str, int] = {}
     with capture_output() as log_buf:
-        plugins = BUILTINS
         with ctx.validation_scope() as scope:
             pending_before = _pending_ids(ctx)
             wf_ctx = WorkflowContext(
@@ -259,31 +215,35 @@ def try_workflow(
                 # Files the caller stored for the run's inputs are not yet
                 # committed anywhere: the transaction can't be let go of.
                 wrote=wrote or bool(input_data),
+                run_dir=run_dir,
             )
+            store = executor.port_store(wf_ctx, run_dir / "ports")
+            if only_step is not None:
+                gave = trial_cache.seed(key, wf, fps, store, only_step, root)
             try:
                 with watching(live):
                     steps = executor.run(
                         wf,
                         wf_ctx,
-                        plugins,
-                        initial_outputs={**(input_data or {}), **kept} or None,
+                        input_data,
                         default_timeout_seconds=ctx.config.workflows.step_timeout,
                         should_stop=should_stop,
                         only_step=only_step,
+                        gave=gave,
+                        store=store,
                     )
-                if wf_ctx.pending:
-                    # Shown as the step would leave them; rolled back below.
-                    unapplied = True
-                    wf_ctx.pending.apply(wf_ctx)
             except Exception as e:
                 steps = getattr(e, "step_executions", None) or []
                 envelope = getattr(e, "envelope", None) or ErrorEnvelope.from_exception(
                     e
                 )
                 error = envelope.to_dict()
-            trial_cache.remember(
-                key, fps, wf, steps, keep=only_step is not None, store=store
-            )
+            try:
+                trial_cache.remember(
+                    key, wf, fps, store, gave, keep=only_step is not None, root=root
+                )
+            finally:
+                shutil.rmtree(run_dir, ignore_errors=True)
             touched_all = [a["record_id"] for a in wf_ctx.affected_records]
             # The tried record first, then the order they were touched in.
             touched_all.sort(key=lambda rid: rid != str(record.id))
@@ -305,13 +265,11 @@ def try_workflow(
         steps=steps,
         changes=[c for c in changes if c is not None],
         would_start=would_start,
-        unapplied=unapplied,
         error=error,
         log=concise(log_buf.getvalue()) or None,
         more_changes=more_changes,
-        not_allowed=wf_ctx.gate.refused if wf_ctx.gate is not None else [],
-        wanted=wf_ctx.gate.wanted() if wf_ctx.gate is not None else [],
-        save=wf_ctx.gate.save_stage() if wf_ctx.gate is not None else None,
+        files_not_here=wf_ctx.files_not_here,
+        save=wf_ctx.changes.save_stage() if wf_ctx.pending.saves else None,
     )
 
 
