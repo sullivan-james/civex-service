@@ -307,14 +307,18 @@ def _summary(
 
 def save_capabilities(d: Definition) -> list[str]:
     """What whoever saves `d`'s runs needs beside reading: the actions its
-    Save steps take (none for a workflow that saves nothing)."""
-    saves = [s for s in d.workflow.steps if s.uses == SAVE_STEP]
-    if not saves:
-        return []
-    if not any("files" in s.gets for s in saves):
-        return [WRITE_RECORDS]
+    Save steps take, and adding files for the outputs a run keeps
+    (`keep: true`). None for a workflow that saves and keeps nothing."""
+    steps = d.workflow.steps
+    saves = [s for s in steps if s.uses == SAVE_STEP]
+    files = any("files" in s.gets for s in saves)
+    keeps = any(port.keep for s in steps for port in s.gives.values())
     # A file put in place of one a record holds lets go of the one it held.
-    return [WRITE_RECORDS, ADD_FILES, DELETE_FILES]
+    return (
+        [WRITE_RECORDS] * bool(saves)
+        + [ADD_FILES] * (files or keeps)
+        + [DELETE_FILES] * files
+    )
 
 
 def list_definitions(
