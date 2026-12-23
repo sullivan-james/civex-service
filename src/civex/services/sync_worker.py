@@ -34,7 +34,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from civex.config import Config
-from civex.domain.rates import RateWindow
+from civex.domain.rates import Meter
 from civex.domain.sync import FILES, SyncError, SyncProgress
 from civex.services.http_wire import jittered
 from civex.services.sync_lock import SyncBusy
@@ -65,28 +65,26 @@ ProgressSink = Callable[[SyncProgress | None], None]
 @dataclass
 class _SendRun:
     """Uploads from the first pass that found something to send until one
-    finishes: what the passes before this one did, and the speed over all of
-    them."""
+    finishes: what the passes before this one did, and the meter all of them
+    count on."""
 
     files: int = 0
     bytes: int = 0
     owed: int = 0  # files earlier passes couldn't read here
-    rate: RateWindow = field(default_factory=RateWindow)
+    meter: Meter = field(default_factory=Meter)
     last: SyncProgress | None = None
     after: str = ""  # where the last pass got to (hash order)
     everything: bool = False  # the run began as a full check
 
-    def carried(self, p: SyncProgress, now: float) -> SyncProgress:
+    def carried(self, p: SyncProgress) -> SyncProgress:
         """A pass's progress as part of the run."""
-        sent = self.bytes + p.bytes_done
         return replace(
             p,
             done=self.files + p.done,
             owed=self.owed + p.owed,
             total=None if p.total is None else self.files + self.owed + p.total,
-            bytes_done=sent,
+            bytes_done=self.bytes + p.bytes_done,
             bytes_total=None if p.bytes_total is None else self.bytes + p.bytes_total,
-            rate=self.rate.add(now, sent),
         )
 
     def close_pass(self) -> None:
@@ -139,9 +137,8 @@ class SyncWorker:
         self._files_total = 0
         self._files_done = 0
         # Bytes downloaded over the same run (every pass of it, not the last
-        # one alone) and the speed over them.
-        self._files_bytes = 0
-        self._files_rate = RateWindow()
+        # one alone) and the speed.
+        self._files_meter = Meter(clock=clock)
         # Files passes in a row that failed with something other than a
         # SyncError (they back off as the sync does).
         self._file_failures = 0
@@ -161,7 +158,7 @@ class SyncWorker:
         read rather than after the first file has arrived."""
         if total > 0:
             self._files_total, self._files_done = total, 0
-            self._files_bytes, self._files_rate = 0, RateWindow()
+            self._files_meter = Meter(clock=self._clock)
             self._on_files(SyncProgress(FILES, 0, total))
         self._files_asked.set()
         self._files_wake.set()
@@ -271,7 +268,7 @@ class SyncWorker:
             nonlocal sending
             sending = True
             run.last = p
-            self._on_files(run.carried(p, self._clock()))
+            self._on_files(run.carried(p))
 
         try:
             more = {"after": run.after} if run.after else {}
@@ -279,6 +276,7 @@ class SyncWorker:
                 everything=everything,
                 seconds=FILES_SECONDS,
                 progress=told,
+                meter=run.meter,
                 should_stop=self._should_stop_sending,
                 **more,
             )
@@ -331,47 +329,34 @@ class SyncWorker:
             return
         if not self._files_total:
             self._files_done = 0
-            self._files_bytes, self._files_rate = 0, RateWindow()
+            self._files_meter = Meter(clock=self._clock)
         # Counted again each pass: records still arriving (a copy, a sync) cite
         # more files, and the bar's total follows them rather than the first count.
         self._files_total = self._files_done + left
         base = self._files_done
-        # Said before the first file starts (one can take minutes), so a person
-        # sees at once that it is under way and how many there are.
-        self._on_files(
-            SyncProgress(
-                FILES,
-                base,
-                max(self._files_total, base),
-                bytes_done=self._files_bytes,
-            )
-        )
+        meter = self._files_meter
 
-        def say() -> None:
-            total = max(self._files_total, self._files_done)
+        def tell(done: int) -> None:
+            self._files_done = base + done
             self._on_files(
                 SyncProgress(
                     FILES,
                     self._files_done,
-                    total,
-                    bytes_done=self._files_bytes,
-                    rate=self._files_rate.add(self._clock(), self._files_bytes),
+                    max(self._files_total, self._files_done),
+                    bytes_done=meter.done,
+                    rate=meter.rate,
                 )
             )
 
-        def tell(done: int) -> None:
-            self._files_done = base + done
-            say()
-
-        def arrived(n: int) -> None:
-            self._files_bytes += n
-            say()
+        # Said before the first file starts (one can take minutes), so a person
+        # sees at once that it is under way and how many there are.
+        tell(0)
 
         try:
             report = ctx.sync_svc.fetch_files(
                 seconds=FILES_SECONDS,
                 progress=tell,
-                on_bytes=arrived,
+                meter=meter,
                 should_stop=self._should_stop_sending,
             )
         except SyncError as e:

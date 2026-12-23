@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -362,4 +363,39 @@ def test_a_pack_longer_than_the_read_buffer_comes_whole(project, server, monkeyp
     report = phone.sync_svc.fetch_files()
     phone.commit()
     assert report.fetched == 100 and calls["alone"] == []
+    _all_there(phone, files)
+
+
+def test_a_big_files_bytes_count_as_they_arrive(project, server, monkeypatch):
+    """The bar moves while one big file comes, at the pace of the line: not
+    only once all of it is here, at the pace of the drive it is copied to."""
+    from types import SimpleNamespace
+
+    from civex.services.http_wire import Reply
+    from civex.services.sync_worker import SyncWorker
+
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PART_BYTES", 64 * 1024)
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PARTS_MIN_BYTES", 128 * 1024)
+    monkeypatch.setattr(sync_transport, "_CHUNK", 16 * 1024)
+    size = 1_500_000
+    phone, files = _phone(project, server, [size])
+    real = Reply.read
+
+    def slow(self, n=-1):
+        time.sleep(0.1)
+        return real(self, n)
+
+    monkeypatch.setattr(Reply, "read", slow)
+    seen = []
+    worker = SyncWorker(lambda: phone.config, lambda c: phone, on_files=seen.append)
+    began = time.monotonic()
+    worker._fetch_files(
+        SimpleNamespace(sync_svc=phone.sync_svc, sync_repo=phone.sync_repo)
+    )
+    took = time.monotonic() - began
+    said = [p for p in seen if p is not None]
+    under_way = [p.bytes_done for p in said if p.done == 0 and p.bytes_done]
+    assert len(set(under_way)) >= 3 and under_way == sorted(under_way)
+    assert said[-1].done == 1 and said[-1].bytes_done == size
+    assert 0 < max(p.rate for p in said) < 5 * size / took
     _all_there(phone, files)

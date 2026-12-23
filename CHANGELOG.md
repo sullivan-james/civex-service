@@ -271,6 +271,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A download counts its bytes as they arrive, and shows its real speed.**
+  They were counted when a file had all come and was copied to its drive, so
+  one big file looked stuck and the speed was the drive's. Every transfer now
+  counts and times its bytes in one place (`civex.domain.rates.Meter`), and a
+  speed goes when nothing moves. `fetch_missing` is given that meter in place
+  of a callable told of bytes.
 - `civex/value_from_filename` refuses a run about several records. It read one
   file's name, and saving that value put it in every one of them.
 - Working out every file reference again (`civex store gc --rebuild-refs`)

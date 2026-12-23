@@ -51,10 +51,6 @@ export function describeSyncProgress(p: SyncProgress): SyncProgressText {
   const bytesTotal = p.bytes_total ?? 0
   const bytesDone = p.bytes_done ?? 0
   const byBytes = bytesTotal > 0
-  const eta =
-    byBytes && p.rate && p.rate > 0
-      ? Math.max(0, bytesTotal - bytesDone) / p.rate
-      : null
   const amounts = describeAmounts({
     done: p.done,
     total: p.total,
@@ -62,7 +58,7 @@ export function describeSyncProgress(p: SyncProgress): SyncProgressText {
     bytesDone,
     bytesTotal: byBytes ? bytesTotal : undefined,
     rate: p.rate,
-    eta,
+    eta: p.eta,
   })
   if (p.phase === 'waiting') {
     return {

@@ -79,7 +79,8 @@ def test_several_files_come_at_once_and_each_is_stored(pair, monkeypatch):
     phone.commit()
 
     assert report.fetched == 30 and not report.absent
-    assert told == list(range(1, 31))
+    # Said at each file, and again while bytes arrive.
+    assert told == sorted(told) and set(told) - {0} == set(range(1, 31))
     assert line.peak > 1
     for sha, content in files.items():
         assert phone.file_svc.retrieve(sha) == content

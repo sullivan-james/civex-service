@@ -966,10 +966,8 @@ def build_context(
     record_svc.file_rule = lambda: _sync().file_rule()
     record_svc.why_not_here = lambda shas: _sync().not_here_reasons(shas)
     file_info_svc.files_from_server = lambda: _sync().fetches_files
-    file_access_svc.fetch_missing = (
-        lambda shas, on_file=None, volume=None, on_bytes=None: _sync().fetch_files(
-            shas=shas, progress=on_file, volume=volume, on_bytes=on_bytes
-        )
+    file_access_svc.fetch_missing = lambda shas, on_file=None, volume=None, meter=None: (
+        _sync().fetch_files(shas=shas, progress=on_file, volume=volume, meter=meter)
     )
     file_access_svc.free_files = lambda shas, dry: _sync().free_up_files(
         shas, dry_run=dry
