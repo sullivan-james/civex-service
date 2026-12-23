@@ -348,17 +348,17 @@ class SyncAuthorityService:
     @_whole_project
     def feed(self, after: int, limit: int = 200, mark: str | None = None) -> FeedPage:
         """What follows number `after`. `mark` is the change the device was told
-        that number was (`FeedPage.mark`): in the transaction that reads the
-        page, so nothing can come between, it is told if it can't go on from
-        there (`reset`)."""
+        that number was (`FeedPage.mark`): it is told if it can't go on from
+        there (`reset`). Asked once the page is read: history can be thinned
+        in between, and the floor goes up with it."""
         head = self._head()
+        page = self._page(after, limit, head)
         here = self._repo.log_mark(after)
         reset = None
         if after > head or (mark and here and mark != here):
             reset = RESET_LOG
-        elif after < self._repo.meta().feed_floor:
+        elif after < self._repo.feed_floor():
             reset = RESET_FLOOR
-        page = self._page(after, limit, head)
         last = page.entries[-1].hub_seq if page.entries else None
         end = page.through or last or after
         page.mark = self._repo.log_mark(end) if end != after else here

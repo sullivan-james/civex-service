@@ -97,6 +97,7 @@ from civex.domain.sync import (
     parse_snapshot_cursor,
     wire_state,
 )
+from civex.repositories.local.audit_repo import UNSETTLED as _UNSETTLED
 from civex.repositories.local.inventory import stored_files
 from civex.repositories.local.dataset_repo import _to_dtos as _dataset_dtos
 from civex.repositories.local.record_repo import _to_dto as _record_dto
@@ -186,12 +187,6 @@ def lack_wait(misses: int) -> timedelta:
     """How long after the `misses`th time the authority said it hasn't got a
     file before it is asked for it again."""
     return min(LACK_RETRY_FIRST * 2 ** min(max(misses, 1) - 1, 12), LACK_RETRY_MAX)
-
-
-# The same text as the WHERE of `ix_audit_log_unsettled` (db/models.py), so the
-# database can see that the index covers a query (SQLite only recognises a
-# partial index whose condition is written out in the query, not bound).
-_UNSETTLED = text("audit_log.apply_state NOT IN ('applied', 'superseded')")
 
 
 class LocalSyncRepository:
@@ -1075,6 +1070,12 @@ class LocalSyncRepository:
         """This copy lacks what the authority kept: the next pull copies."""
         self._meta_row().log_mark = COPY_AGAIN
         self._s.flush()
+
+    def feed_floor(self) -> int:
+        """Authority: the floor as the database has it now, whatever this
+        session read before."""
+        floor = select(SyncMeta.feed_floor).where(SyncMeta.id == 1)
+        return self._s.scalar(floor) or 0
 
     def log_mark(self, seq: int) -> str | None:
         """Authority: which change number `seq` is, as a device is told it (a
@@ -2359,6 +2360,43 @@ class LocalSyncRepository:
                 row.delta = {**(row.delta or {}), "name": change}
         self._s.flush()
 
+    def name_again(self, kind: str, holder: uuid.UUID) -> None:
+        """This thing stepped aside for an earlier change of the authority's,
+        which has it by its name: it is in the way only for now (what took the
+        name moves on), so the change that named it is applied again after. One
+        with a change still to be sent says its new name there instead."""
+        if (kind, holder) in self.dirty_entities():
+            return
+        for said in self._s.scalars(
+            select(AuditLog)
+            .where(
+                AuditLog.entity_id == holder,
+                AuditLog.hub_seq.is_not(None),
+                AuditLog.apply_state == "applied",
+                AuditLog.action.in_(("create", "update", "restore")),
+            )
+            .order_by(AuditLog.hub_seq.desc())
+        ):
+            if said.delta is None or "name" in said.delta:
+                said.apply_state = "held"
+                break
+        self._s.flush()
+
+    def name_as_taken(self, entry: SyncEntry) -> None:
+        """`entry` is a change made here, as the feed shows the authority took
+        it, though its answer was lost. If its thing was given another name here
+        since (`rename_unsent`), it is too late to say so: the change is again
+        what the authority has, and is applied so once it is answered."""
+        row = self._s.get_one(AuditLog, entry.id)
+        if row.sync_state != "pending":
+            return
+        here = entry_snapshots(row.old_data, row.new_data, row.delta)[1] or {}
+        there = entry_snapshots(entry.old_data, entry.new_data, entry.delta)[1] or {}
+        if here.get("name") != there.get("name"):
+            row.old_data, row.new_data = entry.old_data, entry.new_data
+            row.delta, row.apply_state = entry.delta, "held"
+            self._s.flush()
+
     def apply_snapshot(self, kind: str, snap: dict[str, Any]) -> None:
         """Make the thing in `snap` exist as it describes, with its own id."""
         model = _MODELS[kind]
@@ -2757,6 +2795,21 @@ class LocalSyncRepository:
         )
         return {(t, i) for t, i in rows}
 
+    def changed_not_made(self, kind: str, things: set[uuid.UUID]) -> set[uuid.UUID]:
+        """Those of these things with a change waiting to be sent, but for the
+        ones the authority never had: made here and not sent, or refused."""
+        rows = self._s.execute(
+            select(AuditLog.entity_id, AuditLog.action).where(
+                AuditLog.entity_type == kind,
+                AuditLog.sync_state.in_(("pending", "seeding")),
+                AuditLog.hub_seq.is_(None),
+            )
+        )
+        changed = [(thing, action) for thing, action in rows if thing in things]
+        made = {thing for thing, action in changed if action == "create"}
+        found = {thing for thing, _ in changed} - made
+        return found - self.never_taken({(kind, thing) for thing in found})
+
     def unsent_record_parents(self) -> dict[uuid.UUID, uuid.UUID | None]:
         """The parent of each record that has a change waiting to be sent (those
         of `dirty_entities` that are records, and exist), in one statement
@@ -2999,14 +3052,14 @@ class LocalSyncRepository:
         self, entry_id: uuid.UUID, seq: int, device: str | None = None
     ) -> None:
         """The authority has numbered a change made here: it is theirs now too,
-        and says which device it came through (this one, by its token's name)."""
+        and says which device it came through (this one, by its token's name).
+        One still to be sent was, and its answer lost: it is left to be sent
+        again, as only the answer says what clashed."""
         row = self._s.get(AuditLog, entry_id)
-        if row is not None:
+        if row is not None and row.sync_state != "pending":
             row.hub_seq = seq
             if device:
                 row.device = device
-            if row.sync_state == "pending":
-                row.sync_state = "synced"
             self._s.flush()
 
     def mark_seqs(self, items: list[tuple[uuid.UUID, int, str | None]]) -> None:
@@ -3023,14 +3076,10 @@ class LocalSyncRepository:
         table: Any = AuditLog.__table__
         self._s.execute(
             update(table)
-            .where(table.c.id == bindparam("b_id"))
+            .where(table.c.id == bindparam("b_id"), table.c.sync_state != "pending")
             .values(
                 hub_seq=bindparam("b_seq"),
                 device=func.coalesce(bindparam("b_dev"), table.c.device),
-                sync_state=case(
-                    (table.c.sync_state == "pending", "synced"),
-                    else_=table.c.sync_state,
-                ),
             )
             .execution_options(synchronize_session=False),
             [{"b_id": i, **v} for i, v in merged.items()],
@@ -3048,6 +3097,7 @@ class LocalSyncRepository:
         (retention): every record counts as changed up to it, so a delete made
         before the floor is never taken on trust. Through
         `ix_audit_log_entity_seq`."""
+        self.sequence_local_entries()  # (one made here since has no number yet)
         try:
             mine = uuid.UUID(str(device_id)) if device_id else None
         except ValueError:
@@ -3084,6 +3134,7 @@ class LocalSyncRepository:
         moved here, brought back) a thing, or what would be deleted for good
         with it, after number `seq`: what a purge made there did not see.
         Below the feed floor what happened may be forgotten, so that is a yes."""
+        self.sequence_local_entries()  # (one made here since has no number yet)
         if (self._meta_row().feed_floor or 0) > seq:
             return True
         within: list[Any] = [AuditLog.entity_id == entity_id]
@@ -3286,6 +3337,19 @@ class LocalSyncRepository:
         self._s.flush()
         newest_stamp.note(self._s, entry.hlc)
 
+    def held_things(self) -> set[tuple[str, uuid.UUID]]:
+        """What `held_entries` are about."""
+        rows = self._s.execute(
+            select(AuditLog.entity_type, AuditLog.entity_id)
+            .where(
+                _UNSETTLED,
+                AuditLog.apply_state == "held",
+                AuditLog.hub_seq.is_not(None),
+            )
+            .distinct()
+        )
+        return {(kind, thing) for kind, thing in rows}
+
     def held_entries(self) -> list[SyncEntry]:
         """Changes from the authority kept but not applied yet, oldest first
         (with this device's own sent again after a refusal, once taken)."""
@@ -3379,6 +3443,54 @@ class LocalSyncRepository:
         if entry_ids:
             self._s.expire_all()
 
+    def record_waits_in(self, kind: str, entity_id: uuid.UUID, before: int) -> bool:
+        """Whether a change numbered below `before` is kept, not applied, to a
+        record that is in this collection (or of this kind) here, or that the
+        change puts there."""
+        column = Record.dataset_id if kind == "dataset" else Record.schema_id
+        rows = self._s.execute(
+            select(column, AuditLog.old_data, AuditLog.new_data, AuditLog.delta)
+            .select_from(AuditLog)
+            .outerjoin(Record, Record.id == AuditLog.entity_id)
+            .where(
+                _UNSETTLED,
+                AuditLog.apply_state == "held",
+                AuditLog.entity_type == "record",
+                AuditLog.hub_seq < before,
+            )
+        )
+        key = "dataset_id" if kind == "dataset" else "schema_id"
+        return any(
+            here == entity_id
+            or str((entry_snapshots(old, new, delta)[1] or {}).get(key))
+            == str(entity_id)
+            for here, old, new, delta in rows
+        )
+
+    def drop_queued(self, entity_id: uuid.UUID) -> None:
+        """A refused change to this thing that is to be sent again and hasn't
+        been is not, nor the rest of its action."""
+        queued = (
+            _UNSETTLED,
+            AuditLog.apply_state == "held",
+            AuditLog.hub_seq.is_(None),
+            AuditLog.sync_state == "pending",
+        )
+        rows = self._s.execute(
+            select(AuditLog.id, AuditLog.op_id).where(
+                *queued, AuditLog.entity_id == entity_id
+            )
+        ).all()
+        ops = {op for _, op in rows if op}
+        ids = {i for i, _ in rows}
+        if ops:
+            ids |= set(
+                self._s.scalars(
+                    select(AuditLog.id).where(*queued, AuditLog.op_id.in_(ops))
+                )
+            )
+        self.mark_folded(list(ids), "synced")
+
     def waiting_from(self, kind: str, entity_id: uuid.UUID) -> int | None:
         """The number of the first change to a thing that is kept, not applied
         (one of an action being applied now counts). None: none is."""
@@ -3391,13 +3503,15 @@ class LocalSyncRepository:
         )
 
     def purged(self, entity_id: uuid.UUID) -> bool:
-        """Whether the authority has deleted this for good, as said here."""
+        """Whether the authority has deleted this for good, as said here. (One
+        it refused is numbered too, and superseded by what it settled on.)"""
         return bool(
             self._s.query(
                 exists().where(
                     AuditLog.entity_id == entity_id,
                     AuditLog.action == "purge",
                     AuditLog.hub_seq.is_not(None),
+                    AuditLog.apply_state != "superseded",
                 )
             ).scalar()
         )

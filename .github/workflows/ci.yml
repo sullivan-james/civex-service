@@ -165,7 +165,7 @@ jobs:
         run: uv sync --extra server --extra workflows --extra dev
 
       - name: Run the PostgreSQL tests
-        run: uv run pytest tests/sync/test_postgres_authority.py tests/db -q -n 2 --dist loadgroup
+        run: uv run pytest tests/sync/test_postgres_authority.py tests/sync/test_bulk_pull.py tests/sync/test_sync_policy.py tests/db -q -n 2 --dist loadgroup
 
       - name: Run the bulk restore tests on psycopg 2
         run: uv run pytest tests/services/test_restore_bulk_postgres.py tests/services/test_restore_core_postgres.py -q

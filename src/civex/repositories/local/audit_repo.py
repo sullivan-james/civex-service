@@ -211,6 +211,11 @@ def _tree(node: FilterNode):
 
 
 # How many ids one query is asked about (SQLite caps the variables in one).
+# The same text as the WHERE of `ix_audit_log_unsettled` (db/models.py), so the
+# database can see that the index covers a query (SQLite only recognises a
+# partial index whose condition is written out in the query, not bound).
+UNSETTLED = text("audit_log.apply_state NOT IN ('applied', 'superseded')")
+
 _ID_CHUNK = 500
 _AUDIT_TABLE: Table = AuditLog.__table__  # type: ignore[assignment]
 # History entries written to the database in one statement.
@@ -299,6 +304,8 @@ class LocalAuditRepository:
         # Whether this copy follows an authority, which then says what a
         # purge took (`forget_records_in`).
         self._follows = follows
+        # What a purge about to be logged had not seen (`_kept_for`).
+        self._unseen: dict[uuid.UUID, int] = {}
         # Who is writing: stamped on every entry made through this repository.
         self._actor = actor
         # Which device, once this project syncs: stamped with a clock value that
@@ -576,18 +583,22 @@ class LocalAuditRepository:
         if action != "purge" and not _slim(action, entity_type):
             return None
         cursor = self._s.scalar(select(SyncMeta.cursor).where(SyncMeta.id == 1)) or 0
+        # (As the index of the unsettled says it, and not grouped, or the whole
+        # numbered history is read for each thing deleted.)
         waiting = self._s.execute(
-            select(AuditLog.entity_id, func.min(AuditLog.hub_seq))
-            .where(
-                AuditLog.hub_seq.is_not(None),
-                AuditLog.apply_state.not_in(("applied", "superseded")),
+            select(AuditLog.entity_id, AuditLog.hub_seq).where(
+                AuditLog.hub_seq.is_not(None), UNSETTLED
             )
-            .group_by(AuditLog.entity_id)
         )
-        below = {thing: (seq or 1) - 1 for thing, seq in waiting}
+        below: dict[uuid.UUID, int] = {}
+        for thing, seq in waiting:
+            before = (seq or 1) - 1
+            below[thing] = min(below.get(thing, before), before)
         if entity_type != "record" and below:
             cursor = min(cursor, *below.values())
-        return lambda thing: max(min(cursor, below.get(thing, cursor)), 0)
+        return lambda thing: max(
+            min(cursor, below.get(thing, cursor), self._unseen.pop(thing, cursor)), 0
+        )
 
     def _current_batch(self) -> uuid.UUID | None:
         if self._batch_id is None and self._batch_spec is not None:
@@ -1109,8 +1120,33 @@ class LocalAuditRepository:
         tombstone for each (a `purge` entry holding only who they were)."""
         gone = 0
         for start in range(0, len(ids), 500):
-            gone += self._forget(AuditLog.entity_id.in_(ids[start : start + 500]))
+            these = ids[start : start + 500]
+            self._unseen.update(self._kept_for(these))
+            gone += self._forget(AuditLog.entity_id.in_(these))
         return gone
+
+    def _kept_for(self, records: Any) -> dict[uuid.UUID, int]:
+        """How far this copy had applied everything about each of these records
+        and the notes on it, where a change is kept here and not applied. Asked
+        before their history goes: the purge logged after says what it had not
+        seen (`_base_seqs`), and by then nothing here is left to tell."""
+        waits = (AuditLog.hub_seq.is_not(None), UNSETTLED)
+        rows = [
+            *self._s.execute(
+                select(AuditLog.entity_id, AuditLog.hub_seq).where(
+                    *waits, AuditLog.entity_id.in_(records)
+                )
+            ),
+            *self._s.execute(
+                select(RecordNote.record_id, AuditLog.hub_seq)
+                .join(AuditLog, AuditLog.entity_id == RecordNote.id)
+                .where(*waits, RecordNote.record_id.in_(records))
+            ),
+        ]
+        out: dict[uuid.UUID, int] = {}
+        for record, seq in rows:
+            out[record] = min(out.get(record, seq), seq - 1)
+        return out
 
     def forget_records_in(
         self,
@@ -1131,7 +1167,8 @@ class LocalAuditRepository:
         it. It leaves no tombstone (the feed brings them), and what this one
         did to those records and has not sent stays: sent, it is refused, and
         the person is told."""
-        if (dataset_id is None) == (schema_id is None):
+        container = dataset_id or schema_id
+        if container is None or (dataset_id and schema_id):
             raise ValueError("forget_records_in takes a collection or a kind")
         members = select(Record.id).where(
             Record.dataset_id == dataset_id
@@ -1141,6 +1178,8 @@ class LocalAuditRepository:
         theirs = AuditLog.entity_id.in_(members)
         if elsewhere:
             return self._forget(theirs, not_(_unsent(AuditLog)))
+        if unseen := self._kept_for(members):
+            self._unseen[container] = min(unseen.values())
         stones = [] if self._follows() else self._s.scalars(members).all()
         kept = [getattr(Record, key) for key in TOMBSTONE_KEYS]
         gone = self._forget(theirs)

@@ -840,7 +840,11 @@ def _feed_for(call: Peer, after: int, limit: int, mark: str | None) -> FeedPage:
             if (e := entry_for(call.protocol, entry)) is not None
         ]
         if kept or not page.more or not page.entries:
-            return FeedPage(kept, page.head_seq, page.more, mark=page.mark, reset=reset)
+            # (`mark` is of the last change read, sent or not: so is `through`)
+            read = page.entries[-1].hub_seq if page.entries else None
+            return FeedPage(
+                kept, page.head_seq, page.more, page.through or read, page.mark, reset
+            )
         page = svc.feed(page.entries[-1].hub_seq or after, limit)
 
 

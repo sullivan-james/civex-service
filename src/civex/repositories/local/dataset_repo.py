@@ -3,13 +3,13 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from civex.repositories.local._ids import kept_id
 from civex.repositories.local.record_repo import parent_allows_restore
 from sqlalchemy.orm import Session
 
 from civex.repositories.local._jobs import bulk_delete_jobs
-from civex.db.models import Dataset, Record, WorkflowJob
+from civex.db.models import Dataset, Record, Schema, WorkflowJob
 from civex.domain.dtos import DatasetDTO
 from civex.domain.exceptions import NotFoundError
 
@@ -134,15 +134,25 @@ class LocalDatasetRepository:
     def restore(self, id: uuid.UUID) -> DatasetDTO:
         """Undo delete(): clears the dataset's deleted_at and restores the
         records deleted *with* it -- those stamped with the same moment. A
-        record deleted on its own beforehand stays in Recently Deleted."""
+        record deleted on its own beforehand stays in Recently Deleted. One
+        whose kind is deleted too stays with that: restoring it brings it back."""
         row = self._s.query(Dataset).filter_by(id=id).first()
         if row is None:
             raise NotFoundError(f"Dataset '{id}' not found")
         cascade = self._cascade_query(id, row.deleted_at)
-        row.deleted_at = None
+        stamp, row.deleted_at = row.deleted_at, None
         if cascade is not None:
             cascade.update(
                 {"deleted_at": None, "updated_at": Record.updated_at},
+                synchronize_session=False,
+            )
+            also = select(Schema.deleted_at).where(
+                Schema.id == Record.schema_id, Schema.deleted_at.is_not(None)
+            )
+            self._s.query(Record).filter(
+                Record.dataset_id == id, Record.deleted_at == stamp, also.exists()
+            ).update(
+                {"deleted_at": also.scalar_subquery(), "updated_at": Record.updated_at},
                 synchronize_session=False,
             )
         self._s.flush()
@@ -158,13 +168,15 @@ class LocalDatasetRepository:
         """The records restoring the collection brings back: deleted with it,
         and not beneath a record still deleted on its own (see
         `parent_allows_restore`). A parent deleted with the collection comes
-        back with it, so its children may too."""
+        back with it, so its children may too. Nor one whose kind is
+        deleted."""
         if deleted_at is None:
             return None
         return self._s.query(Record).filter(
             Record.dataset_id == id,
             Record.deleted_at == deleted_at,
             parent_allows_restore(Record, deleted_at),
+            Record.schema_id.in_(select(Schema.id).where(Schema.deleted_at.is_(None))),
         )
 
     def purge(self, id: uuid.UUID) -> None:

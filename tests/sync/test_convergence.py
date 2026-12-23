@@ -12,12 +12,22 @@ from civex.testing.convergence import act, populate, scenario
 
 from .known_seeds import CONVERGENCE, seeds
 
-SEEDS = seeds(CONVERGENCE, also=(62, 77))
+SEEDS = seeds(CONVERGENCE, also=(62, 77, 90))
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_devices_end_up_agreeing_whatever_the_order(project, seed):
     problems = scenario(project, project("authority"), seed)
+    assert not problems, f"seed {seed}:\n" + "\n".join(problems)
+
+
+# Seeds of the rough form that found a bug once.
+ROUGH = (59, 78, 160, 246, 398, 484, 493, 592, 605)
+
+
+@pytest.mark.parametrize("seed", seeds({}, also=ROUGH))
+def test_devices_agree_though_collections_go_and_people_work_meanwhile(project, seed):
+    problems = scenario(project, project("authority"), seed, rough=True)
     assert not problems, f"seed {seed}:\n" + "\n".join(problems)
 
 

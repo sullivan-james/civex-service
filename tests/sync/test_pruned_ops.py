@@ -144,7 +144,7 @@ def test_a_things_numbered_changes_are_read_through_their_index(pair, authority)
             call(repo)
         finally:
             event.remove(engine, "before_cursor_execute", capture)
-        statement, parameters = seen[0]
+        statement, parameters = seen[-1]  # (what comes first numbers local edits)
         rows = (
             repo._s.connection()
             .exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters)

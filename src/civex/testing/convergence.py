@@ -140,6 +140,29 @@ def scratch(ctx, step: int) -> None:
     ctx.record_svc.move("study", ids=[str(record.id)])
 
 
+def act_roughly(ctx, rng: random.Random, step: int) -> None:
+    """`act`, with whole collections made, deleted, restored and deleted for
+    good while others move records in and out of them (`study` stays: a device
+    may read nothing else)."""
+    if rng.random() > 0.25:
+        return act(ctx, rng, step)
+    try:
+        gone = sorted(c.name for c in ctx.collection_svc.list_deleted())
+        live = [n for n in _collections(ctx) if n != "study"]
+        what = rng.choice(["make", "delete", "delete", "restore", "purge"])
+        if what == "make":
+            ctx.collection_svc.create(f"made{step}")
+        elif what == "delete" and live:
+            ctx.collection_svc.delete(rng.choice(live))
+        elif what == "restore" and gone:
+            ctx.collection_svc.restore(rng.choice(gone))
+        elif what == "purge" and gone:
+            ctx.collection_svc.purge(rng.choice(gone))
+        ctx.commit()
+    except CivexError:
+        ctx._session.rollback()  # a thing a person couldn't do right now
+
+
 def act(ctx, rng: random.Random, step: int) -> None:
     """One random thing a person might do on this device."""
     choice = rng.choice(["records", "records", "records", "move", "rename", "unit"])
@@ -206,6 +229,8 @@ class Intended:
     def __init__(self) -> None:
         # (record, what of it) -> the values given and not replaced since
         self._stand: dict[tuple[str, str], list[Any]] = {}
+        # (record, what of it) -> who wrote which value over which
+        self._wrote: dict[tuple[str, str], list[tuple[str, Any, Any]]] = {}
 
     @staticmethod
     def _records(ctx) -> dict[str, dict[str, Any]]:
@@ -224,12 +249,49 @@ class Intended:
             for what in was.keys() | now.keys():
                 if was.get(what) == now.get(what):
                     continue
+                self._wrote.setdefault((rid, what), []).append(
+                    (ctx.config.project_root.name, was.get(what), now.get(what))
+                )
                 stand = self._stand.setdefault((rid, what), [])
                 for value in (was.get(what), now.get(what)):
                     if value in stand:
                         stand.remove(value)
                 if now.get(what) is not None:
                     stand.append(now[what])
+
+    def _there_and_back(self, key: tuple[str, str], value: Any, held: Any) -> bool:
+        """One device changed `value` to `held` and back (or the reverse) while
+        another made one of the two changes. An edit goes in where the value is
+        still, or again, the one it started from (`domain/merge.py`), so either
+        may be what stays, and nobody is told. Narrow on purpose: the same two
+        values, one device having written both."""
+        wrote = self._wrote.get(key, [])
+        there = {who for who, was, now in wrote if (was, now) == (value, held)}
+        back = {who for who, was, now in wrote if (was, now) == (held, value)}
+        if there & back and len(there | back) > 1:
+            return True
+        # Or another left it and somebody brought it back, neither being the
+        # writes that took one device from `value` to `held`.
+        for one in {who for who, _, _ in wrote}:
+            rest, at = list(wrote), value
+            for w in [w for w in wrote if w[0] == one]:
+                if w[1] == at and at != held:
+                    rest.remove(w)
+                    at = w[2]
+            if (
+                at == held
+                and any(was == value for _, was, _ in rest)
+                and any(now == value for _, _, now in rest)
+            ):
+                return True
+        return False
+
+    def _thought_better(self, key: tuple[str, str], value: Any) -> bool:
+        """Whoever wrote it wrote another value over what they found there
+        later: where it was refused, the item to review is about the later one."""
+        wrote = self._wrote.get(key, [])
+        last = {who: now for who, _, now in wrote}
+        return all(last[who] != value for who, _, now in wrote if now == value)
 
     def lost(self, authority, devices) -> list[str]:
         """The writes that stand but are neither on the authority nor in what a
@@ -249,6 +311,10 @@ class Intended:
             for value in stand
             if held.get(rid, {}).get(what) != value
             and (rid not in told if what[0] == "@" else value not in told.get(rid, []))
+            and not (rid in told and self._thought_better((rid, what), value))
+            and not self._there_and_back(
+                (rid, what), value, held.get(rid, {}).get(what)
+            )
         ]
 
 
@@ -341,13 +407,15 @@ def play(
     act: Callable[[Any, random.Random, int], None],
     steps: int,
     watch: Callable[[Any, Callable[[], None]], None] = lambda ctx, do: do(),
+    busy: bool = False,
 ) -> list[tuple[Any, Any]]:
     """The run both scenarios share: three devices, a fourth that works
     offline and syncs only at the end and a fifth that may read `study` only,
     acting and syncing at random while the authority now and then thins its
     history or changes a unit. Returns each device with what it must end up
     equal to: the authority, or for the fifth what it may read of it. `watch`
-    is given each thing done, to do it."""
+    is given each thing done, to do it. `busy`: people go on working on a
+    device while it syncs."""
     first = device(project, authority, "d1", flaky=True)
     populate(first)
     connect(first)
@@ -382,25 +450,45 @@ def play(
                     rng.choice(["push", "feed", "hello"]),
                     rng.choice(["refuse", "lose_reply"]),
                 )
+            if busy:
+                does = act_in_study if who is limited else act
+
+                def meanwhile(who=who, does=does, step=step) -> None:
+                    if rng.random() < 0.2:
+                        watch(who, partial(does, who, rng, step))
+
+                flaky(who).meanwhile = meanwhile
             try:
                 who.sync_svc.sync()
             except SyncError as e:
                 if e.status == 500 or not e.retryable:
                     raise  # a fault, not the network: sync would stop here
                 # the network dropped it; it will be retried
+            finally:
+                flaky(who).meanwhile = None
 
     quiesce([*syncing, lagging])
     view.commit()
     return [(d, authority) for d in (*devices, lagging)] + [(limited, view)]
 
 
-def scenario(project, authority, seed, steps: int = 40) -> list[str]:
+def scenario(
+    project, authority, seed, steps: int = 40, rough: bool = False
+) -> list[str]:
     """Run the whole scenario against `authority` (any `AppContext`: a project
     in a folder, or one a host built its own way) and return every way a
-    device's copy differs from it afterwards, and every write lost to all."""
+    device's copy differs from it afterwards, and every write lost to all.
+    `rough`: whole collections come and go, and people work as devices sync."""
     meant = Intended()
     played = play(
-        project, authority, random.Random(seed), populate, act, steps, meant.watch
+        project,
+        authority,
+        random.Random(f"rough-{seed}") if rough else random.Random(seed),
+        populate,
+        act_roughly if rough else act,
+        steps,
+        meant.watch,
+        busy=rough,
     )
     problems = [p for ctx, against in played for p in unexplained(against, ctx)]
     problems += meant.lost(authority, [ctx for ctx, _ in played])

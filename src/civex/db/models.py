@@ -690,7 +690,7 @@ class AuditLog(Base):
         # The changes from the authority not settled yet (held for a push, or
         # an action still arriving): almost always none, so asking is a lookup
         # (migration e8c1b4d7a925). A query uses it by repeating this condition
-        # (`sync_repo._UNSETTLED`).
+        # (`audit_repo.UNSETTLED`).
         Index(
             "ix_audit_log_unsettled",
             "hub_seq",

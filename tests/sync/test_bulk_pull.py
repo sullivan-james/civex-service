@@ -46,6 +46,8 @@ def _utc(value: str) -> str:
     if value == "None":
         return value
     at = datetime.fromisoformat(value)
+    if at.tzinfo is None:  # (SQLite: UTC, and doesn't say so)
+        at = at.replace(tzinfo=timezone.utc)
     return at.astimezone(timezone.utc).replace(tzinfo=None).isoformat()
 
 
@@ -171,7 +173,7 @@ def test_creates_edits_deletes_and_restores_end_as_one_at_a_time_does(
     t.same()
     assert spy[id(service(t.new))] > 40
     assert id(service(t.old)) not in spy or spy[id(service(t.old))] == 0
-    live = {r[0] for r in dump(t.new)["records"] if r[-1] == "None"}
+    live = {r[0].replace("-", "") for r in dump(t.new)["records"] if r[-1] == "None"}
     assert len(live) == 31 - 15  # (the study's own record too)
 
 
@@ -446,7 +448,7 @@ def test_an_action_of_ten_with_its_last_member_changed_here_is_held_whole(
         assert a[name] == b[name], name
     held = [r for r in dump(t.new)["audit_log"] if r[-1] == "held"]
     assert len(held) == 10  # (the other tree went in)
-    live = {r[0] for r in dump(t.new)["records"] if r[-1] == "None"}
+    live = {r[0].replace("-", "") for r in dump(t.new)["records"] if r[-1] == "None"}
     assert parent.replace("-", "") in live and other.replace("-", "") not in live
 
 
@@ -478,7 +480,7 @@ def test_a_superseded_change_inside_a_run_is_kept_not_applied(
     assert (
         spy[id(service(t.new))] == 12 + 11
     )  # (the creates; 5, then 6 after the odd one)
-    live = {r[0] for r in dump(t.new)["records"] if r[-1] == "None"}
+    live = {r[0].replace("-", "") for r in dump(t.new)["records"] if r[-1] == "None"}
     assert odd.replace("-", "") in live and len(live) == 2
 
 

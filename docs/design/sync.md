@@ -21,6 +21,16 @@ WAITING -> every page, and after every push -> try again from the first kept cha
 
 There is no "could not apply, moved on". A `waiting` item is never stored knowledge: after each pull the items are made to match the changes still kept, so one can't outlive its cause, nor a kept change lack one. Nobody settles it; it says what it waits for. A purge step makes the ones before it moot.
 
+Three things must not overtake a kept change:
+
+- **The delete or purge of its collection or kind** (`_overtakes`): deleting takes what is in it *here*, and the kept change may be the record leaving. It waits too.
+- **A copy made while the person works** (`_keep_unsent`): what they changed since the copy began is left, and the authority's state is kept behind it.
+- **The device's own change, seen in the feed before its answer** (`mark_seq`): a lost answer. Only the answer says what clashed, so the change stays pending and is sent again; the authority repeats what it said.
+
+What is unsent is asked again before each page is written (feed or copy), never once for a whole pass: people work while a page is on its way. A purge says what it had not seen *before* it erases the history that shows it (`_kept_for`).
+
+A change to something this copy let go of (it was in a collection purged here, and had left it on the authority) can never go in: the device copies again (`_let_go_of`).
+
 **A refused schema or field change is parked.** The authority's answer carries what it holds of the thing; the device takes that (a thing the authority never had goes to the trash) and the refused version stays in the open item. *Retry* (the person, or the device itself with growing gaps) sends it again without putting it in the live tables; it goes in when it is accepted.
 
 | Path that writes what the authority says | Through `_bring_in`? |
@@ -30,9 +40,9 @@ There is no "could not apply, moved on". A `waiting` item is never stored knowle
 | what a refused structure change is put back to (`_park`), one thing of a copy (`_join_one`) | write a state, not a change; one that can't go in is kept as a change and is then WAITING like any other |
 | the copy itself: join, copy again, a newly readable collection (`_copy_state`, `_copy_again`, `_copy_collection`) | C5: needs one read of "what changed after N, as it is now", each item handed to `_bring_in` as a change numbered by its thing; then their in-memory `waiting` lists, the purge of what was not listed and `_write_page` go |
 
-**A purge is guarded.** It carries how far its device had read (`base_seq`, as a record's delete does). If anyone else changed the thing, or anything that would go with it, after that, the authority refuses it like a delete that met an edit: the thing stays, the device gets it back, and an item says so. A purge the authority takes is published member by member: each record that went leaves its own tombstone.
+**A purge is guarded.** It carries how far its device had read (`base_seq`, as a record's delete does). If anyone else changed the thing, or anything that would go with it, after that, the authority refuses it like a delete that met an edit: the thing stays, the device gets it back, and an item says so. It is never sent again (no *Retry*): it would take what was done since. A purge the authority takes is published member by member: each record that went leaves its own tombstone.
 
-**Every feed page says whether the reader can go on from where it is.** The device sends its cursor and the mark of the change it stopped at (`FeedPage.mark`). In the transaction that reads the page, the authority compares: a cursor below `feed_floor` (`reset = "floor"`), or past the head or at a number that is now another change, i.e. the authority was restored from a backup (`reset = "log"`), means the device copies again instead of taking the page. A number whose change is no longer held can't be compared and is trusted. After `"log"` what the authority no longer has is sent to it again, never removed.
+**Every feed page says whether the reader can go on from where it is.** The device sends its cursor and the mark of the change it stopped at (`FeedPage.mark`). Once the page is read (history can be thinned while it is, and `feed_floor` rises with it), the authority compares: a cursor below `feed_floor` (`reset = "floor"`), or past the head or at a number that is now another change, i.e. the authority was restored from a backup (`reset = "log"`), means the device copies again instead of taking the page. A number whose change is no longer held can't be compared and is trusted. After `"log"` what the authority no longer has is sent to it again, never removed.
 
 ### Sync
 
