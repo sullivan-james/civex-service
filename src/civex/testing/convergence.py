@@ -25,6 +25,7 @@ from civex.domain.exceptions import CivexError, ValidationError
 from civex.domain.permissions import Permissions
 from civex.domain.sync import SyncError
 
+from civex.testing.versions import versions_wrong
 from civex.testing.peers import connect, device, flaky, snapshots
 
 UNITS = ("m", "cm", "mm")
@@ -492,5 +493,6 @@ def scenario(
     )
     problems = [p for ctx, against in played for p in unexplained(against, ctx)]
     problems += meant.lost(authority, [ctx for ctx, _ in played])
+    problems += versions_wrong(authority)
     played[-1][1].close()
     return problems

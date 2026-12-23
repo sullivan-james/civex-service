@@ -150,6 +150,7 @@ def _add_sync_state(ctx: AppContext) -> None:
     tables (and the project id, which moves with the data) are compared too."""
     import uuid
 
+    from civex.db.models import EntityDeparture, EntityVersion
     from civex.domain.sync import OpResult, SyncEntry
 
     from civex import keys
@@ -199,6 +200,14 @@ def _add_sync_state(ctx: AppContext) -> None:
     ctx.sync_repo.note_server_lacks(["cd" * 32])  # one it said it hasn't got
     ctx.sync_repo.ignore_missing(["ef" * 32])  # a lost file chosen to be ignored
     ctx.sync_repo.note_seed_acked([uuid.uuid4()], 7)  # a first-upload change answered
+    # What an authority keeps of each thing's latest change.
+    gone, left = uuid.uuid4(), uuid.uuid4()
+    ctx._session.add(
+        EntityVersion(
+            id=gone, kind="record", first_seq=1, last_seq=2, gone=True, was_in=left
+        )
+    )
+    ctx._session.add(EntityDeparture(record_id=gone, dataset_id=left, seq=2))
 
 
 def _add_storage_transfer(ctx: AppContext) -> None:

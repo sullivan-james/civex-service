@@ -293,9 +293,7 @@ class SyncAuthorityService:
         limit = max(1, min(limit, SNAPSHOT_PAGE_MAX))
         budget = SNAPSHOT_PAGE_BYTES if limit > 500 else None
         if left_after is not None:
-            # Never before what this authority still holds history of: a request
-            # to look back over all of it is not a thing a device needs.
-            left_after = max(left_after, self._repo.meta().feed_floor)
+            left_after = max(left_after, self._repo.versions())
         if dataset is not None and not self._scope().sees(dataset):
             # A collection the caller may not read is asked about like one that
             # is not there: an empty page, never what once lived in it.

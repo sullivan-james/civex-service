@@ -48,14 +48,13 @@ from civex.db.models import (
     SyncLoginRequest,
     AuditBatch,
     AuditLog,
-    Dashboard,
     Dataset,
+    EntityDeparture,
     RecordNote,
     Field,
     FileReference,
     Record,
     RecordReference,
-    Schema,
     SeedAck,
     ServerFile,
     ServerLack,
@@ -64,7 +63,6 @@ from civex.db.models import (
     SyncInvite,
     SyncMeta,
     SyncOp,
-    View,
     _UTCDateTime,
     insert_record_refs,
 )
@@ -77,6 +75,7 @@ from civex.domain.merge import value_at
 from civex.domain.naming import MAX_NAME_LENGTH
 from civex.domain.sync_page import ACTION_ENTRIES_MAX, budget, take
 from civex.domain import units
+from civex.repositories.local import _versions
 from civex.repositories.local import _unit_stamps as unit_stamps
 from civex.domain.sync import (
     values_set,
@@ -109,15 +108,7 @@ from civex.repositories.local.view_repo import _to_dto as _view_dto
 
 log = logging.getLogger(__name__)
 
-_MODELS: dict[str, Any] = {
-    "schema": Schema,
-    "field": Field,
-    "dataset": Dataset,
-    "view": View,
-    "dashboard": Dashboard,
-    "record": Record,
-    "note": RecordNote,
-}
+_MODELS = _versions.KINDS
 # The kinds of which only one may have a name, and within what (None: the project).
 _NAMED: dict[str, str | None] = {
     "schema": None,
@@ -2281,19 +2272,19 @@ class LocalSyncRepository:
         rows = query.order_by(model.created_at, model.id).limit(limit).all()
         return self._dicts(kind, rows)
 
+    def versions(self) -> int:
+        """Bring what is kept of each thing's latest change up to now
+        (`_versions.fold`), whoever is asking. Returns the number below which
+        what went or moved may not be known (`sync_meta.versions_from`)."""
+        _versions.fold(self._s)
+        return self._meta_row().versions_from or 0
+
     @staticmethod
     def _left(dataset: uuid.UUID, after: int) -> Any:
-        """The records some numbered change after `after` took, or may have
-        taken, out of `dataset`: those whose change names it as where the
-        record was. Superset-safe: the caller keeps only what is elsewhere now."""
-        where = str(dataset)
-        return select(AuditLog.entity_id).where(
-            AuditLog.entity_type == "record",
-            AuditLog.hub_seq > after,
-            or_(
-                AuditLog.delta[("dataset_id", "before")].as_string() == where,
-                AuditLog.old_data["dataset_id"].as_string() == where,
-            ),
+        """The records moved out of `dataset` after number `after`. (They may
+        be back: the caller keeps only what is elsewhere now.)"""
+        return select(EntityDeparture.record_id).where(
+            EntityDeparture.dataset_id == dataset, EntityDeparture.seq > after
         )
 
     def record_seed_order(self) -> list[str]:
