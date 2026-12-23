@@ -1,10 +1,12 @@
 import { Plus, X } from 'lucide-react'
 import { Button, Input } from '../../ui'
+import type { StepInfo } from '../../../api/steps'
+import { portNames } from '../../../utils/stepPorts'
 import { slugify } from '../../../utils/naming'
 import {
-  INPUT_SOURCE,
-  renameRef,
+  renamePort,
   type DraftInput,
+  type PortKind,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
 
@@ -23,22 +25,25 @@ function keyFor(label: string, taken: string[]): string {
   return key
 }
 
-/** The values a workflow asks for when someone starts it by hand: a label and
- * a default each. Steps read one as `__input__.<key>`; the key follows the
- * label, and the steps that read it follow the key. */
+const ADD: [PortKind, string][] = [
+  ['value', 'A value'],
+  ['files', 'Files'],
+  ['table', 'A table'],
+]
+
+/** What a workflow asks for when someone starts it by hand: a label each, and
+ * a value's default. Steps get one by its name, which follows the label. */
 export function AsksSection({
   draft,
+  infos,
   onChange,
 }: {
   draft: WorkflowDraft
+  infos: StepInfo[]
   onChange: (patch: Partial<WorkflowDraft>) => void
 }) {
-  const values = draft.inputs.filter((i) => i.type === 'value')
-  // Files a step asks for are given under the step's id, in the same place.
-  const others = (key: string) => [
-    ...draft.inputs.map((i) => i.key).filter((k) => k !== key),
-    ...draft.steps.map((s) => s.id),
-  ]
+  const others = (key: string) =>
+    portNames(draft.steps, draft.inputs, infos).filter((k) => k !== key)
 
   const change = (key: string, patch: Partial<DraftInput>) => {
     let to = key
@@ -47,36 +52,38 @@ export function AsksSection({
       i.key === key ? { ...i, ...patch, key: to } : i,
     )
     if (to === key) return onChange({ inputs })
-    const steps = renameRef(
-      draft.steps,
-      `${INPUT_SOURCE}.${key}`,
-      `${INPUT_SOURCE}.${to}`,
-    )
+    const steps = renamePort(draft.steps, key, to)
     onChange({ inputs, steps })
   }
 
   return (
     <div className="space-y-2">
-      {values.map((v, n) => (
+      {draft.inputs.map((v, n) => (
         // By place, not key: the key follows the label as it is typed.
         <div key={n} className="flex items-center gap-2">
           <Input
             size="sm"
-            aria-label="Value"
-            placeholder="Threshold"
+            aria-label={`Name of the ${v.type}`}
+            placeholder={v.type === 'value' ? 'Threshold' : 'Recordings'}
             value={v.label}
             onChange={(e) => change(v.key, { label: e.target.value })}
           />
-          <span className="text-xs text-fg-muted">default</span>
-          <Input
-            size="sm"
-            aria-label={`Default for ${v.label || v.key}`}
-            className="w-28"
-            value={v.default == null ? '' : String(v.default)}
-            onChange={(e) =>
-              change(v.key, { default: asDefault(e.target.value) })
-            }
-          />
+          {v.type === 'value' ? (
+            <>
+              <span className="text-xs text-fg-muted">default</span>
+              <Input
+                size="sm"
+                aria-label={`Default for ${v.label || v.key}`}
+                className="w-28"
+                value={v.default == null ? '' : String(v.default)}
+                onChange={(e) =>
+                  change(v.key, { default: asDefault(e.target.value) })
+                }
+              />
+            </>
+          ) : (
+            <span className="text-xs text-fg-muted">{v.type}</span>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -89,26 +96,31 @@ export function AsksSection({
           </Button>
         </div>
       ))}
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() =>
-          onChange({
-            inputs: [
-              ...draft.inputs,
-              {
-                key: keyFor('value', others('')),
-                type: 'value',
-                label: '',
-                default: null,
-              },
-            ],
-          })
-        }
-      >
-        <Plus size={14} aria-hidden /> A value to ask for when it’s started by
-        hand
-      </Button>
+      <p className="flex flex-wrap items-center gap-1 text-sm">
+        <span className="text-fg-muted">Ask for</span>
+        {ADD.map(([type, label]) => (
+          <Button
+            key={type}
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              onChange({
+                inputs: [
+                  ...draft.inputs,
+                  {
+                    key: keyFor(type, others('')),
+                    type,
+                    label: '',
+                    ...(type === 'value' ? { default: null } : {}),
+                  },
+                ],
+              })
+            }
+          >
+            <Plus size={14} aria-hidden /> {label}
+          </Button>
+        ))}
+      </p>
     </div>
   )
 }

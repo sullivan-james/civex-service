@@ -1,5 +1,4 @@
 import type { RunRow, RunStepDetail } from '../api/workflows'
-import { APPLY_PLUGIN } from './runSummary'
 import { stepName } from '../utils/workflowFlow'
 
 /** How a row on a run's page looks: grey waiting, amber going, green done,
@@ -35,7 +34,7 @@ export const notStarted = (run: RunRow) =>
     run.stage === 'no_runner' ||
     run.stage === 'waiting_for_runner')
 
-const PROGRAM = 'civex.step'
+const PROGRAM = 'run'
 
 const STATE: Record<string, RowState> = {
   pending: 'waiting',
@@ -76,9 +75,7 @@ function warned(run: RunRow, st: RunStepDetail): boolean {
 
 export function runRows(run: RunRow): RunPageRow[] {
   const active = run.status === 'pending' || run.status === 'running'
-  const all = run.steps ?? []
-  const saving = all.filter((s) => s.plugin === APPLY_PLUGIN)
-  const steps = all.filter((s) => s.plugin !== APPLY_PLUGIN)
+  const steps = run.steps ?? []
   const records = run.total ?? (run.batch_size > 1 ? run.batch_size : null)
   const rows: RunPageRow[] = [
     {
@@ -142,7 +139,7 @@ export function runRows(run: RunRow): RunPageRow[] {
     })
   }
 
-  rows.push(saveRow(run, steps, saving[0], active))
+  rows.push(saveRow(run, steps, active))
   return rows
 }
 
@@ -157,14 +154,12 @@ function endState(run: RunRow): RowState {
 function saveRow(
   run: RunRow,
   steps: RunStepDetail[],
-  apply: RunStepDetail | undefined,
   active: boolean,
 ): RunPageRow {
   const base = {
     id: SAVE,
     kind: 'save' as const,
-    seconds: run.saving_seconds ?? apply?.duration_seconds ?? null,
-    step: apply,
+    seconds: run.saving_seconds ?? null,
   }
   if (run.status === 'review')
     return { ...base, label: 'Waiting for review', state: 'warning' }
@@ -186,8 +181,6 @@ function saveRow(
           ? `${Math.min(going.done, going.total).toLocaleString()} of ${going.total.toLocaleString()} records`
           : undefined,
     }
-  if (apply && apply.status !== 'pending')
-    return { ...base, label, state: STATE[apply.status] ?? 'waiting' }
   if (active)
     return { ...base, label, state: stepsDone ? 'running' : 'waiting' }
   if (run.status === 'completed') return { ...base, label, state: 'done' }

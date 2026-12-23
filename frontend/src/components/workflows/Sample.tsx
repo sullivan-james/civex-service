@@ -50,13 +50,13 @@ interface Recent {
 }
 
 interface Value {
-  /** The real record every Run uses: the one chosen, else the newest that has
+  /** The real record every Run uses: the one chosen, else the first that has
    * what the workflow starts on. Null while none is known, and while a
    * made-up record is used instead (it is no record anywhere else). */
   id: string | null
   /** Whether there is something to test on: a real record or a made-up one. */
   canTest: boolean
-  /** The record chosen by the person (null: the newest one is used). */
+  /** The record chosen by the person (null: the first one is used). */
   chosen: string | null
   set: (id: string | null, name?: string | null) => void
   /** A record made up to test on instead of a real one; kept while the page
@@ -227,15 +227,15 @@ function remembered(stem: string): { id: string | null; recent: Recent[] } {
   }
 }
 
-/** The newest record of the kind that holds every field the workflow starts
+/** A record of the kind that holds every field the workflow starts
  * on (so the sample is one it can run on). */
-function useNewest(schema: string, needs: string[]) {
+function useFirstRecord(schema: string, needs: string[]) {
   return useQuery({
-    queryKey: ['workflow-sample-newest', schema, needs],
+    queryKey: ['workflow-sample-first', schema, needs],
     queryFn: async () => {
-      // The newest record that holds what the workflow starts on; when none
-      // holds all of it (or the list can't be asked that way), the newest.
-      const ask = (filtered: boolean, sorted: boolean) =>
+      // One that holds what the workflow starts on; when none holds all of it,
+      // any.
+      const ask = (filtered: boolean) =>
         recordsApi
           .listAll({
             schema,
@@ -249,20 +249,13 @@ function useNewest(schema: string, needs: string[]) {
                     })),
                   }
                 : null,
-            ...(sorted
-              ? { sort: [{ field: 'updated_at', direction: 'desc' as const }] }
-              : {}),
             limit: 1,
           })
           .then(
             (page) => page.items[0] ?? null,
             () => null,
           )
-      return (
-        (needs.length ? await ask(true, true) : null) ??
-        (await ask(false, true)) ??
-        (await ask(false, false))
-      )
+      return (needs.length ? await ask(true) : null) ?? (await ask(false))
     },
     enabled: !!schema,
     staleTime: 60_000,
@@ -295,7 +288,7 @@ export function SampleProvider({
     setKeptFor(stem)
     setKept(remembered(stem))
   }
-  const newest = useNewest(schema, needs)
+  const first = useFirstRecord(schema, needs)
   const [steps, setSteps] = useState<Record<string, StepRan>>({})
   const [changes, setChanges] = useState<Value['changes']>(null)
   const [last, setLast] = useState<Value['last']>(null)
@@ -323,7 +316,7 @@ export function SampleProvider({
   const [given, setAllGiven] = useState<Record<string, string>>({})
   const qc = useQueryClient()
   const [madeUp, setMadeUpNow] = useState<MadeUpDraft | null>(null)
-  const id = madeUp ? null : (kept.id ?? newest.data?.id ?? null)
+  const id = madeUp ? null : (kept.id ?? first.data?.id ?? null)
 
   const forget = useCallback(() => {
     // Another record: nothing has run for it.
@@ -469,8 +462,6 @@ export function SampleProvider({
               result,
             })
           }
-          void qc.invalidateQueries({ queryKey: ['workflow-sources'] })
-          void qc.invalidateQueries({ queryKey: ['workflow-input-columns'] })
           if (one?.problem) {
             setProblem(one.problem)
             break
@@ -509,7 +500,6 @@ export function SampleProvider({
     [
       id,
       mutateAsync,
-      qc,
       files,
       asksKey,
       valuesKey,
@@ -707,7 +697,7 @@ export function SampleBar({
       : []
   const items: MenuItem[] = [
     {
-      label: `The newest ${s.kind}`,
+      label: `The first ${s.kind}`,
       onClick: () => s.set(null),
     },
     ...s.recent

@@ -1,22 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ScriptGets } from './RunStepFields'
+import { ScriptFiles } from './RunStepFields'
 
-describe('ScriptGets', () => {
-  it('shows what the script was given in the last test, never a secret', async () => {
+describe('ScriptFiles', () => {
+  it('says where each port is, and how a secret is read', async () => {
     render(
-      <ScriptGets
+      <ScriptFiles
         lang="python"
+        io={{
+          gets: [{ name: 'calls', kind: 'table' }],
+          gives: [
+            { name: 'plots', kind: 'files' },
+            { name: 'count', kind: 'value' },
+          ],
+        }}
         secrets={['TOKEN']}
-        given={{ CIVEX_RECORDS: '/work/in/records.jsonl', TOKEN: 'x' }}
       />,
     )
-    await userEvent.click(screen.getByText('What your script gets'))
-    expect(
-      screen.getByText('Last test: /work/in/records.jsonl'),
-    ).toBeInTheDocument()
-    expect(screen.queryByText('Last test: x')).toBeNull()
-    expect(screen.getByText('os.environ["CIVEX_OUT"]')).toBeInTheDocument()
+    await userEvent.click(screen.getByText('Where your script finds things'))
+    for (const text of [
+      'in/calls.csv',
+      'out/plots',
+      'out/count.txt',
+      'os.environ["TOKEN"]',
+    ])
+      expect(screen.getByText(text)).toBeInTheDocument()
   })
 })

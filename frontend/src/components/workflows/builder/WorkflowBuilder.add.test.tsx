@@ -4,16 +4,11 @@ import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { emptyDraft } from '../../../utils/workflowModel'
+import { STEP_INFOS } from '../../../test/stepInfos'
+import { emptyDraft, type DraftStep } from '../../../utils/workflowModel'
 import { ThemeProvider } from '../../../hooks/useTheme'
 import { WorkflowBuilder } from './WorkflowBuilder'
 
-vi.mock('../../../api/workflows', async (original) => ({
-  ...(await original<typeof import('../../../api/workflows')>()),
-  workflowsApi: {
-    sources: vi.fn().mockResolvedValue([]),
-  },
-}))
 vi.mock('../../../api/records', async (original) => ({
   ...(await original<typeof import('../../../api/records')>()),
   recordsApi: { counts: vi.fn().mockResolvedValue({}) },
@@ -56,52 +51,19 @@ describe('Add a step', () => {
     expect(onAdded).toHaveBeenCalledWith('run', 0)
     const next = onChange.mock.calls[0][0]
     expect(next.steps[0].id).toBe('run')
-    expect(next.setup.hub).toEqual({
+    expect(next.environment).toEqual({
       image: DEFAULT_ENVIRONMENT,
-      commands: [],
+      layers: [],
     })
   })
 })
 
-const info = (
-  id: string,
-  name: string,
-  description: string,
-  category = 'work-out',
-) => ({
+const step = (id: string, uses: string): DraftStep => ({
   id,
-  name,
-  description,
-  category,
-  capabilities: [],
-  inputs: [],
-  outputs: [],
-  config_schema: {},
-})
-const PLUGINS = [
-  info(
-    'civex.load_file',
-    'Read a file',
-    'Reads a file of the record. Then more.',
-    'bring-in',
-  ),
-  info(
-    'civex.set_field',
-    'Set a field',
-    'Sets one field of the record.',
-    'save',
-  ),
-  info(
-    'civex.apply@1',
-    'Save to record',
-    'Writes what the code steps above asked to change.',
-  ),
-]
-const step = (id: string, plugin: string) => ({
-  id,
-  plugin,
+  uses,
   config: { keep: id },
-  inputs: { x: `${id}.y` },
+  gets: {},
+  gives: {},
   condition: '',
 })
 
@@ -124,7 +86,7 @@ function mount(
           <WorkflowBuilder
             draft={{ ...emptyDraft(), name: 'W', schema: 'recording', steps }}
             onChange={onChange}
-            plugins={PLUGINS}
+            plugins={STEP_INFOS}
             schemas={[]}
             collections={[]}
             errors={new Map()}
@@ -143,8 +105,8 @@ function mount(
 
 describe('the step chooser', () => {
   it('inserts a step of the chosen kind between two others and touches neither', async () => {
-    const a = step('a', 'civex.load_file')
-    const b = step('b', 'civex.set_field')
+    const a = step('a', 'civex/records')
+    const b = step('b', 'civex/save')
     const { onAdded, onChange, user } = mount([a, b])
     await user.click(
       screen.getByRole('button', { name: 'Insert a step before step 2' }),
@@ -152,27 +114,24 @@ describe('the step chooser', () => {
     const chooser = screen.getByRole('region', { name: 'Choose a step' })
     // Each kind says what it does in one line.
     expect(
-      within(chooser).getByText('Reads a file of the record.'),
+      within(chooser).getByText(/^Records of one kind as a table/),
     ).toBeTruthy()
-    expect(within(chooser).getByRole('group', { name: 'Code' })).toBeTruthy()
-    await user.click(
-      within(chooser).getByRole('button', { name: /^Set a field/ }),
-    )
+    await user.click(within(chooser).getByRole('button', { name: /^Save/ }))
     const next = onChange.mock.calls[0][0]
     expect(next.steps.map((s: { id: string }) => s.id)).toEqual([
       'a',
-      'set_a_field',
+      'save',
       'b',
     ])
-    expect(next.steps[1].plugin).toBe('civex.set_field')
+    expect(next.steps[1].uses).toBe('civex/save')
     expect(next.steps[0]).toEqual(a)
     expect(next.steps[2]).toEqual(b)
-    expect(onAdded).toHaveBeenCalledWith('set_a_field', 1)
+    expect(onAdded).toHaveBeenCalledWith('save', 1)
     expect(screen.queryByRole('region', { name: 'Choose a step' })).toBeNull()
   })
 
   it('offers a place before the first step and after the last', async () => {
-    const { onChange, user } = mount([step('a', 'civex.load_file')])
+    const { onChange, user } = mount([step('a', 'civex/records')])
     await user.click(
       screen.getByRole('button', { name: 'Insert a step before step 1' }),
     )
@@ -185,14 +144,14 @@ describe('the step chooser', () => {
   it('finds a kind by its name or what it does', async () => {
     const { onChange, user } = mount([])
     await user.click(screen.getByRole('button', { name: /^Add a step/ }))
-    await user.type(screen.getByLabelText('Search steps'), 'asked to change')
+    await user.type(screen.getByLabelText('Search steps'), 'all together')
     const chooser = screen.getByRole('region', { name: 'Choose a step' })
     expect(
       within(chooser)
         .getAllByRole('button', { name: /^(?!Cancel)/ })
         .map((b) => b.textContent),
     ).toEqual([
-      'Save to recordWrites what the code steps above asked to change.',
+      'SaveSaves rows or files as records, all together when the run ends.',
     ])
     await user.clear(screen.getByLabelText('Search steps'))
     await user.type(screen.getByLabelText('Search steps'), 'nothing like it')
@@ -202,7 +161,7 @@ describe('the step chooser', () => {
 
   it('makes nothing on Cancel or Escape', async () => {
     const { onChange, onAdded, user } = mount(
-      [step('a', 'civex.load_file')],
+      [step('a', 'civex/records')],
       'all',
     )
     await user.click(screen.getByRole('button', { name: /^Add a step/ }))

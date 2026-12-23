@@ -8,7 +8,6 @@ import { ArrowDown, MoreVertical, Play, Settings } from '../../ui/icons'
 import type { DraftStep, WorkflowDraft } from '../../../utils/workflowModel'
 import { isCode } from '../../../utils/workflowModel'
 import {
-  shortPreview,
   summaryLine,
   stepTitle,
   type StepFlow as Flow,
@@ -16,10 +15,10 @@ import {
 import { runKey, useSample, type LiveSeen, type StepRan } from '../Sample'
 import { StepGave } from './StepGave'
 import { firstLine } from '../../../utils/stepGave'
-import { findSource, useSources } from '../editor/SourceChooser'
+import { SAVE } from '../../../utils/stepPorts'
 import type { Schema } from '../../../api/schemas'
 import { displayLabel } from '../../../utils/naming'
-import { StepFlow, type FlowFocus } from './StepFlow'
+import { StepFlow } from './StepFlow'
 import { stepColor } from '../../../utils/stepColors'
 
 /** The time now, ticking each second while `on`. */
@@ -83,7 +82,6 @@ export function StepNumber({ n }: { n: number }) {
 function StepState({
   ran,
   stale,
-  fallback,
   running,
   waiting,
   since,
@@ -93,8 +91,6 @@ function StepState({
 }: {
   ran?: StepRan
   stale: boolean
-  /** What the server remembers of an earlier test, when this page has none. */
-  fallback?: 'ran' | 'stale' | 'new'
   running: boolean
   /** Its turn comes after the step running now. */
   waiting?: boolean
@@ -180,11 +176,7 @@ function StepState({
           ? ['–', 'Skipped']
           : status === 'success'
             ? ['✓', `Tested in ${ran!.exec.duration_seconds.toFixed(1)} s`]
-            : fallback === 'ran'
-              ? ['✓', 'Tested']
-              : fallback === 'stale'
-                ? ['●', 'Out of date']
-                : ['○', 'Not tested']
+            : ['○', 'Not tested']
   return (
     <span
       className={`text-xs ${status === 'failed' && !stale ? 'text-danger' : 'text-fg-muted'}`}
@@ -206,21 +198,13 @@ const NEEDS = (
   </Badge>
 )
 
-/** What is set up before the steps, in a line: the hub's image and how many
- * commands each place runs. */
+/** What is set up before the steps, in a line: the image and how many lines
+ * are added to it. */
 function setupLine(draft: WorkflowDraft): string {
-  const lines = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`
-  const { hub } = draft.setup
-  const parts = [
-    ...(hub
-      ? [
-          hub.commands.length
-            ? `${hub.image} · ${lines(hub.commands.length)}`
-            : hub.image,
-        ]
-      : []),
-  ]
-  return parts.join(' · ') || 'Nothing to set up'
+  const env = draft.environment
+  if (!env) return 'Nothing to set up'
+  const n = env.layers.length
+  return n ? `${env.image} · ${n} ${n === 1 ? 'line' : 'lines'}` : env.image
 }
 
 /** The workflow as a flow, top to bottom: what starts it, what is set up,
@@ -286,8 +270,8 @@ export function PipelineView({
   startNeeds: boolean
   /** Whether the set up still needs something chosen. */
   setupNeeds?: boolean
-  focus: FlowFocus | null
-  onFocus: (f: FlowFocus | null) => void
+  focus: string | null
+  onFocus: (f: string | null) => void
   /** The editor's own path; each card links to `<base>/start`, `<base>/setup`
    * or `<base>/steps/<n>`. */
   base: string
@@ -313,10 +297,8 @@ export function PipelineView({
   }
   // A step can't move past one whose result it uses, or that uses its result.
   const blockedBy = (upper: number, lower: number): string | null => {
-    const hit = flows[lower]?.gets.find(
-      (g) => g.from === draft.steps[upper]?.id,
-    )
-    return hit ? `uses Step ${upper + 1}’s ${hit.output ?? hit.name}` : null
+    const hit = flows[lower]?.gets.find((g) => g.port?.from === upper)
+    return hit ? `gets ${hit.port?.name} from step ${upper + 1}` : null
   }
   const sample = useSample()
   const key = runKey(content, scripts)
@@ -356,10 +338,11 @@ export function PipelineView({
         : []),
     ]
   }
-  const { data: groups } = useSources(content, scripts, draft.steps.length)
-  const preview = (ref: string) =>
-    shortPreview(findSource(groups, ref)?.entry.preview)
-  const sentence = summaryLine(draft, kind, fieldLabel)
+  const kindOf = (name: string) => {
+    const t = schemas.find((x) => x.name === name)
+    return t ? displayLabel(t.name, t.label) : name || 'record'
+  }
+  const sentence = summaryLine(draft, kind, fieldLabel, kindOf)
   // The card opened is brought into sight (it may be far down the column).
   const openRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -418,23 +401,21 @@ export function PipelineView({
       ))}
       {draft.steps.length === 0 && (
         <p className="text-sm text-fg-muted">
-          No steps yet. A step runs commands, reads a file, sets a field or
-          makes records.
+          No steps yet. A step reads records or files, runs a script, or saves
+          records.
         </p>
       )}
       {draft.steps.map((step, i) => {
         const name = title(i)
         // Loaded without a plugin, code or folder: nothing in the builder
         // makes one, so it is shown as broken until it is given a kind.
-        const kindless = !step.run && !step.plugin
-        const savesOf = (st: DraftStep) => {
-          if (!st.plugin.startsWith('civex.save_records')) return undefined
-          const t = schemas.find((x) => x.name === st.config.schema)
-          return t ? displayLabel(t.name, t.label) : 'record'
-        }
+        const kindless = !isCode(step) && !step.uses
+        const savesOf = (st: DraftStep) =>
+          st.uses === SAVE
+            ? kindOf(String(st.config.schema || draft.schema))
+            : undefined
         const ran = sample.steps[step.id]
         const stale = !!ran && ran.key !== key
-        const group = groups?.find((g) => g.id === step.id)
         const before = i > 0 ? draft.steps[i - 1] : null
         const runningThis =
           sample.running === step.id || sample.running === 'all'
@@ -450,11 +431,9 @@ export function PipelineView({
                   sample.steps[before.id].key !== key
                 }
                 saves={savesOf(before)}
-                writes={groups?.find((g) => g.id === before.id)?.writes}
-                kind={kind}
                 to={flows[i]?.gets
-                  .filter((g) => g.from === before.id && g.output)
-                  .map((g) => g.output as string)}
+                  .filter((g) => g.port?.from === i - 1)
+                  .map((g) => g.port!.name)}
               />
             ) : (
               <Arrow />
@@ -474,7 +453,6 @@ export function PipelineView({
                         <StepState
                           ran={ran}
                           stale={stale}
-                          fallback={group?.state}
                           running={runningThis}
                           waiting={waiting}
                           since={sample.since}
@@ -482,8 +460,7 @@ export function PipelineView({
                           stage={sample.stage}
                           builds={
                             !sample.onHost ||
-                            (!!step.run &&
-                              (draft.setup.hub?.commands.length ?? 0) > 0)
+                            (isCode(step) && !!draft.environment?.layers.length)
                           }
                         />
                       )}
@@ -611,15 +588,11 @@ export function PipelineView({
                     )}
                     {readOnly && shown === step.id && result?.(step)}
                     <StepFlow
-                      step={step.id}
-                      flow={flows[i]}
+                      index={i}
                       flows={flows}
-                      steps={draft.steps}
-                      preview={readOnly ? preview : undefined}
                       saves={
                         savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
                       }
-                      updates={isCode(step) ? 'Changes' : undefined}
                       focus={focus}
                       onFocus={onFocus}
                     />
@@ -628,13 +601,7 @@ export function PipelineView({
               </div>
             </Loop>
             {last && !readOnly && ran && (
-              <StepGave
-                ran={ran}
-                stale={stale}
-                saves={savesOf(step)}
-                writes={group?.writes}
-                kind={kind}
-              />
+              <StepGave ran={ran} stale={stale} saves={savesOf(step)} />
             )}
           </div>
         )

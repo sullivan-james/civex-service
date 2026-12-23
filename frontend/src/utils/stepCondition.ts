@@ -1,5 +1,5 @@
 /**
- * A step's `if:` as the builder edits it: one test of one earlier output
+ * A step's `if:` as the builder edits it: one test of one value given above
  * ("only when the number of rows is more than 0"). The server's language
  * (`workflows/conditions.py`) is richer (and/or, several tests); anything the
  * builder can't show as one test stays as the expression it is.
@@ -26,8 +26,8 @@ export const CONDITION_OPS: { value: ConditionOp; label: string }[] = [
   { value: '<=', label: 'is at most' },
 ]
 
-// A step id in an `if:` must be a plain name: `a-b.c` reads as a minus.
-const REF = String.raw`[A-Za-z_]\w*\.[A-Za-z_]\w*`
+// A port an `if:` can name: with a dash, `a-b` reads as a minus.
+const REF = String.raw`(?!not\b|and\b|or\b|True\b|False\b)[A-Za-z]\w*`
 
 function literalText(raw: string): string | null {
   const t = raw.trim()

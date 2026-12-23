@@ -500,7 +500,7 @@ class LocalFileReferenceRepository:
     def rebuild(self) -> int:
         """Discard and recompute every reference row by scanning all records
         (soft-deleted ones included -- they're restorable) and all jobs'
-        `input_data`, in keyset-paged batches so memory stays O(batch).
+        `input_data` and `kept`, in keyset-paged batches so memory stays O(batch).
         The escape hatch for a table that may have drifted (raw SQL edits,
         an import that bypassed the ORM). Which copy each record uses is kept;
         a row new to the table points at the file's newest copy. Returns the
@@ -527,17 +527,22 @@ class LocalFileReferenceRepository:
                 )
             )
         }
-        # A release's rows come from what it cites, not from any record's data
-        # now: they are left as they are.
-        self._s.execute(delete(FileReference).where(FileReference.release_id.is_(None)))
+        # A release's rows come from what it cites and a library version's from
+        # its own file, not from any record's data now: they are left as they are.
+        self._s.execute(
+            delete(FileReference).where(
+                FileReference.release_id.is_(None),
+                FileReference.library_item_id.is_(None),
+            )
+        )
         total = 0
-        for model, col, owner in (
-            (Record, Record.data, "record_id"),
-            (WorkflowJob, WorkflowJob.input_data, "job_id"),
+        for model, cols, owner in (
+            (Record, [Record.data], "record_id"),
+            (WorkflowJob, [WorkflowJob.input_data, WorkflowJob.kept], "job_id"),
         ):
             last: uuid.UUID | None = None
             while True:
-                q = select(model.id, col).order_by(model.id).limit(_BATCH)
+                q = select(model.id, *cols).order_by(model.id).limit(_BATCH)
                 if last is not None:
                     q = q.where(model.id > last)
                 rows = self._s.execute(q).all()
@@ -545,7 +550,7 @@ class LocalFileReferenceRepository:
                     break
                 last = rows[-1][0]
                 out = []
-                for oid, payload in rows:
+                for oid, *payload in rows:
                     rid = oid if owner == "record_id" else None
                     jid = oid if owner == "job_id" else None
                     for sha in collect_sha256_refs(payload):

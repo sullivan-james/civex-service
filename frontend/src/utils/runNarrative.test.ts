@@ -259,10 +259,8 @@ describe('pluginDisplayName', () => {
         id: 'civex.parse_table',
         name: 'Parse Table',
         description: '',
-        category: 'inputs',
-        capabilities: [],
-        inputs: null,
-        outputs: null,
+        gets: [],
+        gives: [],
         config_schema: {},
       },
     ]

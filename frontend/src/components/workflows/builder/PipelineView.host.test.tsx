@@ -13,7 +13,7 @@ import { PipelineView } from './PipelineView'
 const tryOnHost = vi.hoisted(() => vi.fn())
 vi.mock('../../../api/workflows', async (original) => ({
   ...(await original<typeof import('../../../api/workflows')>()),
-  workflowsApi: { sources: vi.fn().mockResolvedValue([]), tryOnHost },
+  workflowsApi: { tryOnHost },
 }))
 const record = { id: 'rec-1', natural_name: 'r1', data: {} }
 vi.mock('../../../api/records', async (original) => ({
@@ -30,11 +30,12 @@ vi.mock('../../../hooks/useFeatures', () => ({
 
 const run = (id: string): DraftStep => ({
   id,
-  plugin: '',
+  uses: '',
   config: {},
-  inputs: {},
+  gets: {},
+  gives: {},
   condition: '',
-  run: { command: 'x', files: [] },
+  run: 'x',
 })
 
 function show() {
@@ -54,7 +55,7 @@ function show() {
               draft={draft}
               kind="Recording"
               plugins={[]}
-              flows={flowOf(draft, [], [])}
+              flows={flowOf(draft, [])}
               loopOf={() => null}
               needs={() => false}
               startNeeds={false}

@@ -14,15 +14,10 @@ import {
 import { Plus, X } from '../../ui/icons'
 import { SplitPane } from '../../ui'
 import { stepTitle } from '../../../utils/workflowFlow'
-import {
-  autoWire,
-  missingSettings,
-  settingsOf,
-} from '../../../utils/pluginSettings'
-import { fieldsWithInherited } from '../../../utils/schemaFields'
+import { missingSettings } from '../../../utils/pluginSettings'
+import { missingGets, SAVE, wired } from '../../../utils/stepPorts'
 import { displayLabel } from '../../../utils/naming'
 import {
-  allowRule,
   isCode,
   newStepId,
   placesOf,
@@ -44,10 +39,7 @@ import { StartCard } from './StartCard'
 import { PermissionsGlance } from './PermissionsGlance'
 import { PermissionsSection } from './PermissionsSection'
 import { EnvironmentSection, ResourcesFields } from './EnvironmentSection'
-import { SETTINGS_PAGE_PARAM } from './WorkflowSettings'
-import { permissionGaps } from '../../../utils/permissionGaps'
 import { flowOf } from '../../../utils/workflowFlow'
-import type { FlowFocus } from './StepFlow'
 import { StepChooser, type StepKind } from './StepChooser'
 import type { Problems } from '../../../utils/workflowChecks'
 
@@ -100,43 +92,6 @@ const START_KEYS = ['schema', 'cron', 'after', 'onlyWhere', 'when']
 export type BuilderView =
   'pipeline' | 'start' | 'setup' | 'all' | { step: number }
 
-/** `steps` with every reference to step `from` pointing at `to` instead. */
-function renameStep(steps: DraftStep[], from: string, to: string): DraftStep[] {
-  if (from === to) return steps
-  const re = new RegExp(`(^|[^\\w-])${from.replace(/[-]/g, '\\-')}\\.`, 'g')
-  return steps.map((s) => ({
-    ...s,
-    id: s.id === from ? to : s.id,
-    inputs: Object.fromEntries(
-      Object.entries(s.inputs).map(([k, ref]) => [
-        k,
-        ref.startsWith(`${from}.`) ? `${to}${ref.slice(from.length)}` : ref,
-      ]),
-    ),
-    condition: s.condition.replace(re, `$1${to}.`),
-  }))
-}
-
-/** Each step from `start` on, with inputs that have one obvious source
- * filled in. */
-function wireFrom(
-  steps: DraftStep[],
-  start: number,
-  draft: WorkflowDraft,
-  plugins: StepInfo[],
-): DraftStep[] {
-  const out = [...steps]
-  for (let i = start; i < out.length; i++) {
-    out[i] = autoWire(out[i], i, out, draft.inputs, plugins)
-  }
-  return out
-}
-
-/** A step id made by the builder (as opposed to one somebody chose). */
-function madeUp(id: string): boolean {
-  return /^step(_\d+)?$/.test(id)
-}
-
 export function WorkflowBuilder({
   draft,
   onChange,
@@ -162,17 +117,9 @@ export function WorkflowBuilder({
   const sample = useSample()
   const { files: openFiles, setFailure } = useWorkflowFiles()
   // The line of a commands step the last test failed on, by step.
-  /** What each command step's script was given in the last test. */
-  const [given, setGiven] = useState<Record<string, Record<string, string>>>({})
   const [failed, setFailed] = useState<{ step: string; line: number } | null>(
     null,
   )
-  // The draft now, for what a test gave once it is back (it may have changed
-  // while the test ran).
-  const latest = useRef(draft)
-  useEffect(() => {
-    latest.current = draft
-  })
   /** Test every step (no `step`) or up to one; then keep what it found: the
    * line a commands step failed on and the file an error names. */
   const runTest = (step?: string) =>
@@ -181,17 +128,6 @@ export function WorkflowBuilder({
       if (!result) return result
       const bad = result.steps.find((x) => x.status === 'failed')
       const line = failedLine(result)
-      setGiven((was) => ({
-        ...was,
-        ...Object.fromEntries(
-          result.steps
-            .filter((x) => x.outputs?.variables)
-            .map((x) => [
-              x.step_id,
-              x.outputs?.variables as Record<string, string>,
-            ]),
-        ),
-      }))
       setFailed(bad && line !== null ? { step: bad.step_id, line } : null)
       const logs = result.steps
         .flatMap((x) => (x.outputs?.log as string[] | undefined) ?? [])
@@ -207,59 +143,13 @@ export function WorkflowBuilder({
     onChange({ ...draft, ...patch })
   const schema = schemas.find((s) => s.name === draft.schema)
   const kind = schema ? displayLabel(schema.name, schema.label) : 'record'
-  const [focus, setFocus] = useState<FlowFocus | null>(null)
+  const [focus, setFocus] = useState<string | null>(null)
   // Where the step chooser is open (one at a time), if anywhere.
   const [chooserAt, setChooserAt] = useState<number | null>(null)
-  const writes =
-    draft.steps.some((s) => s.run !== undefined) ||
-    draft.steps.some((s) =>
-      plugins
-        .find((p) => p.id === s.plugin)
-        ?.capabilities.some(
-          (c) => c === 'update_record' || c === 'create_record',
-        ),
-    )
-  // A Files step set to "chosen when the workflow is run" asks for files.
-  const takesFiles = draft.steps.some(
-    (s) =>
-      s.plugin.startsWith('civex.files') &&
-      (s.config.source ?? 'run') === 'run',
-  )
+  const writes = draft.steps.some((s) => s.uses === SAVE)
 
   function setSteps(steps: DraftStep[]) {
     set({ steps })
-  }
-
-  function changePlugin(index: number, pluginId: string) {
-    const plugin = plugins.find((p) => p.id === pluginId)
-    const old = draft.steps[index]
-    const keys = new Set(settingsOf(plugin).map((s) => s.key))
-    const ins = new Set((plugin?.inputs ?? []).map((i) => i.name))
-    let steps = draft.steps.map((s, i) =>
-      i === index
-        ? {
-            ...s,
-            plugin: pluginId,
-            config: Object.fromEntries(
-              Object.entries(s.config).filter(([k]) => keys.has(k)),
-            ),
-            inputs: Object.fromEntries(
-              Object.entries(s.inputs).filter(([k]) => ins.has(k)),
-            ),
-          }
-        : s,
-    )
-    if (plugin && madeUp(old.id)) {
-      steps = renameStep(
-        steps,
-        old.id,
-        newStepId(
-          plugin.name,
-          steps.filter((_, i) => i !== index).map((s) => s.id),
-        ),
-      )
-    }
-    setSteps(wireFrom(steps, index, draft, plugins))
   }
 
   // The open step is named by its place: it follows the step when that moves.
@@ -307,65 +197,52 @@ export function WorkflowBuilder({
   /** Make a step already of its kind at `at` and open it. Only the new
    * step is wired; every other step stays exactly as it was. */
   function insertStep(at: number, pick: StepKind) {
-    const taken = draft.steps.map((s) => s.id)
-    let step: DraftStep
-    if (pick.kind === 'code') {
-      step = {
-        id: newStepId('run', taken),
-        plugin: '',
+    const code = pick.kind === 'code'
+    const info = code ? undefined : plugins.find((p) => p.id === pick.id)
+    const step = wired(
+      {
+        id: newStepId(
+          code ? 'run' : (info?.name ?? 'step'),
+          draft.steps.map((s) => s.id),
+        ),
+        uses: code ? '' : pick.id,
+        ...(code ? { run: '' } : {}),
         config: {},
-        inputs: {},
+        gets: {},
+        gives: {},
         condition: '',
-        run: { command: '', files: [] },
-      }
-    } else {
-      const plugin = plugins.find((p) => p.id === pick.id)
-      step = {
-        id: newStepId(plugin?.name ?? 'step', taken),
-        plugin: pick.id,
-        config: {},
-        inputs: {},
-        condition: '',
-      }
-    }
+      },
+      at,
+      draft.steps,
+      draft.inputs,
+      plugins,
+    )
     const steps = [...draft.steps]
     steps.splice(at, 0, step)
-    steps[at] = autoWire(step, at, steps, draft.inputs, plugins)
     setChooserAt(null)
-    // The first commands step of a workflow with no setup runs on the hub,
-    // in the default environment, until someone chooses otherwise.
-    const firstCode = pick.kind === 'code' && !draft.steps.some((s) => s.run)
-    if (firstCode && !draft.setup.hub)
-      set({
-        steps,
-        setup: {
-          ...draft.setup,
-          hub: { image: DEFAULT_ENVIRONMENT, commands: [] },
-        },
-      })
+    // The first command of a workflow with no environment gets the default
+    // one, until someone chooses otherwise.
+    if (code && !draft.steps.some(isCode) && !draft.environment)
+      set({ steps, environment: { image: DEFAULT_ENVIRONMENT, layers: [] } })
     else setSteps(steps)
     onAdded?.(step.id, at)
   }
 
   const general = errors.get('') ?? []
-  const fileFields = schema
-    ? fieldsWithInherited(schema, schemas, false)
-        .filter((f) => f.dtype === 'file' || f.dtype === 'file_list')
-        .map((f) => ({ value: f.name, label: f.label }))
-    : []
-  const flows = flowOf(
-    draft,
-    plugins,
-    fileFields.map((f) => f.value),
-  )
+  const flows = flowOf(draft, plugins)
   // What the form says of a field only once it is touched or saved.
   const need = (key: string) => (showMissing ? problems[key] : undefined)
 
   const needsStep = (i: number) => {
     const st = draft.steps[i]
-    if (st.run) return !st.run.command.trim()
-    const pl = plugins.find((p) => p.id === st.plugin)
-    return !st.plugin || missingSettings(st, pl).length > 0
+    if (st.run !== undefined) return !st.run.trim()
+    const info = plugins.find((p) => p.id === st.uses)
+    return (
+      !info ||
+      missingSettings(st, info).length > 0 ||
+      missingGets(st, plugins).length > 0 ||
+      flows[i].gets.some((g) => !g.port)
+    )
   }
   /** Where a step can be added (`at`, from 0): a "+" that opens the
    * chooser in place. The last place is the "Add a step" button. */
@@ -422,6 +299,7 @@ export function WorkflowBuilder({
   const startCard = (
     <StartCard
       draft={draft}
+      infos={plugins}
       schemas={schemas}
       problems={{ ...problems, schema: need('schema') ?? '' }}
       warnAllFields={writes}
@@ -462,50 +340,19 @@ export function WorkflowBuilder({
   }
   const environment = (
     <EnvironmentSection
-      stem={stem ?? null}
-      setup={draft.setup}
+      environment={draft.environment}
       problems={{ image: need('image') ?? '' }}
       hasCommands={hasCommands}
       setUp={setUp}
       onSetUp={sample.onHost && test?.canRun ? runSetUp : undefined}
       readOnly={readOnly}
-      onChange={set}
+      onChange={(environment) => set({ environment })}
     />
   )
-  const gaps = permissionGaps(sample.last?.result)
-  /** Every gap the last test found, allowed at once; then the Access
-   * settings, where they now show. */
-  function allowAll() {
-    let next = draft
-    for (const g of gaps)
-      next = allowRule(
-        next,
-        { kind: g.kind, collection: g.collection },
-        g.fields,
-        g.ops,
-      )
-    onChange(next)
-    if (base)
-      navigate(`${base}?tab=settings&${SETTINGS_PAGE_PARAM}=permissions`)
-  }
   const permissions = (
     <PermissionsSection
       permissions={draft.permissions}
-      schemas={schemas}
-      collections={collections}
-      builtinsOnly={!hasCommands}
       onComputers={places.includes('computers')}
-      gaps={gaps}
-      onAllow={(g) =>
-        onChange(
-          allowRule(
-            draft,
-            { kind: g.kind, collection: g.collection },
-            g.fields,
-            g.ops,
-          ),
-        )
-      }
       readOnly={readOnly}
       onChange={(p) => set({ permissions: { ...draft.permissions, ...p } })}
     />
@@ -515,18 +362,15 @@ export function WorkflowBuilder({
     return (
       <StepCard
         step={step}
-        content={content}
         scripts={scripts}
         onScripts={onScripts}
         index={i}
         steps={draft.steps}
         inputs={draft.inputs}
         plugins={plugins}
-        ctx={{ schema: draft.schema, schemas, collections, takesFiles }}
+        ctx={{ schema: draft.schema, schemas, collections }}
         runCtx={{
-          fileFields,
           secrets: draft.permissions.secrets,
-          kind,
           problems: Object.fromEntries(
             Object.entries(problems).filter(
               ([k]) => !k.endsWith('/command') || showMissing,
@@ -536,14 +380,13 @@ export function WorkflowBuilder({
         errors={errors.get(step.id) ?? []}
         showMissing={showMissing}
         failedLine={failed?.step === step.id ? failed.line : null}
-        given={given[step.id]}
         onFailedLine={(line) =>
           setFailed(line === null ? null : { step: step.id, line })
         }
         onChange={(next) =>
           setSteps(draft.steps.map((s, j) => (j === i ? next : s)))
         }
-        onChangePlugin={(pid) => changePlugin(i, pid)}
+        onChangeSteps={setSteps}
       />
     )
   }
@@ -565,7 +408,7 @@ export function WorkflowBuilder({
     ) : openStep && at !== null ? (
       <>
         {stepCard(at)}
-        {openStep.run && onScripts && (
+        {isCode(openStep) && onScripts && (
           <StepScripts
             content={content ?? ''}
             scripts={scripts ?? {}}
@@ -591,7 +434,7 @@ export function WorkflowBuilder({
         plugins={plugins}
         flows={flows}
         needs={needsStep}
-        startNeeds={!draft.schema || START_KEYS.some((k) => !!problems[k])}
+        startNeeds={START_KEYS.some((k) => !!problems[k])}
         setupNeeds={!!problems.image}
         focus={focus}
         onFocus={setFocus}
@@ -636,14 +479,13 @@ export function WorkflowBuilder({
         scripts={scripts ?? {}}
         plugins={plugins}
         label={label}
-        onAllow={gaps.length === 0 ? undefined : allowAll}
       />
       {openStep && at !== null && (
         <div className="space-y-2 border-t border-border pt-3">
           <h3 className="text-sm font-semibold">Step {at + 1}</h3>
           <RunThisStep
             step={openStep.id}
-            index={at}
+            before={draft.steps.slice(0, at).map((s) => s.id)}
             content={content ?? ''}
             scripts={scripts ?? {}}
             plugins={plugins}
@@ -723,8 +565,8 @@ export function WorkflowBuilder({
         <section className="flex flex-col gap-1" aria-label="Steps">
           {draft.steps.length === 0 && (
             <p className="text-sm text-fg-muted">
-              No steps yet. A step runs commands, reads a file, sets a field or
-              makes records.
+              No steps yet. A step reads records or files, runs a script, or
+              saves records.
             </p>
           )}
           {draft.steps.map((step, i) => (

@@ -2,22 +2,17 @@ import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { SourceGroup } from '../../../api/workflows'
+import { runKey } from '../Sample'
 import { RunThisStep } from './RunThisStep'
 
-let groups: SourceGroup[] = []
-vi.mock('../../../api/workflows', async (original) => ({
-  ...(await original<typeof import('../../../api/workflows')>()),
-  workflowsApi: { sources: vi.fn(() => Promise.resolve(groups)) },
+let steps: Record<string, object> = {}
+vi.mock('../Sample', async (original) => ({
+  ...(await original<typeof import('../Sample')>()),
+  useSample: () => ({ steps, toFix: {}, values: [], given: {}, running: null }),
 }))
 
-const group = (step: number, state: 'ran' | 'new'): SourceGroup => ({
-  origin: 'step',
-  step,
-  id: `s${step}`,
-  state,
-  entries: [],
-})
+const ran = (key: string) => ({ key, at: 0, exec: { status: 'success' } })
+const now = runKey('v2', {})
 
 function renderIt() {
   render(
@@ -25,8 +20,8 @@ function renderIt() {
       <MemoryRouter>
         <RunThisStep
           step="s3"
-          index={2}
-          content="name: w"
+          before={['s1', 's2']}
+          content="v2"
           scripts={{}}
           plugins={[]}
           onTest={() => {}}
@@ -37,20 +32,17 @@ function renderIt() {
 }
 
 describe('Test this step, as a notebook cell', () => {
-  it('says which earlier steps it runs first', async () => {
-    groups = [group(1, 'new'), group(2, 'new')]
+  it('says which steps above it runs first: not run, or from before a change', () => {
+    steps = { s1: ran(runKey('v1', {})) }
     renderIt()
     expect(
-      await screen.findByRole('button', {
-        name: 'Test steps 1–2, then this one',
-      }),
+      screen.getByRole('button', { name: 'Test steps 1–2, then this one' }),
     ).toBeInTheDocument()
   })
 
-  it('runs just this step when the earlier ones are current', async () => {
-    groups = [group(1, 'ran'), group(2, 'ran')]
+  it('runs just this step when those above are current', () => {
+    steps = { s1: ran(now), s2: ran(now) }
     renderIt()
-    await screen.findByRole('button', { name: 'Test this step' })
-    expect(screen.queryByText(/then this one/)).toBeNull()
+    screen.getByRole('button', { name: 'Test this step' })
   })
 })

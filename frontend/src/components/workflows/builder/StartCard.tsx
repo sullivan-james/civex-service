@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { StepInfo } from '../../../api/steps'
 import type { Schema } from '../../../api/schemas'
 import { CheckRow, Card } from '../../ui'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
@@ -15,12 +16,14 @@ import { AsksSection } from '../editor/AsksSection'
  * for when started. */
 export function StartCard({
   draft,
+  infos,
   schemas,
   problems,
   warnAllFields,
   onChange,
 }: {
   draft: WorkflowDraft
+  infos: StepInfo[]
   schemas: Schema[]
   problems: Problems
   warnAllFields: boolean
@@ -103,7 +106,7 @@ export function StartCard({
           <h3 className="text-xs font-semibold uppercase text-fg-subtle">
             Asks for
           </h3>
-          <AsksSection draft={draft} onChange={onChange} />
+          <AsksSection draft={draft} infos={infos} onChange={onChange} />
         </section>
       </div>
     </Card>
