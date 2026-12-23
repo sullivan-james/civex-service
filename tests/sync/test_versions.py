@@ -79,6 +79,23 @@ def test_it_outlives_the_history(pair, authority):
     assert authority.sync_repo.versions() == 0  # (it saw everything)
 
 
+def test_thinning_loses_nothing_not_read_yet(pair, authority):
+    """A move made on the authority itself, which no device has asked about
+    (so it has no number) when its values go."""
+    from civex.testing.convergence import thin
+
+    study = authority.collection_svc.get("study").id
+    authority.collection_svc.create("extra")
+    record = authority.record_svc.add("study", "encounter", {"site": "a"})
+    authority.commit()
+    authority.record_svc.move("extra", ids=[str(record.id)])
+    authority.commit()
+    thin(authority)
+    _tables(authority)
+    left = authority._session.scalars(select(EntityDeparture)).all()
+    assert [(d.record_id, d.dataset_id) for d in left] == [(record.id, study)]
+
+
 def test_a_device_keeps_none(pair):
     laptop, _, _ = pair
     _busy(laptop)

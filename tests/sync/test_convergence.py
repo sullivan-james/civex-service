@@ -22,7 +22,7 @@ def test_devices_end_up_agreeing_whatever_the_order(project, seed):
 
 
 # Seeds of the rough form that found a bug once.
-ROUGH = (59, 78, 160, 246, 398, 484, 493, 592, 605, 1064, 1210)
+ROUGH = (59, 78, 160, 246, 398, 484, 493, 592, 605, 1064, 1210, 1344)
 
 
 @pytest.mark.parametrize("seed", seeds({}, also=ROUGH))

@@ -37,7 +37,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.exc import DataError, IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
 from civex.db import newest_stamp
@@ -2490,11 +2490,6 @@ class LocalSyncRepository:
         """The records the authority hadn't got by number `at` (made here and
         not sent yet, or numbered later, or refused when they were made), as a
         condition: nothing it said by then is about them."""
-        refused = {
-            ("record", c.entity_id)
-            for c in self.find_open_conflicts(kind="rejected")
-            if c.entity_type == "record"
-        }
         waiting = select(AuditLog.entity_id).where(
             AuditLog.entity_type == "record",
             AuditLog.action == "create",
@@ -2504,14 +2499,46 @@ class LocalSyncRepository:
                 & AuditLog.sync_state.in_(("pending", "seeding")),
             ),
         )
-        return or_(Record.id.in_(waiting), Record.id.in_(self.never_taken(refused)))
+        return or_(Record.id.in_(waiting), Record.id.in_(self._refused_records()))
+
+    def _gone_only_here(self) -> Any:
+        """The records that followed a schema or collection into the trash on
+        this copy alone (`soft_delete`), as a condition: the last the authority
+        said of them, if anything, isn't that they are deleted."""
+        log, last = aliased(AuditLog), aliased(AuditLog)
+        mine = (log.entity_type == "record", log.entity_id == Record.id)
+        latest = (
+            select(func.max(last.hub_seq))
+            .where(last.entity_type == "record", last.entity_id == Record.id)
+            .correlate(Record)
+            .scalar_subquery()
+        )
+        made = exists().where(*mine, log.action == "create")
+        deleted = exists().where(
+            *mine,
+            log.hub_seq == latest,
+            or_(
+                log.action == "delete",
+                log.new_data["deleted_at"].as_string().is_not(None),
+            ),
+        )
+        return or_(and_(made, ~deleted), Record.id.in_(self._refused_records()))
+
+    def _refused_records(self) -> set[uuid.UUID]:
+        return self.never_taken(
+            {
+                ("record", c.entity_id)
+                for c in self.find_open_conflicts(kind="rejected")
+                if c.entity_type == "record"
+            }
+        )
 
     def soft_delete(
         self, kind: str, id: uuid.UUID, stamp: datetime, at: int | None = None
     ) -> None:
         """Delete as a person's delete does, but stamped `stamp`: a schema or
         collection takes its live records with it, stamped the same (with
-        `at`, of those just `_not_there_by` it)."""
+        `at`, of those just `_gone_only_here`)."""
         among = (
             [self._not_there_by(at)]
             if at is not None and kind in ("schema", "dataset")
@@ -2557,7 +2584,7 @@ class LocalSyncRepository:
         """Undo a delete as a person's restore does: a schema or collection
         brings back what its own restore brings back (the other repositories
         own those rules, so they are used rather than repeated; with
-        `at`, of those just `_not_there_by` it)."""
+        `at`, of those just `_gone_only_here`)."""
         from civex.repositories.local.dataset_repo import LocalDatasetRepository
         from civex.repositories.local.schema_repo import LocalSchemaRepository
 
@@ -2566,11 +2593,11 @@ class LocalSyncRepository:
             return
         if kind == "schema":
             LocalSchemaRepository(self._s).restore(
-                id, None if at is None else self._not_there_by(at)
+                id, None if at is None else self._gone_only_here()
             )
         elif kind == "dataset":
             LocalDatasetRepository(self._s).restore(
-                id, None if at is None else self._not_there_by(at)
+                id, None if at is None else self._gone_only_here()
             )
         else:
             row.deleted_at = None

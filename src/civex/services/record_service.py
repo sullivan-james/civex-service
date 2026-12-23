@@ -2547,7 +2547,7 @@ class RecordService:
             parent_id,
             data,
             exclude_id=record_id,
-            unchanged=before,
+            unchanged=None if moved else before,  # (moved: beside other records)
             cache=cache,
         )
         return unfit

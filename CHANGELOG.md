@@ -283,6 +283,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   refused edit to it, and a deleted record's date could differ on one device.
 - After a collection or a kind was deleted and restored, one device could be
   left with a record in its trash that everyone else had, or the reverse.
+- A record moved on one device could end up beside another with the same value
+  for a uniqueness rule.
 - A record moved through a collection that was then deleted for good could wait
   for that collection for ever on one device.
 - A device that sent a new record again months later, having never heard the

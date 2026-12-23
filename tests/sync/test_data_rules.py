@@ -751,6 +751,31 @@ def test_a_malformed_date_on_a_restricted_field_is_refused_locally_too(project):
     w.laptop.record_svc.add("mine", "encounter", {"site": "s", "note": 123})  # free
 
 
+def test_a_move_beside_another_record_with_its_unique_value_is_refused(project):
+    """The value is not what changed: what it is beside is."""
+    authority = project("authority")
+    laptop, phone = (device(project, authority, name) for name in ("laptop", "phone"))
+    connect(laptop)
+    laptop.schema_svc.create("encounter")
+    laptop.schema_svc.add_field("encounter", "site", "string")
+    laptop.schema_svc.set_unique_keys("encounter", [["site"]])
+    for name in ("one", "two"):
+        laptop.collection_svc.create(name)
+    record = laptop.record_svc.add("one", "encounter", {"site": "a"})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    connect(phone)
+    phone.record_svc.move("two", ids=[str(record.id)])
+    phone.commit()
+    authority.record_svc.add("two", "encounter", {"site": "a"})
+    authority.commit()
+    phone.sync_svc.sync()
+    held = authority.record_svc.get(str(record.id))
+    assert held.dataset_id == authority.collection_svc.get("one").id
+    (item,) = phone.sync_svc.conflicts()
+    assert item.kind == "rejected" and "unique" in item.message
+
+
 def test_an_edit_taking_another_records_unique_value_is_refused(project):
     """A unique key is not a data rule: an edit that would give a record the
     values another live record holds is refused, as a new one is; one keeping

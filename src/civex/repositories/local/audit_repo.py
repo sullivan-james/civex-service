@@ -1512,6 +1512,7 @@ class LocalAuditRepository:
         As with `prune`, a numbered entry thinned here can no longer be sent
         as a change, so the feed's floor moves up past it: a device that had
         not read that far copies the project again."""
+        _versions.fold(self._s)
         q = self._s.query(
             AuditLog.id,
             AuditLog.timestamp,
