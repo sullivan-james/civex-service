@@ -357,6 +357,7 @@ def test_populated_database_keeps_its_data_indexes_and_foreign_keys(
         "ix_audit_log_seeding",
         "ix_audit_log_unsettled",
         "ix_audit_log_op",
+        "ix_audit_log_entity_seq",
     }
     after_idx["records"] -= {"ix_records_created_id", "ix_records_live_dataset_schema"}
     # same index names, except the audit_log primary key which now includes

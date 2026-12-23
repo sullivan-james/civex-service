@@ -858,6 +858,9 @@ def build_context(
         sync_conflicts=lambda ids: sync_svc.conflicts_of_entries(ids),
     )
 
+    from civex.repositories.local.sync_repo import LocalSyncRepository
+
+    sync_repo = LocalSyncRepository(session)
     retention_svc = RetentionService(
         record_svc,
         collection_svc,
@@ -868,9 +871,9 @@ def build_context(
         # While this project syncs, history the authority hasn't taken yet is
         # the only copy of those changes, so a clean-up keeps it.
         config.sync.remote is not None,
+        sync_repo,
     )
 
-    from civex.repositories.local.sync_repo import LocalSyncRepository
     from civex.services.sync_applier import SyncApplier
     from civex.services.project_rules import ProjectRules
     from civex.repositories.local.db_space import LocalDbSpace
@@ -890,7 +893,6 @@ def build_context(
     from civex.services import release_capture
 
     release_repo = LocalReleaseRepository(session)
-    sync_repo = LocalSyncRepository(session)
     quality_svc = QualityService(record_svc, schema_svc, permissions=may)
     # A copy that was told it may read only some collections holds only some
     # of the records: what it finds says nothing of the rest.

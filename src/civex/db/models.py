@@ -697,6 +697,16 @@ class AuditLog(Base):
             postgresql_where=text("apply_state NOT IN ('applied', 'superseded')"),
             sqlite_where=text("apply_state NOT IN ('applied', 'superseded')"),
         ),
+        # A thing's numbered changes in the authority's order: what applying
+        # its entries, its collection trail and its latest change read
+        # (migration c9f4a2e6b8d1). A device's own unsent changes are left out.
+        Index(
+            "ix_audit_log_entity_seq",
+            "entity_id",
+            "hub_seq",
+            postgresql_where=text("hub_seq IS NOT NULL"),
+            sqlite_where=text("hub_seq IS NOT NULL"),
+        ),
         # An action's entries in order: settling a big one reads them in
         # chunks (migration e8c1b4d7a925). Most rows have no action.
         Index(
