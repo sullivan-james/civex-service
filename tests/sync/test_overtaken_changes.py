@@ -54,8 +54,8 @@ def _drop(ctx, collection: str, purge: bool = True) -> None:
 
 @pytest.mark.parametrize("purge", [False, True])
 def test_a_record_that_left_outlives_the_collection_it_left(two, authority, purge):
-    """The move waits for the phone's own edit; the delete that came after the
-    move waits for it, or it would take the record too."""
+    """The move waits for the phone's own edit. The delete that came after the
+    move doesn't take the record, and the purge waits for the move."""
     laptop, phone, rid = two
     phone.record_svc.update(rid, {"site": "typed on the phone"})
     phone.commit()

@@ -37,7 +37,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.exc import DataError, IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
 from civex.db import newest_stamp
@@ -48,14 +48,13 @@ from civex.db.models import (
     SyncLoginRequest,
     AuditBatch,
     AuditLog,
-    Dashboard,
     Dataset,
+    EntityDeparture,
     RecordNote,
     Field,
     FileReference,
     Record,
     RecordReference,
-    Schema,
     SeedAck,
     ServerFile,
     ServerLack,
@@ -64,7 +63,6 @@ from civex.db.models import (
     SyncInvite,
     SyncMeta,
     SyncOp,
-    View,
     _UTCDateTime,
     insert_record_refs,
 )
@@ -77,6 +75,7 @@ from civex.domain.merge import value_at
 from civex.domain.naming import MAX_NAME_LENGTH
 from civex.domain.sync_page import ACTION_ENTRIES_MAX, budget, take
 from civex.domain import units
+from civex.repositories.local import _versions
 from civex.repositories.local import _unit_stamps as unit_stamps
 from civex.domain.sync import (
     values_set,
@@ -109,15 +108,7 @@ from civex.repositories.local.view_repo import _to_dto as _view_dto
 
 log = logging.getLogger(__name__)
 
-_MODELS: dict[str, Any] = {
-    "schema": Schema,
-    "field": Field,
-    "dataset": Dataset,
-    "view": View,
-    "dashboard": Dashboard,
-    "record": Record,
-    "note": RecordNote,
-}
+_MODELS = _versions.KINDS
 # The kinds of which only one may have a name, and within what (None: the project).
 _NAMED: dict[str, str | None] = {
     "schema": None,
@@ -2281,19 +2272,19 @@ class LocalSyncRepository:
         rows = query.order_by(model.created_at, model.id).limit(limit).all()
         return self._dicts(kind, rows)
 
+    def versions(self) -> int:
+        """Bring what is kept of each thing's latest change up to now
+        (`_versions.fold`), whoever is asking. Returns the number below which
+        what went or moved may not be known (`sync_meta.versions_from`)."""
+        _versions.fold(self._s)
+        return self._meta_row().versions_from or 0
+
     @staticmethod
     def _left(dataset: uuid.UUID, after: int) -> Any:
-        """The records some numbered change after `after` took, or may have
-        taken, out of `dataset`: those whose change names it as where the
-        record was. Superset-safe: the caller keeps only what is elsewhere now."""
-        where = str(dataset)
-        return select(AuditLog.entity_id).where(
-            AuditLog.entity_type == "record",
-            AuditLog.hub_seq > after,
-            or_(
-                AuditLog.delta[("dataset_id", "before")].as_string() == where,
-                AuditLog.old_data["dataset_id"].as_string() == where,
-            ),
+        """The records moved out of `dataset` after number `after`. (They may
+        be back: the caller keeps only what is elsewhere now.)"""
+        return select(EntityDeparture.record_id).where(
+            EntityDeparture.dataset_id == dataset, EntityDeparture.seq > after
         )
 
     def record_seed_order(self) -> list[str]:
@@ -2495,9 +2486,64 @@ class LocalSyncRepository:
                 flag_modified(row, "updated_at")
         self._s.flush()
 
-    def soft_delete(self, kind: str, id: uuid.UUID, stamp: datetime) -> None:
+    def _not_there_by(self, at: int) -> Any:
+        """The records the authority hadn't got by number `at` (made here and
+        not sent yet, or numbered later, or refused when they were made), as a
+        condition: nothing it said by then is about them."""
+        waiting = select(AuditLog.entity_id).where(
+            AuditLog.entity_type == "record",
+            AuditLog.action == "create",
+            or_(
+                AuditLog.hub_seq > at,
+                AuditLog.hub_seq.is_(None)
+                & AuditLog.sync_state.in_(("pending", "seeding")),
+            ),
+        )
+        return or_(Record.id.in_(waiting), Record.id.in_(self._refused_records()))
+
+    def _gone_only_here(self) -> Any:
+        """The records that followed a schema or collection into the trash on
+        this copy alone (`soft_delete`), as a condition: the last the authority
+        said of them, if anything, isn't that they are deleted."""
+        log, last = aliased(AuditLog), aliased(AuditLog)
+        mine = (log.entity_type == "record", log.entity_id == Record.id)
+        latest = (
+            select(func.max(last.hub_seq))
+            .where(last.entity_type == "record", last.entity_id == Record.id)
+            .correlate(Record)
+            .scalar_subquery()
+        )
+        made = exists().where(*mine, log.action == "create")
+        deleted = exists().where(
+            *mine,
+            log.hub_seq == latest,
+            or_(
+                log.action == "delete",
+                log.new_data["deleted_at"].as_string().is_not(None),
+            ),
+        )
+        return or_(and_(made, ~deleted), Record.id.in_(self._refused_records()))
+
+    def _refused_records(self) -> set[uuid.UUID]:
+        return self.never_taken(
+            {
+                ("record", c.entity_id)
+                for c in self.find_open_conflicts(kind="rejected")
+                if c.entity_type == "record"
+            }
+        )
+
+    def soft_delete(
+        self, kind: str, id: uuid.UUID, stamp: datetime, at: int | None = None
+    ) -> None:
         """Delete as a person's delete does, but stamped `stamp`: a schema or
-        collection takes its live records with it, stamped the same."""
+        collection takes its live records with it, stamped the same (with
+        `at`, of those just `_gone_only_here`)."""
+        among = (
+            [self._not_there_by(at)]
+            if at is not None and kind in ("schema", "dataset")
+            else []
+        )
         row = self._s.get(_MODELS[kind], id)
         if row is None:
             return
@@ -2518,14 +2564,14 @@ class LocalSyncRepository:
             flag_modified(row, "updated_at")
         if kind == "schema":
             self._s.query(Record).filter(
-                Record.schema_id == id, Record.deleted_at.is_(None)
+                Record.schema_id == id, Record.deleted_at.is_(None), *among
             ).update(
                 {"deleted_at": stamp, "updated_at": Record.updated_at},
                 synchronize_session=False,
             )
         elif kind == "dataset":
             self._s.query(Record).filter(
-                Record.dataset_id == id, Record.deleted_at.is_(None)
+                Record.dataset_id == id, Record.deleted_at.is_(None), *among
             ).update(
                 {"deleted_at": stamp, "updated_at": Record.updated_at},
                 synchronize_session=False,
@@ -2534,10 +2580,11 @@ class LocalSyncRepository:
         if kind != "record":  # (a record takes no other record with it)
             self._s.expire_all()
 
-    def restore(self, kind: str, id: uuid.UUID) -> None:
+    def restore(self, kind: str, id: uuid.UUID, at: int | None = None) -> None:
         """Undo a delete as a person's restore does: a schema or collection
         brings back what its own restore brings back (the other repositories
-        own those rules, so they are used rather than repeated)."""
+        own those rules, so they are used rather than repeated; with
+        `at`, of those just `_gone_only_here`)."""
         from civex.repositories.local.dataset_repo import LocalDatasetRepository
         from civex.repositories.local.schema_repo import LocalSchemaRepository
 
@@ -2545,9 +2592,13 @@ class LocalSyncRepository:
         if row is None:
             return
         if kind == "schema":
-            LocalSchemaRepository(self._s).restore(id)
+            LocalSchemaRepository(self._s).restore(
+                id, None if at is None else self._gone_only_here()
+            )
         elif kind == "dataset":
-            LocalDatasetRepository(self._s).restore(id)
+            LocalDatasetRepository(self._s).restore(
+                id, None if at is None else self._gone_only_here()
+            )
         else:
             row.deleted_at = None
             if kind == "record":

@@ -272,12 +272,21 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 - **An edit made while a sync was running could go back to the old value on that
   device**, though the server took it.
 - **A refused value could be missing from its review item** when the record's
-  move was refused with it, or the record was gone from the device by then.
+  move was refused with it, or the record was gone from the device before its
+  last edit was sent.
 - **A field could be left as `name_2` on one device** when its name had been
   another field's for a while.
 - **After a server was restored from a backup, its older values replaced newer
   ones on every device.** What was changed since the backup is now sent to it
   again, and a clash with what was done there since is reported.
+- A record deleted for good on the server could stay on a device that had a
+  refused edit to it, and a deleted record's date could differ on one device.
+- After a collection or a kind was deleted and restored, one device could be
+  left with a record in its trash that everyone else had, or the reverse.
+- A record moved on one device could end up beside another with the same value
+  for a uniqueness rule.
+- A record moved through a collection that was then deleted for good could wait
+  for that collection for ever on one device.
 - A device that sent a new record again months later, having never heard the
   answer, could bring back one that had since been deleted for good.
 - **Permanently deleting a collection or a kind could take an edit made

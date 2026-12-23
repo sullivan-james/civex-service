@@ -154,19 +154,21 @@ class LocalSchemaRepository:
         )
         self._s.flush()
 
-    def restore(self, id: uuid.UUID) -> SchemaDTO:
+    def restore(self, id: uuid.UUID, among: Any = None) -> SchemaDTO:
         """Undo delete(): clears the schema's deleted_at and restores the
         records deleted *with* it -- those stamped with the same moment. A
         record deleted on its own beforehand stays in Recently Deleted. One
         whose collection is deleted too stays with that: restoring the
-        collection brings it back."""
+        collection brings it back.
+        `among`: a condition on which records it may bring back."""
         row = self._s.query(Schema).filter_by(id=id).first()
         if row is None:
             raise NotFoundError(f"Schema '{id}' not found")
         cascade = self._cascade_query(id, row.deleted_at)
         stamp, row.deleted_at = row.deleted_at, None
         if cascade is not None:
-            cascade.update(
+            may = [] if among is None else [among]
+            cascade.filter(*may).update(
                 {"deleted_at": None, "updated_at": Record.updated_at},
                 synchronize_session=False,
             )
@@ -174,7 +176,7 @@ class LocalSchemaRepository:
                 Dataset.id == Record.dataset_id, Dataset.deleted_at.is_not(None)
             )
             self._s.query(Record).filter(
-                Record.schema_id == id, Record.deleted_at == stamp, also.exists()
+                Record.schema_id == id, Record.deleted_at == stamp, also.exists(), *may
             ).update(
                 {"deleted_at": also.scalar_subquery(), "updated_at": Record.updated_at},
                 synchronize_session=False,

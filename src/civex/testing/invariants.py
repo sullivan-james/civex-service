@@ -27,6 +27,7 @@ from civex.testing.convergence import (
     unexplained,
 )
 from civex.testing.peers import snapshots
+from civex.testing.versions import versions_wrong
 
 
 def populate(ctx) -> None:
@@ -265,5 +266,6 @@ def scenario(project, authority, seed, steps: int = 40) -> list[str]:
 
     problems = [f"authority: {p}" for p in broken_rules(authority)]
     problems += [p for ctx, against in played for p in unexplained(against, ctx)]
+    problems += versions_wrong(authority)
     played[-1][1].close()
     return problems

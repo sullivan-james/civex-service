@@ -59,6 +59,7 @@ from civex.domain.ids import row_id
 from civex.domain.audit_filter import AuditFilter
 from civex.domain.exceptions import ValidationError
 from civex.domain.filters import FilterCondition, FilterGroup, FilterNode
+from civex.repositories.local import _versions
 from civex.repositories.local._dates import utc
 from civex.domain.dtos import AuditBatchDTO, AuditEventDTO, AuditLogDTO
 from civex.repositories.local._bucketing import day_bucket
@@ -1059,6 +1060,7 @@ class LocalAuditRepository:
         told by the move alone (which holds no value): one still to be sent or
         numbered stays, and one forgotten raises the feed's floor, so a device
         that had not read it copies the project again."""
+        _versions.fold(self._s)
         records = select(AuditLog.entity_id).where(
             AuditLog.entity_type == "record", *conditions
         )
@@ -1232,6 +1234,7 @@ class LocalAuditRepository:
     def forget_orphaned_records(self) -> int:
         """Delete the entries `count_orphaned_records` counts, leaving each
         record one tombstone made from what its history held of who it was."""
+        _versions.fold(self._s)
         removed = 0
         while True:
             rows = (
@@ -1407,6 +1410,7 @@ class LocalAuditRepository:
         so the feed's floor moves up past it (`sync_meta.feed_floor`): a device
         that had not read that far can't catch up from the feed any more, and
         copies the project again instead of skipping what it missed."""
+        _versions.fold(self._s)
         conditions = self._prunable(before, protect_unsynced)
         self._raise_floor(
             self._s.scalar(select(func.max(AuditLog.hub_seq)).where(*conditions))
@@ -1508,6 +1512,7 @@ class LocalAuditRepository:
         As with `prune`, a numbered entry thinned here can no longer be sent
         as a change, so the feed's floor moves up past it: a device that had
         not read that far copies the project again."""
+        _versions.fold(self._s)
         q = self._s.query(
             AuditLog.id,
             AuditLog.timestamp,

@@ -23,9 +23,11 @@ There is no "could not apply, moved on". A `waiting` item is never stored knowle
 
 Three things must not overtake a kept change:
 
-- **The delete or purge of its collection or kind** (`_overtakes`): deleting takes what is in it *here*, and the kept change may be the record leaving. It waits too.
+- **The purge of its collection or kind** (`_overtakes`): it takes what is in it *here*, and the kept change may be the record leaving. It waits too.
 - **A copy made while the person works** (`_keep_unsent`): what they changed since the copy began is left, and the authority's state is kept behind it.
 - **The device's own change, seen in the feed before its answer** (`mark_seq`): a lost answer. Only the answer says what clashed, so the change stays pending and is sent again; the authority repeats what it said.
+
+**A delete or restore of a collection or kind is not worked out again here.** The authority gives each record it touched an entry of its own, so a device follows those, whatever it held at the time. Of the records in it, only those the authority hadn't got by then (`_not_there_by`: unsent, numbered later, or refused when they were made) go with it on the device, and only those that went that way come back with it (`_gone_only_here`). In the same way, a record goes straight to where the last kept change puts it: a collection it only passed through may be gone.
 
 What is unsent is asked again before each page is written (feed or copy), never once for a whole pass: people work while a page is on its way. A purge says what it had not seen *before* it erases the history that shows it (`_kept_for`).
 
@@ -41,6 +43,8 @@ A change to something this copy let go of (it was in a collection purged here, a
 | the copy itself: join, copy again, a newly readable collection (`_copy_state`, `_copy_again`, `_copy_collection`) | C5: needs one read of "what changed after N, as it is now", each item handed to `_bring_in` as a change numbered by its thing; then their in-memory `waiting` lists, the purge of what was not listed and `_write_page` go |
 
 **A new thing says what its device had seen too.** The answer to a create can be lost, and forgotten by the authority, before the create is sent again. If someone else deleted the thing for good after its `base_seq`, it was taken once and is answered as taken (`purged_after`); made again by someone who had seen the delete, it goes in.
+
+**The authority keeps each thing's latest change** (`entity_versions`, and `entity_departures` for the collections a record has left), after the thing is gone and after its history is forgotten. Nobody writes them with a change: `sync_meta.versions_to` says how far the numbered history has been read, and `_versions.fold` reads on from there, for whoever reads the tables and before anything erases history (`test_versions.py` finds any that doesn't). A project from before them is read from the start the first time; what it had already forgotten by then (`versions_from`) is not in there.
 
 **A purge is guarded.** It carries how far its device had read (`base_seq`, as a record's delete does). If anyone else changed the thing, or anything that would go with it, after that, the authority refuses it like a delete that met an edit: the thing stays, the device gets it back, and an item says so. It is never sent again (no *Retry*): it would take what was done since. A purge the authority takes is published member by member: each record that went leaves its own tombstone.
 

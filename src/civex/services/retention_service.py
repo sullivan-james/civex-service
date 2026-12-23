@@ -154,6 +154,7 @@ class RetentionService:
 
     def _thin(self, cutoff: datetime, chunk: int) -> Iterator[int]:
         after = None
+        self._number_own()
         cap = self._audit.first_recent_number(cutoff)
         while True:
             done, after = self._audit.thin(
@@ -163,6 +164,13 @@ class RetentionService:
                 yield done
             if after is None:
                 return
+
+    def _number_own(self) -> None:
+        """Before history goes: an authority's own changes get their numbers
+        (as when a device next asks for them), or what they changed would never
+        be known to a device that comes later."""
+        if self._sync.head_seq():
+            self._sync.sequence_local_entries()
 
     def _deleted(
         self, cutoff: datetime, report: RetentionReportDTO, dry_run: bool
@@ -201,6 +209,8 @@ class RetentionService:
     def _history(
         self, cutoff: datetime, report: RetentionReportDTO, dry_run: bool
     ) -> None:
+        if not dry_run:
+            self._number_own()
         counted = self._audit.count_prunable(cutoff, self._protect_unsynced)
         report.audit_entries = counted["entries"]
         report.audit_kept_restorable = counted["kept_restorable"]

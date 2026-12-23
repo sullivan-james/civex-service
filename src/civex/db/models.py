@@ -1419,6 +1419,13 @@ class SyncMeta(Base):
     feed_floor: Mapped[int] = mapped_column(
         BigInteger, nullable=False, default=0, server_default="0"
     )
+    # Authority: how far into its numbered history `entity_versions` has been
+    # read (NULL: not at all), and what was already forgotten when that began:
+    # what went or moved before it is not in there.
+    versions_to: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    versions_from: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
     # Device: the collections (ids) the authority last said this device may
     # read. A collection newly in the list is one this device has been given
     # since and does not hold yet: it asks for it (`snapshot` with `dataset`).
@@ -1535,6 +1542,35 @@ class ServerLack(Base):
     damaged: Mapped[bool] = mapped_column(
         nullable=False, default=False, server_default=false()
     )
+
+
+class EntityVersion(Base):
+    """Authority: a synced thing's latest change, kept when the thing is gone
+    for good and when its history is forgotten. Worked out from the numbered
+    history, never written with a change (`repositories/local/_versions.py`)."""
+
+    __tablename__ = "entity_versions"
+    __table_args__ = (Index("ix_entity_versions_seq", "last_seq", "id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    first_seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    last_seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    gone: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # A record deleted for good: the collection it was in.
+    was_in: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+
+
+class EntityDeparture(Base):
+    """Authority: a record was moved out of this collection, last at `seq`
+    (it may have come back since)."""
+
+    __tablename__ = "entity_departures"
+    __table_args__ = (Index("ix_entity_departures_seq", "dataset_id", "seq"),)
+
+    record_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    dataset_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
 class SyncOp(Base):
