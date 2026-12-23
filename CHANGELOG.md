@@ -258,6 +258,17 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   the device can go on from where it is; if not, it copies the project again
   and sends back what the restored server lacks. An upgrade adds
   `sync_meta.log_mark` (migration `d2a7f5c9e3b1`).
+- **A record moved out of a collection could be lost with it.** A device with
+  an unsent edit to the record put it in the trash when the collection was
+  deleted, and one that had deleted the collection for good never got the
+  record back.
+- **An edit made while the project was being copied again was replaced on that
+  device by the value from before it.**
+- A refused permanent delete no longer offers Retry, which could only fail; a
+  refused change let go of while it was being sent again is not sent; and
+  retrying a change to something that no longer exists says so.
+- Deleting many records for good is fast again in a project with a long
+  history.
 - One action stays one action in the history of every other device.
 - **Two devices giving the same name to different fields, kinds of record,
   collections or views could stop one of them syncing.** The second was refused

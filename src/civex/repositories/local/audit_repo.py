@@ -211,6 +211,11 @@ def _tree(node: FilterNode):
 
 
 # How many ids one query is asked about (SQLite caps the variables in one).
+# The same text as the WHERE of `ix_audit_log_unsettled` (db/models.py), so the
+# database can see that the index covers a query (SQLite only recognises a
+# partial index whose condition is written out in the query, not bound).
+UNSETTLED = text("audit_log.apply_state NOT IN ('applied', 'superseded')")
+
 _ID_CHUNK = 500
 _AUDIT_TABLE: Table = AuditLog.__table__  # type: ignore[assignment]
 # History entries written to the database in one statement.
@@ -576,15 +581,16 @@ class LocalAuditRepository:
         if action != "purge" and not _slim(action, entity_type):
             return None
         cursor = self._s.scalar(select(SyncMeta.cursor).where(SyncMeta.id == 1)) or 0
+        # (As the index of the unsettled says it, and not grouped, or the whole
+        # numbered history is read for each thing deleted.)
         waiting = self._s.execute(
-            select(AuditLog.entity_id, func.min(AuditLog.hub_seq))
-            .where(
-                AuditLog.hub_seq.is_not(None),
-                AuditLog.apply_state.not_in(("applied", "superseded")),
+            select(AuditLog.entity_id, AuditLog.hub_seq).where(
+                AuditLog.hub_seq.is_not(None), UNSETTLED
             )
-            .group_by(AuditLog.entity_id)
         )
-        below = {thing: (seq or 1) - 1 for thing, seq in waiting}
+        below: dict[uuid.UUID, int] = {}
+        for thing, seq in waiting:
+            below[thing] = min(below.get(thing, seq), (seq or 1) - 1)
         if entity_type != "record" and below:
             cursor = min(cursor, *below.values())
         return lambda thing: max(min(cursor, below.get(thing, cursor)), 0)

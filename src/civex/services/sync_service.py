@@ -26,7 +26,7 @@ import time
 import urllib.parse
 import uuid
 from collections import deque
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -1022,7 +1022,7 @@ class SyncService:
         values = self._records.field_values(pairs)
         out = []
         for c in found:
-            takes = list(_takes_for(c))
+            takes = list(self._takes(c))
             under = self._sits_under(c)
             if under and "retry" in takes:
                 takes.insert(takes.index("retry"), "restore_above")
@@ -1953,7 +1953,7 @@ class SyncService:
         # its last entry has arrived.
         arriving, to_hold = self._repo.arriving_action()
         start = cursor  # what was staged before this pass is at or below it
-        said = False
+        said = copied = False
         while True:
             page = (
                 transport.feed(cursor, FEED_PAGE, mark) if mark != COPY_AGAIN else None
@@ -1962,7 +1962,7 @@ class SyncService:
                 self._copy_again(transport, page.reset if page else None, report)
                 dirty = self._catch_up()
                 start = cursor = self._repo.meta().cursor
-                mark, arriving, to_hold = None, None, False
+                mark, arriving, to_hold, copied = None, None, False, True
                 continue
             entries = list(page.entries)
             if page.more or said:  # a long pull says so; a short one is quick
@@ -2112,10 +2112,15 @@ class SyncService:
                 # (a parent; this device's own change, now settled).
                 why = self._replay_held(dirty) if entries or not page.more else {}
                 self._records.follow_parents(touched)
-                if not page.more:
+                lacks = not page.more and not copied and self._let_go_of(why)
+                if lacks:
+                    self._repo.copy_again()
+                elif not page.more:
                     self._show_waiting(why)
             self._commit()
-            if not page.more:
+            if lacks:
+                mark = COPY_AGAIN
+            elif not page.more:
                 self._at_head = True
                 return applied
 
@@ -2499,7 +2504,7 @@ class SyncService:
             if e.action == "purge" or (e.action in PLACING and e.delta is None)
         ]
         for step in steps[whole[-1] if whole else 0 :]:
-            if missing := self._lacks(step):
+            if missing := self._lacks(step) or self._overtakes(step):
                 raise ValidationError(missing)
             self._applier.apply_entry(step)
             self._recheck_cited_lacks(step)
@@ -2523,6 +2528,35 @@ class SyncService:
                 continue  # deleted for good since: it sits under nothing now
             return f"{called} is not on this computer yet"
         return None
+
+    def _overtakes(self, entry: SyncEntry) -> str | None:
+        """Whether a collection or kind would be deleted ahead of an earlier
+        change to a record in it that is still kept here: deleting takes what it
+        holds here, and the record may have left it, or be yet to come."""
+        if entry.entity_type not in ("dataset", "schema") or (
+            entry.action not in ("delete", "purge")
+        ):
+            return None
+        if self._repo.record_waits_in(
+            entry.entity_type, entry.entity_id, entry.hub_seq or 0
+        ):
+            return "An earlier change to a record in it is waiting too"
+        return None
+
+    def _let_go_of(self, things: Iterable[tuple[str, uuid.UUID]]) -> bool:
+        """Whether one of these waits for good: a change to something the
+        authority has and this copy let go of (it was in a collection deleted
+        for good here, and had left it there). Only a copy brings it back."""
+        for kind, thing in things:
+            if self._repo.existing_ids(kind, {str(thing)}):
+                continue
+            first = self._repo.waiting_from(kind, thing)
+            steps = self._repo.numbered_entries(kind, thing, first) if first else []
+            if steps and all(
+                e.delta is not None and e.action in PLACING for e in steps
+            ):
+                return True
+        return False
 
     def _show_waiting(self, why: dict[tuple[str, uuid.UUID], str]) -> None:
         """Make the `waiting` items say what is kept and can't go in, one for
@@ -2559,16 +2593,7 @@ class SyncService:
     ) -> bool:
         """Write what the authority holds of a thing. What can't be written
         now is kept as a change numbered `at`, so it waits like any other."""
-        entry = SyncEntry(
-            id=uuid.uuid4(),
-            action="update",
-            entity_type=kind,
-            entity_id=uuid.UUID(str(state["id"])),
-            old_data=None,
-            new_data=state,
-            timestamp=datetime.now(timezone.utc).isoformat(),
-            actor="sync",
-        )
+        entry = _as_change(kind, state)
         try:
             with self._repo.savepoint():
                 if missing := self._lacks(entry):
@@ -3882,7 +3907,8 @@ class SyncService:
                     head = page.head_seq if head is None else head
                     for snap in page.items:
                         seen.add(snap["id"])
-                    self._join_page(kind, page.items, waiting, head)
+                    free = self._keep_unsent(kind, page.items, head)
+                    self._join_page(kind, free, waiting, head)
                     self._commit()
                     done += len(page.items)
                     if progress:
@@ -3909,6 +3935,20 @@ class SyncService:
                     kind,
                 )
         return head or 0, held
+
+    def _keep_unsent(
+        self, kind: str, snaps: list[dict[str, Any]], at: int
+    ) -> list[dict[str, Any]]:
+        """Those of a page of the copy to write now. What was changed here since
+        the copy began is left as it is; what the authority holds of it waits
+        for that change to be sent, like any change of the authority's."""
+        unsent = {str(i) for k, i in self._repo.dirty_entities() if k == kind}
+        for snap in snaps:
+            if snap["id"] in unsent:
+                self._repo.insert_entry(
+                    _as_change(kind, snap), hub_seq=at, apply_state="held"
+                )
+        return [s for s in snaps if s["id"] not in unsent]
 
     def _catch_up_readable(self, transport: SyncTransport, hello: Hello) -> None:
         """Take the collections this device has been given access to since it
@@ -4041,17 +4081,13 @@ class SyncService:
             self._commit()
         report.pushed += self._push(transport, report)
         head, held = self._copy_state(transport, hello)
-        # Only this device's own work stays: any other item (a clash, a flag)
-        # is about a thing the authority held, and goes when it goes there.
-        keep = {(kind, str(i)) for kind, i in self._repo.dirty_entities()} | {
-            (c.entity_type, str(c.entity_id))
-            for c in self._repo.find_open_conflicts(kind="rejected")
-        }
         if lost:
-            self._send_back(hello, held, keep)
+            self._send_back(hello, held, self._own_work())
         else:
             for kind in reversed(ENTITY_ORDER):
                 gone = self._repo.all_ids(kind) - held.get(kind, set())
+                # (asked after: something made meanwhile is not in `gone`)
+                keep = self._own_work()
                 for thing in sorted(gone):
                     if (kind, thing) not in keep:
                         self._applier.apply_purge(kind, uuid.UUID(thing))
@@ -4061,6 +4097,15 @@ class SyncService:
             self._repo.set_readable({c["id"] for c in hello.readable})
         self._commit()
         self._flags_stale = True  # (everything was rewritten as the authority has it)
+
+    def _own_work(self) -> set[tuple[str, str]]:
+        """What copying again must not remove: this device's own work, not sent
+        or refused. Any other item (a clash, a flag) is about a thing the
+        authority held, and goes when it goes there."""
+        return {(kind, str(i)) for kind, i in self._repo.dirty_entities()} | {
+            (c.entity_type, str(c.entity_id))
+            for c in self._repo.find_open_conflicts(kind="rejected")
+        }
 
     def _send_back(
         self, hello: Hello, held: dict[str, set[str]], keep: set[tuple[str, str]]
@@ -5168,7 +5213,7 @@ class SyncService:
         # `edited` is not a choice to offer: the record page sends it once the
         # person has set the field themselves, so a clash is all it closes.
         if (
-            take not in _takes_for(conflict)
+            take not in self._takes(conflict)
             and not (take == "edited" and conflict.kind == "conflict")
             and not (take == "restore_above" and self._sits_under(conflict))
         ):
@@ -5190,8 +5235,7 @@ class SyncService:
             self._repo.mark_retrying(conflict_id)
             self._commit()
             return
-        self._repo.resolve_conflicts(self._whole([conflict]), take)
-        self._flags_stale = True  # (a refusal let go may make this copy level)
+        self._let_go([conflict], take)
         self._commit()
 
     def resolve_many(
@@ -5218,7 +5262,7 @@ class SyncService:
         for c in self._repo.find_open_conflicts(
             ids=ids, kind=kind, entity_id=entity_id
         ):
-            if take in _takes_for(c):
+            if take in self._takes(c):
                 offered.append(c)
             else:
                 report.not_offered += 1
@@ -5226,9 +5270,8 @@ class SyncService:
             report.done = len(offered)
             return report
         if take == "theirs":
-            report.settled = self._whole(offered)
-            report.done = self._repo.resolve_conflicts(report.settled, take)
-            self._flags_stale = True
+            report.settled = self._let_go(offered, take)
+            report.done = len(report.settled)
             self._commit()
             return report
         for c in offered:
@@ -5298,13 +5341,41 @@ class SyncService:
         yours = {c.op_id: c.yours for c in self._repo.find_open_conflicts(ids=items)}
         with self._audit.operation() if original.op else contextlib.nullcontext():
             now = datetime.now(timezone.utc)  # (one moment: what a delete stamps)
-            for entry in parts:
-                if parked:
-                    self._ask_again(entry, yours.get(entry.id), now)
-                else:
-                    self._resend_entry(entry)
+            asked = [
+                self._ask_again(entry, yours.get(entry.id), now)
+                for entry in (parts if parked else [])
+            ]
+            if parked and not any(asked):
+                raise ValidationError(
+                    "It no longer exists here, so there is nothing to send"
+                )
+            for entry in [] if parked else parts:
+                self._resend_entry(entry)
         for part in items:
             self._repo.mark_retrying(part)
+
+    def _takes(self, conflict: SyncConflictDTO) -> tuple[str, ...]:
+        """What this item offers (`_takes_for`). A refused permanent delete is
+        not sent again: it would take what was done there since. A person who
+        still wants it deletes again, from what is here now."""
+        takes = _takes_for(conflict)
+        if "retry" in takes and conflict.op_id:
+            entry = self._repo.get_entry(conflict.op_id)
+            if entry is not None and entry.action == "purge":
+                return tuple(t for t in takes if t != "retry")
+        return takes
+
+    def _let_go(self, conflicts: list[SyncConflictDTO], take: str) -> list[uuid.UUID]:
+        """Settle these items, each with the rest of its action. A refused
+        change being sent again that hasn't gone yet is not sent."""
+        whole = self._whole(conflicts)
+        let_go = set(whole)
+        for c in self._repo.find_open_conflicts(kind="rejected"):
+            if c.id in let_go and c.resolution == "retrying":
+                self._repo.drop_queued(c.entity_id)
+        self._repo.resolve_conflicts(whole, take)
+        self._flags_stale = True  # (a refusal let go may make this copy level)
+        return whole
 
     def _whole(self, conflicts: list[SyncConflictDTO]) -> list[uuid.UUID]:
         """These items, and those of every other part of a refused action one of
@@ -5334,18 +5405,19 @@ class SyncService:
             )
         return state
 
-    def _ask_again(self, parked: SyncEntry, yours: Any, now: datetime) -> None:
+    def _ask_again(self, parked: SyncEntry, yours: Any, now: datetime) -> bool:
         """Send a parked change again, the same change to the same start,
         without making it here: it goes in when the authority has taken it, as any
         change of the authority's does. A new thing whose name was taken
         meanwhile takes a free one, as one not sent yet does. `yours`: the thing
-        as it was when it was refused (not everything has a trash)."""
+        as it was when it was refused (not everything has a trash). Answers
+        whether there was something to send."""
         kind = parked.entity_type
         here = self._repo.snapshot(kind, parked.entity_id)
         if parked.action == "create" and here is None:
             here = yours
         if here is None:
-            return  # (a part whose thing is gone)
+            return False  # (a part whose thing is gone)
         old: dict[str, Any] | None = here
         new: dict[str, Any] = {**here, "deleted_at": None}
         if parked.action == "delete":
@@ -5369,6 +5441,7 @@ class SyncService:
             timestamp=now,
             applied=False,
         )
+        return True
 
     def _resend_entry(self, original: SyncEntry) -> None:
         """Log a record's change again from the record as it is now."""
@@ -5429,6 +5502,20 @@ def _refused_code(result: Any) -> str | None:
         if problem.get("code"):
             return str(problem["code"])
     return None
+
+
+def _as_change(kind: str, state: dict[str, Any]) -> SyncEntry:
+    """What the authority holds of a thing, as a change that says it whole."""
+    return SyncEntry(
+        id=uuid.uuid4(),
+        action="update",
+        entity_type=kind,
+        entity_id=uuid.UUID(str(state["id"])),
+        old_data=None,
+        new_data=state,
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        actor="sync",
+    )
 
 
 def _still_refused(before: Any, yours: Any, entry: SyncEntry) -> Any:
