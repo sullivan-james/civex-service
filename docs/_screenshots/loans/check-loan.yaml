@@ -1,12 +1,16 @@
+format: 2
 name: check-loan
 description: Flag a loan that is overdue, or returned with no due date.
-setup:
-  hub: {image: python:3.12-slim}
+environment: {image: python:3.12-slim}
 triggers:
   record_updated:
     schema: loan
     fields: [due, returned]
 steps:
+  - id: read
+    name: Read the loan
+    uses: civex/records
   - id: check
     name: Check the loan
     run: python3 check_loan.py
+    gets: [records]

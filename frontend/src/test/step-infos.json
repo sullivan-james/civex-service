@@ -25,26 +25,19 @@
           "type": "string",
           "title": "Kind of record",
           "description": "Which records to read. Left out, the records the workflow runs on.",
-          "x-civex": {
-            "kind": "schema"
-          }
+          "x-civex": { "kind": "schema" }
         },
         "collection": {
           "type": "string",
           "title": "Collection",
           "description": "Only records in this collection. Left out, every collection.",
-          "x-civex": {
-            "kind": "collection"
-          }
+          "x-civex": { "kind": "collection" }
         },
         "where": {
           "type": "object",
           "title": "Only records where",
           "description": "A filter, written as a trigger's `where` is.",
-          "x-civex": {
-            "kind": "filter",
-            "of": "schema"
-          }
+          "x-civex": { "kind": "filter", "of": "schema" }
         },
         "inside_run": {
           "type": "boolean",
@@ -54,16 +47,10 @@
         },
         "fields": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "title": "Fields",
           "description": "The columns to give, beside the id. Left out, every field.",
-          "x-civex": {
-            "kind": "field",
-            "of": "schema",
-            "many": true
-          }
+          "x-civex": { "kind": "field", "of": "schema", "many": true }
         }
       }
     }
@@ -100,27 +87,19 @@
           "type": "string",
           "title": "Kind of record",
           "description": "The kind of record to save. Left out, the kind the workflow runs on.",
-          "x-civex": {
-            "kind": "schema"
-          }
+          "x-civex": { "kind": "schema" }
         },
         "collection": {
           "type": "string",
           "title": "Collection",
           "description": "The collection to save in. Left out, that of the record the workflow runs on.",
-          "x-civex": {
-            "kind": "collection",
-            "advanced": true
-          }
+          "x-civex": { "kind": "collection", "advanced": true }
         },
         "inside": {
           "type": "string",
           "title": "Inside record",
           "description": "The record to match within and save inside. Left out, the row's parent_record_id column, else the record the workflow runs on.",
-          "x-civex": {
-            "kind": "record",
-            "advanced": true
-          }
+          "x-civex": { "kind": "record", "advanced": true }
         },
         "if_exists": {
           "enum": ["update", "skip", "add_new"],
@@ -130,56 +109,36 @@
         },
         "match_on": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "title": "Match records by",
           "description": "The fields a row and a record must agree on to be the same record. Left out, the table's id column (Civex's own record ids, in this collection), else the kind's first unique key; with neither, every row makes a new record.",
-          "x-civex": {
-            "kind": "field",
-            "of": "schema",
-            "many": true
-          }
+          "x-civex": { "kind": "field", "of": "schema", "many": true }
         },
         "columns": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
+          "additionalProperties": { "type": "string" },
           "title": "Columns to fields",
           "description": "Which field each column goes in, by column. Left out, each column goes in the field of the same name.",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "optional_columns": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "title": "Optional columns",
           "description": "Columns that may be missing. Any other column named here that the table lacks is an error.",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "value_maps": {
           "type": "object",
           "title": "Match values",
           "description": "For a column, the value its field takes for each text it holds (case and spaces are ignored), and what to do with any other value: keep, empty, skip_row or fail.",
-          "x-civex": {
-            "advanced": true
-          },
+          "x-civex": { "advanced": true },
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "values": {
-                "type": "object"
-              },
-              "other": {
-                "enum": ["keep", "empty", "skip_row", "fail"]
-              }
+              "values": { "type": "object" },
+              "other": { "enum": ["keep", "empty", "skip_row", "fail"] }
             }
           }
         },
@@ -187,20 +146,13 @@
           "type": "object",
           "title": "Values to set",
           "description": "Values put in every record saved. With no rows and no files, the records the workflow runs on are the ones saved.",
-          "x-civex": {
-            "kind": "field_values",
-            "of": "schema"
-          }
+          "x-civex": { "kind": "field_values", "of": "schema" }
         },
         "value_field": {
           "type": "string",
           "title": "Field for the value",
           "description": "The field the value port goes in, on every record saved.",
-          "x-civex": {
-            "kind": "field",
-            "of": "schema",
-            "advanced": true
-          }
+          "x-civex": { "kind": "field", "of": "schema", "advanced": true }
         },
         "file_field": {
           "type": "string",
@@ -216,11 +168,7 @@
           "type": "string",
           "title": "Part of the file name to match",
           "description": "For files without a table, the part of a file's name that says which record it belongs to (a pattern with one group), compared with the field in Match records by.",
-          "x-civex": {
-            "kind": "pattern",
-            "on": "files",
-            "keys": true
-          }
+          "x-civex": { "kind": "pattern", "on": "files", "keys": true }
         }
       }
     }
@@ -257,75 +205,54 @@
         "delimiters": {
           "type": "array",
           "minItems": 1,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
+          "items": { "type": "string", "minLength": 1 },
           "title": "Split on any of",
           "description": "Several separators that all split a line. Used instead of delimiter.",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "merge_delimiters": {
           "type": "boolean",
           "title": "Repeated separators count as one",
           "description": "Left out, on when a space is a separator.",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "encoding": {
           "type": "string",
           "default": "utf-8",
           "title": "Text encoding",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "sheet": {
           "type": "string",
           "title": "Sheet",
           "description": "Which sheet of an Excel file to read. Left out, the first.",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "as_text": {
           "type": "boolean",
           "default": false,
           "title": "Keep every value as written",
           "description": "Every column is text, with nothing worked out. 007 stays 007.",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "skip_rows": {
           "type": "integer",
           "minimum": 0,
           "default": 0,
           "title": "Skip this many rows after the headings",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "max_rows": {
           "type": "integer",
           "minimum": 0,
           "title": "Read at most this many rows",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         },
         "only_columns": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "title": "Read only these columns",
-          "x-civex": {
-            "advanced": true
-          }
+          "x-civex": { "advanced": true }
         }
       }
     }
@@ -333,7 +260,7 @@
   {
     "id": "civex/value_from_filename",
     "name": "Value from the file name",
-    "description": "Takes a piece of a file's name, such as a date or a number written in it.",
+    "description": "Takes a piece of a file's name, such as a date or a number written in it. For a run on one record.",
     "gets": [
       {
         "name": "files",
@@ -375,10 +302,7 @@
           "type": "string",
           "title": "Date format",
           "description": "How a date is written in the name, e.g. YYYYMMDD-HHmmSS (YYYY MM DD HH mm SS; anything else is a pattern). Needed for a date.",
-          "x-civex": {
-            "kind": "date_format",
-            "pattern": "pattern"
-          }
+          "x-civex": { "kind": "date_format", "pattern": "pattern" }
         }
       }
     }

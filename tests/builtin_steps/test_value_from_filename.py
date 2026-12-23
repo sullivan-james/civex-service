@@ -47,3 +47,19 @@ def test_a_time_is_read_in_the_collections_timezone_when_saved(
         about(ctx, record), SAVE, {"value_field": "at"}, value="2021-02-18T07:50:00"
     )
     assert "15:50" in str(ctx.record_svc.get(str(record.id)).data["at"])
+
+
+def test_a_run_about_several_records_is_refused(
+    ctx, make_schema, make_collection
+) -> None:
+    """One value is read, from one file: saved, every record would get it."""
+    make_schema("sample", fields=[("code", "string")])
+    make_collection("survey")
+    records = [ctx.record_svc.add("survey", "sample", {"code": c}) for c in "ab"]
+    with pytest.raises(StepExecutionError, match="one record at a time"):
+        run_step(
+            about(ctx, records=records),
+            "civex/value_from_filename",
+            {"pattern": r"_(\d+)"},
+            files={"a_1.csv": b"", "b_2.csv": b""},
+        )

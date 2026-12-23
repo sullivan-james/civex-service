@@ -341,11 +341,9 @@ civex sync library remove workflow tidy -v 1
   database and written into `_civex/` only when someone installs it, after
   showing every file, its version and hash.
 - **The authority checks without running:** safe names, 256 KB at most, valid
-  YAML with no aliases. A workflow with a custom plugin, a `script:` or
-  `cmd:` step, or any setting the workflow format dropped (`runs_on`, `uses:`,
-  step images and the like), is never installed. A command step is one `run:`
-  line that runs a script file of the workflow's folder, which is published
-  with it.
+  YAML with no aliases. A workflow that isn't in [format
+  2](workflows.md#workflows-from-before-format-2) is never installed. A
+  workflow's own files are published with it.
 - **Versions:** each changed publish is the next version, and all are kept. A
   workflow pins the versions of its own folder's files it was published with.
 - **Who can publish:** the authority's own computer always can. A device can
