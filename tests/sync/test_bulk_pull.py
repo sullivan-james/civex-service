@@ -177,6 +177,31 @@ def test_creates_edits_deletes_and_restores_end_as_one_at_a_time_does(
     assert len(live) == 31 - 15  # (the study's own record too)
 
 
+def test_purges_end_as_one_at_a_time_does(project, authority, backend, spy):
+    """Among them a record with a child and one with a note."""
+    t = Trio(project, authority, backend, 12)
+    svc = t.laptop.record_svc
+    t.laptop.schema_svc.create("sample", parent="encounter")
+    t.laptop.schema_svc.add_field("sample", "label", "string")
+    child = svc.add("study", "sample", {"label": "x"}, parent_record_id=t.ids[0])
+    t.laptop.note_svc.add(t.ids[1], "gone with it")
+    t.send()
+    t.catch_up()
+    for rid in t.ids[:10]:
+        svc.delete(rid)
+    t.send()
+    t.catch_up()
+    for rid in t.ids[:10]:
+        svc.purge(rid)
+    t.send()
+    spy.clear()
+    t.catch_up()
+    t.same()
+    assert spy[id(service(t.new))] == 11 and id(service(t.old)) not in spy
+    held = t.new.sync_repo.all_ids("record")
+    assert str(child.id) not in held and held == authority.sync_repo.all_ids("record")
+
+
 def test_a_page_with_a_delete_and_a_restore_of_the_same_record(
     project, authority, backend, spy
 ):

@@ -10,6 +10,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- `civex doctor` and the Health page find changes the history lacks on a
+  project others sync with (made by a script straight in the database, say),
+  and repair adds them, so every computer gets them.
+- A computer takes in a large permanent delete many records at a time.
 - A release that holds workflow code is held back until its maker confirms
   they have looked at the files (`POST /api/releases/{name}/code-review`
   with the list's `hash`, and in `include` any flagged file that holds no

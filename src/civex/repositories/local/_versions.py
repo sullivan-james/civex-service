@@ -242,6 +242,36 @@ def latest_seqs(session: Session, ids: set[uuid.UUID]) -> dict[str, int]:
     }
 
 
+def unsaid(session: Session) -> list[tuple[str, uuid.UUID, bool]]:
+    """What is there (True) or gone (False) without the history saying so:
+    changed by something that records nothing."""
+    v, log = _VERSIONS.c, _LOG.c
+    found = []
+    for kind, model in KINDS.items():
+        here: Any = model.__table__.c
+        said = exists().where(v.id == here.id, v.gone.is_(False))
+        found += [
+            (kind, i, True) for i in session.scalars(select(here.id).where(~said))
+        ]
+        if kind == "note":
+            continue  # (one goes with its record, and nothing more is said)
+        # It was made here (the delete of one that was refused is numbered as
+        # well), and no change says it is gone for good.
+        lost = select(v.id).where(
+            v.kind == kind,
+            ~exists().where(here.id == v.id),
+            exists().where(
+                log.entity_id == v.id,
+                log.action == "create",
+                log.hub_seq.is_not(None),
+                log.apply_state != "superseded",
+            ),
+            ~exists().where(log.entity_id == v.id, log.action == "purge"),
+        )
+        found += [(kind, i, False) for i in session.scalars(lost)]
+    return found
+
+
 def _bound(start: tuple[int, uuid.UUID]) -> tuple[Any, Any]:
     seq, thing = start
     return literal(seq, _VERSIONS.c.last_seq.type), literal(thing, _VERSIONS.c.id.type)

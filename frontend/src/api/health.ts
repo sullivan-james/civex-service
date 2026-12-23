@@ -29,6 +29,8 @@ export interface Health {
 export interface RepairResult {
   backup: string
   added: string[]
+  /** Changes added to the history. */
+  recorded: number
   health: Health
 }
 

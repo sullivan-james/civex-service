@@ -22,7 +22,8 @@ def doctor(
     repair: bool = typer.Option(
         False,
         "--repair",
-        help="Back the database up, then add the tables and columns it lacks.",
+        help="Back the database up, then add the tables, columns and history "
+        "entries it lacks.",
     ),
 ) -> None:
     """Check this civex install and, inside a project, its data.
@@ -33,13 +34,14 @@ def doctor(
     left over from before deletes checked for referrers, and live records that
     sit under a deleted record (out of sight; `civex record restore-above`
     puts one back in place). It checks the database has every table and
-    column this civex expects, whatever revision it is stamped at. It also
+    column this civex expects, whatever revision it is stamped at. On a
+    project others sync with, it checks its history has every change. It also
     warns when the project keeps its files in
     a bucket but files are still recorded on drives, out of reach. The same
     checks are on the Health page of the app.
 
     With --repair, backs the database up (into _civex/backups) and adds the
-    tables and columns it lacks, then checks again. Safe to run twice.
+    tables, columns and history entries it lacks, then checks again. Safe to run twice.
     """
     in_project = find_project_root() is not None
     if repair:
@@ -55,7 +57,9 @@ def doctor(
         console.print(f"Backed the database up to {result.backup}")
         if result.added:
             console.print(f"Added: {', '.join(result.added)}")
-        else:
+        if result.recorded:
+            console.print(f"Added {result.recorded:,} change(s) to the history")
+        if not (result.added or result.recorded):
             console.print("[dim]Nothing was missing.[/dim]")
 
     if in_project:
@@ -85,7 +89,7 @@ def doctor(
             console.print(f"  {item}")
         if problem.fix:
             hint = problem.fix
-            if problem.kind == "database":
+            if problem.kind in ("database", "sync"):
                 hint = "Run `civex doctor --repair`, or open Health in the app."
             console.print(f"     [dim]{hint}[/dim]")
 

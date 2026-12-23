@@ -17,6 +17,7 @@ import datetime as _dt
 import shutil
 import sqlite3
 import subprocess
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -27,6 +28,7 @@ from sqlalchemy.engine import Engine, make_url
 from civex.config import PartitionLayout
 from civex.domain import features as features_
 from civex.domain.exceptions import ValidationError
+from civex.domain.sync import ENTITY_ORDER
 from civex.install_check import Check, run_install_checks
 from civex.project import Project
 from civex.services.sync_lock import sync_running
@@ -61,6 +63,7 @@ class HealthReport:
     dangling: list[dict] = field(default_factory=list)
     orphans: list = field(default_factory=list)  # first few, with what is above
     orphan_total: int = 0
+    unrecorded: list[str] = field(default_factory=list)  # (an authority's)
     left_on_drives: int = 0
     bucket: str | None = None
     data_checked: bool = False  # False: the database lacks structure
@@ -120,6 +123,18 @@ class HealthReport:
                     ),
                 )
             )
+        if self.unrecorded:
+            out.append(
+                Problem(
+                    "sync",
+                    "fail",
+                    f"{len(self.unrecorded):,} change(s) here are not in the "
+                    "history, so computers that sync with this project may not "
+                    "get them.",
+                    "Repair adds them to the history, after backing the database up.",
+                    tuple(self.unrecorded),
+                )
+            )
         if self.orphan_total:
             lines = []
             for o in self.orphans:
@@ -150,7 +165,7 @@ class HealthReport:
 
     @property
     def repairable(self) -> bool:
-        return bool(self.structure)
+        return bool(self.structure or self.unrecorded)
 
 
 def _engine(project: Project) -> tuple[Engine, bool]:
@@ -184,6 +199,7 @@ def check_health(project: Project) -> HealthReport:
     try:
         report.dangling = ctx.record_svc.find_dangling_references()
         report.orphans, report.orphan_total = ctx.record_svc.orphans(50)
+        report.unrecorded = [_named(*thing) for thing in ctx.sync_repo.unsaid()]
         if features_.enabled(features, features_.VOLUMES):
             stranded = ctx.bucket_svc.status()
             report.left_on_drives = stranded.left_on_drives
@@ -194,6 +210,10 @@ def check_health(project: Project) -> HealthReport:
     return report
 
 
+def _named(kind: str, thing: uuid.UUID, there: bool) -> str:
+    return f"{kind} {str(thing)[:8]} {'added or put back' if there else 'removed'}"
+
+
 # -- repair -----------------------------------------------------------------
 
 
@@ -201,6 +221,7 @@ def check_health(project: Project) -> HealthReport:
 class RepairResult:
     backup: Path
     added: list[str]  # the tables and columns that were missing
+    recorded: int = 0  # changes the history lacked
 
 
 def backups_dir(project: Project) -> Path:
@@ -326,7 +347,8 @@ def _add_missing(engine: Engine, missing: list[str]) -> None:
 
 
 def repair_database(project: Project) -> RepairResult:
-    """Back the database up, then add the tables and columns it lacks.
+    """Back the database up, then add the tables and columns it lacks, and the
+    changes its history does (a sync server's).
     Idempotent: with nothing missing it changes nothing (and still says where
     the backup is). Refused, changing nothing, while a sync is running."""
     from civex.db.migrate import ensure_schema_current, missing_structure
@@ -351,4 +373,25 @@ def repair_database(project: Project) -> RepairResult:
     finally:
         if owned:
             engine.dispose()
-    return RepairResult(backup=backup, added=missing)
+    return RepairResult(backup=backup, added=missing, recorded=_record_changes(project))
+
+
+def _record_changes(project: Project) -> int:
+    """Put into the history what it does not say (`SyncRepository.unsaid`): the
+    computers that sync hear of it from there, like of any change."""
+    from civex.context import build_context
+
+    ctx = build_context(project)
+    try:
+        unsaid = ctx.sync_repo.unsaid()
+        for kind in ENTITY_ORDER:
+            there = [i for k, i, here in unsaid if k == kind and here]
+            for thing, state in ctx.sync_repo.states(kind, there).items():
+                ctx.audit_svc.log_change("create", kind, thing, None, state)
+        for kind in reversed(ENTITY_ORDER):
+            for thing in [i for k, i, here in unsaid if k == kind and not here]:
+                ctx.audit_svc.log_change("purge", kind, thing, None, None)
+        ctx.commit()
+    finally:
+        ctx.close()
+    return len(unsaid)

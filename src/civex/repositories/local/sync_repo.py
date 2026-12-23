@@ -2245,6 +2245,15 @@ class LocalSyncRepository:
         _versions.fold(self._s)
         return self._meta_row().versions_from or 0
 
+    def unsaid(self) -> list[tuple[str, uuid.UUID, bool]]:
+        """Authority: what is there (True) or gone (False) without the history
+        saying so, so no device would hear of it."""
+        if not self.head_seq():
+            return []
+        self.sequence_local_entries()
+        self.versions()
+        return _versions.unsaid(self._s)
+
     def latest_after(
         self,
         kind: str,
@@ -2615,7 +2624,6 @@ class LocalSyncRepository:
         person's permanent delete does (the other repositories own those
         cascades, so they are used rather than repeated)."""
         from civex.repositories.local.dataset_repo import LocalDatasetRepository
-        from civex.repositories.local.record_repo import LocalRecordRepository
         from civex.repositories.local.schema_repo import LocalSchemaRepository
 
         if kind == "schema":
@@ -2623,15 +2631,22 @@ class LocalSyncRepository:
         elif kind == "dataset":
             LocalDatasetRepository(self._s).purge(id)
         elif kind == "record":
-            LocalRecordRepository(
-                self._s, is_postgres=self._s.get_bind().dialect.name == "postgresql"
-            ).purge_many([id])
+            return self.purge_records([id])
         elif kind in ("view", "dashboard"):
             self.delete_view(id, kind)
         elif kind in ("field", "note"):
             row = self._s.get(_MODELS[kind], id)
             if row is not None:
                 self._s.delete(row)
+        self._s.flush()
+        self._s.expire_all()
+
+    def purge_records(self, ids: list[uuid.UUID]) -> None:
+        """`purge` for many records at once."""
+        from civex.repositories.local.record_repo import LocalRecordRepository
+
+        postgres = self._s.get_bind().dialect.name == "postgresql"
+        LocalRecordRepository(self._s, is_postgres=postgres).purge_many(ids)
         self._s.flush()
         self._s.expire_all()
 
