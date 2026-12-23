@@ -285,7 +285,13 @@ class Intended:
                 and any(now == value for _, _, now in rest)
             ):
                 return True
-        return False
+        # Or one device brought it and left it again, another brought it too,
+        # and what the first left it for was replaced in turn, by anyone.
+        brought = {who for who, _, now in wrote if now == value}
+        left = {now for who, was, now in wrote if was == value and who in brought}
+        while more := {now for _, was, now in wrote if was in left} - left:
+            left |= more
+        return len(brought) > 1 and held in left
 
     def _thought_better(self, key: tuple[str, str], value: Any) -> bool:
         """Whoever wrote it wrote another value over what they found there
