@@ -4101,13 +4101,9 @@ class SyncService:
             hello.head_seq,
             hello.feed_floor,
         )
-        after = self._repo.settled_to(cursor) if reset == RESET_FLOOR else 0
-        if after:
-            # (What waits is dropped for what it came to, which is read from
-            # before it: a stop in between must not go on from past it.)
-            self._repo.set_cursor(after)
-        self._repo.drop_waiting()  # (it is in what is read, or gone)
-        self._commit()
+        if reset != RESET_FLOOR:
+            self._repo.drop_waiting()  # (it is in what is read, or gone)
+            self._commit()
         if lost:
             where = (
                 f"The server is at change {hello.head_seq} and this copy had "
@@ -4128,7 +4124,17 @@ class SyncService:
             self._forget_numbers(None, agreed)
             self._commit()
         report.pushed += self._push(transport, report)
-        self._repo.drop_waiting()  # (nor what the answers kept, `_park`)
+        # What waits (the answers may have kept more, `_park`) is dropped for
+        # what it came to, which is read from before it: a stop in between must
+        # not go on from past it.
+        # (Refused a permanent delete, this copy lacks what it let go of: it
+        # reads everything.)
+        lacks = self._repo.meta().log_mark == COPY_AGAIN
+        catches_up = reset == RESET_FLOOR and not lacks
+        after = self._repo.settled_to(cursor) if catches_up else 0
+        if after:
+            self._repo.set_cursor(after)
+        self._repo.drop_waiting()
         self._commit()
         read = self._read_changes(transport, after)
         if read.reset:  # (nor does it know all that went since)

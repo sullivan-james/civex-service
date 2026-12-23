@@ -133,3 +133,28 @@ def test_a_device_whose_place_is_forgotten_reads_everything(
     phone.sync_svc.sync()
     assert sum(len(p.items) for p in pages) > 36
     assert differences(snapshots(authority), snapshots(phone)) == []
+
+
+def test_a_collection_whose_purge_is_refused_during_a_catch_up_comes_back_whole(
+    pair, authority
+):
+    """The phone let go of what it held; nothing after its cursor says what
+    that was, only everything does."""
+    laptop, phone, record = pair
+    kept = laptop.record_svc.add("study", "encounter", {"site": "not touched since"})
+    laptop.record_svc.delete(str(kept.id))  # (so the collection's does not say it)
+    laptop.commit()
+    for ctx in (laptop, phone, laptop):
+        ctx.sync_svc.sync()
+    for _ in range(2):  # (the first is thinned)
+        laptop.record_svc.patch(str(record.id), {"site": "in use"})
+        laptop.record_svc.patch(str(record.id), {"site": "still"})
+    laptop.commit()
+    laptop.sync_svc.sync()
+    thin(authority)
+    phone.collection_svc.delete("study")
+    phone.collection_svc.purge("study")
+    phone.commit()
+    phone.sync_svc.sync()
+    assert phone.sync_repo.snapshot("record", kept.id)
+    assert differences(snapshots(authority), snapshots(phone)) == []
