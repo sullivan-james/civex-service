@@ -291,17 +291,6 @@ def test_a_record_moved_out_of_sight_is_removed_and_one_moved_in_is_given_whole(
     assert got["data"] and got["dataset_id"] == str(study.open.id)
 
 
-def test_a_protocol_4_device_is_filtered_too_but_is_not_told_what_it_can_read(
-    study: Study,
-):
-    service = study.only_open.authority_svc
-    who = principal(study.only_open, "limited")
-    hello = service.hello(who, 4)
-    assert hello.readable is None and "readable" not in hello.to_dict()
-    assert SECRET not in str([e.to_dict() for e in service.feed(0, 500).entries])
-    assert SECRET not in str(service.snapshot("record", None, 500).items)
-
-
 def test_a_snapshot_page_is_full_however_much_is_hidden(study: Study):
     authority = study.authority
     for i in range(10):

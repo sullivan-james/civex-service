@@ -51,7 +51,7 @@ RETRY_AFTER_SECONDS = 2
 # Which routes (by function name) the deadlines apply to, and which of the two.
 # Every route is named in exactly one of the sets: a test holds that, so a
 # route added later has to be classified.
-READS = frozenset({"hello", "feed", "snapshot"})
+READS = frozenset({"hello", "feed", "snapshot", "changes"})
 LOCKING = frozenset({"push"})
 UNLIMITED = frozenset(
     {

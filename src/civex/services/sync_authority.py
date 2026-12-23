@@ -60,7 +60,6 @@ from civex.domain.sync import (
     MERGED,
     NOT_SYNCED_KINDS,
     NOT_SYNCED_MESSAGE,
-    SCOPED_PROTOCOL,
     PROTOCOL_MAX,
     PROTOCOL_RETIRING,
     PROTOCOL_MIN,
@@ -73,6 +72,7 @@ from civex.domain.sync import (
     OpResult,
     PushResult,
     SnapshotPage,
+    ChangesPage,
     Authenticator,
     Principal,
     SyncEntry,
@@ -85,6 +85,7 @@ from civex.services.cascades import States, changed_records, record_states
 from civex.services.project_rules import ProjectRules
 from civex.services.record_service import IncomingCache, RecordService
 from civex.services.sync_applier import SyncApplier, stamp_of
+from civex.services.sync_changes import Changes
 
 FEED_MAX = 500
 # The most raw entries one request to a restricted device looks at, whatever it
@@ -222,15 +223,13 @@ class SyncAuthorityService:
         # What this caller may see of it (the session is limited to that).
         counts = self._repo.entity_counts()
         empty = (sum(counts.values()) == 0) if holds is None else not holds
-        readable = None
-        if protocol >= SCOPED_PROTOCOL:
-            # Which collections this caller may read, so a device can tell when
-            # it has been given one it does not hold. Their creation numbers
-            # are found by key (their own history), never by scanning it.
-            ids = self._repo.all_ids("dataset")
-            with self._unscoped():
-                made = self._repo.dataset_created_seqs(ids)
-            readable = [{"id": i, "seq": made.get(i, 0)} for i in sorted(ids)]
+        # Which collections this caller may read, so a device can tell when
+        # it has been given one it does not hold. Their creation numbers
+        # are found by key (their own history), never by scanning it.
+        ids = self._repo.all_ids("dataset")
+        with self._unscoped():
+            made = self._repo.dataset_created_seqs(ids)
+        readable = [{"id": i, "seq": made.get(i, 0)} for i in sorted(ids)]
         return Hello(
             protocol_version=protocol,
             project_id=meta.project_id,
@@ -279,14 +278,10 @@ class SyncAuthorityService:
         what they may see), whole pages of it included; `dataset` asks for one
         collection's own things (a collection newly readable), or with
         `left_after` those of its records that have since left it."""
-        if kind not in ENTITY_ORDER and kind not in NOT_SYNCED_KINDS:
+        if kind not in ENTITY_ORDER:
             raise ValidationError(f"Unknown kind '{kind}'")
         with self._unscoped():
             head = self._head()
-        if kind in NOT_SYNCED_KINDS:
-            # Asked for by a device on protocol 5 or older, which still lists
-            # releases among what it joins with: there are none to give.
-            return SnapshotPage(kind, [], False, head, None)
         # A snapshot page is cut by bytes (`SNAPSHOT_PAGE_BYTES`) more than by
         # count: a device that asked for many (capability `snapshot_pages`)
         # gets as many as fit; one that asked for 200 gets 200.
@@ -325,6 +320,28 @@ class SyncAuthorityService:
         return SnapshotPage(
             kind, page, more, head, snapshot_cursor(page[-1]) if more else None
         )
+
+    def changes(
+        self,
+        after: int,
+        start: str | None,
+        limit: int,
+        collection: uuid.UUID | None = None,
+    ) -> ChangesPage:
+        """What changed after `after`, each thing once and as it is now
+        (`services/sync_changes.py`), from the cursor `start`."""
+        with self._unscoped():
+            head = self._head()
+        scope = self._scope()
+        if collection is not None and not scope.sees(collection):
+            return ChangesPage([], head)  # (as one that is not there)
+        limit = max(1, min(limit, SNAPSHOT_PAGE_MAX))
+        try:
+            return Changes(self._repo, scope, head).page(
+                after, start, limit, min(SNAPSHOT_PAGE_BYTES, page_budget()), collection
+            )
+        except ValueError as e:
+            raise ValidationError(f"Not a page cursor: {start!r}") from e
 
     def head(self) -> int:
         """The feed's head: the newest entry's number, after numbering this
