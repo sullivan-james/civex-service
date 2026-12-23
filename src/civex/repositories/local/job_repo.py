@@ -462,7 +462,7 @@ class LocalWorkflowJobRepository:
         ]
 
     def warnings_for_record(self, record_id: str, limit: int = 50) -> list[dict]:
-        """What runs flagged about this record (`civex warn --record`), newest
+        """What runs flagged about this record, newest
         run first: [{job_id, workflow_name, status, finished_at, level, step,
         message, record}]."""
         record_id = _record_key(record_id) or ""

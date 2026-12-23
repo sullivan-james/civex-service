@@ -341,8 +341,8 @@ def record_warnings(
     limit: int = Query(default=50, ge=1, le=500),
     ctx: AppContext = Depends(get_ctx),
 ):
-    """What runs flagged about one record with `civex warn --record` (or `civex
-    fail --record`), newest run first. For showing beside the record."""
+    """What runs flagged about one record, newest run first. For showing beside
+    the record."""
     return [
         RunWarningResponse(**w)
         for w in ctx.job_svc.warnings_for_record(record_id, limit)

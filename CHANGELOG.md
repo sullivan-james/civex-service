@@ -200,6 +200,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   per input and the rest are gone. Lines of `out/warnings.txt` are the step's
   warnings. Records are looked up live only by a step that says
   `lookups: true`, and never changed by one.
+- A step's `civex` command only reads: `records find`, `records get` and `file
+  get`. Gone are `records list|set|create|delete`, `file put`, `schemas`,
+  `collections`, `log`, `warn` and `fail`, with `changes.json` and `set.json`:
+  a step writes what it gives in `out/`, and `civex/save` saves it. To warn,
+  write a line in `out/warnings.txt`; to fail, exit with anything but 0.
 - civex's own steps are `civex/records` (records of the project as a table,
   with their files), `civex/table`, `civex/value_from_filename` and
   `civex/save`. They get and give ports like any step, and `GET /api/steps`
@@ -218,7 +223,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   puts what the parts gave back together. A shared step's `config` reaches it
   as `in/config.json`.
 - A run keeps, for each step, the hash of the task it ran, how long each part
-  of it took, and every read it made of the project with the hash of the answer.
+  of it took, and every read it made of the project with the hash of the answer,
+  one that was refused included.
   `step_flow` gives it to a host as `provenance`, masked as the rest is.
 - Steps no longer keep artifacts: a file a run should keep is one its step
   gives. The artifact pages and routes are gone, with `POST

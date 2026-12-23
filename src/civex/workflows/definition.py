@@ -384,8 +384,6 @@ _SITE = re.compile(
 MAX_SITES = 50
 #: A secret's name: what the step sees it as, an environment variable.
 SECRET_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
-#: The most characters a secret's value holds.
-MAX_SECRET_CHARS = 16 * 1024
 
 
 def _sites(v: Any) -> list[str]:

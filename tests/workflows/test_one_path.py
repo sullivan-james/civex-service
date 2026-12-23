@@ -192,6 +192,22 @@ READS = {
 }
 
 
+def test_no_command_but_the_record_ones_writes_records() -> None:
+    """The person's own `civex record` commands (and the demo project) write as
+    themselves; a workflow's commands never do, nor a step's (`test_step_cli`)."""
+    writes = {"add", "update", "delete", "delete_all"}
+    writers = {
+        rel
+        for rel, tree in _sources("cli")
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr in writes
+        and _name(node.value).endswith("record_svc")
+    }
+    writers |= {r for n in ("RowSaver", "create_record") for r in _uses(n, "cli")}
+    assert writers == {"cli/record.py", "cli/demo.py"}
+
+
 def test_only_the_context_writes_records_and_only_through_the_service() -> None:
     asked: dict[str, set[str]] = {}
     for rel, tree in _sources("workflows"):
