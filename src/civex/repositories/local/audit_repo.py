@@ -576,11 +576,12 @@ class LocalAuditRepository:
     def _base_seqs(self, action: str, entity_type: str) -> _Bases | None:
         """How far into the authority's feed this copy had applied everything
         about a thing, for the changes that carry it (`SyncEntry.base_seq`: a
-        record's delete, any purge): its cursor, lowered below a change to the
+        record's delete, any create or purge): its cursor, lowered below a change to the
         thing it holds but has not applied. The authority refuses the change
-        when anyone else changed the thing after it. What takes others with it
+        when anyone else changed the thing after it (a create: when they deleted
+        it for good, `SyncRepository.purged_after`). What takes others with it
         is held to a change to any of them. 0 when this copy follows none."""
-        if action != "purge" and not _slim(action, entity_type):
+        if action not in ("purge", "create") and not _slim(action, entity_type):
             return None
         cursor = self._s.scalar(select(SyncMeta.cursor).where(SyncMeta.id == 1)) or 0
         # (As the index of the unsettled says it, and not grouped, or the whole
@@ -594,11 +595,18 @@ class LocalAuditRepository:
         for thing, seq in waiting:
             before = (seq or 1) - 1
             below[thing] = min(below.get(thing, before), before)
-        if entity_type != "record" and below:
+        if action == "purge" and entity_type != "record" and below:
             cursor = min(cursor, *below.values())
-        return lambda thing: max(
-            min(cursor, below.get(thing, cursor), self._unseen.pop(thing, cursor)), 0
-        )
+
+        def base(thing: uuid.UUID) -> int:
+            # (What a purge erased is that purge's to own up to, and not a
+            # later change's: another's purge, applied here, logs none.)
+            erased = self._unseen.pop(thing, cursor)
+            if action != "purge":
+                erased = cursor
+            return max(min(cursor, below.get(thing, cursor), erased), 0)
+
+        return base
 
     def _current_batch(self) -> uuid.UUID | None:
         if self._batch_id is None and self._batch_spec is not None:

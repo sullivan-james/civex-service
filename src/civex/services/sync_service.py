@@ -13,6 +13,7 @@ point leaves the project as it was or one step further, never between.
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import hashlib
 import re
@@ -1471,19 +1472,33 @@ class SyncService:
         except Exception:  # noqa: BLE001 - the original error is what matters
             self._repo.rollback()
 
-    def _forget_numbers(self, progress: ProgressFn | None) -> None:
+    def _forget_numbers(self, progress: ProgressFn | None, above: int = 0) -> None:
         """Clear what the authority followed before said (`forget_numbers`):
         the history's numbers a part at a time, each part committed, so no
         transaction spans the whole history; the rest is left for the caller
         to commit."""
         total = self._repo.count_numbered()
         done = 0
-        while cleared := self._repo.clear_numbers(CLEAR_BATCH):
+        while cleared := self._repo.clear_numbers(CLEAR_BATCH, above):
             self._commit()
             done += cleared
             if progress is not None:
                 progress(SyncProgress(FORGETTING, done, max(total, done)))
-        self._repo.forget_numbers()
+        self._repo.forget_numbers(above)
+
+    def _still_agree(self, transport: SyncTransport, floor: int) -> int:
+        """The last change held here that the authority, restored from a
+        backup, still has under its number: what came after is not its own any
+        more. Halving, so about 20 short questions for a million changes. At or
+        below its floor it may have forgotten the change, which says nothing."""
+        held = self._repo.numbers_held()
+
+        def differs(seq: int) -> bool:
+            page = transport.feed(seq, 1, self._repo.log_mark(seq))
+            return page.reset == RESET_LOG or (page.mark is None and seq > floor)
+
+        at = bisect.bisect_left(held, True, key=differs)
+        return held[at - 1] if at else 0
 
     def disconnect(
         self, forget: bool = True, on_wait: Callable[[], None] | None = None
@@ -4080,8 +4095,11 @@ class SyncService:
         authority kept). What this device made and hasn't sent goes first, as in
         any sync; then everything is written as the authority holds it. What it
         no longer holds is removed here, except what this device is still
-        waiting on (a change not sent, or one a person has yet to settle); one
-        restored from a backup may have lost it, so there it is sent again."""
+        waiting on (a change not sent, or one a person has yet to settle). One
+        restored from a backup has lost what came after it: that is sent again
+        first, as changes (`send_again_after`), so a newer value held here is
+        judged against the server's like any edit made away from it; and then
+        whatever it still lacks (`_send_back`)."""
         hello = transport.hello()
         lost = reset == RESET_LOG
         cursor = self._repo.meta().cursor
@@ -4104,7 +4122,15 @@ class SyncService:
             )
             log.warning("sync with %s: %s", self._config.sync.remote, where)
             report.notice = " ".join(filter(None, [report.notice, where]))
-            self._forget_numbers(None)
+            agreed = self._still_agree(transport, hello.feed_floor)
+            again = self._repo.send_again_after(agreed)
+            log.info(
+                "sync: the server still has everything up to change %d; %d later "
+                "one(s) held here are sent again",
+                agreed,
+                again,
+            )
+            self._forget_numbers(None, agreed)
             self._commit()
         report.pushed += self._push(transport, report)
         self._repo.drop_waiting()  # (nor what the answers kept, `_park`)

@@ -510,8 +510,10 @@ class SyncEntry:
     # A record's delete: how far into the authority's feed the deleting device
     # had applied everything. The authority refuses the delete when anyone else
     # changed the record after that number; the delete carries no values to
-    # compare (`audit_diff.SLIM`). None for anything else (a delete without it
-    # is judged as made before anything was seen).
+    # compare (`audit_diff.SLIM`). A purge's is judged the same way, and a
+    # create's tells one sent again after the thing was deleted for good from
+    # one made again since. None for anything else (one of these without it is
+    # judged as made before anything was seen).
     base_seq: int | None = None
     # A record's create or edit: the unit the sending device has for each
     # field it gives a value (`values_set`), as field id -> [canonical symbol,

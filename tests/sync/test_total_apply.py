@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -404,6 +405,66 @@ def test_an_authority_restored_from_a_backup_is_noticed(
     assert "after" in str(phone.sync_repo.snapshot("record", record.id))
 
 
+@pytest.fixture()
+def go_back(authority, tmp_path):
+    """Save the authority as it is now; called again, it goes back to that."""
+    live, saved = authority.config.project_root / "civex.db", tmp_path / "saved.db"
+
+    def copy(a, b) -> None:
+        authority.commit()
+        authority._session.close()
+        authority._session.get_bind().dispose()
+        with sqlite3.connect(a) as x, sqlite3.connect(b) as y:
+            x.backup(y)
+        authority._session.expire_all()
+
+    return lambda: copy(saved, live) if saved.exists() else copy(live, saved)
+
+
+@pytest.mark.parametrize("ahead", [0, 12])
+@pytest.mark.parametrize("first", ["laptop", "phone"])
+def test_what_a_restored_authority_lost_is_sent_to_it_again(
+    pair, authority, go_back, ahead, first
+):
+    """Edits, a delete and a purge it had taken since the backup, made on both
+    devices, and what was done to it since it was restored."""
+    laptop, phone, record = pair
+    made = [
+        laptop.record_svc.add("study", "encounter", {"site": s, "depth": 1.0})
+        for s in "abcd"
+    ]
+    laptop.commit()
+    _same(authority, laptop, phone)
+    go_back()
+    both, trashed, purged, clash = (str(r.id) for r in made)
+    laptop.record_svc.patch(both, {"site": "second"})
+    laptop.commit()
+    _same(authority, laptop, phone)
+    phone.record_svc.patch(both, {"site": "third"})
+    phone.record_svc.patch(clash, {"site": "lost edit"})
+    phone.record_svc.delete(trashed)
+    phone.record_svc.delete(purged)
+    phone.record_svc.purge(purged)
+    phone.commit()
+    _same(authority, laptop, phone)
+    go_back()
+    assert "third" not in str(authority.sync_repo.snapshot("record", made[0].id))
+    for n in range(ahead):
+        authority.record_svc.add("study", "encounter", {"site": f"after {n}"})
+    authority.record_svc.patch(both, {"depth": 9.0})
+    authority.record_svc.patch(clash, {"site": "typed since"})
+    authority.commit()
+    order = [laptop, phone] if first == "laptop" else [phone, laptop]
+    _same(authority, *order)
+    values = set(authority.sync_repo.snapshot("record", made[0].id)["data"].values())
+    assert values == {"third", 9.0}
+    assert authority.sync_repo.snapshot("record", made[1].id)["deleted_at"]
+    assert authority.sync_repo.snapshot("record", made[2].id) is None
+    # Both changed this one: a clash like any other, and told.
+    told = [c for ctx in order for c in ctx.sync_svc.conflicts()]
+    assert {str(c.entity_id) for c in told} == {clash}
+
+
 # -- one action stays one action ------------------------------------------------
 
 
@@ -434,12 +495,9 @@ def test_an_action_reaches_other_devices_as_one(pair, authority):
 # -- a late re-send -------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="C3: nothing says a purged id is gone once its answer is pruned",
-)
+@pytest.mark.parametrize("op", [None, "action"])
 def test_a_change_sent_again_long_after_does_not_bring_back_what_was_purged(
-    pair, authority
+    pair, authority, op
 ):
     """The answer to a create was lost and the authority has since forgotten it
     (`prune_ops`); the record was purged there. The device sends the create
@@ -448,6 +506,8 @@ def test_a_change_sent_again_long_after_does_not_bring_back_what_was_purged(
     made = phone.record_svc.add("study", "encounter", {"site": "late"})
     phone.commit()
     sent = phone.sync_repo.pending_entries(10)
+    if op:
+        sent = [replace(e, op=str(uuid.uuid4())) for e in sent]
     phone._holder["inner"].push(sent)  # (the answer never reached the phone)
     laptop.sync_svc.sync()
     laptop.record_svc.delete(str(made.id))
@@ -465,6 +525,26 @@ def test_a_change_sent_again_long_after_does_not_bring_back_what_was_purged(
         authority.commit()
     phone._holder["inner"].push(sent)
     assert authority.sync_repo.snapshot("record", made.id) is None
+    _same(authority, phone, laptop)
+    assert phone.sync_svc.conflicts() == []
+
+
+@pytest.mark.parametrize("by", ["another", "itself"])
+def test_what_was_purged_can_be_made_again_on_purpose(pair, authority, by):
+    """The same id, made after the delete was seen: brought in from an export."""
+    laptop, phone, record = pair
+    whole = laptop.sync_repo.snapshot("record", record.id)
+    purger = laptop if by == "another" else phone
+    purger.record_svc.delete(str(record.id))
+    purger.record_svc.purge(str(record.id))
+    purger.commit()
+    if by == "another":
+        _same(authority, laptop, phone)
+    phone.sync_repo.apply_snapshot("record", whole)
+    phone.record_svc._audit.log_change("create", "record", record.id, None, whole)
+    phone.commit()
+    _same(authority, phone, laptop)
+    assert laptop.record_svc.get(str(record.id)) is not None
 
 
 def test_open_items_are_the_devices_own_refused_work_and_what_waits(pair, authority):

@@ -635,6 +635,7 @@ class SyncAuthorityService:
             or entry.batch is not None
             or not entry.new_data
             or not self._repo.record_absent(entry.entity_id)
+            or self._repo.purged_after(entry, who.device_id)
             or self._repo.get_op(entry.id) is not None
             or any(
                 f.entry.id == entry.id or f.entry.entity_id == entry.entity_id
@@ -1580,6 +1581,14 @@ class SyncAuthorityService:
         ):
             # Another device (or a person) got there first: acknowledged, and
             # nothing is written (no second entry, no settling one).
+            return OpResult(entry.id, APPLIED, replayed=True)
+        if (
+            entry.action == "create"
+            and head is None
+            and self._repo.purged_after(entry, who.device_id)
+        ):
+            # Taken once and since deleted for good: the device is told it went
+            # in, and the feed tells it the rest.
             return OpResult(entry.id, APPLIED, replayed=True)
         cascade = self._cascade_before(entry, head)
         # A record's delete that finds it deleted already: written down, but
