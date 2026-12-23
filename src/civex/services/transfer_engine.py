@@ -41,7 +41,7 @@ from civex.domain.placement import (
     keeping,
     moving,
 )
-from civex.domain.rates import RateWindow, eta_seconds
+from civex.domain.rates import Meter, eta_seconds
 from civex.domain.exceptions import TrackedReadOnlyError
 from civex.services.transfer_gate import TransferGate
 from civex.domain.transfers import (
@@ -210,7 +210,7 @@ class _Run:
         self.pending_files = 0  # counted files in the batch, not yet in files_done
         self.last_flush = clock()
         self.last_emit = 0.0
-        self.window = RateWindow()
+        self.meter = Meter(clock=clock)
         # Bytes written to targets in the current batch, per target, so room is
         # judged against what is already promised, not just what is committed.
         self.pending: dict[str, int] = {}
@@ -232,7 +232,8 @@ class _Run:
         self.last_emit = now
         self.store.touch_transfer_lock()  # proof of life, so the lock isn't taken for stale
         done = self.p.bytes_done + self.p.current_bytes
-        rate = self.window.add(now, done)
+        self.meter.reached(done)
+        rate = self.meter.rate
         self.p.rate_bytes_per_second = rate
         self.p.eta_seconds = eta_seconds(rate, done, self.p.bytes_total)
         self.hook(TransferProgress(**vars(self.p)))

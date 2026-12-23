@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { createSpeed } from '../utils/speed'
 
 /** The one list of files being added to civex, for the whole app: every file
  * input feeds it (`useFileUploads`) and the one panel (`UploadPanel`) shows it,
@@ -44,7 +45,6 @@ export interface UploadSnapshot {
   done: number
 }
 
-const WINDOW_MS = 8000
 const empty: UploadSnapshot = {
   items: [],
   active: 0,
@@ -58,7 +58,7 @@ const empty: UploadSnapshot = {
 
 let items: UploadItem[] = []
 const batches = new Map<number, UploadBatch>()
-let samples: { at: number; loaded: number }[] = []
+let speed = createSpeed()
 let snapshot: UploadSnapshot = empty
 let nextItem = 1
 let nextBatch = 1
@@ -72,23 +72,13 @@ function publish() {
   const loaded = items.reduce((n, i) => n + i.loaded, 0)
   const size = items.reduce((n, i) => n + i.size, 0)
   const active = items.filter(isActive).length
-  const now = clock()
-  if (active === 0) samples = []
-  else {
-    samples.push({ at: now, loaded })
-    samples = samples.filter((s) => now - s.at <= WINDOW_MS)
-  }
-  let rate = 0
-  const first = samples[0]
-  if (first && now - first.at >= 1000 && loaded >= first.loaded)
-    rate = ((loaded - first.loaded) / (now - first.at)) * 1000
+  if (active === 0) speed = createSpeed()
   snapshot = {
     items,
     active,
     size,
     loaded,
-    rate,
-    eta: rate > 0 && active > 0 ? Math.max(0, size - loaded) / rate : null,
+    ...(active > 0 ? speed(clock(), loaded, size) : { rate: 0, eta: null }),
     failed: items.filter((i) => i.status === 'failed').length,
     done: items.filter((i) => i.status === 'done').length,
   }
@@ -257,7 +247,7 @@ export function useUploads(): UploadSnapshot {
 export function resetUploads(now?: () => number) {
   items = []
   batches.clear()
-  samples = []
+  speed = createSpeed()
   snapshot = empty
   clock = now ?? (() => performance.now())
   listeners.forEach((l) => l())
