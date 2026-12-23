@@ -62,7 +62,9 @@ def test_a_change_that_cannot_go_in_waits_and_goes_in_by_itself(
     assert item.kind == "waiting" and item.entity_id == record.id
     assert item.takes == []  # nobody settles it: it goes when its cause does
     assert "collection" in item.message and "scratch" not in item.message
-    assert not [w for w in ("constraint", "FOREIGN", str(record.id)) if w in item.message]
+    assert not [
+        w for w in ("constraint", "FOREIGN", str(record.id)) if w in item.message
+    ]
     laptop.sync_svc.resolve_many("theirs")
     assert _kinds(laptop) == ["waiting"]
     _same(authority, laptop, phone)
@@ -77,7 +79,9 @@ def test_a_record_waits_for_the_one_above_it(pair, authority):
     laptop.schema_svc.create("sample", parent="encounter")
     laptop.commit()
     _same(authority, laptop, phone)
-    child = laptop.record_svc.add("study", "sample", {}, parent_record_id=str(record.id))
+    child = laptop.record_svc.add(
+        "study", "sample", {}, parent_record_id=str(record.id)
+    )
     laptop.commit()
     laptop.sync_svc.sync()
     above = phone.sync_repo.snapshot("record", record.id)

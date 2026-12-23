@@ -363,9 +363,10 @@ class HttpSyncTransport:
             )
         )
 
-    def feed(self, after: int, limit: int) -> FeedPage:
+    def feed(self, after: int, limit: int, mark: str | None = None) -> FeedPage:
+        query = {"after": after, "limit": limit} | ({"mark": mark} if mark else {})
         return FeedPage.from_dict(
-            self._json("GET", f"/feed?after={after}&limit={limit}")
+            self._json("GET", f"/feed?{urllib.parse.urlencode(query)}")
         )
 
     def snapshot(

@@ -173,7 +173,7 @@ def test_a_replay_with_nothing_held_looks_at_nothing(project, authority, monkeyp
         raise AssertionError("worked out what is above with nothing held")
 
     monkeypatch.setattr(sync_service.SyncService, "_above_dirty", boom)
-    assert a.sync_svc._replay_held(a.sync_repo.dirty_entities()) is False
+    assert a.sync_svc._replay_held(a.sync_repo.dirty_entities()) == {}
 
 
 def test_a_held_move_is_still_replayed(project, authority):

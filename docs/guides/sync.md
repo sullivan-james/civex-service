@@ -197,7 +197,10 @@ Storage → **Collections**.
 | Two edits to the **same field** | The authority's value stays; yours waits on your device for review |
 | An edit to a record someone **deleted** | The record is kept, with an item to review |
 | A delete of a record someone added something **beneath** | The record is kept |
-| A change the authority **refuses** | Kept on your device with the reason |
+| Deleting something **for good** that someone changed after you last synced | It is kept, and comes back to your device |
+| A record's change the authority **refuses** | Kept on your device with the reason |
+| Any other change it refuses (a schema, a field, a collection, a move) | On hold, with the reason: your device shows what the authority has until it is accepted |
+| A change from the authority that **can't go in yet** (what it belongs to isn't here) | Listed as *Waiting*; goes in by itself |
 | Two **schema** changes | Applied in the order the authority receives them |
 | Two things given the **same name** (a field, schema, collection or view) | Both are kept: the one that reaches the authority second becomes `name_2` |
 
@@ -211,11 +214,13 @@ lists it, and each record's **Resolve** tab settles it:
   differences marked. **Accept theirs**, **Accept yours**, or edit the middle.
 - **A refused record** shows the reason and the field it names, editable in
   place. Fix it and save to send it again, **Send unchanged**, or **Let it go**.
+- **A change on hold** can be sent again (**Retry**) or dropped (**Discard**).
+  Your device also tries again by itself, at growing intervals.
 - **An edit that met a delete** offers **Keep it** or **Delete it**.
 
 **Keep theirs for all** on the review page settles everything the authority's
 way, after counting, with **Undo**. In Activity, a change that didn't go in as
-made is badged *Clashed*, *Refused*, *Met a delete* or *Not taken*.
+made is badged *Clashed*, *Refused* or *Met a delete*.
 
 **In a terminal:**
 
@@ -238,7 +243,7 @@ aren't deleted), and schema rules (templates and unique keys name real fields).
 
 An action travels whole. Deleting a record takes what's beneath it, and a schema
 change can touch several fields. If it can't go in whole, none of it does, and
-the device is sent back the authority's state, marked **not taken**.
+the whole action is on hold on the device, which shows the authority's state.
 
 ## Who may change what
 

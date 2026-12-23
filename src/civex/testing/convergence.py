@@ -16,6 +16,7 @@ import itertools
 import random
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any
 
 from civex.context import build_context
@@ -196,13 +197,71 @@ def limited_to(authority, collection_id):
     return build_context(dataclasses.replace(authority.project, permissions=perms))
 
 
+class Intended:
+    """What people meant, whatever sync did with it: every value they gave a
+    record (and that they made it, and where they put it), less those somebody
+    who saw them replaced or deleted for good. Nothing here knows how sync
+    works, so a write lost everywhere shows, though the copies all agree."""
+
+    def __init__(self) -> None:
+        # (record, what of it) -> the values given and not replaced since
+        self._stand: dict[tuple[str, str], list[Any]] = {}
+
+    @staticmethod
+    def _records(ctx) -> dict[str, dict[str, Any]]:
+        return {
+            r["id"]: {**(r["data"] or {}), "@made": True, "@in": r["dataset_id"]}
+            for r in ctx.sync_repo.snapshots_page("record", None, 1000)
+        }
+
+    def watch(self, ctx, do: Callable[[], None]) -> None:
+        """Do one thing on a device, and note what it wrote over what."""
+        before = self._records(ctx)
+        do()
+        after = self._records(ctx)
+        for rid in before.keys() | after.keys():
+            was, now = before.get(rid, {}), after.get(rid, {})
+            for what in was.keys() | now.keys():
+                if was.get(what) == now.get(what):
+                    continue
+                stand = self._stand.setdefault((rid, what), [])
+                for value in (was.get(what), now.get(what)):
+                    if value in stand:
+                        stand.remove(value)
+                if now.get(what) is not None:
+                    stand.append(now[what])
+
+    def lost(self, authority, devices) -> list[str]:
+        """The writes that stand but are neither on the authority nor in what a
+        device tells its person."""
+        held = self._records(authority)
+        told: dict[str, list[Any]] = {}
+        for ctx in devices:
+            for c in ctx.sync_svc.conflicts(status=None):
+                yours = c.yours if isinstance(c.yours, dict) else {}
+                told.setdefault(str(c.entity_id), []).extend(
+                    [c.yours, *(yours.get("data") or {}).values()]
+                )
+        return [
+            f"lost: {what[:8]} of record {rid[:8]} was {value!r}, "
+            f"the authority has {held.get(rid, {}).get(what)!r}"
+            for (rid, what), stand in self._stand.items()
+            for value in stand
+            if held.get(rid, {}).get(what) != value
+            and (rid not in told if what[0] == "@" else value not in told.get(rid, []))
+        ]
+
+
 def open_items(ctx) -> set[str]:
-    """The ids of what a device keeps for a person to settle (a refused change,
-    a flag): it is meant to differ from the authority until they do."""
+    """The ids of what a device says differs from the authority, and nothing
+    else may: a refused change to a record, or a thing the authority does not
+    have at all (any other refused change is parked: the device holds what the
+    authority does), and what waits to go in."""
     return {
         str(c.entity_id)
         for c in ctx.sync_svc.conflicts()
-        if c.status == "open" and c.kind in ("rejected", "unfit")
+        if c.status == "open"
+        and (c.kind == "waiting" or (c.kind == "rejected" and c.theirs is None))
     }
 
 
@@ -241,6 +300,26 @@ def differences(
     return out
 
 
+def unexplained(against, ctx) -> list[str]:
+    """What is wrong with a device's copy once all is quiet: a difference from
+    the authority it does not say, a change still waiting to go in, or an item
+    in words no person would use."""
+    name = ctx.config.project_root.name
+    kept = open_items(ctx)
+    return (
+        [
+            f"{name} differs from the authority: {d}"
+            for d in differences(snapshots(against), snapshots(ctx), kept)
+        ]
+        + [
+            f"{name}: {c.entity_type} {str(c.entity_id)[:8]} still waits: {c.message}"
+            for c in ctx.sync_svc.conflicts()
+            if c.kind == "waiting"
+        ]
+        + badly_said(ctx)
+    )
+
+
 def quiesce(devices) -> None:
     for ctx in devices:
         flaky(ctx).clear()  # the network behaves from here
@@ -261,12 +340,14 @@ def play(
     populate: Callable[[Any], None],
     act: Callable[[Any, random.Random, int], None],
     steps: int,
+    watch: Callable[[Any, Callable[[], None]], None] = lambda ctx, do: do(),
 ) -> list[tuple[Any, Any]]:
     """The run both scenarios share: three devices, a fourth that works
     offline and syncs only at the end and a fifth that may read `study` only,
     acting and syncing at random while the authority now and then thins its
     history or changes a unit. Returns each device with what it must end up
-    equal to: the authority, or for the fifth what it may read of it."""
+    equal to: the authority, or for the fifth what it may read of it. `watch`
+    is given each thing done, to do it."""
     first = device(project, authority, "d1", flaky=True)
     populate(first)
     connect(first)
@@ -292,7 +373,8 @@ def play(
             except CivexError:
                 authority._session.rollback()
         actor = rng.choice([*devices, lagging, limited])
-        (act_in_study if actor is limited else act)(actor, rng, step)
+        doing = act_in_study if actor is limited else act
+        watch(actor, partial(doing, actor, rng, step))
         if rng.random() < 0.35:
             who = rng.choice(syncing)
             if rng.random() < 0.3:
@@ -315,14 +397,12 @@ def play(
 def scenario(project, authority, seed, steps: int = 40) -> list[str]:
     """Run the whole scenario against `authority` (any `AppContext`: a project
     in a folder, or one a host built its own way) and return every way a
-    device's copy differs from it afterwards."""
-    played = play(project, authority, random.Random(seed), populate, act, steps)
-    problems: list[str] = []
-    for ctx, against in played:
-        name = ctx.config.project_root.name
-        problems += [
-            f"{name} differs from the authority: {d}"
-            for d in differences(snapshots(against), snapshots(ctx), open_items(ctx))
-        ] + badly_said(ctx)
+    device's copy differs from it afterwards, and every write lost to all."""
+    meant = Intended()
+    played = play(
+        project, authority, random.Random(seed), populate, act, steps, meant.watch
+    )
+    problems = [p for ctx, against in played for p in unexplained(against, ctx)]
+    problems += meant.lost(authority, [ctx for ctx, _ in played])
     played[-1][1].close()
     return problems

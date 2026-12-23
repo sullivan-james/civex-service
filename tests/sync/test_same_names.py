@@ -77,8 +77,8 @@ def test_a_refused_one_is_kept_and_can_be_sent_again(
     pair, authority, monkeypatch, kind, copies_again
 ):
     """The laptop's gets there between the phone's pull and its push: the
-    phone's is refused in plain words, and kept to be settled. Whatever comes
-    after, the phone goes on syncing; sent again, it goes in."""
+    phone's is refused in plain words, and parked. Whatever comes after, the
+    phone goes on syncing; sent again, it takes a free name and goes in."""
     laptop, phone, _ = pair
     one, two = MARKS.get(kind, ("laptop", "phone"))
     first = _make(laptop, kind, "mass", one)
@@ -102,7 +102,7 @@ def test_a_refused_one_is_kept_and_can_be_sent_again(
         _make(laptop, "dataset", "evenmore", "x")
         laptop.sync_svc.sync()
     phone.sync_svc.sync()
-    assert _names(phone, kind, first, second) == ["mass", "mass_2"]
+    assert _names(phone, kind, first) == ["mass"]
     assert differences(snapshots(authority), snapshots(phone), open_items(phone)) == []
     phone.sync_svc.resolve_conflict(item.id, "retry")
     for ctx in (phone, laptop):

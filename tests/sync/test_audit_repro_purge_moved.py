@@ -4,8 +4,8 @@
 It used to forget history by matching the collection's id as text in each
 entry, so a record made in that collection that had since moved to a live
 one lost its numbered `create`, and the feed's floor stayed where it was: a
-device behind that `create` got the move for a record it never had (an open
-`not_applied` conflict) and never had the record. Now the history of the
+device behind that `create` got the move for a record it never had (which could
+not go in) and never had the record. Now the history of the
 records in it at the time, by id, goes (`forget_records_in`), each leaves a
 tombstone the feed carries, and the floor moves up only past a forgotten move.
 """

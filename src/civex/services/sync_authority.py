@@ -53,7 +53,10 @@ from civex.domain.sync import (
     DEFERRED,
     ENTITY_ORDER,
     group_by_op,
-    KEPT_STRUCTURE,
+    STRUCTURE,
+    RESET_FLOOR,
+    RESET_LOG,
+    REFUSAL_DATA,
     MERGED,
     NOT_SYNCED_KINDS,
     NOT_SYNCED_MESSAGE,
@@ -74,7 +77,6 @@ from civex.domain.sync import (
     Principal,
     SyncEntry,
     SyncPolicy,
-    UNFIT_DATA,
     problem_with,
     snapshot_cursor,
 )
@@ -344,8 +346,26 @@ class SyncAuthorityService:
     # ------------------------------------------------------------------
 
     @_whole_project
-    def feed(self, after: int, limit: int = 200) -> FeedPage:
+    def feed(self, after: int, limit: int = 200, mark: str | None = None) -> FeedPage:
+        """What follows number `after`. `mark` is the change the device was told
+        that number was (`FeedPage.mark`): in the transaction that reads the
+        page, so nothing can come between, it is told if it can't go on from
+        there (`reset`)."""
         head = self._head()
+        here = self._repo.log_mark(after)
+        reset = None
+        if after > head or (mark and here and mark != here):
+            reset = RESET_LOG
+        elif after < self._repo.meta().feed_floor:
+            reset = RESET_FLOOR
+        page = self._page(after, limit, head)
+        last = page.entries[-1].hub_seq if page.entries else None
+        end = page.through or last or after
+        page.mark = self._repo.log_mark(end) if end != after else here
+        page.reset = reset
+        return page
+
+    def _page(self, after: int, limit: int, head: int) -> FeedPage:
         limit = max(1, min(limit, FEED_MAX))
         scope = self._scope()
         if scope.unrestricted:
@@ -536,7 +556,7 @@ class SyncAuthorityService:
                         if len(action) == 1
                         else self._settle_action(who, action)
                     )
-                    if any(e.entity_type in KEPT_STRUCTURE for e in action):
+                    if any(e.entity_type in STRUCTURE for e in action):
                         self._field_units.clear()  # (a unit may have changed)
                     settled += answers
                     if len(action) == 1 and settled[-1].replayed:
@@ -1049,6 +1069,7 @@ class SyncAuthorityService:
             hlc=entry.hlc,
             batch=entry.batch,
             delta=stored.delta,
+            op=entry.op,
             base_seq=entry.base_seq,
         )
 
@@ -1091,22 +1112,16 @@ class SyncAuthorityService:
                 self._rules.check(_changed([entry]))
         except ValidationError as e:
             head = self._applier.head(entry.entity_type, entry.entity_id)
-            if isinstance(e, _Denied):
-                return self._refuse(who, entry, str(e), code=REFUSAL_PERMISSION)
-            if entry.entity_type in KEPT_STRUCTURE:
-                # The device keeps what it made, marked, to retry or let go:
-                # a rule here never undoes work there.
-                return self._refuse_structure(who, entry, str(e))
-            if (
-                head is not None
-                and (entry.entity_type != "record" or _moves(entry, head))
-                and not self._unseen(entry)
-            ):
-                # A record a refused change would have moved is put back too:
-                # left where the device put it, it would sit under a parent
-                # that is somewhere else.
-                return self._put_back(who, entry, str(e))
-            return self._refuse(who, entry, str(e), getattr(e, "path", None))
+            # (A record moved is parked too: left where the device put it, it
+            # would sit under a parent that is somewhere else.)
+            park = (
+                entry.entity_type == "record"
+                and head is not None
+                and _moves(entry, head)
+            )
+            field = getattr(e, "path", None)
+            code = REFUSAL_PERMISSION if isinstance(e, _Denied) else None
+            return self._refuse(who, entry, str(e), field, code, park=park)
         except (ValueError, TypeError, KeyError, AttributeError) as e:
             # A value inside the snapshots that can't be read (an id or a date
             # that isn't one). Refused by itself, so it can't hold up the rest
@@ -1235,12 +1250,9 @@ class SyncAuthorityService:
         - a delete that met an edit made here keeps every thing it would have
           deleted, as a single record's delete does, and says so; the device is
           sent what is kept, so it ends where this copy is;
-        - anything else is refused, every entry of it. What it would have
-          changed that is here is sent back as it is here, so the device ends
-          where this copy is rather than half way through the action; the
-          person is told what did not go in and why, and does it again on what
-          is there now. Only what isn't here at all (made by the action) stays
-          on the device for review."""
+        - anything else is refused, every entry of it, and parked by the device
+          whole (`_refuse`): it ends where this copy is rather than half way
+          through the action, and can send it again."""
         priors = [self._repo.get_op(e.id) for e in action]
         if all(p is not None for p in priors):
             # sent before
@@ -1280,10 +1292,10 @@ class SyncAuthorityService:
             # Every entry meets the checks an absent one would meet, in order;
             # what only a held one would say waits for the end.
             if problem := self._problem(who, entry, as_absent=entry in hidden):
-                return self._refuse_action(who, action, problem[0], code=problem[1])
+                return self._refuse_action(who, action, *problem)
         for entry in hidden:
             if problem := self._problem(who, entry):
-                return self._refuse_action(who, action, problem[0], code=problem[1])
+                return self._refuse_action(who, action, *problem)
         # What one of its entries writes is read by the next: nothing is
         # answered from what the push read before.
         cache, self._cache = self._cache, None
@@ -1308,8 +1320,7 @@ class SyncAuthorityService:
                 who,
                 action,
                 str(e),
-                code=REFUSAL_PERMISSION if isinstance(e, _Denied) else None,
-                data=not isinstance(e, _Denied),
+                REFUSAL_PERMISSION if isinstance(e, _Denied) else None,
             )
         except (ValueError, TypeError, KeyError, AttributeError) as e:
             return self._refuse_action(who, action, f"A value is not valid: {e}")
@@ -1337,10 +1348,7 @@ class SyncAuthorityService:
         )
         why = why.removeprefix(prefix)
         code = next((c.get("code") for c in first.conflicts if c.get("code")), None)
-        data = code == UNFIT_DATA
-        return self._refuse_action(
-            who, rest, why, code=None if data else code, data=data
-        )
+        return self._refuse_action(who, rest, why, code)
 
     def _refuse_action(
         self,
@@ -1348,27 +1356,10 @@ class SyncAuthorityService:
         action: list[SyncEntry],
         why: str,
         code: str | None = None,
-        data: bool = False,
     ) -> list[OpResult]:
         message = f"Part of one change that could not go in whole: {why}"
-        if (
-            data
-            and code is None
-            and any(e.entity_type in KEPT_STRUCTURE for e in action)
-        ):
-            # The data or the structure here refuses a part of it: the whole
-            # action is refused and kept by the device (the records a schema
-            # delete took with it too), never half put back.
-            return [
-                self._refuse_structure(who, entry, message, UNFIT_DATA)
-                for entry in action
-            ]
         return [
-            self._put_back(who, entry, message)
-            if self._applier.head(entry.entity_type, entry.entity_id) is not None
-            and not self._unseen(entry)
-            else self._refuse(who, entry, message, code=code)
-            for entry in action
+            self._refuse(who, entry, message, code=code, park=True) for entry in action
         ]
 
     def _unit_moved(self, entry: SyncEntry) -> str | None:
@@ -1399,17 +1390,6 @@ class SyncAuthorityService:
             if units.stamp_differs(stamp, rules):
                 return units.moved_message(name, stamp, rules)
         return None
-
-    def _refuse_structure(
-        self, who: Principal, entry: SyncEntry, why: str, code: str = UNFIT_DATA
-    ) -> OpResult:
-        """Refuse a change for what the data or the structure here says (never
-        for a permission or a shape: those keep their own path). Nothing is
-        written to the feed and the device is not rolled back: it keeps its
-        version, marked, and sends it again once the cause is put right, or
-        lets it go (and then takes this copy's). `field.<id>` names a field."""
-        field = f"field.{entry.entity_id}" if entry.entity_type == "field" else None
-        return self._refuse(who, entry, why, field, code=code)
 
     def _may_cite(self, sha: str, cache: IncomingCache | None) -> bool:
         """Whether this device could download the file (`readable`: used by a
@@ -1443,29 +1423,6 @@ class SyncAuthorityService:
         else:
             return False
         return where is not None and not self._sees(where)
-
-    def _put_back(self, who: Principal, entry: SyncEntry, why: str) -> OpResult:
-        """Answer that a change was not taken, and send what is here instead,
-        so the device that made it ends where this copy is. For the project's
-        structure (and the parts of an action), where a change left in place on
-        one device would sit under everything else that arrives there."""
-        head = self._applier.head(entry.entity_type, entry.entity_id)
-        conflicts = [
-            self._clash(
-                entry.entity_type,
-                entry.entity_id,
-                None,
-                None,
-                None,
-                None,
-                "not_taken",
-                why,
-            )
-        ]
-        seq = self._write_entries(who, entry, head, head, conflicts, None)
-        result = OpResult(entry.id, CONFLICT, why, conflicts, seq)
-        self._repo.save_op(entry, result, who.device_id, who.name)
-        return result
 
     def _keep_instead_of_delete(
         self,
@@ -1519,24 +1476,40 @@ class SyncAuthorityService:
         why: str,
         field: str | None = None,
         code: str | None = None,
+        park: bool = False,
     ) -> OpResult:
-        """Answer that a change can never be taken. The answer is remembered, so
+        """Answer that a change can't be taken. The answer is remembered, so
         a repeat gets it again; the device that sent it keeps what it made and
         shows it for review (conflicts are held by the device whose change did
-        not go in, not here). `field` is the value it was refused for, when it
+        not go in, not here). A record's own values stay on the record there,
+        to be put right. Anything else (`park`: a part of an action, a record
+        moved) would sit under all that arrives there, so the device parks it:
+        `theirs` says how the thing is here (None: not here), and it can go in
+        later, once what is here allows it (`REFUSAL_DATA`). `field` is the value it was refused for, when it
         was one (`data.<field id>`), so the device can show that field to fix.
         `code` says what kind of refusal it is (`REFUSAL_PERMISSION` can be
         sent again once the device may; anything else would only fail again). It
         travels inside the refusal's `conflicts` item, which older devices
         ignore, so no protocol version changes."""
         item: dict[str, Any] = {"kind": "rejected", "field": field}
+        if entry.entity_type in ENTITY_ORDER and (
+            park or entry.entity_type != "record" or entry.action == "purge"
+        ):
+            code = code or REFUSAL_DATA
+            if entry.entity_type == "field":
+                item["field"] = f"field.{entry.entity_id}"
+            head = None if self._unseen(entry) else self._applier.head(*_thing(entry))
+            if head and (entry.entity_type, entry.action) == ("record", "delete"):
+                # (still whole on the device, and there may be very many)
+                head = {"deleted_at": head.get("deleted_at")}
+            item["theirs"] = head
         if code:
             item["code"] = code
         result = OpResult(
             entry.id,
             REJECTED,
             why,
-            [item] if (field or code) else [],
+            [item] if len(item) > 2 or field else [],
         )
         self._repo.save_op(entry, result, who.device_id, who.name)
         return result
@@ -1743,7 +1716,25 @@ class SyncAuthorityService:
                 else:
                     self._applier.apply_delete(kind, eid, stamp_of(entry))
         elif entry.action == "purge":
-            if head is not None:
+            if head is not None and (
+                self._repo.changed_since(kind, eid, entry.base_seq or 0, who.device_id)
+                or (kind == "record" and self._added_beneath(eid))
+            ):
+                final = head
+                conflicts.append(
+                    self._clash(
+                        kind,
+                        eid,
+                        None,
+                        None,
+                        None,
+                        None,
+                        "edit_vs_delete",
+                        "It, or something in it, was changed on the server after "
+                        "you last saw it, so it was not deleted for good",
+                    )
+                )
+            elif head is not None:
                 self._applier.apply_purge(kind, eid, elsewhere=False)
         else:
             raise ValidationError(f"Unknown action '{entry.action}'")
@@ -1755,7 +1746,7 @@ class SyncAuthorityService:
         self._seed(who.device_id)
         seq = self._write_entries(who, entry, head, final, conflicts, incoming)
         if cascade is not None:
-            self._write_cascade(entry, cascade)
+            self._write_cascade(who, entry, cascade)
             self._repo.forget_held()
         status = self._status(entry, final, conflicts, incoming)
         # What breaks a data rule rides on the answer of a change that went in:
@@ -1854,13 +1845,14 @@ class SyncAuthorityService:
         scope = _scope(entry)
         return record_states(self._records.records_repo, **scope)
 
-    def _write_cascade(self, entry: SyncEntry, before: States) -> None:
+    def _write_cascade(self, who: Principal, entry: SyncEntry, before: States) -> None:
         """An entry for each record the change deleted or brought back here,
         numbered after it: the records changed, so the feed says so, and every
         copy ends with them as they are here (not as its own cascade, from what
         it held, would have left them). Records the action itself already has
         an entry for (the device's own cascade, sent with it) are left to
-        those."""
+        those. They are part of its action, and as much its device's: a purge
+        made there after it has seen them."""
         covered = self._covered
         for rid, was, became in changed_records(
             self._records.records_repo, before, **_scope(entry)
@@ -1900,6 +1892,7 @@ class SyncAuthorityService:
                         }
                     },
                 )
+            step = dataclasses.replace(step, op=entry.op, device_id=who.device_id)
             self._repo.insert_entry(step, hub_seq=self._repo.next_hub_seq())
 
     def _clash(
@@ -1986,13 +1979,19 @@ class SyncAuthorityService:
             hlc=self._believable(entry.hlc),
             batch=entry.batch,
             delta=stored.delta,
+            op=entry.op,
+            base_seq=entry.base_seq,
         )
         self._repo.insert_entry(sent, hub_seq=seq)
-        if entry.action in ("create", "update", "restore", "delete") and (
-            conflicts or _differs(entry, final, incoming)
-        ):
-            settled = self._applier.head(entry.entity_type, entry.entity_id)
-            if settled is not None:
+        if conflicts or _differs(entry, final, incoming):
+            settled = [(entry.entity_type, self._applier.head(*_thing(entry)), head)]
+            if entry.action == "purge" and entry.entity_type == "record":
+                # (its notes went with it on the device)
+                notes = self._repo.note_snapshots(entry.entity_id)
+                settled += [("note", note, note) for note in notes]
+            for kind, state, was in settled:
+                if state is None:
+                    continue
                 # Whole, not a delta: the device whose change did not go in as
                 # made holds values nobody else does (its own, or the thing
                 # deleted), so a difference from what is held here would leave
@@ -2002,12 +2001,13 @@ class SyncAuthorityService:
                     SyncEntry(
                         id=uuid.uuid4(),
                         action="update",
-                        entity_type=entry.entity_type,
-                        entity_id=entry.entity_id,
-                        old_data=head,
-                        new_data=settled,
+                        entity_type=kind,
+                        entity_id=uuid.UUID(str(state["id"])),
+                        old_data=was,
+                        new_data=state,
                         timestamp=datetime.now(timezone.utc).isoformat(),
                         actor="sync",
+                        op=entry.op,
                         hlc=hlc.tick(self._repo.latest_hlc(), _now_ms()),
                     ),
                     hub_seq=self._repo.next_hub_seq(),
@@ -2125,7 +2125,7 @@ def _kept_from_delete(results: list[OpResult], action: list[SyncEntry]):
     for entry, result in zip(action, results):
         if result.status in (APPLIED, MERGED):
             continue
-        yield entry.action == "delete" and all(
+        yield entry.action in ("delete", "purge") and all(
             c.get("kind") == "edit_vs_delete" for c in result.conflicts
         )
 
@@ -2271,6 +2271,10 @@ def _edited_since(base: dict[str, Any] | None, head: dict[str, Any]) -> bool:
     return _comparable(base or {}) != _comparable(head)
 
 
+def _thing(entry: SyncEntry) -> tuple[str, uuid.UUID]:
+    return entry.entity_type, entry.entity_id
+
+
 def _changed_after(entry: SyncEntry, others: int | None) -> bool:
     """Whether a record's delete meets a change it never saw: one numbered
     after the feed position it was made at (`base_seq`; none: before
@@ -2281,8 +2285,8 @@ def _changed_after(entry: SyncEntry, others: int | None) -> bool:
 def _differs(
     entry: SyncEntry, final: dict[str, Any] | None, incoming: dict[str, Any] | None
 ) -> bool:
-    if entry.action == "delete":
-        return final is not None  # the delete was not applied
+    if entry.action in ("delete", "purge"):
+        return final is not None  # it was not applied
     if final is None:
         return False
     return _comparable(final) != _comparable(incoming or {})

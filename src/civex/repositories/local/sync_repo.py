@@ -6,6 +6,7 @@ is how a change made on one machine is reproduced on another."""
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import logging
@@ -79,7 +80,7 @@ from civex.domain import units
 from civex.repositories.local import _unit_stamps as unit_stamps
 from civex.domain.sync import (
     values_set,
-    KEPT_STRUCTURE,
+    COPY_AGAIN,
     NOT_SYNCED_KINDS,
     LoginRequestDTO,
     APPLIED,
@@ -263,6 +264,7 @@ class LocalSyncRepository:
             history_from=row.history_from,
             feed_floor=row.feed_floor or 0,
             derived_from=row.derived_from,
+            log_mark=row.log_mark,
         )
 
     def project_id_now(self, hold: bool = True) -> uuid.UUID:
@@ -1062,9 +1064,23 @@ class LocalSyncRepository:
         )
         return self._dicts("note", rows)
 
-    def set_cursor(self, seq: int) -> None:
-        self._meta_row().cursor = seq
+    def set_cursor(self, seq: int, mark: str | None = None) -> None:
+        """How far this copy has read, and which change that is, as the
+        authority said (`log_mark`; None: it has not said)."""
+        row = self._meta_row()
+        row.cursor, row.log_mark = seq, mark
         self._s.flush()
+
+    def copy_again(self) -> None:
+        """This copy lacks what the authority kept: the next pull copies."""
+        self._meta_row().log_mark = COPY_AGAIN
+        self._s.flush()
+
+    def log_mark(self, seq: int) -> str | None:
+        """Authority: which change number `seq` is, as a device is told it (a
+        digest: it may not see the change itself). None: no longer held."""
+        id = self._s.scalar(select(AuditLog.id).where(AuditLog.hub_seq == seq))
+        return hashlib.sha256(id.bytes).hexdigest()[:16] if id else None
 
     def set_seeded_by(self, device_id: str) -> None:
         self._meta_row().seeded_by = device_id
@@ -1668,9 +1684,9 @@ class LocalSyncRepository:
     def record_entries_after(self, wanted: dict[uuid.UUID, int]) -> set[uuid.UUID]:
         """Of these records (each with the number of the change that is arriving
         for it), the ones that already have a numbered change of their own from
-        that number on: what `numbered_entries` would read, for many at once.
-        Those are applied one at a time (the steps after the arriving one are
-        taken again after it)."""
+        that number on, or one that waits: what `numbered_entries` would read,
+        for many at once. Those are applied one at a time (the steps after the
+        arriving one are taken again after it, those that wait before it)."""
         if not wanted:
             return set()
         low = min(wanted.values())
@@ -1678,14 +1694,19 @@ class LocalSyncRepository:
         found: set[uuid.UUID] = set()
         for at in range(0, len(ids), 500):
             rows = self._s.execute(
-                select(AuditLog.entity_id, AuditLog.hub_seq).where(
+                select(
+                    AuditLog.entity_id, AuditLog.hub_seq, AuditLog.apply_state
+                ).where(
                     AuditLog.entity_type == "record",
                     AuditLog.entity_id.in_(ids[at : at + 500]),
-                    AuditLog.hub_seq >= low,
+                    AuditLog.hub_seq.is_not(None),
+                    or_(AuditLog.hub_seq >= low, AuditLog.apply_state == "held"),
                     AuditLog.apply_state.notin_(("superseded", "arriving", "arrhold")),
                 )
             )
-            found.update(i for i, seq in rows if seq is not None and seq >= wanted[i])
+            found.update(
+                i for i, seq, s in rows if s == "held" or (seq or 0) >= wanted[i]
+            )
         return found
 
     def insert_pulled_entries(self, entries: list[SyncEntry]) -> None:
@@ -1991,6 +2012,7 @@ class LocalSyncRepository:
         op_id: uuid.UUID,
         message: str | None,
         yours: Any,
+        theirs: Any = None,
         field: str | None = None,
         code: str | None = None,
     ) -> None:
@@ -2002,7 +2024,7 @@ class LocalSyncRepository:
         row.code = code
         row.op_id = op_id
         row.message = message
-        row.yours = yours
+        row.yours, row.theirs = yours, theirs
         row.field = field
         row.resolution = None
         row.created_at = datetime.now(timezone.utc)
@@ -2724,8 +2746,7 @@ class LocalSyncRepository:
 
     def dirty_entities(self) -> set[tuple[str, uuid.UUID]]:
         """Things with a change here still waiting to be sent (set aside by an
-        unfinished first upload too), or a refused one of structure kept for
-        review: what a pull must not overwrite."""
+        unfinished first upload too): what a pull must not overwrite."""
         rows = (
             self._s.query(AuditLog.entity_type, AuditLog.entity_id)
             .filter(
@@ -2734,16 +2755,7 @@ class LocalSyncRepository:
             )
             .distinct()
         )
-        found = {(t, i) for t, i in rows}
-        # Structure the authority refused is kept here, marked, until the
-        # person settles it: what the authority says of it meanwhile waits.
-        kept = self._s.query(SyncConflict.entity_type, SyncConflict.entity_id).filter(
-            SyncConflict.status == "open",
-            SyncConflict.kind == "rejected",
-            SyncConflict.code == "data",
-            SyncConflict.entity_type.in_(KEPT_STRUCTURE),
-        )
-        return found | {(t, i) for t, i in kept}
+        return {(t, i) for t, i in rows}
 
     def unsent_record_parents(self) -> dict[uuid.UUID, uuid.UUID | None]:
         """The parent of each record that has a change waiting to be sent (those
@@ -2760,40 +2772,6 @@ class LocalSyncRepository:
             )
         )
         return {rid: parent for rid, parent in rows}
-
-    def has_unsent(self, kind: str, entity_id: uuid.UUID) -> bool:
-        """Whether a change to this thing is still waiting to be sent, or (for
-        a schema or a field) one to a record that sits under it: a record of
-        the schema, or one carrying a value for the field."""
-        unsent = (
-            AuditLog.sync_state.in_(("pending", "seeding")),
-            AuditLog.hub_seq.is_(None),
-        )
-        if (
-            self._s.query(AuditLog.id)
-            .filter(
-                AuditLog.entity_type == kind, AuditLog.entity_id == entity_id, *unsent
-            )
-            .first()
-            is not None
-        ):
-            return True
-        if kind not in ("schema", "field"):
-            return False
-        needle = str(entity_id)
-        return (
-            self._s.query(AuditLog.id)
-            .filter(
-                AuditLog.entity_type == "record",
-                or_(
-                    cast(AuditLog.old_data, String).contains(needle),
-                    cast(AuditLog.new_data, String).contains(needle),
-                ),
-                *unsent,
-            )
-            .first()
-            is not None
-        )
 
     def mark_sent(self, results: list[OpResult]) -> None:
         """Record what the authority answered for each change sent, as
@@ -2885,6 +2863,14 @@ class LocalSyncRepository:
             update(AuditLog)
             .where(AuditLog.hub_seq.is_not(None))
             .values(hub_seq=None)
+            .execution_options(synchronize_session=False)
+        )
+        # What an unsent delete or purge says it had read is about the other
+        # one's numbers too: here it has read nothing.
+        self._s.execute(
+            update(AuditLog)
+            .where(AuditLog.sync_state == "pending", AuditLog.base_seq.is_not(None))
+            .values(base_seq=0)
             .execution_options(synchronize_session=False)
         )
         # And which files it said it holds or lacks: the new one is asked afresh.
@@ -3091,6 +3077,42 @@ class LocalSyncRepository:
                 out[rid] = max(out.get(rid, 0), int(floor))
         return out
 
+    def changed_since(
+        self, kind: str, entity_id: uuid.UUID, seq: int, device_id: str | None
+    ) -> bool:
+        """Whether anyone but the device `device_id` changed (made, edited,
+        moved here, brought back) a thing, or what would be deleted for good
+        with it, after number `seq`: what a purge made there did not see.
+        Below the feed floor what happened may be forgotten, so that is a yes."""
+        if (self._meta_row().feed_floor or 0) > seq:
+            return True
+        within: list[Any] = [AuditLog.entity_id == entity_id]
+        records = {
+            "record": Record.id == entity_id,
+            "dataset": Record.dataset_id == entity_id,
+            "schema": Record.schema_id == entity_id,
+        }.get(kind)
+        if records is not None:
+            held = select(Record.id).where(records)
+            within += [
+                AuditLog.entity_id.in_(held),
+                AuditLog.entity_id.in_(
+                    select(RecordNote.id).where(RecordNote.record_id.in_(held))
+                ),
+            ]
+        if kind == "schema":
+            fields = select(Field.id).where(Field.schema_id == entity_id)
+            within.append(AuditLog.entity_id.in_(fields))
+        device = _uuid_or_none(device_id) or uuid.UUID(int=0)
+        others = (
+            AuditLog.hub_seq > seq,
+            AuditLog.action.in_(("create", "update", "restore")),
+            # (nobody's, or another's)
+            AuditLog.device_id.is_distinct_from(device),
+        )
+        # (each by itself: an OR of them would read the whole log)
+        return any(self._s.query(exists().where(w, *others)).scalar() for w in within)
+
     def latest_hlc(self) -> str | None:
         return newest_stamp.newest(self._s)
 
@@ -3265,10 +3287,15 @@ class LocalSyncRepository:
         newest_stamp.note(self._s, entry.hlc)
 
     def held_entries(self) -> list[SyncEntry]:
-        """Changes from the authority kept but not applied yet, oldest first."""
+        """Changes from the authority kept but not applied yet, oldest first
+        (with this device's own sent again after a refusal, once taken)."""
         rows = (
             self._s.query(AuditLog)
-            .filter(_UNSETTLED, AuditLog.apply_state == "held")
+            .filter(
+                _UNSETTLED,
+                AuditLog.apply_state == "held",
+                AuditLog.hub_seq.is_not(None),
+            )
             .order_by(AuditLog.hub_seq)
             .all()
         )
@@ -3317,41 +3344,14 @@ class LocalSyncRepository:
         self._s.execute(
             update(AuditLog)
             .where(
-                _UNSETTLED, AuditLog.apply_state.in_(("held", "arriving", "arrhold"))
+                _UNSETTLED,
+                AuditLog.apply_state.in_(("held", "arriving", "arrhold")),
+                AuditLog.hub_seq.is_not(None),
             )
             .values(apply_state="superseded")
             .execution_options(synchronize_session=False)
         )
         self._s.expire_all()
-
-    def purged_here(self, entry: SyncEntry) -> bool:
-        """Whether the thing an entry is about, or what it puts it in, was
-        permanently deleted on this copy."""
-        state = entry.new_data or {}
-        moved = (entry.delta or {}).get("dataset_id") or {}
-        ids = {
-            entry.entity_id,
-            *map(
-                _uuid_or_none,
-                (
-                    moved.get("after"),
-                    *(
-                        state.get(k)
-                        for k in (
-                            "dataset_id",
-                            "schema_id",
-                            "parent_record_id",
-                            "record_id",
-                        )
-                    ),
-                ),
-            ),
-        } - {None}
-        return bool(
-            self._s.query(
-                exists().where(AuditLog.entity_id.in_(ids), AuditLog.action == "purge")
-            ).scalar()
-        )
 
     def set_arriving(self, op: str, was: tuple[str, ...], now: str) -> None:
         """Move every entry of an arriving action from state `was` to `now`."""
@@ -3367,15 +3367,64 @@ class LocalSyncRepository:
         )
         self._s.expire_all()
 
-    def mark_applied(self, entry_ids: list[uuid.UUID]) -> None:
-        if entry_ids:
+    def mark(self, entry_ids: list[uuid.UUID], state: str) -> None:
+        """What became of these entries here (`AuditLog.apply_state`)."""
+        for at in range(0, len(entry_ids), 500):
             self._s.execute(
                 update(AuditLog)
-                .where(AuditLog.id.in_(entry_ids))
-                .values(apply_state="applied")
+                .where(AuditLog.id.in_(entry_ids[at : at + 500]))
+                .values(apply_state=state)
                 .execution_options(synchronize_session=False)
             )
+        if entry_ids:
             self._s.expire_all()
+
+    def waiting_from(self, kind: str, entity_id: uuid.UUID) -> int | None:
+        """The number of the first change to a thing that is kept, not applied
+        (one of an action being applied now counts). None: none is."""
+        return self._s.scalar(
+            select(func.min(AuditLog.hub_seq)).where(
+                AuditLog.entity_id == entity_id,
+                AuditLog.entity_type == kind,
+                AuditLog.apply_state.in_(("held", "settling")),
+            )
+        )
+
+    def purged(self, entity_id: uuid.UUID) -> bool:
+        """Whether the authority has deleted this for good, as said here."""
+        return bool(
+            self._s.query(
+                exists().where(
+                    AuditLog.entity_id == entity_id,
+                    AuditLog.action == "purge",
+                    AuditLog.hub_seq.is_not(None),
+                )
+            ).scalar()
+        )
+
+    def own_after(self, entry: SyncEntry) -> list[SyncEntry]:
+        """This device's own changes to a thing made after `entry`, but for
+        refused ones, in the order made."""
+        rows = (
+            self._s.query(AuditLog)
+            .filter(
+                AuditLog.entity_id == entry.entity_id,
+                AuditLog.entity_type == entry.entity_type,
+                or_(
+                    AuditLog.id == entry.id,
+                    and_(
+                        AuditLog.sync_state != "rejected",
+                        AuditLog.apply_state == "applied",
+                    ),
+                ),
+            )
+            .order_by(*_WRITE_ORDER)
+            .all()
+        )
+        after = itertools.dropwhile(lambda r: r.id != entry.id, rows)
+        return [
+            e for e in self._entries(list(after)[1:]) if e.device_id == entry.device_id
+        ]
 
     def entries_of_action(self, op: str) -> list[SyncEntry]:
         """The entries one action wrote here, in the order written."""

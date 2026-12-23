@@ -217,6 +217,16 @@ class SyncFeedResponse(BaseModel):
         "A caller who may not see some changes is sent only the others, so the "
         "cursor moves to this, not to the last change sent.",
     )
+    mark: str | None = Field(
+        default=None,
+        description="Which change the page ends at: send it with the next request.",
+    )
+    reset: str | None = Field(
+        default=None,
+        description="The device can't go on from `after` and copies the project "
+        "again: `floor`, changes after it are no longer held; `log`, that number "
+        "is not the change it knew (the authority was restored from a backup).",
+    )
 
 
 class SyncSnapshotResponse(BaseModel):
@@ -804,19 +814,23 @@ def _tell_the_host(call: Peer, entries: list[SyncEntry], result: PushResult) -> 
 def feed(
     after: int = Query(default=0, ge=0, description="The last number the device has."),
     limit: int = Query(default=200, ge=1, le=500),
+    mark: str | None = Query(
+        default=None, max_length=32, description="`mark` of the page before."
+    ),
     call: Peer = Depends(peer),
 ):
     """Everyone's changes past `after`, in the order the authority numbered them."""
-    return SyncFeedResponse(**_feed_for(call, after, limit).to_dict())
+    return SyncFeedResponse(**_feed_for(call, after, limit, mark).to_dict())
 
 
-def _feed_for(call: Peer, after: int, limit: int) -> FeedPage:
+def _feed_for(call: Peer, after: int, limit: int, mark: str | None) -> FeedPage:
     """The feed as a device on the agreed protocol can read it (`entry_for`):
     on an older one, entries about a kind it doesn't know are left out and
     fields it doesn't know are cut. A page left empty while there is more is
     read past, so a run of such entries can't hold the device in place."""
     svc = call.ctx.authority_svc
-    page = svc.feed(after, limit)
+    page = svc.feed(after, limit, mark)
+    reset = page.reset
     if call.protocol >= PROTOCOL_MAX:
         return page
     while True:
@@ -826,7 +840,7 @@ def _feed_for(call: Peer, after: int, limit: int) -> FeedPage:
             if (e := entry_for(call.protocol, entry)) is not None
         ]
         if kept or not page.more or not page.entries:
-            return FeedPage(kept, page.head_seq, page.more)
+            return FeedPage(kept, page.head_seq, page.more, mark=page.mark, reset=reset)
         page = svc.feed(page.entries[-1].hub_seq or after, limit)
 
 

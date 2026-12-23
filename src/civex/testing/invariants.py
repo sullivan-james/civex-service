@@ -8,8 +8,8 @@ at random through a network that drops replies, in the convergence scenario's
 run (`convergence.play`: a device that syncs only at the end, one that may
 read one collection, an authority that thins its history). Afterwards every
 rule a single machine enforces must hold on the authority (`broken_rules`),
-and every copy must agree with it except for what has an open review item on
-that device."""
+and every copy must agree with it except for what its device says differs
+(`convergence.open_items`)."""
 
 from __future__ import annotations
 
@@ -21,11 +21,10 @@ from civex.domain.exceptions import CivexError
 from civex.domain.templating import referenced_names
 
 from civex.testing.convergence import (
-    badly_said,
     change_unit,
-    differences,
     play,
     scratch,
+    unexplained,
 )
 from civex.testing.peers import snapshots
 
@@ -265,15 +264,6 @@ def scenario(project, authority, seed, steps: int = 40) -> list[str]:
     played = play(project, authority, rng, populate, act, steps)
 
     problems = [f"authority: {p}" for p in broken_rules(authority)]
-    for ctx, against in played:
-        name = ctx.config.project_root.name
-        # A change the authority refused stays on the device that made it until
-        # a person settles it: that difference is the point, not a fault.
-        waiting = {str(c.entity_id)[:8] for c in ctx.sync_svc.conflicts()}
-        problems += [
-            f"{name} differs: {d}"
-            for d in differences(snapshots(against), snapshots(ctx))
-            if d.split()[1].rstrip(":") not in waiting
-        ] + badly_said(ctx)
+    problems += [p for ctx, against in played for p in unexplained(against, ctx)]
     played[-1][1].close()
     return problems

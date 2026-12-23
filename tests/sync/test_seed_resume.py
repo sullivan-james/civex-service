@@ -375,4 +375,4 @@ def test_a_server_behind_where_this_copy_followed_is_reported(project, authority
 
     report = laptop.sync_svc.sync()
 
-    assert report.notice and "different server" in report.notice
+    assert report.notice and "backup" in report.notice

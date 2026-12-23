@@ -701,7 +701,12 @@ def build_context(
         from civex.repositories.local.sync_repo import LocalSyncRepository as _Sync
 
         device_id = user_state.device_id_for(_Sync(session).meta().project_id)
-    audit_repo = LocalAuditRepository(session, actor=project.actor, device_id=device_id)
+    audit_repo = LocalAuditRepository(
+        session,
+        actor=project.actor,
+        device_id=device_id,
+        follows=lambda: bool(config.sync.remote),
+    )
     view_repo = LocalViewRepository(session)
     if file_store is None:
         file_store = make_store(config, session)

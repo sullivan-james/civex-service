@@ -151,7 +151,7 @@ class _Orig(Exception):
 def test_a_timeout_is_a_503_with_retry_after(serving, ctx, monkeypatch, orig):
     client, headers = serving
 
-    def slow(self, after, limit=200):
+    def slow(self, after, limit=200, mark=None):
         raise OperationalError("select", {}, orig)
 
     monkeypatch.setattr(type(ctx.authority_svc), "feed", slow)
@@ -164,7 +164,7 @@ def test_a_timeout_is_a_503_with_retry_after(serving, ctx, monkeypatch, orig):
 def test_another_database_error_is_not_called_busy(serving, ctx, monkeypatch):
     client, headers = serving
 
-    def broken(self, after, limit=200):
+    def broken(self, after, limit=200, mark=None):
         raise OperationalError("select", {}, _Orig("42P01", "no such table"))
 
     monkeypatch.setattr(type(ctx.authority_svc), "feed", broken)
@@ -426,7 +426,7 @@ def test_a_busy_database_stays_busy_when_recovery_would_say_unavailable(
 
     monkeypatch.setattr(deps, "_recover_after_query_failure", unavailable)
 
-    def slow(self, after, limit=200):
+    def slow(self, after, limit=200, mark=None):
         raise OperationalError("select", {}, _Orig("55P03", "lock timeout"))
 
     monkeypatch.setattr(type(ctx.authority_svc), "feed", slow)

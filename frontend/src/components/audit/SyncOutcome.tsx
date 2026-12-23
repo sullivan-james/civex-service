@@ -15,7 +15,6 @@ const SHORT: Record<string, string> = {
   conflict: 'Clashed',
   rejected: 'Refused',
   edit_vs_delete: 'Met a delete',
-  not_taken: 'Not taken',
   unfit: 'Breaks a rule',
 }
 

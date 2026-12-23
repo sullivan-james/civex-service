@@ -11,19 +11,17 @@ const LABELS: Record<string, Partial<Record<ConflictTake, string>>> = {
   conflict: { theirs: 'Keep theirs', mine: 'Use mine', value: 'Edit…' },
   edit_vs_delete: { theirs: 'Keep it', delete: 'Delete it' },
   rejected: { theirs: 'Let it go', retry: 'Send again' },
-  not_taken: { theirs: 'OK' },
   unfit: { theirs: 'Dismiss' },
 }
 
-/** A schema or field the server refused is kept here: let go means discard. */
-const STRUCTURE = new Set(['schema', 'field'])
 
 export function takeLabel(
   kind: string,
   take: ConflictTake,
   entityType?: string,
 ): string {
-  if (kind === 'rejected' && entityType && STRUCTURE.has(entityType))
+  // (A refused change to anything but a record is parked: not in force here.)
+  if (kind === 'rejected' && entityType && entityType !== 'record')
     return take === 'theirs' ? 'Discard' : 'Retry'
   return LABELS[kind]?.[take] ?? (take === 'theirs' ? 'Dismiss' : take)
 }
@@ -33,13 +31,13 @@ const KINDS: Record<string, string> = {
   conflict: 'Clashes',
   rejected: 'Refused',
   edit_vs_delete: 'Deleted there',
-  not_taken: 'Not taken',
   unfit: 'Breaks a rule',
+  waiting: 'Waiting',
 }
 
 export function kindLabel(kind: string, entityType?: string): string {
-  if (kind === 'rejected' && entityType && STRUCTURE.has(entityType))
-    return entityType === 'field' ? 'Field refused' : 'Schema refused'
+  if (kind === 'rejected' && entityType === 'field') return 'Field refused'
+  if (kind === 'rejected' && entityType === 'schema') return 'Schema refused'
   return KINDS[kind] ?? kind
 }
 
@@ -117,12 +115,14 @@ export function describeAttempt(
   const who = c.theirs_actor
     ? `${byWhom(c.theirs_actor, c.theirs_device)}${c.theirs_at ? ` on ${when(c.theirs_at)}` : ''}`
     : null
-  if (c.kind === 'not_taken')
-    return `Your change was not taken, and this is back as the server has it. ${c.message ?? ''} Make the change again if you still want it.`.trim()
+  if (c.kind === 'waiting')
+    return `${c.message ?? ''} It goes in by itself.`.trim()
   if (c.kind === 'unfit')
     return `It went in, but it breaks a rule. ${(c.message ?? '').replace(/\.?$/, '.')} Fix the value and the mark clears.`.trim()
   if (c.kind === 'rejected') {
     const why = (c.message ?? '').replace(/\.?$/, '.')
+    if (c.entity_type !== 'record' || c.theirs !== null)
+      return `Your change is on hold: ${why} This stays as the server has it until the change is accepted.`
     if (c.attempted === 'delete')
       return `Deleting this record was refused. ${why}`.trim()
     const what =

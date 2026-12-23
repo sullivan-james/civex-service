@@ -48,7 +48,7 @@ class SyncApplier:
         self._make_way(kind, state)
         self.apply_state(kind, entity_id, state)
 
-    def write(self, kind: str, state: dict[str, Any]) -> None:
+    def write(self, kind: str, entity_id: uuid.UUID, state: dict[str, Any]) -> None:
         """Write one thing of a copy of the authority: just as it is there, with
         nothing it takes with it (that is in the copy as well)."""
         self._make_way(kind, state)
@@ -93,6 +93,9 @@ class SyncApplier:
                 entity_id, current.get("restrictions"), state.get("restrictions")
             )
         if current and current.get("deleted_at") and not state.get("deleted_at"):
+            if state.get("name") != current.get("name"):
+                # (first: something live may have the name it was deleted with)
+                self._repo.apply_snapshot(kind, {**current, "name": state["name"]})
             self._repo.restore(kind, entity_id)
         elif current and not current.get("deleted_at") and state.get("deleted_at"):
             self.apply_delete(kind, entity_id, _stamp(state["deleted_at"]))

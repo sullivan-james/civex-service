@@ -436,21 +436,8 @@ def test_an_action_of_ten_with_its_last_member_changed_here_is_held_whole(
     t.laptop.record_svc.delete_many([parent, other])  # a tree each: 10 and 1
     t.laptop.commit()
     t.send()
-    action = str(uuid.uuid4())
-    mine = {parent.replace("-", ""), *(k.replace("-", "") for k in kids)}
     for phone in (t.old, t.new):
-        transport = phone.sync_svc._transport()
-        feed = transport.feed
-
-        def with_op(cursor, limit, feed=feed):
-            page = feed(cursor, limit)
-            for e in page.entries:  # (the authority's feed carries no `op`)
-                if e.action == "delete" and e.entity_id.hex in mine:
-                    e.op = action
-            return page
-
-        transport.feed = with_op
-        phone.sync_svc._pull(transport)
+        phone.sync_svc._pull(phone.sync_svc._transport())
         phone.commit()
     a, b = dump(t.old), dump(t.new)
     for d in (a, b):
@@ -477,8 +464,8 @@ def test_a_superseded_change_inside_a_run_is_kept_not_applied(
         transport = phone.sync_svc._transport()
         feed = transport.feed
 
-        def marked(cursor, limit, feed=feed):
-            page = feed(cursor, limit)
+        def marked(cursor, limit, mark, feed=feed):
+            page = feed(cursor, limit, mark)
             for e in page.entries:
                 if str(e.entity_id) == odd and e.action == "delete":
                     e.superseded = True  # (another device's, settled otherwise)

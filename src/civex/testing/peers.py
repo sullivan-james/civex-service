@@ -220,11 +220,12 @@ class Loopback:
             raise SyncError(f"The server failed: {e}", status=500) from e
         return PushResult.from_dict(self._done(result.to_dict()))
 
-    def feed(self, after, limit):
+    def feed(self, after, limit, mark=None):
         from civex.domain.sync import FeedPage
 
         self._net("feed")
-        return FeedPage.from_dict(self._done(self._svc().feed(after, limit).to_dict()))
+        page = self._svc().feed(after, limit, mark)
+        return FeedPage.from_dict(self._done(page.to_dict()))
 
     def snapshot(self, kind, after, limit, dataset=None, left_after=None):
         from civex.domain.sync import SnapshotPage

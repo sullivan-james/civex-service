@@ -108,11 +108,11 @@ def _same(authority, *devices) -> None:
 
 
 @pytest.mark.parametrize("when", ["before the pull", "between pull and push"])
-def test_a_device_loses_what_was_moved_into_the_collection_it_purged(
+def test_what_was_moved_into_a_collection_outlives_a_purge_that_had_not_seen_it(
     pair, authority, monkeypatch, when
 ):
     """The laptop purges a collection not knowing that the phone moved a record
-    into it: the record goes with it, and the laptop is told so."""
+    into it: the collection stays, with the record, and the laptop is told so."""
     laptop, phone, record = pair
     laptop.collection_svc.create("scratch")
     laptop.commit()
@@ -137,8 +137,8 @@ def test_a_device_loses_what_was_moved_into_the_collection_it_purged(
 
         monkeypatch.setattr(wire, "push", after_the_phone)
     _same(authority, laptop, phone)
-    assert authority.sync_repo.snapshot("record", record.id) is None
-    assert laptop.sync_svc.conflicts() == []
+    assert authority.sync_repo.snapshot("record", record.id) is not None
+    assert laptop.sync_svc.conflicts() != []
 
 
 def test_a_copy_drops_what_a_clash_was_about(pair, authority):
@@ -233,11 +233,6 @@ def test_a_limited_device_loses_a_record_that_left_its_sight(
     view.close()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="critical, needs a decision: the authority refuses the delete, then "
-    "takes the purge that came with it, and the edit is lost",
-)
 @pytest.mark.parametrize("purged", ["the record", "the collection"])
 def test_an_edit_outlives_a_purge_by_a_device_that_had_not_seen_it(
     pair, authority, purged

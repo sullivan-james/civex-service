@@ -767,9 +767,9 @@ class AuditLog(Base):
         String(10), nullable=False, default="pending", server_default="pending"
     )
     # What became of this entry's state here: `applied` (it is, or was, the
-    # thing's state), `held` (a change from the authority kept but not applied
-    # because this device had its own unsent change to the same thing; applied
-    # later if it is still the latest, see SyncService._catch_up) or
+    # thing's state), `held` (waiting: kept, not applied, and tried again
+    # until it is, see SyncService._bring_in; or this device's own change sent
+    # again after a refusal, applied once the authority takes it) or
     # `superseded` (the authority settled on something else, carried by a later
     # entry, so this one's state is never applied). An action cut across feed
     # pages is kept as it arrives: `arriving` (nothing seen to hold it so far)
@@ -789,8 +789,8 @@ class AuditLog(Base):
     format: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, default=1, server_default="1"
     )
-    # A record's delete: how far into the authority's feed the deleting copy had
-    # applied everything (`SyncEntry.base_seq`). None for anything else.
+    # A record's delete, or any purge: how far into the authority's feed the
+    # copy that made it had applied everything (`SyncEntry.base_seq`).
     base_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # The order entries were written on this machine, numbered by the database
     # (a sequence on PostgreSQL, a trigger on SQLite; migration e8b4f2c6a917),
@@ -1403,6 +1403,11 @@ class SyncMeta(Base):
     head_seq: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     # Device: the last of the authority's numbers applied here.
     cursor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    # Device: which change `cursor` was when the authority said it
+    # (`FeedPage.mark`), so one restored from a backup, where that number is now
+    # another change, is noticed. NULL: not said yet. `COPY_AGAIN`: this copy
+    # has let go of something the authority kept, and copies the project again.
+    log_mark: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # The device that put the first data into this authority.
     seeded_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     # Authority: the oldest number its feed still holds (older entries were

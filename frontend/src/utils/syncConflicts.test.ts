@@ -76,20 +76,24 @@ describe('inReviewOrder', () => {
   })
 })
 
-describe('a change that was not taken', () => {
-  it('says it was put back as the server has it, and why', () => {
+describe('a change that is parked, and one that waits', () => {
+  it('says this stays as the server has it, and why', () => {
     const row = c('1', {
-      kind: 'not_taken',
+      kind: 'rejected',
       entity_type: 'schema',
       field: null,
-      message:
-        "Part of one change that could not go in whole: The record name of 'site' would use 'code', which it no longer has",
+      message: "The record name of 'site' would use 'code'",
     })
     const said = describeAttempt(row, (iso) => iso)
-    expect(said).toContain('back as the server has it')
-    expect(said).toContain("would use 'code'")
-    expect(kindLabel('not_taken')).toBe('Not taken')
-    expect(takeLabel('not_taken', 'theirs')).toBe('OK')
+    expect(said).toContain('stays as the server has it')
+    expect(said).toContain("would use 'code'.")
+  })
+  it('says a waiting one goes in by itself', () => {
+    const row = c('1', { kind: 'waiting', message: 'Its schema is not here.' })
+    expect(describeAttempt(row, (iso) => iso)).toBe(
+      'Its schema is not here. It goes in by itself.',
+    )
+    expect(kindLabel('waiting')).toBe('Waiting')
   })
 })
 

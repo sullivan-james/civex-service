@@ -229,7 +229,7 @@ def test_a_flag_reaches_the_pusher_shows_in_the_data_check_and_clears_when_fixed
     for ctx in (authority, phone):
         found, total = ctx.quality_svc.records_with(RecordQuery(), quality.BREAKS_RULE)
         assert total == 1 and found[0].record_id == str(made.id)
-    assert not [c for c in phone.sync_svc.conflicts() if c.kind == "not_applied"]
+    assert not [c for c in phone.sync_svc.conflicts() if c.kind == "waiting"]
 
     # An edit to something else does not clear it: the value still breaks.
     laptop.record_svc.update(str(made.id), {"annotation": "M (odd)", "note": "b"})
@@ -672,25 +672,19 @@ def _item(laptop, kind, entity_type, entity_id):
     laptop.commit()
 
 
-def test_structure_the_copy_could_not_take_or_the_authority_refused_is_not_level(
+def test_a_copy_with_structure_still_waiting_is_not_level(
     laptop_and_phone, monkeypatch
 ):
     laptop, phone = laptop_and_phone
     made = _relaxed_laptop(laptop, phone, monkeypatch)
     schema = laptop.schema_svc.get("call").id
-    # Both directions of a structure refusal keep the flag...
-    _item(laptop, "not_applied", "schema", schema)  # a server change not applied
+    _item(laptop, "waiting", "schema", schema)  # a server change not in yet
     assert _level(laptop) == [made.id]
     for c in laptop.sync_svc.conflicts():
-        if c.kind == "not_applied":
+        if c.kind == "waiting":
             laptop.sync_svc._repo.resolve_conflicts([c.id], "theirs")
-    _item(laptop, "rejected", "field", schema)  # one of ours the server refused
-    assert _level(laptop) == [made.id]
-    for c in laptop.sync_svc.conflicts():
-        if c.kind == "rejected":
-            laptop.sync_svc._repo.resolve_conflicts([c.id], "theirs")
-    # ...but a put-back (`not_taken`) already matches the authority's.
-    _item(laptop, "not_taken", "schema", schema)
+    # A change of its own the server refused is parked: this matches the server's.
+    _item(laptop, "rejected", "field", schema)
     assert _level(laptop) == []
 
 
