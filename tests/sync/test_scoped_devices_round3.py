@@ -10,7 +10,7 @@ import pytest
 
 from civex.domain.sync import OpResult, SyncEntry
 from civex.services import sync_authority, sync_service
-from civex.testing import connect, device, snapshots
+from civex.testing import connect, device
 from civex.testing.peers import read_earlier
 
 from .test_scoped_devices import (  # noqa: F401
@@ -121,7 +121,7 @@ def test_a_record_that_left_a_newly_readable_collection_for_a_new_parent_arrives
     study: Study, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(sync_service, "SNAPSHOT_PAGE", 2)
-    monkeypatch.setattr(sync_service, "SNAPSHOT_PAGE_BIG", 2)
+    monkeypatch.setattr(sync_service, "COPY_PAGE", 2)
     authority, limited = study.authority, study.limited
     authority.schema_svc.create("kid", parent="encounter")
     authority.schema_svc.add_field("kid", "site", "string")
@@ -190,13 +190,3 @@ def test_a_small_page_size_does_not_multiply_the_work(study: Study, monkeypatch)
     finally:
         event.remove(engine, "before_cursor_execute", count)
     assert len(seen) <= 6, len(seen)
-
-
-def test_a_left_after_before_the_history_floor_is_raised_to_it(study: Study):
-    service = study.only_open.authority_svc
-    authority = study.authority
-    authority.sync_repo._meta_row().feed_floor = 50
-    authority.commit()
-    page = service.snapshot("record", None, 50, study.open.id, 0)
-    assert page.items == []  # nothing left `open` after the floor
-    assert snapshots(authority)  # (the authority itself is untouched)

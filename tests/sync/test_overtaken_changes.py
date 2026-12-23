@@ -87,19 +87,19 @@ def test_a_change_made_while_copying_again_stays(two, authority, monkeypatch, wh
     laptop.sync_repo.copy_again()
     laptop.commit()
     wire = laptop._holder["inner"]
-    real, done = wire.snapshot, []
+    real, done = wire.changes, []
 
-    def snapshot(kind, *args, **kwargs):
-        if kind == "record" and not done:
-            done.append(kind)
+    def changes(*args, **kwargs):
+        if not done:
+            done.append("changes")
             if what == "edit":
                 laptop.record_svc.patch(rid, {"site": "typed meanwhile"})
             else:
                 laptop.record_svc.delete(rid)
             laptop.commit()
-        return real(kind, *args, **kwargs)
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(wire, "snapshot", snapshot)
+    monkeypatch.setattr(wire, "changes", changes)
     laptop.sync_svc.sync()
     assert done
     if what == "edit":
@@ -405,11 +405,11 @@ def test_what_is_changed_while_copying_goes_if_it_was_purged_there(
     laptop.sync_repo.copy_again()
     laptop.commit()
     wire = laptop._holder["inner"]
-    real, done = wire.snapshot, []
+    real, done = wire.changes, []
 
-    def snapshot(kind, *args, **kwargs):
-        if kind == "record" and not done:
-            done.append(kind)
+    def changes(*args, **kwargs):
+        if not done:
+            done.append("changes")
             if what == "delete":
                 laptop.record_svc.delete(rid)
             else:
@@ -417,9 +417,9 @@ def test_what_is_changed_while_copying_goes_if_it_was_purged_there(
             made = laptop.record_svc.add("study", "encounter", {"site": "new"})
             done.append(made.id)
             laptop.commit()
-        return real(kind, *args, **kwargs)
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(wire, "snapshot", snapshot)
+    monkeypatch.setattr(wire, "changes", changes)
     _settle(laptop, phone)
     assert laptop.sync_repo.snapshot("record", done[1])  # (its own new one stays)
     assert authority.sync_repo.snapshot("record", done[1])

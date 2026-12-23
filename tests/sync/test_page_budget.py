@@ -188,9 +188,7 @@ def test_a_real_collection_delete_cut_by_a_tiny_budget_still_arrives(
     assert b.sync_svc.conflicts() == []
 
 
-def test_a_join_reads_snapshot_pages_cut_by_bytes(
-    pair, authority, project, monkeypatch
-):
+def test_a_join_reads_pages_cut_by_bytes(pair, authority, project, monkeypatch):
     """Pages of wide records stop at the budget (the same knob as the feed's)
     and the joining device follows `next`, not a short page."""
     laptop, _, _ = pair
@@ -205,9 +203,9 @@ def test_a_join_reads_snapshot_pages_cut_by_bytes(
     pages = []
     after = None
     while True:
-        page = authority.authority_svc.snapshot("record", after, 200)
+        page = authority.authority_svc.changes(0, after, 200)
         pages.append(page)
-        if not page.more:
+        if not page.next:
             break
         after = page.next
     assert len(pages) > 5 and all(p.next for p in pages[:-1])

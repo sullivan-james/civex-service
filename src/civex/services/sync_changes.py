@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterator
+from typing import Any
 
 from civex.domain.permissions import ReadScope
 from civex.domain.sync import (
@@ -87,13 +88,11 @@ class Changes:
 
     # -- the parts ---------------------------------------------------------
 
-    def _now(
-        self, kind: str, collection: uuid.UUID | None = None, left: int | None = None
-    ) -> Part:
+    def _now(self, kind: str, collection: uuid.UUID | None = None) -> Part:
         """Every thing of a kind, in the order they were made."""
 
         def read(place: str | None, n: int) -> list[Step]:
-            found = self._repo.snapshots_page(kind, place, n, collection, left)
+            found = self._repo.snapshots_page(kind, place, n, collection)
             seqs = self._repo.latest_seqs({uuid.UUID(s["id"]) for s in found})
             return [
                 (
@@ -108,7 +107,47 @@ class Changes:
     def _of_collection(self, collection: uuid.UUID, after: int) -> list[Part]:
         return [
             *(self._now(kind, collection) for kind in ("dataset", "record", "note")),
-            *(self._now(kind, collection, after) for kind in ("record", "note")),
+            self._left(collection, after),
+        ]
+
+    def _left(self, collection: uuid.UUID, after: int) -> Part:
+        """The records that left a collection for where the caller reads them,
+        each after what it sits under (it can't be written without) and with
+        its notes."""
+
+        def read(place: str | None, n: int) -> list[Step]:
+            rows = self._repo.moved_since(after, _place(place), n, collection)
+            found: dict[uuid.UUID, dict[str, Any]] = {}
+            level = self._repo.states("record", [record for record, _, _ in rows])
+            while level:
+                found |= level
+                above = {s["parent_record_id"] for s in level.values()} - {None}
+                ask = {uuid.UUID(str(a)) for a in above} - found.keys()
+                level = self._repo.states("record", list(ask)) if ask else {}
+            return [
+                (f"{seq}:{i}", self._whole(i, found, seq) if i in found else [])
+                for i, _, seq in rows
+            ]
+
+        return read
+
+    def _whole(
+        self, record: uuid.UUID, found: dict[uuid.UUID, dict[str, Any]], seq: int
+    ) -> list[ChangedThing]:
+        line: list[ChangedThing] = []
+        at: uuid.UUID | None = record
+        while at in found:
+            line.insert(0, ChangedThing("record", str(at), seq, found[at]))
+            above = found[at].get("parent_record_id")
+            at = uuid.UUID(above) if above else None
+        return line + self._notes(record, seq)
+
+    def _notes(self, record: uuid.UUID, seq: int) -> list[ChangedThing]:
+        notes = self._repo.note_snapshots(record)
+        seqs = self._repo.latest_seqs({uuid.UUID(str(n["id"])) for n in notes})
+        return [
+            ChangedThing("note", str(n["id"]), seqs.get(str(n["id"]), seq), n)
+            for n in notes
         ]
 
     def _since(self, after: int) -> list[Part]:
@@ -162,12 +201,7 @@ class Changes:
                 return [ChangedThing("record", str(record), seq)] if saw else []
             if saw:
                 return []
-            notes = self._repo.note_snapshots(record)
-            seqs = self._repo.latest_seqs({uuid.UUID(str(n["id"])) for n in notes})
-            return [
-                ChangedThing("note", str(n["id"]), seqs.get(str(n["id"]), seq), n)
-                for n in notes
-            ]
+            return self._notes(record, seq)
 
         def read(place: str | None, n: int) -> list[Step]:
             rows = self._repo.moved_since(after, _place(place), n)

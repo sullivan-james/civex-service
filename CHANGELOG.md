@@ -187,6 +187,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **A device that was away for long catches up on what changed**, instead of
+  copying the whole project, when the server no longer keeps the details of
+  the changes it missed. (`GET /api/sync/v1/changes` replaces
+  `/api/sync/v1/snapshot/{kind}`; for a host that lists the sync routes.)
 - A workflow step is run one way, as a task: one plain document of its command,
   its environment, its input files by hash, what it gives and its limits
   (`workflows/contract.py`). `Project.step_runner` is now `run_tasks(docs, desk)`

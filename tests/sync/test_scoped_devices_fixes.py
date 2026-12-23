@@ -29,16 +29,14 @@ def test_a_collection_that_came_in_the_feed_is_not_read_again(study: Study):
     calls = limited._holder["inner"].calls
     calls.clear()
     study.sync(limited)
-    assert "snapshot" not in calls
+    assert "changes" not in calls
 
 
 def test_a_hidden_collection_is_asked_about_like_one_that_is_not_there(study: Study):
     service = study.only_open.authority_svc
-    hidden = service.snapshot("record", None, 50, study.vault.id, 0)
-    plain = service.snapshot("record", None, 50, study.vault.id)
-    absent = service.snapshot("record", None, 50, uuid.uuid4(), 0)
-    assert hidden.items == plain.items == absent.items == []
-    assert hidden.more is absent.more is False
+    hidden = service.changes(0, None, 50, study.vault.id)
+    assert hidden == service.changes(0, None, 50, uuid.uuid4())
+    assert hidden.items == [] and hidden.next is None
 
 
 def test_a_note_made_before_its_record_moved_is_judged_where_the_record_was(

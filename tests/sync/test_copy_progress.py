@@ -17,7 +17,7 @@ from civex.testing.peers import build_study, connect, device, flaky, snapshots
 def study(project, authority, monkeypatch):
     """An authority holding a study of 30 records, filled by a laptop."""
     monkeypatch.setattr(sync_service, "SNAPSHOT_PAGE", 7)
-    monkeypatch.setattr(sync_service, "SNAPSHOT_PAGE_BIG", 7)
+    monkeypatch.setattr(sync_service, "COPY_PAGE", 7)
     monkeypatch.setattr(sync_service, "FEED_PAGE", 5)
     laptop = device(project, authority, "laptop")
     build_study(laptop)
@@ -132,29 +132,28 @@ def test_earlier_history_offline_says_so_over_the_api(project, authority, study)
 def test_a_copy_that_stopped_part_way_is_finished_by_connecting_again(
     project, authority, study
 ):
-    # A phone whose copy is cut off after its first page of records.
+    # A phone whose copy is cut off after two pages.
     other = device(project, authority, "other", flaky=True)
     other.sync_svc.check_connect(
         "https://authority.test", other._invite
     )  # (the transport)
-    calls = {"records": 0}
-    real = flaky(other)._inner.snapshot
+    calls = {"pages": 0}
+    real = flaky(other)._inner.changes
 
-    def cut_off(kind, after, limit):
-        if kind == "record":
-            calls["records"] += 1
-            if calls["records"] == 2:
-                raise SyncError("The network is down")
-        return real(kind, after, limit)
+    def cut_off(*args):
+        calls["pages"] += 1
+        if calls["pages"] == 3:
+            raise SyncError("The network is down")
+        return real(*args)
 
-    flaky(other)._inner.snapshot = cut_off
+    flaky(other)._inner.changes = cut_off
     with pytest.raises(SyncError):
         connect(other)
     assert other.sync_repo.meta().cursor == sync_service.JOINING
     with pytest.raises(SyncError, match="did not finish"):
         other.sync_svc.sync()
 
-    flaky(other)._inner.snapshot = real
+    flaky(other)._inner.changes = real
     assert connect(other) == "joined"
     assert snapshots(other) == snapshots(authority)
     assert other.sync_repo.meta().cursor == authority.sync_repo.head_seq()

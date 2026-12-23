@@ -60,7 +60,6 @@ from civex.domain.sync import (
     LoginStarted,
     SessionGrant,
     PushResult,
-    SnapshotPage,
     ChangesPage,
     SyncEntry,
     SyncError,
@@ -368,25 +367,6 @@ class HttpSyncTransport:
         query = {"after": after, "limit": limit} | ({"mark": mark} if mark else {})
         return FeedPage.from_dict(
             self._json("GET", f"/feed?{urllib.parse.urlencode(query)}")
-        )
-
-    def snapshot(
-        self,
-        kind: str,
-        after: str | None,
-        limit: int,
-        dataset: str | None = None,
-        left_after: int | None = None,
-    ) -> SnapshotPage:
-        query: dict[str, Any] = {"limit": limit}
-        if after:
-            query["after"] = after
-        if dataset:
-            query["dataset"] = dataset
-            if left_after is not None:
-                query["left_after"] = left_after
-        return SnapshotPage.from_dict(
-            self._json("GET", f"/snapshot/{kind}?{urllib.parse.urlencode(query)}")
         )
 
     def changes(

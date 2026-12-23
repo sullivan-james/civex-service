@@ -179,8 +179,8 @@ def test_scoped_catch_up_and_trails_on_postgresql(project, pg_authority):
     assert trail[0][2] == study.vault.id and trail[-1][2] == study.open.id
     repo.versions()  # (as whoever asks for them does first)
     study.authority.commit()
-    left = repo.snapshots_page("record", None, 50, study.vault.id, 0)
-    assert [r["id"] for r in left] == [str(mover.id)]
+    left = repo.moved_since(0, None, 50, study.vault.id)
+    assert [record for record, _, _ in left] == [mover.id]
     study.widen(study.open.id, study.vault.id)
     study.sync(study.limited, study.full)
     assert held(study.limited, "record") == held(study.full, "record")

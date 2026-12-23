@@ -96,7 +96,7 @@ def test_a_big_json_answer_is_gzipped_for_a_caller_that_accepts_it(serving, ctx)
     for i in range(40):
         ctx.schema_svc.create(f"schema_number_{i}")
     ctx.commit()
-    url = "/api/sync/v1/snapshot/schema"
+    url = "/api/sync/v1/changes"
     # (httpx would decode it: read the wire headers through a stream)
     with client.stream(
         "GET", url, params={"limit": 50}, headers=headers | {"Accept-Encoding": "gzip"}

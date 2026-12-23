@@ -42,7 +42,7 @@ from civex.domain.merge import LIFECYCLE_KEYS, DERIVED_KEYS, merge
 from civex.domain.permissions import ReadScope
 from civex.domain.scopes import GLOBAL, LOCAL
 from civex.services.sync_scope import FeedShaper
-from civex.domain.sync_page import budget as page_budget, json_size, take
+from civex.domain.sync_page import budget as page_budget
 from civex.domain.sync import (
     values_set,
     APPLIED,
@@ -54,6 +54,7 @@ from civex.domain.sync import (
     ENTITY_ORDER,
     group_by_op,
     STRUCTURE,
+    RESET_ALL,
     RESET_FLOOR,
     RESET_LOG,
     REFUSAL_DATA,
@@ -71,14 +72,12 @@ from civex.domain.sync import (
     Hello,
     OpResult,
     PushResult,
-    SnapshotPage,
     ChangesPage,
     Authenticator,
     Principal,
     SyncEntry,
     SyncPolicy,
     problem_with,
-    snapshot_cursor,
 )
 from civex.repositories.protocols import ObjectStore, SyncRepository
 from civex.services.cascades import States, changed_records, record_states
@@ -92,8 +91,6 @@ FEED_MAX = 500
 # may see of them (`feed`).
 FEED_SCAN_MAX = 2000
 PUSH_MAX = 500
-# Rows of a snapshot page read at once (see `snapshot`).
-SNAPSHOT_CHUNK = 500
 # The wall-clock time one push may spend settling: past it the push finishes
 # the action it is in and answers for what it has settled (a short answer, as
 # when it takes `PUSH_MAX`); the device sends the rest on its next request.
@@ -263,64 +260,6 @@ class SyncAuthorityService:
             return None
         return f"Not stored: {not_taken([kind])}"
 
-    def snapshot(
-        self,
-        kind: str,
-        after: str | None,
-        limit: int,
-        dataset: uuid.UUID | None = None,
-        left_after: int | None = None,
-    ) -> SnapshotPage:
-        """A page of one kind as it is now, for a device joining, continuing
-        after the cursor `after` (None: the first page). `head_seq` is read
-        first: what changes while the device reads is in the feed past it.
-        What the caller may not read is not in it (the session is limited to
-        what they may see), whole pages of it included; `dataset` asks for one
-        collection's own things (a collection newly readable), or with
-        `left_after` those of its records that have since left it."""
-        if kind not in ENTITY_ORDER:
-            raise ValidationError(f"Unknown kind '{kind}'")
-        with self._unscoped():
-            head = self._head()
-        # A snapshot page is cut by bytes (`SNAPSHOT_PAGE_BYTES`) more than by
-        # count: a device that asked for many (capability `snapshot_pages`)
-        # gets as many as fit; one that asked for 200 gets 200.
-        limit = max(1, min(limit, SNAPSHOT_PAGE_MAX))
-        budget = SNAPSHOT_PAGE_BYTES if limit > 500 else None
-        if left_after is not None:
-            left_after = max(left_after, self._repo.versions())
-        if dataset is not None and not self._scope().sees(dataset):
-            # A collection the caller may not read is asked about like one that
-            # is not there: an empty page, never what once lived in it.
-            return SnapshotPage(kind, [], False, head, None)
-        # Read in chunks and stop once the byte budget is passed, so what one
-        # request holds is the budget and one chunk, however wide the records.
-        cap = budget if budget is not None else page_budget()
-        items: list[dict[str, Any]] = []
-        sizes: list[int] = []
-        used = 0
-        cursor = after
-        try:
-            while len(items) < limit + 1 and used <= cap:
-                ask = min(SNAPSHOT_CHUNK, limit + 1 - len(items))
-                chunk = self._repo.snapshots_page(
-                    kind, cursor, ask, dataset, left_after
-                )
-                for item in chunk:
-                    sizes.append(json_size(item))
-                    used += sizes[-1]
-                items.extend(chunk)
-                if len(chunk) < ask:
-                    break
-                cursor = snapshot_cursor(chunk[-1])
-        except ValueError as e:
-            raise ValidationError(f"Not a page cursor: {after!r}") from e
-        # By count and by bytes, `more` decided with the feed's (sync_page).
-        page, more = take(items, sizes, limit, budget)
-        return SnapshotPage(
-            kind, page, more, head, snapshot_cursor(page[-1]) if more else None
-        )
-
     def changes(
         self,
         after: int,
@@ -332,16 +271,19 @@ class SyncAuthorityService:
         (`services/sync_changes.py`), from the cursor `start`."""
         with self._unscoped():
             head = self._head()
+            mark = self._repo.log_mark(head)
         scope = self._scope()
         if collection is not None and not scope.sees(collection):
             return ChangesPage([], head)  # (as one that is not there)
         limit = max(1, min(limit, SNAPSHOT_PAGE_MAX))
         try:
-            return Changes(self._repo, scope, head).page(
+            page = Changes(self._repo, scope, head).page(
                 after, start, limit, min(SNAPSHOT_PAGE_BYTES, page_budget()), collection
             )
         except ValueError as e:
             raise ValidationError(f"Not a page cursor: {start!r}") from e
+        page.mark = mark
+        return page
 
     def head(self) -> int:
         """The feed's head: the newest entry's number, after numbering this
@@ -373,7 +315,7 @@ class SyncAuthorityService:
         if after > head or (mark and here and mark != here):
             reset = RESET_LOG
         elif after < self._repo.feed_floor():
-            reset = RESET_FLOOR
+            reset = RESET_FLOOR if mark and here else RESET_ALL
         last = page.entries[-1].hub_seq if page.entries else None
         end = page.through or last or after
         page.mark = self._repo.log_mark(end) if end != after else here

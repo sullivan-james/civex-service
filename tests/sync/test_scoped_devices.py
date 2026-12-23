@@ -291,17 +291,19 @@ def test_a_record_moved_out_of_sight_is_removed_and_one_moved_in_is_given_whole(
     assert got["data"] and got["dataset_id"] == str(study.open.id)
 
 
-def test_a_snapshot_page_is_full_however_much_is_hidden(study: Study):
+def test_a_page_is_full_however_much_is_hidden(study: Study):
     authority = study.authority
     for i in range(10):
         authority.record_svc.add("vault", "encounter", {"site": f"{SECRET} {i}"})
     authority.commit()
-    page = study.only_open.authority_svc.snapshot("record", None, 2)
-    assert len(page.items) == 2 and page.more is False
-    one = study.only_open.authority_svc.snapshot("record", None, 1)
-    assert len(one.items) == 1 and one.more is True
-    named = study.only_open.authority_svc.snapshot("record", None, 50, study.vault.id)
-    assert named.items == []  # asking for a hidden collection by name gets nothing
+    service, start, sizes, records = study.only_open.authority_svc, None, [], 0
+    while True:
+        page = service.changes(0, start, 2)
+        sizes.append(len(page.items))
+        records += sum(i.kind == "record" for i in page.items)
+        if (start := page.next) is None:
+            break
+    assert set(sizes[:-1]) == {2} and records == 2
 
 
 def test_what_the_full_device_pushes_reaches_the_limited_one_only_in_its_scope(

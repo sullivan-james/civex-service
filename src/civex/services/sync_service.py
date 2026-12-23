@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import bisect
 import contextlib
+import itertools
 import hashlib
 import re
 import json
@@ -65,13 +66,13 @@ from civex.domain.sync import (
     FILE_BATCH_MAX,
     CONFLICT,
     COPY_AGAIN,
+    RESET_FLOOR,
     RESET_LOG,
     REFUSAL_DATA,
     STRUCTURE,
     PUSH_BUDGET_BYTES,
-    SnapshotPage,
+    ChangesPage,
     SNAPSHOT_PAGE_MAX,
-    SNAPSHOT_PAGES,
     REFUSAL_PERMISSION,
     UNFIT,
     batch_by_budget,
@@ -189,8 +190,8 @@ PLACING = ("create", "update", "restore")
 # What a pulled run applies as a set (record changes of these actions).
 RUN_ACTIONS = ("delete", "restore", "create", "update")
 SNAPSHOT_PAGE = 200
-# What a joining device asks for of an authority that cuts pages by bytes.
-SNAPSHOT_PAGE_BIG = SNAPSHOT_PAGE_MAX
+# What a device copying asks for (the authority cuts pages by bytes).
+COPY_PAGE = SNAPSHOT_PAGE_MAX
 
 # Stands for "the value on the record now" in an attempt's fields, until it is read.
 _NOW: Any = object()
@@ -3938,86 +3939,90 @@ class SyncService:
         self._repo.mark_all_synced()
         self._repo.set_cursor(JOINING)
         self._commit()
-        head, _ = self._copy_state(transport, hello, progress)
-        head = head or 0
-        self._repo.set_cursor(head)
-        self._repo.set_history_from(head or None)  # where this copy's history starts
+        total = sum(hello.counts.get(k, 0) for k in ENTITY_ORDER) or None
+        read = self._read_changes(transport, 0, progress=progress, total=total)
+        self._repo.set_cursor(read.head, read.mark)
+        self._repo.set_history_from(
+            read.head or None
+        )  # where this copy's history starts
         if hello.readable is not None:
             self._repo.set_readable({c["id"] for c in hello.readable})
         self._commit()
         self._pull(transport)
 
-    def _copy_state(
+    def _read_changes(
         self,
         transport: SyncTransport,
-        hello: Hello,
+        after: int,
+        collection: str | None = None,
         progress: ProgressFn | None = None,
-    ) -> tuple[int, dict[str, set[str]]]:
-        """Write everything the authority holds as it is now, kind by kind.
-        Returns the number taken before reading (what changes meanwhile is in
-        the feed past it) and, by kind, the ids it holds."""
-        total = sum(hello.counts.get(k, 0) for k in ENTITY_ORDER) or None
-        done = 0
-        began = _received(transport)
-        copy_rate = RateWindow()
-        head: int | None = None
-        held: dict[str, set[str]] = {}
-        size = [
-            SNAPSHOT_PAGE_BIG if SNAPSHOT_PAGES in hello.capabilities else SNAPSHOT_PAGE
-        ]
-        for kind in ENTITY_ORDER:
-            # Things that sit under another of their kind that has not arrived
-            # yet (it was made later, on a clock that was ahead): the database
-            # refuses them until it has, so they wait for it, by its id.
-            waiting: dict[str, list[dict[str, Any]]] = {}
-            seen = held.setdefault(kind, set())
-            with contextlib.closing(_pages(transport, kind, size)) as pages:
-                for page in pages:
-                    head = page.head_seq if head is None else head
-                    for snap in page.items:
-                        seen.add(snap["id"])
-                    free = self._keep_unsent(kind, page.items, head)
-                    self._join_page(kind, free, waiting, head)
-                    self._commit()
-                    done += len(page.items)
+        total: int | None = None,
+    ) -> _Read:
+        """Make this copy hold what the authority says changed after `after`, as
+        it is there now (`GET /changes`; from 0, everything; with `collection`,
+        all of that one). A page at a time, each committed: run again, it
+        writes the same.
+
+        What has an unsent change here, or changes still kept, waits behind
+        them like any change of the authority's, and so does what can't go in
+        yet (it sits under something on a later page): `_replay_held`."""
+        self._flags_stale = True  # (records come in as the authority has them)
+        done, began, rate = 0, _received(transport), RateWindow()
+        read = _Read()
+        with contextlib.closing(_pages(transport, after, collection)) as pages:
+            for page in pages:
+                if read.head < 0:
+                    read.head, read.mark, read.reset = (
+                        page.head_seq,
+                        page.mark,
+                        page.reset,
+                    )
+                # A collection is read as of the cursor: the feed goes on there.
+                at = after if collection else read.head
+                busy = self._repo.dirty_entities() | self._repo.held_things()
+                for kind, group in itertools.groupby(page.items, lambda i: i.kind):
+                    things = list(group)
+                    states = [i.state for i in things if i.state is not None]
+                    gone = [uuid.UUID(i.id) for i in things if i.state is None]
+                    read.held.setdefault(kind, []).extend(s["id"] for s in states)
+                    read.inside.update(
+                        s["id"] for s in states if s.get("dataset_id") == collection
+                    )
+                    self._write_states(kind, states, busy, at)
+                    self._remove(kind, gone, busy, at)
+                    done += len(things)
                     if progress:
                         # Things made while copying can take it past the count.
+                        now = _received(transport) - began
                         progress(
                             SyncProgress(
                                 COPYING,
                                 done,
                                 total and max(total, done),
                                 kind,
-                                bytes_done=_received(transport) - began,
-                                rate=copy_rate.add(
-                                    time.monotonic(), _received(transport) - began
-                                ),
+                                bytes_done=now,
+                                rate=rate.add(time.monotonic(), now),
                             )
                         )
-            if waiting:
-                # What they sit under was removed for good while the copy was
-                # read, and they went with it there.
-                log.info(
-                    "copying: %d %s(s) whose parent was removed meanwhile were "
-                    "left out",
-                    sum(len(v) for v in waiting.values()),
-                    kind,
-                )
-        return head or 0, held
+                self._commit()
+        return read
 
-    def _keep_unsent(
-        self, kind: str, snaps: list[dict[str, Any]], at: int
-    ) -> list[dict[str, Any]]:
-        """Those of a page of the copy to write now. What was changed here since
-        the copy began is left as it is; what the authority holds of it waits
-        for that change to be sent, like any change of the authority's."""
-        unsent = {str(i) for k, i in self._repo.dirty_entities() if k == kind}
-        for snap in snaps:
-            if snap["id"] in unsent:
+    def _remove(
+        self,
+        kind: str,
+        gone: Iterable[uuid.UUID],
+        busy: set[tuple[str, uuid.UUID]],
+        at: int,
+    ) -> None:
+        """What the authority holds no more goes here too: what this device has
+        changed since, once that is sent, like anything of the authority's."""
+        for thing in gone:
+            if (kind, thing) in busy:
                 self._repo.insert_entry(
-                    _as_change(kind, snap), hub_seq=at, apply_state="held"
+                    _as_purge(kind, thing), hub_seq=at, apply_state="held"
                 )
-        return [s for s in snaps if s["id"] not in unsent]
+            else:
+                self._applier.apply_purge(kind, thing)
 
     def _catch_up_readable(self, transport: SyncTransport, hello: Hello) -> None:
         """Take the collections this device has been given access to since it
@@ -4048,9 +4053,7 @@ class SyncService:
             # this device has read) arrives in the feed like anything new; only
             # one that was already there is one this device was not allowed.
             if made[collection] <= cursor:
-                self._copy_collection(
-                    transport, collection, hello.protocol_version, cursor
-                )
+                self._copy_collection(transport, collection, cursor)
             had.add(collection)
             self._repo.set_readable(had)
             self._commit()
@@ -4059,68 +4062,30 @@ class SyncService:
             self._commit()
 
     def _copy_collection(
-        self, transport: SyncTransport, collection: str, protocol: int, cursor: int
+        self, transport: SyncTransport, collection: str, cursor: int
     ) -> None:
-        """One collection, its records and their notes, as the authority holds
-        them now (`snapshot` with `dataset`), and then the records that left it
-        since `cursor` for another collection this device may read: the feed
-        past the cursor will say they moved, and the device must hold them by
-        then or that, and every change after it, would be to a record it lacks."""
-        self._flags_stale = True  # (records come in as the authority has them)
-        held: set[str] = set()
-        passes: list[tuple[str, int | None]] = [
-            ("dataset", None),
-            ("record", None),
-            ("note", None),
-            ("record", cursor),
-            ("note", cursor),
-        ]
-        for kind, left_after in passes:
-            after: str | None = None
-            # Things under another of their kind that is on a later page wait
-            # for it across pages (as in `_copy_state`).
-            waiting: dict[str, list[dict[str, Any]]] = {}
-            while True:
-                page = transport.snapshot(
-                    kind, after, SNAPSHOT_PAGE, collection, left_after
-                )
-                if kind == "record" and left_after is None:
-                    held.update(snap["id"] for snap in page.items)
-                self._join_page(
-                    kind,
-                    self._keep_unsent(kind, page.items, cursor),
-                    waiting,
-                    cursor,
-                )
-                self._commit()
-                if not page.more:
-                    break
-                after = page.next
-            if waiting:
-                log.info(
-                    "catching up on a collection: %d %s(s) whose parent was "
-                    "removed meanwhile were left out",
-                    sum(len(v) for v in waiting.values()),
-                    kind,
-                )
-        gone = self._repo.record_ids_in(uuid.UUID(collection)) - held
+        """One collection as the authority holds it now, and the records that
+        left it since `cursor` for another this device may read: the feed past
+        the cursor will say they moved, and the device must hold them by then
+        or that, and every change after it, would be to a record it lacks."""
+        read = self._read_changes(transport, cursor, collection)
+        gone = self._repo.record_ids_in(uuid.UUID(collection)) - read.inside
         # (What this device made while the pages were read is its own to send:
         # asked after, so nothing made since is in `gone`.)
-        dirty = {(kind, str(i)) for kind, i in self._repo.dirty_entities()}
-        for thing in sorted(gone):
-            if ("record", thing) not in dirty:
-                self._applier.apply_purge("record", uuid.UUID(thing))
+        dirty = {str(i) for kind, i in self._repo.dirty_entities() if kind == "record"}
+        self._remove("record", map(uuid.UUID, sorted(gone - dirty)), set(), cursor)
         self._commit()
 
     def _copy_again(
         self, transport: SyncTransport, reset: str | None, report: SyncReport
     ) -> None:
-        """Catch up by copying, when the feed can't take this copy on from
-        where it is (`FeedPage.reset`; None: this copy let go of something the
-        authority kept). What this device made and hasn't sent goes first, as in
-        any sync; then everything is written as the authority holds it. What it
-        no longer holds is removed here, except what this device is still
-        waiting on (a change not sent, or one a person has yet to settle). One
+        """Catch up when the feed can't take this copy on from where it is
+        (`FeedPage.reset`; None: this copy let go of something the authority
+        kept). What this device made and hasn't sent goes first, as in any
+        sync. Then what changed since is read as it is now (`RESET_FLOOR`), or
+        everything is: what the authority no longer holds is removed here,
+        except what this device is still waiting on (a change not sent, or one
+        a person has yet to settle). One
         restored from a backup has lost what came after it: that is sent again
         first, as changes (`send_again_after`), so a newer value held here is
         judged against the server's like any edit made away from it; and then
@@ -4136,8 +4101,9 @@ class SyncService:
             hello.head_seq,
             hello.feed_floor,
         )
-        self._repo.drop_waiting()  # (it is in the copy, or gone with its thing)
-        self._commit()
+        if reset != RESET_FLOOR:
+            self._repo.drop_waiting()  # (it is in what is read, or gone)
+            self._commit()
         if lost:
             where = (
                 f"The server is at change {hello.head_seq} and this copy had "
@@ -4158,33 +4124,45 @@ class SyncService:
             self._forget_numbers(None, agreed)
             self._commit()
         report.pushed += self._push(transport, report)
-        self._repo.drop_waiting()  # (nor what the answers kept, `_park`)
+        # What waits (the answers may have kept more, `_park`) is dropped for
+        # what it came to, which is read from before it: a stop in between must
+        # not go on from past it.
+        # (Refused a permanent delete, this copy lacks what it let go of: it
+        # reads everything.)
+        lacks = self._repo.meta().log_mark == COPY_AGAIN
+        catches_up = reset == RESET_FLOOR and not lacks
+        after = self._repo.settled_to(cursor) if catches_up else 0
+        if after:
+            self._repo.set_cursor(after)
+        self._repo.drop_waiting()
         self._commit()
-        head, held = self._copy_state(transport, hello)
+        read = self._read_changes(transport, after)
+        if read.reset:  # (nor does it know all that went since)
+            after = 0
+            read = self._read_changes(transport, after)
         if lost:
-            self._send_back(hello, held, self._own_work())
-        else:
-            for kind in reversed(ENTITY_ORDER):
-                gone = self._repo.all_ids(kind) - held.get(kind, set())
-                # (asked after: something made meanwhile is not in `gone`)
-                keep = self._own_work()
-                for thing in sorted(gone):
-                    if (kind, thing) not in keep:
-                        self._applier.apply_purge(kind, uuid.UUID(thing))
-                # (what the authority had and this device has changed since
-                # goes once that is sent, like anything of the authority's)
-                for thing_id in self._repo.changed_not_made(
-                    kind, {uuid.UUID(t) for t in gone}
-                ):
-                    self._repo.insert_entry(
-                        _as_purge(kind, thing_id), hub_seq=head, apply_state="held"
-                    )
-                self._commit()
-        self._repo.set_cursor(head)
+            self._send_back(hello, read.held, self._own_work())
+        elif not after:
+            self._remove_the_rest(read)
+        self._repo.set_cursor(read.head, read.mark)
         if hello.readable is not None:
-            self._repo.set_readable({c["id"] for c in hello.readable})
+            # Those it has now, or, caught up, those made since (one it was
+            # given since is still to be read whole).
+            made = {c["id"] for c in hello.readable if c["seq"] > after}
+            self._repo.set_readable(made | ((after and self._repo.readable()) or set()))
         self._commit()
-        self._flags_stale = True  # (everything was rewritten as the authority has it)
+
+    def _remove_the_rest(self, read: _Read) -> None:
+        """After reading everything: what is here and was not in it goes."""
+        for kind in reversed(ENTITY_ORDER):
+            gone = self._repo.all_ids(kind) - set(read.held.get(kind, ()))
+            things = {uuid.UUID(t) for t in gone}
+            # (asked after: something made meanwhile is not in `gone`)
+            keep = {uuid.UUID(t) for k, t in self._own_work() if k == kind}
+            changed = self._repo.changed_not_made(kind, things)
+            busy = {(kind, t) for t in changed}
+            self._remove(kind, sorted((things - keep) | changed), busy, read.head)
+            self._commit()
 
     def _own_work(self) -> set[tuple[str, str]]:
         """What copying again must not remove: this device's own work, not sent,
@@ -4200,13 +4178,13 @@ class SyncService:
         }
 
     def _send_back(
-        self, hello: Hello, held: dict[str, set[str]], keep: set[tuple[str, str]]
+        self, hello: Hello, held: dict[str, list[str]], keep: set[tuple[str, str]]
     ) -> None:
         """Make again, to be sent, everything here the authority does not hold
         (nor this device already has to send or settle)."""
         own = None if hello.readable is None else {str(c["id"]) for c in hello.readable}
         for kind in ENTITY_ORDER:
-            there = held.get(kind, set())
+            there = set(held.get(kind, ()))
             for snap in self._seed_snapshots(kind, there.__contains__):
                 thing = str(snap["id"])
                 if thing in there or (kind, thing) in keep:
@@ -4996,101 +4974,60 @@ class SyncService:
                 except Exception as e:  # noqa: BLE001 - only a courtesy
                     log.debug("Could not report %s: %s", sha[:12], e)
 
-    def _join_page(
+    def _write_states(
         self,
         kind: str,
-        snaps: list[dict[str, Any]],
-        waiting: dict[str, list[dict[str, Any]]],
+        states: list[dict[str, Any]],
+        busy: set[tuple[str, uuid.UUID]],
         at: int,
     ) -> None:
-        """Write a page of the copy. Records none of which is held yet go in
-        together (`insert_records`: a few statements for the page, not one
-        read and flush each); anything else, and what is held already, is
-        written one at a time (`_join_one`), which is what makes a copy that
-        stopped part way safe to run again."""
-        ids = {s["id"] for s in snaps}
-        above = {p for s in snaps if (p := _sits_under(kind, s))}
-        present = self._repo.existing_ids(kind, ids | above)
+        """Write what the authority holds of these things, each after what it
+        sits under. What must wait is kept as a change numbered `at`."""
+        left = []
+        for state in states:
+            if (kind, uuid.UUID(state["id"])) in busy:
+                entry = _as_change(kind, state)
+                self._repo.insert_entry(entry, hub_seq=at, apply_state="held")
+            else:
+                left.append(state)
+        above = {p for s in left if (p := _sits_under(kind, s))}
+        here = self._repo.existing_ids(kind, above | {s["id"] for s in left})
+        known = set(here)
         with self._repo.savepoint():
-            self._write_page(kind, snaps, waiting, present, at)
+            while left:
+                ready: list[dict[str, Any]] = []
+                later: list[dict[str, Any]] = []
+                for s in left:
+                    up = _sits_under(kind, s)
+                    (ready if up is None or up in known else later).append(s)
+                if not ready:
+                    break
+                new = [s for s in ready if kind == "record" and s["id"] not in here]
+                if len(new) > 1 and self._insert_new(new):
+                    known.update(s["id"] for s in new)
+                    ready = [s for s in ready if s["id"] in here]
+                for s in ready:
+                    if self._write_state(kind, s, at, self._applier.write):
+                        known.add(s["id"])
+                left = later
+            for s in left:
+                self._write_state(kind, s, at, self._applier.write)
             if kind == "record":
                 # One the authority lacks (refused, kept here) may sit under one
                 # of these, and what is beneath it may be on a later page.
-                self._records.follow_parents([uuid.UUID(i) for i in ids & present])
+                self._records.follow_parents(
+                    [uuid.UUID(s["id"]) for s in states if s["id"] in here]
+                )
 
-    def _write_page(
-        self,
-        kind: str,
-        snaps: list[dict[str, Any]],
-        waiting: dict[str, list[dict[str, Any]]],
-        present: set[str],
-        at: int,
-    ) -> None:
-        if kind != "record" or len(snaps) < 2:
-            for snap in snaps:
-                self._join_one(kind, snap, present, waiting, at)
-            return
-        fresh = [s for s in snaps if s["id"] not in present]
-        for snap in snaps:
-            if snap["id"] in present:
-                self._join_one(kind, snap, present, waiting, at)
-        # What goes in at once sits under something held, or under another of
-        # these (put first); the rest waits for its parent as ever.
-        batch: list[dict[str, Any]] = []
-        inbound = {s["id"] for s in fresh}
-        arriving: set[str] = set()
-        queue = list(fresh)
-        while queue:
-            late: list[dict[str, Any]] = []
-            for snap in queue:
-                parent = _sits_under(kind, snap)
-                if parent is None or parent in present or parent in arriving:
-                    batch.append(snap)
-                    arriving.add(snap["id"])
-                elif parent in inbound:
-                    late.append(snap)
-                else:
-                    waiting.setdefault(parent, []).append(snap)
-            if len(late) == len(queue):  # a circle: one at a time
-                for snap in late:
-                    self._join_one(kind, snap, present, waiting, at)
-                break
-            queue = late
-        if batch:
-            try:
-                with self._repo.savepoint():
-                    self._repo.insert_records(batch)
-            except ValidationError:  # one of them: each by itself says which
-                for snap in batch:
-                    self._join_one(kind, snap, present, waiting, at)
-                return
-            present.update(arriving)
-            for snap in batch:
-                for held in waiting.pop(snap["id"], ()):
-                    self._join_one(kind, held, present, waiting, at)
-
-    def _join_one(
-        self,
-        kind: str,
-        snap: dict[str, Any],
-        present: set[str],
-        waiting: dict[str, list[dict[str, Any]]],
-        at: int,
-    ) -> None:
-        """Write one thing from the copy, or keep it until what it sits under
-        has been written; then whatever was waiting for it. `at`: the number
-        the copy was read at."""
-        above = _sits_under(kind, snap)
-        if above and above not in present:
-            waiting.setdefault(above, []).append(snap)
-            return
-        ready = [snap]
-        while ready:
-            item = ready.pop()
-            if not self._write_state(kind, item, at, self._applier.write):
-                continue
-            present.add(item["id"])
-            ready.extend(waiting.pop(item["id"], ()))
+    def _insert_new(self, records: list[dict[str, Any]]) -> bool:
+        """New records together (a few statements, not one read and flush
+        each). False: one of them can't go in; each by itself says which."""
+        try:
+            with self._repo.savepoint():
+                self._repo.insert_records(records)
+            return True
+        except ValidationError:
+            return False
 
     def _seed_snapshots(
         self, kind: str, leave: Callable[[str], bool] | None = None
@@ -5685,30 +5622,33 @@ def _waits_on(
     )
 
 
-def _pages(
-    transport: SyncTransport, kind: str, size: list[int]
-) -> Generator[SnapshotPage, None, None]:
-    """The pages of one kind, in order. The next is asked for while the caller
-    writes the one in hand, so the wire and the database work at once (one
-    request in flight, and the transport is used by no one else meanwhile).
-    `size` is the page size asked for, in a list so that it holds for the rest
-    of the copy: an authority that refuses a big page (an older one reached
-    mid-copy, say) is asked for `SNAPSHOT_PAGE` from then on."""
+@dataclass
+class _Read:
+    """What reading the authority's changes came to (`_read_changes`)."""
 
-    def fetch(after: str | None) -> SnapshotPage:
-        try:
-            return transport.snapshot(kind, after, size[0])
-        except SyncError as e:
-            if e.status != 422 or size[0] <= SNAPSHOT_PAGE:
-                raise
-            size[0] = SNAPSHOT_PAGE
-            return transport.snapshot(kind, after, size[0])
+    head: int = -1  # the number taken before reading: the feed goes on from it
+    mark: str | None = None
+    reset: str | None = None  # it can't say what changed since: nothing was read
+    held: dict[str, list[str]] = field(default_factory=dict)
+    inside: set[str] = field(default_factory=set)
+
+
+def _pages(
+    transport: SyncTransport, after: int, collection: str | None
+) -> Generator[ChangesPage, None, None]:
+    """The pages of what changed, in order. The next is asked for while the
+    caller writes the one in hand, so the wire and the database work at once
+    (one request in flight, and the transport is used by no one else
+    meanwhile)."""
+
+    def fetch(start: str | None) -> ChangesPage:
+        return transport.changes(after, start, COPY_PAGE, collection)
 
     pool = ThreadPoolExecutor(1)
     try:
         page = fetch(None)
         while True:
-            ahead = pool.submit(fetch, page.next) if page.more else None
+            ahead = pool.submit(fetch, page.next) if page.next else None
             yield page
             if ahead is None:
                 return
