@@ -243,6 +243,22 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A change from the server that couldn't go in was passed over.** It is now
+  kept on the device, shown as waiting with its reason, and tried again each
+  time anything syncs, so it goes in once its cause clears.
+- **A refused change to a kind of record or a field stayed in force on the
+  device that made it.** The device now takes the server's version and keeps
+  the refused one for review; Retry sends it again, and it is in force only
+  once accepted.
+- **A permanent delete could destroy an edit or a restore made elsewhere that
+  its device hadn't seen.** The server now refuses such a delete: the thing
+  stays, and the device that asked gets it back with an item that says so.
+- **A device could miss changes when history was thinned while it synced, or
+  after the server was restored from a backup.** Every page now says whether
+  the device can go on from where it is; if not, it copies the project again
+  and sends back what the restored server lacks. An upgrade adds
+  `sync_meta.log_mark` (migration `d2a7f5c9e3b1`).
+- One action stays one action in the history of every other device.
 - **Two devices giving the same name to different fields, kinds of record,
   collections or views could stop one of them syncing.** The second was refused
   with a database error, and a device that then copied the project again failed

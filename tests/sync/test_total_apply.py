@@ -98,6 +98,38 @@ def test_a_record_waits_for_the_one_above_it(pair, authority):
     assert differences(snapshots(authority), snapshots(phone)) == []
 
 
+@pytest.mark.parametrize("purged_first", [True, False])
+def test_a_record_added_under_one_a_device_purged_comes_with_it(
+    pair, authority, purged_first
+):
+    """The authority refuses the purge (something was added beneath), so the
+    record comes back; what was added waits for it, never put under nothing."""
+    laptop, phone, record = pair
+    laptop.schema_svc.create("sample", parent="encounter")
+    laptop.commit()
+    _same(authority, laptop, phone)
+
+    def purge():
+        phone.record_svc.delete(str(record.id))
+        phone.commit()
+        phone.record_svc.purge(str(record.id))
+        phone.commit()
+
+    if purged_first:
+        purge()
+    child = laptop.record_svc.add(
+        "study", "sample", {}, parent_record_id=str(record.id)
+    )
+    laptop.commit()
+    laptop.sync_svc.sync()
+    if not purged_first:
+        purge()
+    _same(authority, phone, laptop)
+    there = phone.sync_repo.snapshot("record", child.id)
+    assert there["parent_record_id"] == str(record.id)
+    assert _kinds(phone) == ["edit_vs_delete"]
+
+
 def test_an_edit_to_something_purged_is_kept_for_the_person(pair, authority):
     """The authority's purge goes in; what was typed here is in the item."""
     laptop, phone, record = pair
@@ -156,6 +188,53 @@ def test_a_refused_field_change_is_parked_and_goes_in_when_it_may(pair, authorit
     laptop.sync_svc.resolve_conflict(item.id, "retry")
     _same(authority, laptop, phone)
     assert _unit(authority) == "cm" and laptop.sync_svc.conflicts() == []
+
+
+@pytest.mark.parametrize("then", ["edit", "delete"])
+def test_a_value_refused_before_stays_in_the_item_when_refused_again(
+    pair, authority, then
+):
+    """Copying again writes the server's values over a refused one, so the open
+    item is all there is of it: the record's next refusal adds to the item.
+    (Seed 90 of the convergence scenario.)"""
+    laptop, _, record = pair
+    rid = str(record.id)
+    for name in ("width", "height"):
+        authority.schema_svc.add_field(
+            "encounter", name, "float", restrictions={"unit": "m"}
+        )
+    authority.commit()
+    laptop.sync_svc.sync()
+    laptop.record_svc.update(rid, {"width": 2.0, "height": 3.0})
+    laptop.commit()
+    for name in ("width", "height"):  # (no value held there: the unit may change)
+        authority.schema_svc.update_field(
+            "encounter", name, restrictions={"unit": "cm"}
+        )
+    authority.record_svc.update(rid, {"width": 150.0})
+    authority.commit()
+    laptop.sync_svc.sync()
+    ids = {f.name: str(f.id) for f in laptop.schema_svc.get("encounter").fields}
+    [item] = laptop.sync_svc.conflicts()
+    assert item.kind == "rejected" and item.yours["data"][ids["width"]] == 2.0
+    laptop.sync_repo.copy_again()
+    laptop.commit()
+    laptop.sync_svc.sync()
+    assert laptop.record_svc.get(rid).data["width"] == 150.0  # the server's
+    authority.record_svc.delete(rid)
+    authority.commit()
+    authority.record_svc.purge(rid)
+    authority.commit()
+    if then == "edit":
+        laptop.record_svc.update(rid, {"width": 150.0, "height": 300.0})
+    else:
+        laptop.record_svc.delete(rid)
+    laptop.commit()
+    laptop.sync_svc.sync()
+    [item] = [c for c in laptop.sync_svc.conflicts() if c.kind == "rejected"]
+    said = item.yours["data"]
+    assert said[ids["width"]] == 2.0
+    assert said[ids["height"]] == (300.0 if then == "edit" else 3.0)
 
 
 def test_a_parked_change_is_sent_again_by_the_device_itself(pair, authority):

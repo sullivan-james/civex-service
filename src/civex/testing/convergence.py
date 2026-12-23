@@ -206,6 +206,8 @@ class Intended:
     def __init__(self) -> None:
         # (record, what of it) -> the values given and not replaced since
         self._stand: dict[tuple[str, str], list[Any]] = {}
+        # (record, what of it) -> who wrote which value over which
+        self._wrote: dict[tuple[str, str], list[tuple[str, Any, Any]]] = {}
 
     @staticmethod
     def _records(ctx) -> dict[str, dict[str, Any]]:
@@ -224,12 +226,26 @@ class Intended:
             for what in was.keys() | now.keys():
                 if was.get(what) == now.get(what):
                     continue
+                self._wrote.setdefault((rid, what), []).append(
+                    (ctx.config.project_root.name, was.get(what), now.get(what))
+                )
                 stand = self._stand.setdefault((rid, what), [])
                 for value in (was.get(what), now.get(what)):
                     if value in stand:
                         stand.remove(value)
                 if now.get(what) is not None:
                     stand.append(now[what])
+
+    def _there_and_back(self, key: tuple[str, str], value: Any, held: Any) -> bool:
+        """One device changed `value` to `held` and back (or the reverse) while
+        another made one of the two changes. An edit goes in where the value is
+        still, or again, the one it started from (`domain/merge.py`), so either
+        may be what stays, and nobody is told. Narrow on purpose: the same two
+        values, one device having written both."""
+        wrote = self._wrote.get(key, [])
+        there = {who for who, was, now in wrote if (was, now) == (value, held)}
+        back = {who for who, was, now in wrote if (was, now) == (held, value)}
+        return bool(there & back) and len(there | back) > 1
 
     def lost(self, authority, devices) -> list[str]:
         """The writes that stand but are neither on the authority nor in what a
@@ -249,6 +265,9 @@ class Intended:
             for value in stand
             if held.get(rid, {}).get(what) != value
             and (rid not in told if what[0] == "@" else value not in told.get(rid, []))
+            and not self._there_and_back(
+                (rid, what), value, held.get(rid, {}).get(what)
+            )
         ]
 
 

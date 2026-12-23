@@ -3639,7 +3639,7 @@ class SyncService:
                         newest.id,
                         result.op_id,
                         result.message,
-                        yours,
+                        _still_refused(newest.yours, yours, entry),
                         answer.get("theirs"),
                         _refused_field(result),
                         _refused_code(result),
@@ -5429,6 +5429,22 @@ def _refused_code(result: Any) -> str | None:
         if problem.get("code"):
             return str(problem["code"])
     return None
+
+
+def _still_refused(before: Any, yours: Any, entry: SyncEntry) -> Any:
+    """A record refused again (`yours`, as it is here now) with the values its
+    open item holds (`before`), but for those the new change gave: the item may
+    be all there is of them, as copying again writes the server's over them."""
+    if entry.entity_type != "record" or not (before and yours):
+        return yours
+    old, new = entry_snapshots(entry.old_data, entry.new_data, entry.delta)
+    was, given = (old or {}).get("data") or {}, (new or {}).get("data")
+    kept = {
+        field: value
+        for field, value in (before.get("data") or {}).items()
+        if given is None or given.get(field) == was.get(field)
+    }
+    return {**yours, "data": {**(yours.get("data") or {}), **kept}}
 
 
 def _refused_field(result: Any) -> str | None:

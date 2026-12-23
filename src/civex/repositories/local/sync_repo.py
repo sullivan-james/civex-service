@@ -3391,13 +3391,15 @@ class LocalSyncRepository:
         )
 
     def purged(self, entity_id: uuid.UUID) -> bool:
-        """Whether the authority has deleted this for good, as said here."""
+        """Whether the authority has deleted this for good, as said here. (One
+        it refused is numbered too, and superseded by what it settled on.)"""
         return bool(
             self._s.query(
                 exists().where(
                     AuditLog.entity_id == entity_id,
                     AuditLog.action == "purge",
                     AuditLog.hub_seq.is_not(None),
+                    AuditLog.apply_state != "superseded",
                 )
             ).scalar()
         )
