@@ -198,6 +198,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- A Save step with no `collection` matches a table's `id` column only in the
+  collection the run was made from, not in every collection its records are in.
+  Rows naming others are left out and said. Saving `fields` with no table still
+  changes all of the run's records.
 - The guides, their examples and what the AI is told about workflows are
   written for format 2, with a table of what each part of format 1 became. A
   test checks that every whole workflow in them is valid.

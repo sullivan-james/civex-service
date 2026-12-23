@@ -165,8 +165,14 @@ def test_an_id_only_names_a_record_of_the_collection_saved_in(
     assert _counts(out) == (0, 1, 0, 1) and notes() == ["x", None]
     assert list(reasons(out)) == [NOT_ONE.replace("selection", "dive") % "a"]
     assert "in 'a' has the id" in out["warnings"][0]["message"]
-    # The records a run is about, in several collections, with none chosen.
+    # With none chosen, that is the one the run was made from, even when the run
+    # is about records of others too.
     both = about(ctx, records=[a, b])
+    for r in rows:
+        r["note"] = "z"
+    out = run_step(both, SAVE, {"schema": "dive"}, rows=rows).outputs
+    assert _counts(out) == (0, 1, 0, 1) and notes() == ["z", None]
+    # With no table there is no id to go by: the run's own records are saved.
     out = run_step(both, SAVE, {"fields": {"note": "y"}}).outputs
     assert _counts(out) == (0, 2, 0, 0) and notes() == ["y", "y"]
 
