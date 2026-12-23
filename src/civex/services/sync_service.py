@@ -62,14 +62,17 @@ from civex.domain.hosts import is_loopback
 from civex.domain.dtos import MissingFileGroupDTO, MissingFilesRemovalDTO
 from civex.domain.sync import (
     FILE_BATCH_MAX,
-    KEPT_STRUCTURE,
+    CONFLICT,
+    COPY_AGAIN,
+    RESET_LOG,
+    REFUSAL_DATA,
+    STRUCTURE,
     PUSH_BUDGET_BYTES,
     SnapshotPage,
     SNAPSHOT_PAGE_MAX,
     SNAPSHOT_PAGES,
     REFUSAL_PERMISSION,
     UNFIT,
-    UNFIT_DATA,
     batch_by_budget,
     is_lock_contention,
     ConnectCancelled,
@@ -115,7 +118,6 @@ from civex.repositories.protocols import (
 )
 from civex.services.record_service import RecordService
 from civex.services.sync_applier import SyncApplier, stamp_of
-from civex.db import write_guard
 from civex.services.sync_lock import sync_holder, sync_lock, sync_running
 from civex.services import ssh_tunnel, transfer_budget
 from civex.services import upload_pacer
@@ -175,6 +177,13 @@ FEED_PAGE = 200
 EARLIER_WINDOWS = 25
 # The fewest changes of one kind in a row that a pulled page applies as a set.
 RUN_MIN = 3
+# What a thing sits in or under, by the key that names it, and what to call it.
+_SITS_IN = {
+    "dataset_id": ("dataset", "The collection it goes in"),
+    "schema_id": ("schema", "Its schema"),
+    "parent_record_id": ("record", "The record it sits under"),
+    "record_id": ("record", "The record it is on"),
+}
 # The actions that put a record somewhere (a place is checked before they apply).
 PLACING = ("create", "update", "restore")
 # What a pulled run applies as a set (record changes of these actions).
@@ -1070,11 +1079,13 @@ class SyncService:
         return out
 
     def _named(self, c: SyncConflictDTO) -> dict[str, Any]:
-        """What a refused schema or field is called, for a person: the schema's
+        """What a schema, collection or field is called, for a person: its
         name, and the field's (as `field_label`)."""
-        if c.entity_type not in KEPT_STRUCTURE:
+        if c.entity_type not in ("dataset", *STRUCTURE):
             return {}
         snap = self._repo.snapshot(c.entity_type, c.entity_id) or {}
+        if c.entity_type == "dataset":
+            return {"dataset_name": snap.get("name")}
         if c.entity_type == "schema":
             return {"schema_name": snap.get("name")}
         parent = (
@@ -1759,7 +1770,7 @@ class SyncService:
         try:
             self._commit()
         except Exception:  # noqa: BLE001 - nothing to save; the error matters more
-            pass
+            self._repo.rollback()  # (or nothing more can be written, or said)
 
     @_closes_transports
     def _sync(self) -> SyncReport:
@@ -1786,16 +1797,6 @@ class SyncService:
             server_version=hello.server_version,
             notice=retiring_notice(hello.protocol_retiring, hello.protocol_version),
         )
-        if hello.head_seq < meta.cursor:
-            # Not an error, but "sent 0" would hide that it is not the server
-            # this copy followed (a pull only asks for what follows the cursor).
-            where = (
-                f"The server is at change {hello.head_seq} but this copy had "
-                f"followed it to {meta.cursor}: it may be a different server, or "
-                "one restored from a backup."
-            )
-            log.warning("sync with %s: %s", self._config.sync.remote, where)
-            report.notice = " ".join(filter(None, [report.notice, where]))
         # A first upload that never finished (the process stopped, or the
         # connection dropped) goes first, whatever the cursor says: a pull
         # would only bring back what of it had gone, and the rest would stay
@@ -1851,25 +1852,23 @@ class SyncService:
                     salt=str(user_state.device_id_for(meta.project_id)),
                 )
                 meta = self._repo.meta()
-        if meta.cursor < hello.feed_floor:
-            self._copy_again(transport, hello, report)
         self._catch_up_readable(transport, hello)
-        report.pulled += self._pull(transport)
+        report.pulled += self._pull(transport, report)
         report.pushed += self._push(transport, report)
-        report.retried = self._resend_permission_refusals()
+        report.retried = self._resend_refusals()
         if report.retried:
             report.pushed += self._push(transport, report)
-        if report.pushed or report.conflicts:
-            report.pulled += self._pull(transport)
+        if report.pushed or report.conflicts or report.rejected:
+            report.pulled += self._pull(transport, report)
         report.open_rejected = len(self._repo.find_open_conflicts(kind="rejected"))
         self._settle_flags()
         return report
 
-    def _resend_permission_refusals(self) -> int:
-        """Send again the open refusals the authority made for permission, once
-        their pause has passed (`_retry_pause`): the device may have been given
-        the permission since, and a change that is still forbidden is only asked
-        again with growing gaps, up to once a day. A refusal for anything else
+    def _resend_refusals(self) -> int:
+        """Send again the open refusals that can go in later (a permission this
+        device may have been given since, a parked change whose cause may be
+        gone), once their pause has passed (`_retry_pause`): one still refused
+        is only asked again with growing gaps, up to once a day. A refusal for anything else
         (a value that breaks a rule) would only fail again, so a person decides.
         Returns how many were sent."""
         now = datetime.now(timezone.utc)
@@ -1882,7 +1881,7 @@ class SyncService:
             if (
                 c is None
                 or c.status != "open"
-                or c.code != REFUSAL_PERMISSION
+                or c.code not in (REFUSAL_PERMISSION, REFUSAL_DATA)
                 or c.resolution == "retrying"
             ):
                 continue
@@ -1925,21 +1924,27 @@ class SyncService:
                 SyncProgress(phase, done, total, bytes_done=bytes_done, rate=rate)
             )
 
-    def _pull(self, transport: SyncTransport) -> int:
+    def _pull(self, transport: SyncTransport, report: SyncReport | None = None) -> int:
+        report = report or SyncReport()
         long: list[int] = []  # the size of a pull that said how far it was
         began = _received(transport)
-        applied = self._pull_pages(transport, long, began)
+        applied = self._pull_pages(transport, report, long, began)
         if long:
             # (however the pull ended)
             self._say(PULLING, long[0], long[0], _received(transport) - began)
         return applied
 
     def _pull_pages(
-        self, transport: SyncTransport, long: list[int], began: int = 0
+        self,
+        transport: SyncTransport,
+        report: SyncReport,
+        long: list[int],
+        began: int = 0,
     ) -> int:
         self._at_head = False
         dirty = self._catch_up()
-        cursor = self._repo.meta().cursor
+        meta = self._repo.meta()
+        cursor, mark = meta.cursor, meta.log_mark
         applied = 0
         # An action cut across pages is kept on disk as it arrives (state
         # `arriving`, or `arrhold` once any entry of it must wait), and the
@@ -1949,17 +1954,16 @@ class SyncService:
         arriving, to_hold = self._repo.arriving_action()
         start = cursor  # what was staged before this pass is at or below it
         said = False
-        carried = False  # the last page is uncommitted, waiting for this one
         while True:
-            if carried:
-                # A parent's move and its child's must be committed together,
-                # so this request is made with the last page still open (rare:
-                # a page has to end between the two). Left for later.
-                with write_guard.allowed("a move split across feed pages"):
-                    page = transport.feed(cursor, FEED_PAGE)
-            else:
-                page = transport.feed(cursor, FEED_PAGE)
-            carried = False
+            page = (
+                transport.feed(cursor, FEED_PAGE, mark) if mark != COPY_AGAIN else None
+            )
+            if page is None or page.reset:
+                self._copy_again(transport, page.reset if page else None, report)
+                dirty = self._catch_up()
+                start = cursor = self._repo.meta().cursor
+                mark, arriving, to_hold = None, None, False
+                continue
             entries = list(page.entries)
             if page.more or said:  # a long pull says so; a short one is quick
                 said = True
@@ -2016,125 +2020,100 @@ class SyncService:
             skip = 0  # the entries before this one were applied as a run
             no_run = 0  # a run that failed: its entries go one at a time
             touched: list[uuid.UUID] = []
-            settled = False
-            try:
-                with self._repo.savepoint():
-                    numbered: list[tuple[uuid.UUID, int, str | None]] = []
-                    for i, entry in enumerate(entries):
-                        if i < skip:
-                            continue
-                        if numbered and (
-                            owned is None
-                            or entry.id not in owned
-                            or arriving is not None
-                        ):
-                            # (Ours, now numbered, are written together; before
-                            # anything else reads or writes, in their place.)
-                            self._repo.mark_seqs(numbered)
-                            numbered = []
-                        if entry.hub_seq is None:
-                            raise SyncError("The server sent a change without a number")
-                        if arriving is not None and entry.op != arriving:
-                            self._settle_arriving(arriving, to_hold, dirty, start)
-                            arriving, to_hold = None, False
-                            settled = True
-                        if (
-                            owned is not None
-                            and arriving is None
-                            and i >= no_run
-                            and entry.entity_type == "record"
-                            and entry.action in RUN_ACTIONS
-                        ):
-                            taken, tried = self._run(
-                                entries, i, tail, dirty, above, waiting, owned
-                            )
-                            if taken:
-                                applied += len(taken)
-                                touched.extend(e.entity_id for e in taken)
-                                skip = i + len(taken)
-                                cursor = taken[-1].hub_seq or cursor
-                                continue
-                            no_run = i + tried
-                        if entry.entity_type in NOT_SYNCED_KINDS:
-                            # An authority on protocol 5 or older still feeds
-                            # releases: they are never taken (published on a
-                            # host), only read past.
-                            pass
-                        elif (
-                            entry.id in owned
-                            if owned is not None
-                            else self._repo.has_entry(entry.id)
-                        ):
-                            # Ours, now numbered, and stamped with the device
-                            # it came through.
-                            if owned is not None:
-                                numbered.append((entry.id, entry.hub_seq, entry.device))
-                            else:
-                                self._repo.mark_seq(
-                                    entry.id, entry.hub_seq, entry.device
-                                )
-                        elif entry.op and (entry.op == arriving or i >= tail):
-                            arriving = entry.op
-                            to_hold = self._stage(entry, dirty, above, to_hold)
-                            applied += 1
-                        else:
-                            self._take(
-                                entry,
-                                dirty,
-                                hold=entry.op in waiting
-                                or self._waits(entry, dirty, above),
-                            )
-                            applied += 1
-                            if entry.entity_type == "record":
-                                touched.append(entry.entity_id)
-                        cursor = entry.hub_seq
-                    if numbered:
+            with self._repo.savepoint():
+                numbered: list[tuple[uuid.UUID, int, str | None]] = []
+                for i, entry in enumerate(entries):
+                    if i < skip:
+                        continue
+                    if numbered and (
+                        owned is None or entry.id not in owned or arriving is not None
+                    ):
+                        # (Ours, now numbered, are written together; before
+                        # anything else reads or writes, in their place.)
                         self._repo.mark_seqs(numbered)
-                    if entries:
-                        self._flags_stale = True  # (something came in)
-                    if arriving is not None and not page.more:
+                        numbered = []
+                    if entry.hub_seq is None:
+                        raise SyncError("The server sent a change without a number")
+                    if arriving is not None and entry.op != arriving:
                         self._settle_arriving(arriving, to_hold, dirty, start)
                         arriving, to_hold = None, False
-                        settled = True
-                    # The server may have looked past changes it did not send
-                    # (ones this device may not see): the cursor goes where it
-                    # got to, or they would be read again at every sync.
-                    if page.through is not None and page.through > cursor:
-                        cursor = page.through
-                    # A collection that came in the feed is one this device
-                    # holds: it is not read again when the next hello lists it.
-                    born = {
-                        str(e.entity_id)
-                        for e in entries
-                        if e.entity_type == "dataset" and e.action == "create"
-                    }
-                    known = self._repo.readable() if born else None
-                    if known is not None:
-                        self._repo.set_readable(known | born)
-                    self._repo.set_cursor(cursor)
-                    # What this page settled may have freed a held change (a
-                    # parent's move held while a child's change was unsent,
-                    # the child now settled by this page): it goes in with the
-                    # page, in the same transaction, since a child in another
-                    # collection than its parent is refused at commit.
-                    if touched or settled:
-                        self._replay_held(dirty)
                     if (
-                        not page.more
-                        and touched
-                        and self._records.placement_mismatches(touched)
+                        owned is not None
+                        and arriving is None
+                        and i >= no_run
+                        and entry.entity_type == "record"
+                        and entry.action in RUN_ACTIONS
                     ):
-                        raise _NotYet()
-            except _NotYet:
-                raise SyncError(
-                    "The changes from the server left a record in another "
-                    "collection than the record above it"
-                ) from None
-            # A page may end between a parent's move and its child's: the
-            # next page settles it, and both are committed together.
-            if page.more and touched and self._records.placement_mismatches(touched):
-                carried = True
-                continue
+                        taken, tried = self._run(
+                            entries, i, tail, dirty, above, waiting, owned
+                        )
+                        if taken:
+                            applied += len(taken)
+                            touched.extend(e.entity_id for e in taken)
+                            skip = i + len(taken)
+                            cursor = taken[-1].hub_seq or cursor
+                            continue
+                        no_run = i + tried
+                    if entry.entity_type in NOT_SYNCED_KINDS:
+                        # An authority on protocol 5 or older still feeds
+                        # releases: they are never taken (published on a
+                        # host), only read past.
+                        pass
+                    elif (
+                        entry.id in owned
+                        if owned is not None
+                        else self._repo.has_entry(entry.id)
+                    ):
+                        # Ours, now numbered, and stamped with the device
+                        # it came through.
+                        if owned is not None:
+                            numbered.append((entry.id, entry.hub_seq, entry.device))
+                        else:
+                            self._repo.mark_seq(entry.id, entry.hub_seq, entry.device)
+                    elif entry.op and (entry.op == arriving or i >= tail):
+                        arriving = entry.op
+                        to_hold = self._stage(entry, dirty, above, to_hold)
+                        applied += 1
+                    else:
+                        self._take(
+                            entry,
+                            hold=entry.op in waiting
+                            or self._waits(entry, dirty, above),
+                        )
+                        applied += 1
+                        if entry.entity_type == "record":
+                            touched.append(entry.entity_id)
+                    cursor = entry.hub_seq
+                if numbered:
+                    self._repo.mark_seqs(numbered)
+                if entries:
+                    self._flags_stale = True  # (something came in)
+                if arriving is not None and not page.more:
+                    self._settle_arriving(arriving, to_hold, dirty, start)
+                    arriving, to_hold = None, False
+                # The server may have looked past changes it did not send
+                # (ones this device may not see): the cursor goes where it
+                # got to, or they would be read again at every sync.
+                if page.through is not None and page.through > cursor:
+                    cursor = page.through
+                # A collection that came in the feed is one this device
+                # holds: it is not read again when the next hello lists it.
+                born = {
+                    str(e.entity_id)
+                    for e in entries
+                    if e.entity_type == "dataset" and e.action == "create"
+                }
+                known = self._repo.readable() if born else None
+                if known is not None:
+                    self._repo.set_readable(known | born)
+                mark = page.mark
+                self._repo.set_cursor(cursor, mark)
+                # What this page brought may be what a kept change waited for
+                # (a parent; this device's own change, now settled).
+                why = self._replay_held(dirty) if entries or not page.more else {}
+                self._records.follow_parents(touched)
+                if not page.more:
+                    self._show_waiting(why)
             self._commit()
             if not page.more:
                 self._at_head = True
@@ -2183,54 +2162,39 @@ class SyncService:
         dirty: set[tuple[str, uuid.UUID]],
         start: int,
     ) -> None:
-        """An action's last entry has arrived: hold it whole (it stays in the
-        held store, `_replay_held` applies it once nothing of this device's own
-        keeps it waiting) or apply it whole, a chunk of entries at a time from
-        disk. One transaction: a child in another collection than its parent is
-        refused at commit, so it can't be applied in steps that commit."""
-        if to_hold:
-            self._repo.set_arriving(op, ("arrhold",), "held")
+        """An action's last entry has arrived: hold it whole (`_replay_held`
+        applies it once nothing of this device's own keeps it waiting) or apply
+        it whole, a chunk of entries at a time from disk, in one transaction."""
+        if to_hold or self._arriving_waits(op, dirty, start):
+            self._repo.set_arriving(op, ("arriving", "arrhold"), "held")
             return
-        if self._arriving_waits(op, dirty, start):
-            self._repo.set_arriving(op, ("arriving",), "held")
-            return
-        try:
-            with self._repo.savepoint():
-                # `settling`: now steps, which `arriving` rows are not.
-                self._repo.set_arriving(op, ("arriving",), "settling")
-                after = 0
-                while chunk := self._repo.arriving_entries(
-                    op, after, 500, state="settling"
-                ):
-                    self._apply_chunk(chunk)
-                    after = chunk[-1].hub_seq or after
-                after = 0
-                while chunk := self._repo.arriving_entries(
-                    op, after, 500, state="settling"
-                ):
-                    ids = [e.entity_id for e in chunk if e.entity_type == "record"]
-                    if ids and self._records.placement_mismatches(ids):
-                        raise _NotYet()
-                    after = chunk[-1].hub_seq or after
-                self._repo.set_arriving(op, ("settling",), "applied")
-        except _NotYet:
-            self._repo.set_arriving(op, ("arriving",), "held")
+        with self._repo.savepoint():
+            # `settling`: now steps, which `arriving` rows are not.
+            self._repo.set_arriving(op, ("arriving",), "settling")
+            after = 0
+            while chunk := self._repo.arriving_entries(
+                op, after, 500, state="settling"
+            ):
+                self._apply_chunk(chunk)
+                self._records.follow_parents(
+                    [e.entity_id for e in chunk if e.entity_type == "record"]
+                )
+                after = chunk[-1].hub_seq or after
 
     def _apply_chunk(self, chunk: list[SyncEntry]) -> None:
-        """Apply a chunk of an action's entries under one savepoint (a savepoint
-        for each entry would pile up thousands in one transaction). If one of
-        them can't be applied, the chunk is undone and done again an entry at a
-        time, each with its own savepoint and its refusal recorded as a
-        conflict: the action stays whole either way."""
+        """Apply a chunk of an action's entries under one savepoint (one for
+        each would pile up thousands in one transaction). If one of them can't
+        be applied, the chunk is undone and each thing goes by itself."""
+        things = list(dict.fromkeys((e.entity_type, e.entity_id) for e in chunk))
         try:
             with self._repo.savepoint():
-                for e in chunk:
-                    self._replay(
-                        (e.entity_type, e.entity_id), e.hub_seq or 0, isolate=False
-                    )
+                done = [e.id for thing in things for e in self._steps(thing)]
         except ValidationError:
-            for e in chunk:
-                self._replay((e.entity_type, e.entity_id), e.hub_seq or 0)
+            self._repo.mark([e.id for e in chunk], "held")
+            for thing in things:
+                self._bring_in(thing)
+        else:
+            self._repo.mark(done, "applied")
 
     def _above_dirty(self, dirty: set[tuple[str, uuid.UUID]]) -> set[uuid.UUID]:
         """Every record here that an unsent change is to or beneath: those
@@ -2453,6 +2417,12 @@ class SyncService:
                 if placed is not None and _waits_on(placed, above, trails):
                     wanted = wanted[:k]
                     break
+        under = {str(p[1]) for _, _, p in wanted if p is not None and p[1]}
+        missing = under - self._repo.existing_ids("record", under)
+        for k, (_, _, placed) in enumerate(wanted):
+            if placed is not None and str(placed[1]) in missing:
+                wanted = wanted[:k]  # what it sits under is not here
+                break
         states.extend((e.entity_id, state) for e, state, _ in wanted)
         return [e for e, _, _ in wanted]
 
@@ -2481,68 +2451,134 @@ class SyncService:
             return True  # (no lookup of the trails needed)
         return _waits_on(placed, above, self._trails(ids))
 
-    def _take(
-        self,
-        entry: SyncEntry,
-        dirty: set[tuple[str, uuid.UUID]],
-        hold: bool = False,
-    ) -> None:
-        """Bring in one change from the authority. It is kept in the history
-        either way. It is applied unless the authority did not settle on it as
-        sent (a later entry carries what it settled on), or it must wait
-        (`hold`, see `_waits`: this device has a change it hasn't sent yet to
-        the same thing, to a record beneath one this moves, or to a thing the
-        same action changed). That one is kept *unapplied* and caught up once
-        the push has settled the thing, whatever the outcome (merged, or
-        refused): applying it then is what keeps this device from being left
-        behind."""
+    def _take(self, entry: SyncEntry, hold: bool = False) -> None:
+        """Keep one change from the authority in the history, and bring it in
+        unless the authority did not settle on it as sent (a later entry carries
+        what it settled on), or it must wait: for a push of this device's own
+        (`hold`, see `_waits`), or behind an earlier change to the same thing."""
         thing = (entry.entity_type, entry.entity_id)
-        if entry.superseded:
-            state = "superseded"
-        elif hold or thing in dirty:
-            state = "held"
-        else:
-            state = "applied"
-        self._repo.insert_entry(entry, hub_seq=entry.hub_seq, apply_state=state)
-        if state == "applied":
-            self._replay(thing, entry.hub_seq or 0)
+        behind = self._repo.waiting_from(*thing) is not None
+        self._repo.insert_entry(
+            entry,
+            hub_seq=entry.hub_seq,
+            apply_state="superseded" if entry.superseded else "held",
+        )
+        if not (entry.superseded or hold or behind):
+            self._bring_in(thing)
 
-    def _replay(
-        self, thing: tuple[str, uuid.UUID], from_seq: int, isolate: bool = True
-    ) -> None:
-        """Bring a thing to where the authority's numbered changes leave it,
-        from `from_seq` on: each in turn, in the authority's order. Every
-        numbered change it did not supersede is a step the authority took (an
-        edit as made, the state it settled on, its own edits), so taking the
-        same steps in the same order ends in the same place. Changes of this
-        device's own that were numbered later are already applied here, but
-        they are taken again after the one arriving now, since that is their
-        order; taking a step twice is harmless."""
-        for step in self._repo.numbered_entries(thing[0], thing[1], from_seq):
-            self._apply(step, isolate)
-
-    def _apply(self, entry: SyncEntry, isolate: bool = True) -> None:
-        if not isolate:
-            # The caller's savepoint covers it: a refusal undoes all of that.
-            self._applier.apply_entry(entry)
-            self._recheck_cited_lacks(entry)
-            return
+    def _bring_in(self, thing: tuple[str, uuid.UUID]) -> str | None:
+        """Bring a thing to where the authority has it: the one place that
+        decides what becomes of what the authority says (docs/design/sync.md,
+        the total-apply rule). All of its kept changes go in (None), or none do
+        and they stay kept: why, for the person, and tried again later."""
         try:
             with self._repo.savepoint():
-                self._applier.apply_entry(entry)
-            self._recheck_cited_lacks(entry)
+                done = self._steps(thing)
         except ValidationError as e:
+            return str(e)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            log.warning("sync: a change to %s %s can't be read", *thing, exc_info=True)
+            return "It can't be read here. A newer version may be needed"
+        self._repo.mark([e.id for e in done], "applied")
+        return None
+
+    def _steps(self, thing: tuple[str, uuid.UUID]) -> list[SyncEntry]:
+        """Take a thing through the authority's numbered changes from the first
+        kept one on, each in turn, in the authority's order. Every numbered
+        change it did not supersede is a step it took (an edit as made, the
+        state it settled on, its own edits), so taking the same steps in the
+        same order ends in the same place. Changes of this device's own that
+        were numbered later are already applied here, but are taken again, since
+        that is their order; taking a step twice is harmless. What came before
+        the thing was said whole, or deleted for good, no longer matters."""
+        first = self._repo.waiting_from(*thing)
+        steps = self._repo.numbered_entries(*thing, first) if first is not None else []
+        whole = [
+            k
+            for k, e in enumerate(steps)
+            if e.action == "purge" or (e.action in PLACING and e.delta is None)
+        ]
+        for step in steps[whole[-1] if whole else 0 :]:
+            if missing := self._lacks(step):
+                raise ValidationError(missing)
+            self._applier.apply_entry(step)
+            self._recheck_cited_lacks(step)
+        return steps
+
+    def _lacks(self, entry: SyncEntry) -> str | None:
+        """What a change puts its thing in or under that is not here. (Asked
+        first: the database only looks for a record's parent at the commit.)"""
+        if entry.action not in PLACING:
+            return None
+        state = (
+            {k: v.get(AFTER) for k, v in entry.delta.items()}
+            if entry.delta is not None
+            else entry.new_data or {}
+        )
+        for key, (kind, called) in _SITS_IN.items():
+            above = state.get(key)
+            if not above or self._repo.existing_ids(kind, {str(above)}):
+                continue
+            if key == "parent_record_id" and self._repo.purged(uuid.UUID(str(above))):
+                continue  # deleted for good since: it sits under nothing now
+            return f"{called} is not on this computer yet"
+        return None
+
+    def _show_waiting(self, why: dict[tuple[str, uuid.UUID], str]) -> None:
+        """Make the `waiting` items say what is kept and can't go in, one for
+        each thing: derived, so none outlives its cause or is missing."""
+        said = {
+            thing: f"A change from the server is waiting. {reason}."
+            for thing, reason in why.items()
+        }
+        for c in self._repo.find_open_conflicts(kind="waiting"):
+            thing = (c.entity_type, c.entity_id)
+            if said.get(thing) == c.message:
+                del said[thing]
+            else:
+                self._repo.resolve_conflict(c.id, "applied")
+        for (kind, thing_id), message in said.items():
             self._repo.add_conflict(
-                kind="not_applied",
-                entity_type=entry.entity_type,
-                entity_id=entry.entity_id,
+                kind="waiting",
+                entity_type=kind,
+                entity_id=thing_id,
                 field=None,
                 yours=None,
-                theirs=entry.new_data,
-                op_id=entry.id,
-                device_name=entry.actor,
-                message=f"Could not apply a change from the server: {e}",
+                theirs=None,
+                op_id=None,
+                device_name=None,
+                message=message,
             )
+
+    def _write_state(
+        self,
+        kind: str,
+        state: dict[str, Any],
+        at: int,
+        write: Callable[[str, uuid.UUID, dict[str, Any]], None],
+    ) -> bool:
+        """Write what the authority holds of a thing. What can't be written
+        now is kept as a change numbered `at`, so it waits like any other."""
+        entry = SyncEntry(
+            id=uuid.uuid4(),
+            action="update",
+            entity_type=kind,
+            entity_id=uuid.UUID(str(state["id"])),
+            old_data=None,
+            new_data=state,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            actor="sync",
+        )
+        try:
+            with self._repo.savepoint():
+                if missing := self._lacks(entry):
+                    raise ValidationError(missing)
+                write(kind, entry.entity_id, state)
+            return True
+        except ValidationError as e:
+            log.info("sync: %s %s waits: %s", kind, state["id"], e)
+            self._repo.insert_entry(entry, hub_seq=at, apply_state="held")
+            return False
 
     def _recheck_cited_lacks(self, entry: SyncEntry) -> None:
         """A change from the authority to a record that cites a file it said
@@ -2559,44 +2595,47 @@ class SyncService:
         still waiting on a push of this device's own."""
         dirty = self._repo.dirty_entities()
         self._replay_held(dirty)
-        # Always: a replay that stayed held (rolled back to its savepoint) has
-        # still begun a write, and the feed request comes next.
+        # (Always: the feed request comes next, never made with a write open.)
         self._commit()
         return dirty
 
-    def _replay_held(self, dirty: set[tuple[str, uuid.UUID]]) -> bool:
-        """Apply the held changes that no longer need to wait (see `_waits`),
-        each thing's in order from the first held. Nothing is committed here.
-        Returns whether anything was applied. The held changes stay held when
-        applying them would leave a record in another collection than the
-        record above it (a child still where a change of this device's own
-        put it, whose settled state is still to arrive)."""
+    def _replay_held(
+        self, dirty: set[tuple[str, uuid.UUID]]
+    ) -> dict[tuple[str, uuid.UUID], str]:
+        """Bring in every kept change that need not wait for a push (see
+        `_waits`), again as long as one going in lets another. Nothing is
+        committed here. Returns what still can't go in, and why."""
         every = self._repo.held_entries()
         if not every:
-            return False
+            return {}
         above = self._above_dirty(dirty)
-        # An action waits whole while any part of it must (`_waits`).
-        blocked = {e.op for e in every if e.op and self._waits(e, dirty, above)}
-        held = [
-            e for e in every if not self._waits(e, dirty, above) and e.op not in blocked
-        ]
-        if not held:
-            return False
-        first: dict[tuple[str, uuid.UUID], int] = {}
-        for e in held:
-            thing = (e.entity_type, e.entity_id)
-            first[thing] = min(first.get(thing, e.hub_seq or 0), e.hub_seq or 0)
-        try:
-            with self._repo.savepoint():
-                for thing, seq in first.items():
-                    self._replay(thing, seq)
-                records = [eid for kind, eid in first if kind == "record"]
-                if records and self._records.placement_mismatches(records):
-                    raise _NotYet()
-        except _NotYet:
-            return False
-        self._repo.mark_applied([e.id for e in held])
-        return True
+        # A thing's changes wait together, and so do an action's.
+        left = {(e.entity_type, e.entity_id): "" for e in every}
+        stuck = {
+            (e.entity_type, e.entity_id) for e in every if self._waits(e, dirty, above)
+        }
+        while stuck & left.keys():
+            for thing in stuck:
+                left.pop(thing, None)
+            ops = {
+                e.op for e in every if e.op and (e.entity_type, e.entity_id) in stuck
+            }
+            stuck |= {(e.entity_type, e.entity_id) for e in every if e.op in ops}
+        # (Together: SQLite takes the end of a savepoint nothing is around for a
+        # commit, and checks there that each record is with the one above it.)
+        moved = bool(left)
+        with self._repo.savepoint():
+            while moved:
+                moved = False
+                for thing in list(left):
+                    if why := self._bring_in(thing):
+                        left[thing] = why
+                        continue
+                    del left[thing]
+                    moved = True
+                    if thing[0] == "record":
+                        self._records.follow_parents([thing[1]])
+        return left
 
     def _push(self, transport: SyncTransport, report: SyncReport) -> int:
         self._sent_base = _sent(transport)
@@ -3538,14 +3577,18 @@ class SyncService:
         sent: dict[uuid.UUID, SyncEntry],
         report: SyncReport,
         whole: set[uuid.UUID] | None = None,
+        park: bool = True,
     ) -> int:
         """Keep what the authority said that a person should see: a clash, or a
         refusal (the same kind of row, so one path). A thing has at most one
         refusal waiting: a newer one replaces the one before (the person fixes
         the thing once, not every attempt), and when a thing never taken before
-        goes in as a whole (`whole`), its refusal is settled by that. Returns
-        how many changes it held back."""
+        goes in as a whole (`whole`), its refusal is settled by that. A refused
+        change that is no record's own values is parked (`_park`), unless it is
+        a first upload's (`park` False: what is here is all there is of it).
+        Returns how many changes it held back."""
         held = 0
+        parked: list[uuid.UUID] = []
         if results:
             self._flags_stale = True  # (answers may open, or settle, a flag)
         # Which things have a refusal waiting: asked once, not of each (almost
@@ -3572,7 +3615,19 @@ class SyncService:
                 else []
             )
             retried: list[uuid.UUID] = []
+            answer: dict[str, Any] = next(iter(result.conflicts or []), {})
+            if entry.action == "purge" and result.status == CONFLICT:
+                if entry.entity_type != "record":
+                    # What went with it here comes back only by copying. (A
+                    # record comes back in the feed, with its notes.)
+                    self._repo.copy_again()
             if result.status == REJECTED:
+                yours = self._repo.snapshot(entry.entity_type, entry.entity_id)
+                yours = yours or entry.new_data
+                if park and "theirs" in answer:
+                    self._park(entry, answer["theirs"])
+                    if entry.entity_type == "record":
+                        parked.append(entry.entity_id)
                 if waiting:
                     # Refused again: the item already open says so (the
                     # latest change and why), rather than another beside it.
@@ -3584,7 +3639,8 @@ class SyncService:
                         newest.id,
                         result.op_id,
                         result.message,
-                        entry.new_data,
+                        yours,
+                        answer.get("theirs"),
                         _refused_field(result),
                         _refused_code(result),
                     )
@@ -3609,7 +3665,8 @@ class SyncService:
                         "kind": "rejected",
                         "field": _refused_field(result),
                         "code": _refused_code(result),
-                        "yours": entry.new_data,
+                        "yours": yours,
+                        "theirs": answer.get("theirs"),
                         "message": result.message,
                     }
                 ]
@@ -3617,21 +3674,21 @@ class SyncService:
                 kind = problem.get("kind", "conflict")
                 if self._repo.has_conflict(result.op_id, problem.get("field"), kind):
                     continue
-                if kind == UNFIT:
-                    # One flag per field of a record: a newer one replaces the
-                    # one before. (It is no clash: nothing to pull again.)
+                if kind in (UNFIT, "edit_vs_delete"):
+                    # One for each field of a record, or thing: a newer one
+                    # replaces the one before.
                     self._repo.resolve_conflicts(
                         [
                             c.id
                             for c in self._repo.find_open_conflicts(
-                                kind=UNFIT, entity_id=entry.entity_id
+                                kind=kind, entity_id=entry.entity_id
                             )
                             if c.field == problem.get("field")
                         ],
                         "replaced",
                     )
-                elif result.status != REJECTED:
-                    report.conflicts += 1
+                if kind != UNFIT and result.status != REJECTED:
+                    report.conflicts += 1  # (a flag is no clash)
                 self._repo.add_conflict(
                     kind=kind,
                     entity_type=entry.entity_type,
@@ -3650,7 +3707,37 @@ class SyncService:
                 )
                 if kind == "rejected":
                     refused.add(entry.entity_id)
+        self._records.follow_parents(parked)
         return held
+
+    def _park(self, entry: SyncEntry, theirs: dict[str, Any] | None) -> None:
+        """A refused change is not left in force here: its thing becomes what
+        the authority holds of it (`theirs`; None: nothing, so it goes to the
+        trash), with this device's later changes to it on top. What was refused
+        stays in the item to review, to be sent again or let go."""
+        kind, thing_id = entry.entity_type, entry.entity_id
+        here = self._repo.snapshot(kind, thing_id)
+        if entry.action == "purge":
+            if theirs is not None:
+                self._repo.copy_again()
+            return
+        if theirs is None:
+            # (a record only this device has stays, for its values)
+            if kind != "record" and here and not here.get("deleted_at"):
+                self._applier.apply_delete(kind, thing_id, datetime.now(timezone.utc))
+            return
+        if here is None and "id" not in theirs:
+            return  # (gone here since)
+        state = {**(here or {}), **theirs}
+        cursor = self._repo.meta().cursor
+        if not self._write_state(kind, state, cursor, self._applier.take):
+            return
+        for later in self._repo.own_after(entry):
+            try:
+                with self._repo.savepoint():
+                    self._applier.apply_entry(later)
+            except ValidationError:  # it goes in if the authority takes it
+                self._repo.mark([later.id], "held")
 
     def _settle_flags(self) -> None:
         """Settle the flags (`unfit` items) the data no longer earns. See
@@ -3668,10 +3755,9 @@ class SyncService:
     def _judge_flags(self) -> None:
         """A flag is the authority's judgement of a record's values by its
         rules, so a copy shows what the authority says: it goes only when this
-        copy is level with the authority (nothing unsent, no change of its own
-        structure refused, none of the server's structure it could not apply,
-        the feed read to its head), where the schemas and values it holds are
-        the authority's. Then every open flag (there are few) is judged again,
+        copy is level with the authority (nothing unsent, none of the server's
+        structure still waiting, the feed read to its head), where the schemas
+        and values it holds are the authority's. Then every open flag (there are few) is judged again,
         with one resolver and the records read in chunks, and those whose field
         no longer breaks a rule, or whose record is deleted or gone, are
         settled. Nothing is done when nothing came in, was answered or was
@@ -3689,14 +3775,11 @@ class SyncService:
         if not flags:
             self._flags_stale = False
             return
-        # (a change of this copy's structure the authority refused, or one of
-        # the authority's it could not apply: the rules here are not its)
-        refused = self._repo.find_open_conflicts(kind="rejected")
-        if any(c.entity_type in ("schema", "field") for c in refused) or any(
-            c.entity_type in ("schema", "field")
-            for c in self._repo.find_open_conflicts(kind="not_applied")
-        ):
+        # (one of the authority's that still waits: the rules here are not its)
+        waiting = self._repo.find_open_conflicts(kind="waiting")
+        if any(c.entity_type in STRUCTURE for c in waiting):
             return
+        refused = self._repo.find_open_conflicts(kind="rejected")
         refused_records = {c.entity_id for c in refused}
         readable = self._repo.readable()
         cache = self._records.incoming_cache()
@@ -3799,7 +3882,7 @@ class SyncService:
                     head = page.head_seq if head is None else head
                     for snap in page.items:
                         seen.add(snap["id"])
-                    self._join_page(kind, page.items, waiting)
+                    self._join_page(kind, page.items, waiting, head)
                     self._commit()
                     done += len(page.items)
                     if progress:
@@ -3895,13 +3978,14 @@ class SyncService:
                 page = transport.snapshot(
                     kind, after, SNAPSHOT_PAGE, collection, left_after
                 )
-                above = {p for snap in page.items if (p := _sits_under(kind, snap))}
-                present = self._repo.existing_ids(kind, above)
-                for snap in page.items:
-                    if kind == "record" and left_after is None:
-                        held.add(snap["id"])
-                    if (kind, snap["id"]) not in dirty:
-                        self._join_one(kind, snap, present, waiting)
+                if kind == "record" and left_after is None:
+                    held.update(snap["id"] for snap in page.items)
+                self._join_page(
+                    kind,
+                    [s for s in page.items if (kind, s["id"]) not in dirty],
+                    waiting,
+                    cursor,
+                )
                 self._commit()
                 if not page.more:
                     break
@@ -3922,40 +4006,78 @@ class SyncService:
         self._commit()
 
     def _copy_again(
-        self, transport: SyncTransport, hello: Hello, report: SyncReport
+        self, transport: SyncTransport, reset: str | None, report: SyncReport
     ) -> None:
-        """Catch up by copying, when the feed no longer holds what this device
-        has yet to read (the authority pruned its history past its cursor). What
-        this device made and hasn't sent goes first, as in any sync; then
-        everything is written as the authority holds it, and what it no longer
-        holds is removed here, except what this device is still waiting on (a
-        change not sent, or one a person has yet to settle)."""
+        """Catch up by copying, when the feed can't take this copy on from
+        where it is (`FeedPage.reset`; None: this copy let go of something the
+        authority kept). What this device made and hasn't sent goes first, as in
+        any sync; then everything is written as the authority holds it. What it
+        no longer holds is removed here, except what this device is still
+        waiting on (a change not sent, or one a person has yet to settle); one
+        restored from a backup may have lost it, so there it is sent again."""
+        hello = transport.hello()
+        lost = reset == RESET_LOG
+        cursor = self._repo.meta().cursor
         log.info(
-            "sync: the server's history starts after %d and this copy read up to "
-            "%d; copying it again",
+            "sync: copying again (%s): this copy had read to %d, the server is at "
+            "%d and its history starts after %d",
+            reset or "a permanent delete was refused",
+            cursor,
+            hello.head_seq,
             hello.feed_floor,
-            self._repo.meta().cursor,
         )
+        self._repo.drop_waiting()  # (it is in the copy, or gone with its thing)
+        self._commit()
+        if lost:
+            where = (
+                f"The server is at change {hello.head_seq} and this copy had "
+                f"followed it to {cursor}, but its changes are not the ones this "
+                "copy knew: it was restored from a backup. The project was copied "
+                "from it again, and what it no longer has is sent back to it."
+            )
+            log.warning("sync with %s: %s", self._config.sync.remote, where)
+            report.notice = " ".join(filter(None, [report.notice, where]))
+            self._forget_numbers(None)
+            self._commit()
         report.pushed += self._push(transport, report)
         head, held = self._copy_state(transport, hello)
-        # (A flag alone keeps nothing: a record the authority no longer holds
-        # goes, and its flag with it, `_settle_flags`.)
+        # Only this device's own work stays: any other item (a clash, a flag)
+        # is about a thing the authority held, and goes when it goes there.
         keep = {(kind, str(i)) for kind, i in self._repo.dirty_entities()} | {
             (c.entity_type, str(c.entity_id))
-            for c in self._repo.find_open_conflicts()
-            if c.kind != UNFIT
+            for c in self._repo.find_open_conflicts(kind="rejected")
         }
-        for kind in reversed(ENTITY_ORDER):
-            gone = self._repo.all_ids(kind) - held.get(kind, set())
-            for thing in sorted(gone):
-                if (kind, thing) not in keep:
-                    self._applier.apply_purge(kind, uuid.UUID(thing))
-            self._commit()
+        if lost:
+            self._send_back(hello, held, keep)
+        else:
+            for kind in reversed(ENTITY_ORDER):
+                gone = self._repo.all_ids(kind) - held.get(kind, set())
+                for thing in sorted(gone):
+                    if (kind, thing) not in keep:
+                        self._applier.apply_purge(kind, uuid.UUID(thing))
+                self._commit()
         self._repo.set_cursor(head)
         if hello.readable is not None:
             self._repo.set_readable({c["id"] for c in hello.readable})
         self._commit()
         self._flags_stale = True  # (everything was rewritten as the authority has it)
+
+    def _send_back(
+        self, hello: Hello, held: dict[str, set[str]], keep: set[tuple[str, str]]
+    ) -> None:
+        """Make again, to be sent, everything here the authority does not hold
+        (nor this device already has to send or settle)."""
+        own = None if hello.readable is None else {str(c["id"]) for c in hello.readable}
+        for kind in kinds_for(hello.protocol_version):
+            there = held.get(kind, set())
+            for snap in self._seed_snapshots(kind, there.__contains__):
+                thing = str(snap["id"])
+                if thing in there or (kind, thing) in keep:
+                    continue
+                if own is not None and str(snap.get("dataset_id")) not in own:
+                    continue  # (what this device may not write there)
+                self._audit.log_change("create", kind, uuid.UUID(thing), None, snap)
+            self._commit()
 
     @_closes_transports
     def earlier(self, before: int | None = None, limit: int = 25) -> EarlierEntries:
@@ -4742,6 +4864,7 @@ class SyncService:
         kind: str,
         snaps: list[dict[str, Any]],
         waiting: dict[str, list[dict[str, Any]]],
+        at: int,
     ) -> None:
         """Write a page of the copy. Records none of which is held yet go in
         together (`insert_records`: a few statements for the page, not one
@@ -4751,14 +4874,29 @@ class SyncService:
         ids = {s["id"] for s in snaps}
         above = {p for s in snaps if (p := _sits_under(kind, s))}
         present = self._repo.existing_ids(kind, ids | above)
+        with self._repo.savepoint():
+            self._write_page(kind, snaps, waiting, present, at)
+            if kind == "record":
+                # One the authority lacks (refused, kept here) may sit under one
+                # of these, and what is beneath it may be on a later page.
+                self._records.follow_parents([uuid.UUID(i) for i in ids & present])
+
+    def _write_page(
+        self,
+        kind: str,
+        snaps: list[dict[str, Any]],
+        waiting: dict[str, list[dict[str, Any]]],
+        present: set[str],
+        at: int,
+    ) -> None:
         if kind != "record" or len(snaps) < 2:
             for snap in snaps:
-                self._join_one(kind, snap, present, waiting)
+                self._join_one(kind, snap, present, waiting, at)
             return
         fresh = [s for s in snaps if s["id"] not in present]
         for snap in snaps:
             if snap["id"] in present:
-                self._join_one(kind, snap, present, waiting)
+                self._join_one(kind, snap, present, waiting, at)
         # What goes in at once sits under something held, or under another of
         # these (put first); the rest waits for its parent as ever.
         batch: list[dict[str, Any]] = []
@@ -4778,15 +4916,21 @@ class SyncService:
                     waiting.setdefault(parent, []).append(snap)
             if len(late) == len(queue):  # a circle: one at a time
                 for snap in late:
-                    self._join_one(kind, snap, present, waiting)
+                    self._join_one(kind, snap, present, waiting, at)
                 break
             queue = late
         if batch:
-            self._repo.insert_records(batch)
+            try:
+                with self._repo.savepoint():
+                    self._repo.insert_records(batch)
+            except ValidationError:  # one of them: each by itself says which
+                for snap in batch:
+                    self._join_one(kind, snap, present, waiting, at)
+                return
             present.update(arriving)
             for snap in batch:
                 for held in waiting.pop(snap["id"], ()):
-                    self._join_one(kind, held, present, waiting)
+                    self._join_one(kind, held, present, waiting, at)
 
     def _join_one(
         self,
@@ -4794,9 +4938,11 @@ class SyncService:
         snap: dict[str, Any],
         present: set[str],
         waiting: dict[str, list[dict[str, Any]]],
+        at: int,
     ) -> None:
         """Write one thing from the copy, or keep it until what it sits under
-        has been written; then whatever was waiting for it."""
+        has been written; then whatever was waiting for it. `at`: the number
+        the copy was read at."""
         above = _sits_under(kind, snap)
         if above and above not in present:
             waiting.setdefault(above, []).append(snap)
@@ -4804,7 +4950,8 @@ class SyncService:
         ready = [snap]
         while ready:
             item = ready.pop()
-            self._repo.apply_snapshot(kind, item)
+            if not self._write_state(kind, item, at, self._applier.write):
+                continue
             present.add(item["id"])
             ready.extend(waiting.pop(item["id"], ()))
 
@@ -4905,7 +5052,7 @@ class SyncService:
                 )
             # A refusal is kept for review, like any other (the person keeps what
             # they made and can fix it and retry); it doesn't stop the rest.
-            self._note(result.results, {e.id: e for e in batch}, report)
+            self._note(result.results, {e.id: e for e in batch}, report, park=False)
             # What it took it holds now, whatever refused it before (another
             # server, or this one before a fix): an edit of it goes as an edit.
             # (Refused again, by one taken before and since reset, it is
@@ -5043,92 +5190,9 @@ class SyncService:
             self._repo.mark_retrying(conflict_id)
             self._commit()
             return
-        if take == "theirs" and self._keeps_structure(conflict):
-            self._let_structure_go(conflict)  # (settles it, or says why not)
-        else:
-            self._repo.resolve_conflict(conflict_id, take)
+        self._repo.resolve_conflicts(self._whole([conflict]), take)
         self._flags_stale = True  # (a refusal let go may make this copy level)
         self._commit()
-
-    @staticmethod
-    def _keeps_structure(conflict: SyncConflictDTO) -> bool:
-        return (
-            conflict.kind == "rejected"
-            and conflict.entity_type in KEPT_STRUCTURE
-            and conflict.code == UNFIT_DATA
-        )
-
-    def _let_structure_go(
-        self,
-        conflict: SyncConflictDTO,
-        read: dict[str, dict[str, dict[str, Any]]] | None = None,
-    ) -> None:
-        """A refused change to a schema or a field is let go: this copy becomes
-        what the authority holds now (what it holds of the thing, read from it;
-        a thing it never had is put in the trash here, with what went with it),
-        and takes what it said meanwhile (held while the change was kept). The
-        other parts of the action go with it: it can't be kept by halves.
-        Refused, the item left open, when the thing has another change still
-        to send (letting go would drop it) or the authority can't be reached."""
-        original = self._repo.get_entry(conflict.op_id) if conflict.op_id else None
-        ids = (
-            {e.id for e in self._repo.entries_of_action(original.op)}
-            if original and original.op
-            else set()
-        )
-        mine = (conflict.entity_type, conflict.entity_id)
-        open_ = [
-            c
-            for c in self._repo.find_open_conflicts(kind="rejected")
-            if c.id == conflict.id
-            or (c.op_id in ids)
-            or (c.entity_type, c.entity_id) == mine
-        ]
-        things = {(c.entity_type, c.entity_id) for c in open_}
-        structure = {t for t in things if t[0] in KEPT_STRUCTURE}
-        for kind, thing_id in sorted(things, key=str):
-            if self._repo.has_unsent(kind, thing_id):
-                named = self._named(conflict)
-                name = named.get("field_label") or named.get("schema_name") or kind
-                raise ValidationError(f"Send or undo your other change to {name} first")
-        held = self._authority_holds(structure, read)
-        for (kind, thing_id), state in held.items():
-            if state is not None:
-                self._applier.apply_state(kind, thing_id, state)
-            elif not (self._repo.snapshot(kind, thing_id) or {}).get("deleted_at"):
-                self._applier.apply_delete(kind, thing_id, datetime.now(timezone.utc))
-        self._repo.resolve_conflicts([c.id for c in open_], "theirs")
-        self._replay_held(self._repo.dirty_entities())
-
-    def _authority_holds(
-        self,
-        things: set[tuple[str, uuid.UUID]],
-        read: dict[str, dict[str, dict[str, Any]]] | None = None,
-    ) -> dict[tuple[str, uuid.UUID], dict[str, Any] | None]:
-        """What the authority holds of each of these schemas and fields now
-        (None: nothing). A kind is read from it once, page by page, as a copy
-        of it is: into `read` when the caller keeps one across several."""
-        read = {} if read is None else read
-        try:
-            transport = self._transport()
-            for kind in {k for k, _ in things} - set(read):
-                held: dict[str, dict[str, Any]] = {}
-                after: str | None = None
-                while True:
-                    page = transport.snapshot(kind, after, SNAPSHOT_PAGE)
-                    held.update({snap["id"]: snap for snap in page.items})
-                    if not page.more:
-                        break
-                    after = page.next
-                read[kind] = held
-            out: dict[tuple[str, uuid.UUID], dict[str, Any] | None] = {
-                (k, i): read[k].get(str(i)) for k, i in things
-            }
-            return out
-        except SyncError as e:
-            raise ValidationError(
-                f"The server can't be reached to take its version: {e}"
-            ) from None
 
     def resolve_many(
         self,
@@ -5162,25 +5226,16 @@ class SyncService:
             report.done = len(offered)
             return report
         if take == "theirs":
-            kept = [c for c in offered if self._keeps_structure(c)]
-            plain = [c for c in offered if c not in kept]
-            report.settled = [c.id for c in plain]
+            report.settled = self._whole(offered)
             report.done = self._repo.resolve_conflicts(report.settled, take)
-            read: dict[str, dict[str, dict[str, Any]]] = {}
-            for c in kept:
-                if self._repo.get_conflict(c.id).status != "open":  # type: ignore[union-attr]
-                    continue  # (settled with an earlier part of its action)
-                try:
-                    with self._repo.savepoint():
-                        self._let_structure_go(c, read)
-                    report.done += 1
-                    report.settled.append(c.id)
-                except CivexError as e:
-                    report.failed.append((c.id, str(e)))
             self._flags_stale = True
             self._commit()
             return report
         for c in offered:
+            now = self._repo.get_conflict(c.id)
+            if now is not None and now.resolution == "retrying":
+                report.done += 1  # (sent with another part of its action)
+                continue
             try:
                 self.resolve_conflict(c.id, take, force=force)
                 report.done += 1
@@ -5222,10 +5277,6 @@ class SyncService:
         part of one action (a field renamed with the templates it rewrote) is
         sent again whole, as one new action, and the review items of its other
         parts are settled with it: it can't go in by halves."""
-        if self._repo.snapshot(conflict.entity_type, conflict.entity_id) is None:
-            raise ValidationError(
-                "It no longer exists here, so there is nothing to send"
-            )
         original = self._repo.get_entry(conflict.op_id) if conflict.op_id else None
         if original is None:
             # The change itself isn't kept here (a thing sent when the authority
@@ -5234,58 +5285,96 @@ class SyncService:
             thing = (conflict.entity_type, conflict.entity_id)
             if conflict.entity_id not in self._repo.never_taken({thing}):
                 raise ValidationError("The change is no longer held here")
-            current = self._repo.snapshot(*thing)
+            current = self._still_here(*thing)
             self._audit.log_change("create", thing[0], thing[1], None, current)
             return
-        if original.op is None:
-            self._resend_entry(original, strict=True, in_action=False)
-            return
-        parts = self._repo.entries_of_action(original.op)
-        with self._audit.operation():
+        parts = self._repo.entries_of_action(original.op) if original.op else [original]
+        parked = (
+            original.op is not None
+            or original.entity_type != "record"
+            or conflict.theirs is not None
+        )
+        items = self._whole([conflict])
+        yours = {c.op_id: c.yours for c in self._repo.find_open_conflicts(ids=items)}
+        with self._audit.operation() if original.op else contextlib.nullcontext():
+            now = datetime.now(timezone.utc)  # (one moment: what a delete stamps)
             for entry in parts:
-                self._resend_entry(
-                    entry, strict=entry.id == original.id, in_action=True
-                )
-        others = {e.id for e in parts} - {original.id}
-        for c in self._repo.find_open_conflicts(kind="rejected"):
-            if c.op_id in others:
-                self._repo.mark_retrying(c.id)
+                if parked:
+                    self._ask_again(entry, yours.get(entry.id), now)
+                else:
+                    self._resend_entry(entry)
+        for part in items:
+            self._repo.mark_retrying(part)
 
-    def _resend_entry(self, original: SyncEntry, strict: bool, in_action: bool) -> None:
-        """Log `original` again from its thing as it is now. `strict`: say why
-        when it can't be (the part a person chose); a part that went away or
-        changed kind since is just left out."""
-        current = self._repo.snapshot(original.entity_type, original.entity_id)
-        if current is None:
-            if strict:
-                raise ValidationError(
-                    "It no longer exists here, so there is nothing to send"
-                )
-            return
-        if original.action == "delete":
-            # A delete is sent again only as a part of an action sent whole
-            # (its thing still deleted here); alone, it is a delete to make.
-            if current.get("deleted_at") and in_action:
-                self._audit.log_change(
-                    "delete",
-                    original.entity_type,
-                    original.entity_id,
-                    {**current, "deleted_at": None},
-                    None,
-                    timestamp=datetime.fromisoformat(current["deleted_at"]),
-                )
-                return
-            if strict:
-                raise ValidationError(
-                    "Only a created or edited thing can be sent again"
-                )
-            return
+    def _whole(self, conflicts: list[SyncConflictDTO]) -> list[uuid.UUID]:
+        """These items, and those of every other part of a refused action one of
+        them is a part of: it is sent again, or let go, whole."""
+        found = {c.id: None for c in conflicts}
+        ops: set[str] = set()
+        for c in conflicts:
+            entry = (
+                self._repo.get_entry(c.op_id)
+                if c.op_id and c.kind == "rejected"
+                else None
+            )
+            if entry is not None and entry.op:
+                ops.add(entry.op)
+        if ops:
+            parts = {e.id for op in ops for e in self._repo.entries_of_action(op)}
+            for c in self._repo.find_open_conflicts(kind="rejected"):
+                if c.op_id in parts:
+                    found[c.id] = None
+        return list(found)
+
+    def _still_here(self, kind: str, entity_id: uuid.UUID) -> dict[str, Any]:
+        state = self._repo.snapshot(kind, entity_id)
+        if state is None:
+            raise ValidationError(
+                "It no longer exists here, so there is nothing to send"
+            )
+        return state
+
+    def _ask_again(self, parked: SyncEntry, yours: Any, now: datetime) -> None:
+        """Send a parked change again, the same change to the same start,
+        without making it here: it goes in when the authority has taken it, as any
+        change of the authority's does. A new thing whose name was taken
+        meanwhile takes a free one, as one not sent yet does. `yours`: the thing
+        as it was when it was refused (not everything has a trash)."""
+        kind = parked.entity_type
+        here = self._repo.snapshot(kind, parked.entity_id)
+        if parked.action == "create" and here is None:
+            here = yours
+        if here is None:
+            return  # (a part whose thing is gone)
+        old: dict[str, Any] | None = here
+        new: dict[str, Any] = {**here, "deleted_at": None}
+        if parked.action == "delete":
+            old, new = new, {}
+        elif parked.action == "create":
+            old = None
+            if self._repo.name_holder(kind, new) is not None:
+                new["name"] = self._repo.free_name(kind, new["name"])
+        elif parked.delta is not None:
+            # (from where it started: what was changed there since still clashes)
+            old = apply_delta(here, parked.delta, BEFORE)
+            new = apply_delta(here, parked.delta, AFTER)
+        elif parked.action == "update":
+            new = parked.new_data or new
+        self._audit.log_change(
+            parked.action,
+            kind,
+            parked.entity_id,
+            old,
+            new or None,
+            timestamp=now,
+            applied=False,
+        )
+
+    def _resend_entry(self, original: SyncEntry) -> None:
+        """Log a record's change again from the record as it is now."""
+        current = self._still_here(original.entity_type, original.entity_id)
         if original.action not in ("create", "update", "restore"):
-            if strict:
-                raise ValidationError(
-                    "Only a created or edited thing can be sent again"
-                )
-            return
+            raise ValidationError("Only a created or edited thing can be sent again")
         start = original.old_data
         if original.delta is not None:
             # Only what the change touched is known of where it started: the
@@ -5309,6 +5398,8 @@ _TAKES: dict[str, tuple[str, ...]] = {
     # Taken as it is: nothing to send again. Fixing the values clears it (see
     # `_note`); `theirs` only lets the reminder go.
     "unfit": ("theirs",),
+    # Goes in by itself once what it waits for is here.
+    "waiting": (),
 }
 _RECORD_ONLY = frozenset({"mine", "value", "delete"})
 
@@ -5413,10 +5504,6 @@ def _field_id(conflict: SyncConflictDTO) -> str | None:
 class _ServerChanged(Exception):
     """The project was connected to another server while a file pass was
     talking to the one before: the pass stops, keeping nothing it answered."""
-
-
-class _NotYet(Exception):
-    """Held changes that must stay held a little longer (`_catch_up`)."""
 
 
 class _Local(str):

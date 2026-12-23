@@ -46,7 +46,7 @@ def _cut(phone, size: int) -> list[int]:
     real = transport.feed
     sizes: list[int] = []
 
-    def feed(after, limit):
+    def feed(after, limit, mark=None):
         page = real(after, 1000)
         taken = page.entries[:size]
         sizes.append(len(taken))
@@ -55,6 +55,7 @@ def _cut(phone, size: int) -> list[int]:
             entries=taken,
             more=len(page.entries) > size or page.more,
             through=None,
+            mark=None,
         )
 
     transport.feed = feed
@@ -132,7 +133,7 @@ def _serve(phone, entries, base, page=1000, stop_after=None):
     transport = phone.sync_svc._transport()
     calls = {"n": 0}
 
-    def feed(after, limit):
+    def feed(after, limit, mark=None):
         calls["n"] += 1
         if stop_after is not None and calls["n"] > stop_after:
             from civex.domain.sync import SyncError
@@ -163,8 +164,9 @@ def test_a_six_thousand_entry_action_is_applied_whole_from_disk_in_bounded_memor
     phone, entries, base = _fake_action(pair, authority, 6_000)
     _serve(phone, entries, base)
     svc = object.__getattribute__(phone.sync_svc, "_svc")
-    steps: list[int] = []
-    svc._replay = lambda thing, seq, isolate=True: steps.append(seq)
+    steps: list[tuple] = []
+    of = {(e.entity_type, e.entity_id): [e] for e in entries}
+    svc._steps = lambda thing: steps.append(thing) or of[thing]
     states_seen: list[int] = []
     repo_cls = type(phone.sync_repo)
     real = repo_cls.arriving_entries
@@ -309,7 +311,7 @@ def test_the_unsettled_and_action_queries_use_their_partial_indexes(pair, author
 
 
 def test_a_staged_entry_is_never_a_step_of_a_replay(pair, authority):
-    """`_replay` of a thing must not apply the entries of an action that has not
+    """`_steps` of a thing must not apply the entries of an action that has not
     all arrived: not as `arriving`, not as `arrhold`."""
     from civex.db.models import AuditLog
 
@@ -415,7 +417,7 @@ def test_an_empty_more_page_with_no_progress_ends_the_pull(pair, authority):
     real = transport.feed
     calls = {"n": 0}
 
-    def feed(after, limit):
+    def feed(after, limit, mark=None):
         calls["n"] += 1
         assert calls["n"] < 10, "asked again and again"
         if after >= base + 1_000:

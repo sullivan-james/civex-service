@@ -701,7 +701,12 @@ def build_context(
         from civex.repositories.local.sync_repo import LocalSyncRepository as _Sync
 
         device_id = user_state.device_id_for(_Sync(session).meta().project_id)
-    audit_repo = LocalAuditRepository(session, actor=project.actor, device_id=device_id)
+    audit_repo = LocalAuditRepository(
+        session,
+        actor=project.actor,
+        device_id=device_id,
+        follows=lambda: bool(config.sync.remote),
+    )
     view_repo = LocalViewRepository(session)
     if file_store is None:
         file_store = make_store(config, session)
@@ -897,7 +902,7 @@ def build_context(
     # A copy that was told it may read only some collections holds only some
     # of the records: what it finds says nothing of the rest.
     quality_svc.partial = lambda: sync_repo.readable() is not None
-    applier = SyncApplier(sync_repo, audit_repo)
+    applier = SyncApplier(sync_repo, audit_repo, schema_svc)
     device_keys = DeviceKeys(sync_repo)
     file_svc.tickets = UploadTickets(
         secret=lambda: device_keys.derived_secret("upload-ticket"),

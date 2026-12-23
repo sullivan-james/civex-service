@@ -12,6 +12,7 @@ from typing import Any
 
 from civex import keys, user_state
 from civex.db import write_guard
+from civex.domain.exceptions import CivexError
 from civex.domain.sync import (
     ENTITY_ORDER,
     PROTOCOL_MAX,
@@ -208,14 +209,23 @@ class Loopback:
         self._net("push")
         svc = self._svc()
         sent = [SyncEntry.from_dict(wire(e.to_dict())) for e in entries]
-        result = svc.push(self._device, sent)
+        try:
+            result = svc.push(self._device, sent)
+        except Exception as e:
+            # As over HTTP: the request's work is undone, and a fault that is
+            # not an answer reaches the device as a 500.
+            self._authority._session.rollback()
+            if isinstance(e, (CivexError, SyncError)):
+                raise
+            raise SyncError(f"The server failed: {e}", status=500) from e
         return PushResult.from_dict(self._done(result.to_dict()))
 
-    def feed(self, after, limit):
+    def feed(self, after, limit, mark=None):
         from civex.domain.sync import FeedPage
 
         self._net("feed")
-        return FeedPage.from_dict(self._done(self._svc().feed(after, limit).to_dict()))
+        page = self._svc().feed(after, limit, mark)
+        return FeedPage.from_dict(self._done(page.to_dict()))
 
     def snapshot(self, kind, after, limit, dataset=None, left_after=None):
         from civex.domain.sync import SnapshotPage

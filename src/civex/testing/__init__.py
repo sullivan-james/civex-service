@@ -12,9 +12,11 @@ with **its** app as the authority, so parity is a test and not a promise.
   `snapshots`, `build_study`. The authority is any `AppContext`: one built
   with `build_local_context`, or one a host built its own way (its project
   resolver, authenticator, permissions and store).
-- `convergence.scenario` and `invariants.scenario`: three flaky devices make
-  random changes and sync at random; afterwards every copy must agree and
-  must still be a project one machine could hold. Each returns the problems
+- `convergence.scenario` and `invariants.scenario`: flaky devices make
+  random changes and sync at random (one only at the end, one limited to a
+  collection, through `build_context` on the authority's `project`, while the
+  authority thins its history); afterwards every copy must agree and must
+  still be a project one machine could hold. Each returns the problems
   found (none is a pass), and a seed replays a failure.
 - `serve(app)`: the app under uvicorn on a free loopback port, for the real
   HTTP transport.

@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import (
     ColumnElement,
     exists,
+    false,
     insert,
     String,
     Table,
@@ -28,7 +29,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import aliased, Session
 
 from contextlib import contextmanager
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Iterator
 
 from civex.db import newest_stamp
@@ -48,6 +49,7 @@ from civex.db.models import (
 from civex.domain.audit_diff import (
     SLIM,
     THINNED,
+    TOMBSTONE_KEYS,
     identity,
     tombstone,
     written_form,
@@ -213,6 +215,25 @@ _ID_CHUNK = 500
 _AUDIT_TABLE: Table = AuditLog.__table__  # type: ignore[assignment]
 # History entries written to the database in one statement.
 _LOG_CHUNK = 2000
+# An entry of a record that took it from one collection to another.
+_MOVED = and_(
+    AuditLog.entity_type == "record",
+    or_(
+        AuditLog.delta[("dataset_id", "before")].as_string().is_not(None),
+        func.coalesce(
+            AuditLog.old_data["dataset_id"].as_string()
+            != AuditLog.new_data["dataset_id"].as_string(),
+            false(),
+        ),
+    ),
+)
+
+
+def _unsent(entry: Any) -> Any:
+    """Waiting to be sent, or (the authority's own) to be numbered."""
+    return and_(entry.hub_seq.is_(None), entry.sync_state == "pending")
+
+
 _COPY_CHUNK = 20000
 _COPY_COLUMNS = (
     "id",
@@ -258,6 +279,9 @@ def _copy_value(column: str, value: Any) -> str:
     return text_.translate(_COPY_ESCAPES)
 
 
+_Bases = Callable[[uuid.UUID], int]
+
+
 def _slim(action: str, entity_type: str) -> bool:
     """Whether `written_form` keeps only identity (a record's delete)."""
     return action == "delete" and entity_type == "record"
@@ -269,8 +293,12 @@ class LocalAuditRepository:
         session: Session,
         actor: str | None = None,
         device_id: uuid.UUID | None = None,
+        follows: Callable[[], bool] = lambda: False,
     ) -> None:
         self._s = session
+        # Whether this copy follows an authority, which then says what a
+        # purge took (`forget_records_in`).
+        self._follows = follows
         # Who is writing: stamped on every entry made through this repository.
         self._actor = actor
         # Which device, once this project syncs: stamped with a clock value that
@@ -538,22 +566,28 @@ class LocalAuditRepository:
         newest_stamp.note(self._s, self._last_hlc)
         return self._last_hlc
 
-    def _base_seq(self) -> int:
-        """How far into the authority's feed this copy had applied everything:
-        its cursor, lowered below any change it holds but has not applied (held
-        or arriving). A record's delete carries it (`SyncEntry.base_seq`): the
-        authority refuses the delete when anyone else changed the record after
-        it. 0 when this copy follows no authority yet."""
+    def _base_seqs(self, action: str, entity_type: str) -> _Bases | None:
+        """How far into the authority's feed this copy had applied everything
+        about a thing, for the changes that carry it (`SyncEntry.base_seq`: a
+        record's delete, any purge): its cursor, lowered below a change to the
+        thing it holds but has not applied. The authority refuses the change
+        when anyone else changed the thing after it. What takes others with it
+        is held to a change to any of them. 0 when this copy follows none."""
+        if action != "purge" and not _slim(action, entity_type):
+            return None
         cursor = self._s.scalar(select(SyncMeta.cursor).where(SyncMeta.id == 1)) or 0
-        unsettled = self._s.scalar(
-            select(func.min(AuditLog.hub_seq)).where(
+        waiting = self._s.execute(
+            select(AuditLog.entity_id, func.min(AuditLog.hub_seq))
+            .where(
                 AuditLog.hub_seq.is_not(None),
                 AuditLog.apply_state.not_in(("applied", "superseded")),
             )
+            .group_by(AuditLog.entity_id)
         )
-        if unsettled is not None:
-            cursor = min(cursor, unsettled - 1)
-        return max(cursor, 0)
+        below = {thing: (seq or 1) - 1 for thing, seq in waiting}
+        if entity_type != "record" and below:
+            cursor = min(cursor, *below.values())
+        return lambda thing: max(min(cursor, below.get(thing, cursor)), 0)
 
     def _current_batch(self) -> uuid.UUID | None:
         if self._batch_id is None and self._batch_spec is not None:
@@ -574,8 +608,12 @@ class LocalAuditRepository:
         new_data: dict[str, Any] | None,
         timestamp: datetime | None = None,
         op: uuid.UUID | None = None,
+        applied: bool = True,
     ) -> None:
-        """`op` names the action it belongs to, when the caller groups entries
+        """`applied`: False for a change only asked of the authority, made here
+        once it takes it (one sent again after a refusal).
+
+        `op` names the action it belongs to, when the caller groups entries
         itself (a delete of several record trees, one action per tree); else the
         enclosing `operation`, if any.
 
@@ -587,6 +625,7 @@ class LocalAuditRepository:
         old_data, new_data, delta, form = written_form(
             action, entity_type, old_data, new_data
         )
+        base = self._base_seqs(action, entity_type)
         self._s.add(
             AuditLog(
                 action=action,
@@ -602,7 +641,8 @@ class LocalAuditRepository:
                 actor=self._actor,
                 device_id=self._device_id,
                 hlc=self._next_hlc(),
-                base_seq=self._base_seq() if form == SLIM else None,
+                base_seq=base(entity_id) if base else None,
+                apply_state="applied" if applied else "held",
             )
         )
 
@@ -636,7 +676,7 @@ class LocalAuditRepository:
             )
         total = 0
         rows: list[dict[str, Any]] = []
-        base = self._base_seq() if _slim(action, entity_type) else None
+        base = self._base_seqs(action, entity_type)
         for entity_id, old_data, new_data in changes:
             note_change(self._s, entity_type, entity_id, old_data, new_data)
             old_data, new_data, delta, form = written_form(
@@ -658,7 +698,7 @@ class LocalAuditRepository:
                     "actor": self._actor,
                     "device_id": self._device_id,
                     "hlc": self._next_hlc(),
-                    "base_seq": base,
+                    "base_seq": base(entity_id) if base else None,
                 }
             )
             total += 1
@@ -698,9 +738,7 @@ class LocalAuditRepository:
             )
         }
         shared_op = _copy_value("op_id", op_id)
-        base = _copy_value(
-            "base_seq", self._base_seq() if _slim(action, entity_type) else None
-        )
+        base = self._base_seqs(action, entity_type)
         head = f"{fixed['action']}\t{fixed['entity_type']}\t"
         tail = (
             f"\t{fixed['timestamp']}\t{fixed['batch_id']}\t{fixed['actor']}\t"
@@ -719,10 +757,11 @@ class LocalAuditRepository:
                 else shared_op
             )
             hlc = _copy_value("hlc", self._next_hlc())
+            seen = _copy_value("base_seq", base(entity_id) if base else None)
             lines.append(
                 f"{row_id()}\t{head}{entity_id}\t{_copy_json(old_data)}\t"
                 f"{_copy_json(new_data)}\t{_copy_json(delta)}\t{form}\t{op_text}"
-                f"{tail}{hlc}\t{base}\n"
+                f"{tail}{hlc}\t{seen}\n"
             )
             total += 1
             if len(lines) >= _COPY_CHUNK:
@@ -994,7 +1033,13 @@ class LocalAuditRepository:
     def _forget(self, *conditions) -> int:
         """Delete every record entry matching `conditions` that is not a
         tombstone, then any batch left with nothing in it. The notes left on
-        those records go with them, and so does every entry about the notes."""
+        those records go with them, and so does every entry about the notes.
+
+        The record's tombstone tells every device that may read the collection
+        it was last in. One that may read only a collection it left earlier is
+        told by the move alone (which holds no value): one still to be sent or
+        numbered stays, and one forgotten raises the feed's floor, so a device
+        that had not read it copies the project again."""
         records = select(AuditLog.entity_id).where(
             AuditLog.entity_type == "record", *conditions
         )
@@ -1008,15 +1053,41 @@ class LocalAuditRepository:
             )
             .execution_options(synchronize_session=False)
         )
+        self._raise_floor(
+            self._s.scalar(
+                select(func.max(AuditLog.hub_seq)).where(_MOVED, *conditions)
+            )
+        )
         entries = self._s.execute(
             delete(AuditLog)
-            .where(AuditLog.entity_type == "record", *self._holds_values(), *conditions)
+            .where(
+                AuditLog.entity_type == "record",
+                *self._holds_values(),
+                not_(self._move_to_send()),
+                *conditions,
+            )
             .execution_options(synchronize_session=False)
         ).rowcount  # type: ignore[attr-defined]
         if entries:
             self._drop_empty_batches()
         self._s.expire_all()
         return entries or 0
+
+    @staticmethod
+    def _move_to_send():
+        """A move no other copy has heard of, of a record they may hold."""
+        made = aliased(AuditLog)
+        return and_(
+            _MOVED,
+            _unsent(AuditLog),
+            ~select(made.id)
+            .where(
+                made.entity_id == AuditLog.entity_id,
+                made.action == "create",
+                _unsent(made),
+            )
+            .exists(),
+        )
 
     def _drop_empty_batches(self) -> int:
         # NOT EXISTS, never NOT IN (SELECT ...): PostgreSQL can't turn NOT IN
@@ -1046,21 +1117,20 @@ class LocalAuditRepository:
         *,
         dataset_id: uuid.UUID | None = None,
         schema_id: uuid.UUID | None = None,
+        elsewhere: bool = False,
     ) -> int:
         """Delete the history of the records in this collection (or of this
         kind) now, as it is permanently deleted and they go with it: the
         records it holds, by id, never one that was there once and has moved
-        on (its history is a live record's). Call before the records go. The
-        collection's or kind's own purge entry is the tombstone, so no record
-        has one of its own: a numbered entry removed here moves the feed's
-        floor up past it (as `prune` does), so a device that had not read that
-        far copies the project again instead of missing what it said (a
-        record moved in from where that device still has it, say).
+        on (its history is a live record's). Each leaves its own tombstone, so
+        every copy is told what went, whatever it holds itself; a copy that
+        follows an authority leaves that to it. Call before the records go, and
+        log the collection's or kind's own purge after.
 
-        An entry not yet sent (a device's to push, or the authority's own,
-        not yet numbered) stays: it is how the others learn what happened
-        before the purge (that a record was moved in, say), and goes as
-        history of a record that is gone (`forget_orphaned_records`)."""
+        `elsewhere`: the purge was made on another copy, and this one applies
+        it. It leaves no tombstone (the feed brings them), and what this one
+        did to those records and has not sent stays: sent, it is refused, and
+        the person is told."""
         if (dataset_id is None) == (schema_id is None):
             raise ValueError("forget_records_in takes a collection or a kind")
         members = select(Record.id).where(
@@ -1068,32 +1138,31 @@ class LocalAuditRepository:
             if dataset_id is not None
             else Record.schema_id == schema_id
         )
-        sent = or_(AuditLog.hub_seq.isnot(None), AuditLog.sync_state != "pending")
-        top = self._s.scalar(
-            select(func.max(AuditLog.hub_seq)).where(
-                or_(
-                    and_(
-                        AuditLog.entity_type == "record",
-                        AuditLog.entity_id.in_(members),
-                        *self._holds_values(),
-                    ),
-                    and_(
-                        AuditLog.entity_type == "note",
-                        AuditLog.entity_id.in_(
-                            select(RecordNote.id).where(
-                                RecordNote.record_id.in_(members)
-                            )
-                        ),
-                    ),
-                )
+        theirs = AuditLog.entity_id.in_(members)
+        if elsewhere:
+            return self._forget(theirs, not_(_unsent(AuditLog)))
+        stones = [] if self._follows() else self._s.scalars(members).all()
+        kept = [getattr(Record, key) for key in TOMBSTONE_KEYS]
+        gone = self._forget(theirs)
+        for at in range(0, len(stones), _ID_CHUNK):
+            chunk = Record.id.in_(stones[at : at + _ID_CHUNK])
+            self.log_changes(
+                "purge",
+                "record",
+                [
+                    (r.id, tombstone(_as_json(r)), None)
+                    for r in self._s.execute(select(*kept).where(chunk))
+                ],
             )
-        )
-        if top:
-            meta = self._s.get(SyncMeta, 1)
-            if meta is not None and (meta.feed_floor or 0) < top:
-                meta.feed_floor = top
-                self._s.flush()
-        return self._forget(AuditLog.entity_id.in_(members), sent)
+        return gone
+
+    def _raise_floor(self, top: int | None) -> None:
+        """The feed no longer says all that happened up to number `top`: a
+        device that had not read that far copies the project again."""
+        meta = self._s.get(SyncMeta, 1) if top else None
+        if meta is not None and top and (meta.feed_floor or 0) < top:
+            meta.feed_floor = top
+            self._s.flush()
 
     def _orphaned(self):
         return (
@@ -1292,12 +1361,10 @@ class LocalAuditRepository:
         that had not read that far can't catch up from the feed any more, and
         copies the project again instead of skipping what it missed."""
         conditions = self._prunable(before, protect_unsynced)
-        top = self._s.query(func.max(AuditLog.hub_seq)).filter(*conditions).scalar()
+        self._raise_floor(
+            self._s.scalar(select(func.max(AuditLog.hub_seq)).where(*conditions))
+        )
         ids = select(AuditLog.id).where(*conditions)
-        if top:
-            meta = self._s.get(SyncMeta, 1)
-            if meta is not None and (meta.feed_floor or 0) < top:
-                meta.feed_floor = top
         entries = self._s.execute(
             delete(AuditLog)
             .where(AuditLog.id.in_(ids))
@@ -1412,11 +1479,7 @@ class LocalAuditRepository:
         rows = q.order_by(AuditLog.timestamp, AuditLog.id).limit(limit).all()
         if not rows:
             return 0, None
-        top = max((r.hub_seq or 0) for r in rows)
-        if top:
-            meta = self._s.get(SyncMeta, 1)
-            if meta is not None and (meta.feed_floor or 0) < top:
-                meta.feed_floor = top
+        self._raise_floor(max((r.hub_seq or 0) for r in rows))
         table: Any = AuditLog.__table__
         self._s.execute(
             update(table)
@@ -1698,3 +1761,15 @@ def _parse_dt(s: str | None) -> datetime | None:
         return None
     dt = datetime.fromisoformat(s)
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _as_json(row: Any) -> dict[str, Any]:
+    """A row's ids and dates as a snapshot gives them."""
+    return {
+        k: v.isoformat()
+        if isinstance(v, datetime)
+        else str(v)
+        if isinstance(v, uuid.UUID)
+        else v
+        for k, v in row._mapping.items()
+    }

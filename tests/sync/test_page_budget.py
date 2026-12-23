@@ -131,9 +131,7 @@ def test_a_device_follows_a_cut_action_across_pages(pair, authority, monkeypatch
 
 def _big_delete(project, authority, records: int):
     """A collection of `records` records, deleted by a device: one action of
-    records + 1 entries. (The authority does not keep the device's `op` for a
-    cascade it applies itself, so it is stamped on what it wrote: noted in the
-    sync audit as a separate finding.)"""
+    records + 1 entries, the cascade the authority writes itself included."""
     a, b, _, _ = move_setup(project, authority)
     for i in range(records):
         a.record_svc.add("archive", "site", {"name": f"r{i}"})
@@ -146,11 +144,6 @@ def _big_delete(project, authority, records: int):
     a.commit()
     a.sync_svc.sync()
     authority.sync_repo.sequence_local_entries()
-    # The authority writes the cascade as entries of its own; hold them as the
-    # one action the device made, as the feed carries an action (`op_id`).
-    authority.sync_repo._s.query(AuditLog).filter(AuditLog.hub_seq > start).update(
-        {"op_id": uuid.uuid4()}, synchronize_session=False
-    )
     authority.commit()
     return a, b, start
 

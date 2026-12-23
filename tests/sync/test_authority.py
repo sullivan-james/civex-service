@@ -221,9 +221,7 @@ def test_a_name_already_taken_is_refused_not_half_done(world):
     result = push(authority, phone, "phone")
 
     (refused,) = by_status(result, "rejected")
-    assert "UNIQUE" in (refused.message or "").upper() or "unique" in (
-        refused.message or ""
-    )
+    assert refused.message == "There is already a schema named 'clash' on the server"
     assert authority.sync_repo.list_conflicts() == []
     # Told so again, the same way, without redoing anything.
     assert phone.sync_repo.pending_entries(10) == []

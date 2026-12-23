@@ -1,12 +1,15 @@
 """What devices agree on is a project one machine could hold (the invariants
 scenario).
 
-Three devices delete and restore schemas and collections, add and drop unique
-keys, rename, add and delete fields, edit naming templates, and add, edit,
-delete and restore records (some under a parent), syncing at random through a
-network that drops replies. Afterwards every rule a single machine enforces
-must hold on the authority (`broken_rules`), and every copy must agree with it
-except for what has an open review item on that device."""
+Devices delete and restore schemas and collections, add and drop unique keys,
+rename, add and delete fields, change a unit, edit naming templates, and add,
+edit, delete, restore, purge and move records (some under a parent), syncing
+at random through a network that drops replies, in the convergence scenario's
+run (`convergence.play`: a device that syncs only at the end, one that may
+read one collection, an authority that thins its history). Afterwards every
+rule a single machine enforces must hold on the authority (`broken_rules`),
+and every copy must agree with it except for what its device says differs
+(`convergence.open_items`)."""
 
 from __future__ import annotations
 
@@ -15,17 +18,22 @@ from collections import defaultdict
 from typing import Any
 
 from civex.domain.exceptions import CivexError
-from civex.domain.sync import SyncError
 from civex.domain.templating import referenced_names
 
-from civex.testing.convergence import differences, quiesce
-from civex.testing.peers import connect, device, flaky, snapshots
+from civex.testing.convergence import (
+    change_unit,
+    play,
+    scratch,
+    unexplained,
+)
+from civex.testing.peers import snapshots
 
 
 def populate(ctx) -> None:
     ctx.schema_svc.create("encounter")
     ctx.schema_svc.add_field("encounter", "site", "string")
     ctx.schema_svc.add_field("encounter", "depth", "float")
+    ctx.schema_svc.add_field("encounter", "len", "float", restrictions={"unit": "m"})
     ctx.schema_svc.create("sample", parent="encounter")
     ctx.schema_svc.add_field("sample", "label", "string")
     ctx.schema_svc.create("note")
@@ -77,7 +85,10 @@ def act(ctx, rng: random.Random, step: int) -> None:
             "edit",
             "delete_record",
             "restore_record",
+            "purge_record",
             "move_record",
+            "scratch",
+            "unit",
             "delete_schema",
             "restore_schema",
             "delete_collection",
@@ -125,6 +136,12 @@ def act(ctx, rng: random.Random, step: int) -> None:
                 ctx.record_svc.delete(rng.choice(records)["id"])
         elif choice == "restore_record" and (gone := _deleted(ctx, "record")):
             ctx.record_svc.restore(rng.choice(gone)["id"])
+        elif choice == "purge_record" and (gone := _deleted(ctx, "record")):
+            ctx.record_svc.purge(rng.choice(gone)["id"])
+        elif choice == "scratch":
+            scratch(ctx, step)
+        elif choice == "unit":
+            change_unit(ctx, rng)
         elif choice == "move_record":
             # An encounter (with its samples) or a note to the other collection.
             schema = rng.choice(["encounter", "note"])
@@ -244,42 +261,9 @@ def scenario(project, authority, seed, steps: int = 40) -> list[str]:
     """Run the whole scenario against `authority` and return every rule broken
     on it and every unexplained difference on a device, in plain words."""
     rng = random.Random(f"invariants-{seed}")
-    first = device(project, authority, "d1", flaky=True)
-    populate(first)
-    connect(first)
-    devices = [first]
-    for name in ("d2", "d3"):
-        other = device(project, authority, name, flaky=True)
-        connect(other)
-        devices.append(other)
-    quiesce(devices)
-
-    for step in range(steps):
-        act(rng.choice(devices), rng, step)
-        if rng.random() < 0.35:
-            who = rng.choice(devices)
-            if rng.random() < 0.3:
-                flaky(who).fail(
-                    rng.choice(["push", "feed", "hello"]),
-                    rng.choice(["refuse", "lose_reply"]),
-                )
-            try:
-                who.sync_svc.sync()
-            except SyncError:
-                pass
-
-    quiesce(devices)
+    played = play(project, authority, rng, populate, act, steps)
 
     problems = [f"authority: {p}" for p in broken_rules(authority)]
-    expected = snapshots(authority)
-    for ctx in devices:
-        name = ctx.config.project_root.name
-        # A change the authority refused stays on the device that made it until
-        # a person settles it: that difference is the point, not a fault.
-        waiting = {str(c.entity_id)[:8] for c in ctx.sync_svc.conflicts()}
-        problems += [
-            f"{name} differs: {d}"
-            for d in differences(expected, snapshots(ctx))
-            if d.split()[1].rstrip(":") not in waiting
-        ]
+    problems += [p for ctx, against in played for p in unexplained(against, ctx)]
+    played[-1][1].close()
     return problems

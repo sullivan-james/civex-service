@@ -412,6 +412,8 @@ RETRY_STATUSES = frozenset({DEFERRED})
 # again.
 REFUSAL_PERMISSION = "permission"
 REFUSAL_INVALID = "invalid"
+# What is here now does not allow it: it can go in once that changes.
+REFUSAL_DATA = "data"
 # The change is about a kind that is not synced (a release: those are published
 # on a host). Never sent again; the device keeps what it made.
 REFUSAL_NOT_SYNCED = "not_synced"
@@ -427,11 +429,14 @@ NOT_SYNCED_MESSAGE = (
 UNFIT = "unfit"
 UNFIT_DATA = "data"
 
-# What a device keeps when the authority's rules refuse it, marked (`rejected`),
-# to send again or let go: never put back where the authority has it. Until it
-# is settled the thing counts as changed here, so the authority's later changes
-# to it wait (and do not quietly overwrite it).
-KEPT_STRUCTURE = frozenset({"schema", "field"})
+# The project's structure: what everything else that arrives sits under.
+STRUCTURE = frozenset({"schema", "field"})
+
+# Why a page of the feed sends its reader back to copying (`FeedPage.reset`).
+RESET_FLOOR = "floor"
+RESET_LOG = "log"
+# `sync_meta.log_mark` of a device that has let go of what the authority kept.
+COPY_AGAIN = "copy again"
 
 ACTIONS = frozenset({"create", "update", "delete", "restore", "purge"})
 # A delete's time becomes the `deleted_at` of what it deletes, so a device whose
@@ -761,12 +766,21 @@ class FeedPage:
     # entry sent is not where reading got to: a device moves its cursor to this,
     # or it would read the same unseen run again at every sync.
     through: int | None = None
+    # Which change the page ends at (None: it is no longer held): sent with the
+    # next request, so the authority can tell it is still the same one.
+    mark: str | None = None
+    # Why nothing is sent: the reader can't go on from where it is and copies
+    # again. `RESET_FLOOR`: changes after it are no longer held. `RESET_LOG`:
+    # its number is not the change it knew (restored from a backup).
+    reset: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "entries": [e.to_dict() for e in self.entries],
             "head_seq": self.head_seq,
             "more": self.more,
+            "mark": self.mark,
+            "reset": self.reset,
         }
         if self.through is not None:
             out["through"] = self.through
@@ -797,6 +811,8 @@ class FeedPage:
             int(d["head_seq"]),
             bool(d["more"]),
             int(through) if through is not None else None,
+            d.get("mark"),
+            d.get("reset"),
         )
 
 
@@ -1120,6 +1136,8 @@ class SyncMetaDTO:
     # The project this one was copied from (`{"project_id", "release"}`), when
     # it was made from another's bundle or release; None otherwise.
     derived_from: dict[str, Any] | None = None
+    # Device: which change `cursor` is, as the authority said (`FeedPage.mark`).
+    log_mark: str | None = None
 
 
 # -- Who a device is ---------------------------------------------------------
@@ -1308,7 +1326,7 @@ class SyncPolicy(Protocol):
 @dataclass
 class SyncConflictDTO:
     id: uuid.UUID
-    kind: str  # conflict | rejected | edit_vs_delete | unfit
+    kind: str  # conflict | rejected | edit_vs_delete | not_taken | unfit | waiting
     entity_type: str
     entity_id: uuid.UUID
     field: str | None
@@ -1423,7 +1441,7 @@ class SyncTransport(Protocol):
 
     def hello(self) -> Hello: ...
     def push(self, entries: list[SyncEntry]) -> PushResult: ...
-    def feed(self, after: int, limit: int) -> FeedPage: ...
+    def feed(self, after: int, limit: int, mark: str | None = None) -> FeedPage: ...
     def snapshot(
         self,
         kind: str,

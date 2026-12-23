@@ -122,7 +122,7 @@ def strip_derived(value: Any) -> Any:
 # happened, which record, and when, and nothing it held. `TOMBSTONE_KEY` is
 # matched as the JSON serialiser writes it (`"tombstone": true`).
 TOMBSTONE_KEY = "tombstone"
-_TOMBSTONE_KEYS = (
+TOMBSTONE_KEYS = (
     "id",
     "dataset_id",
     "schema_id",
@@ -135,7 +135,7 @@ _TOMBSTONE_KEYS = (
 def tombstone(snapshot: dict[str, Any]) -> dict[str, Any]:
     """The part of a record's snapshot that survives its permanent deletion:
     who it was and where it sat, never its values."""
-    kept = {k: snapshot[k] for k in _TOMBSTONE_KEYS if k in snapshot}
+    kept = {k: snapshot[k] for k in TOMBSTONE_KEYS if k in snapshot}
     return {**kept, TOMBSTONE_KEY: True}
 
 

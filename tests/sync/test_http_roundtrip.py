@@ -196,8 +196,6 @@ def test_a_delete_that_never_saw_an_edit_is_refused_over_the_wire(
     """Protocol 8: a record's delete carries the device's feed position
     (`base_seq`), not the record's values; over the real wire it still reaches
     the authority, which keeps the record another device edited since."""
-    from civex.testing.convergence import live
-
     url, invite, authority = server
     first = project("first")
     populate(first)
@@ -219,7 +217,7 @@ def test_a_delete_that_never_saw_an_edit_is_refused_over_the_wire(
         else:
             monkeypatch.setenv("CIVEX_USER_STATE", machine)
 
-    target = live(second)[0]
+    target = second.record_svc.find("study", "encounter", limit=1)[0]
     on(here)
     first.record_svc.update(str(target.id), {"site": "edited on first"})
     first.commit()

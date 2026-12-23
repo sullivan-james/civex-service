@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 
 import uuid
-from typing import Any, Callable
+from typing import Any
 
 from civex.domain.charts import Chart, parse_charts
 from civex.domain.dtos import (
@@ -673,14 +674,20 @@ class SchemaService:
             )
         return updated
 
-    def _rewrite_charts(self, owner: SchemaDTO, old: str, new: str | None) -> None:
+    def _rewrite_charts(
+        self,
+        owner: SchemaDTO,
+        old: str,
+        new: str | None,
+        may: Callable[[str, SchemaDTO], bool] = lambda kind, schema: True,
+    ) -> None:
         """Keep charts in step with a field of `owner` renamed (`new`) or
         deleted (None): on `owner` and every kind beneath it, a chart naming
         the field is rewritten, or dropped when the field is gone. Each kind
         changed is an entry in history, like a rewritten template."""
         for schema in [owner] + [s for s, _ in self.descendants(owner)]:
             current = self._repo.get_by_id(schema.id)
-            if current is None or not current.charts:
+            if current is None or not current.charts or not may("schema", current):
                 continue
             shadowed = schema.id != owner.id and any(
                 f.name == old for f in current.fields
@@ -1325,26 +1332,53 @@ class SchemaService:
             kwargs["description"] = validate_description(description)
         if term is not ...:
             kwargs["term"] = iris.validate_term(term)
-        holders = self._template_holders(field) if renaming else []
-        rule_holders = self._filename_rule_holders(field) if renaming else []
-        formula_holders = self._formula_holders(field) if renaming else []
-        updated = self._repo.update_field(field.id, **kwargs)
         if renaming:
             assert new_name is not None  # implied by `renaming`
-            self._rewrite_templates(
-                holders,
-                lambda tpl, via: templating.rename_field(
-                    tpl, field_name, new_name, via
-                ),
-            )
-            self._rewrite_filename_rules(rule_holders, new_name)
-            self._rewrite_formulas(formula_holders, field_name, new_name)
-            self._rewrite_charts(schema, field_name, new_name)
+            with self.renaming_field(schema, field_name, new_name):
+                updated = self._repo.update_field(field.id, **kwargs)
+        else:
+            updated = self._repo.update_field(field.id, **kwargs)
         if self._audit:
             self._audit.log_change(
                 "update", "field", updated.id, old_dict, updated.to_dict()
             )
         return updated
+
+    @contextmanager
+    def renaming_field(
+        self,
+        owner: SchemaDTO,
+        old: str,
+        new: str,
+        among: set[tuple[str, uuid.UUID]] | None = None,
+    ) -> Iterator[None]:
+        """Around renaming the field `old` of `owner`: everything that names it
+        (a template, a filename rule, a formula, a chart) says `new` after.
+        Who names it is read before, while its name still says so. `among`:
+        only these things (kind, id) may be rewritten."""
+
+        def may(kind: str, thing: SchemaDTO | FieldDTO) -> bool:
+            return among is None or (kind, thing.id) in among
+
+        field = next(f for f in owner.fields if f.name == old)
+        templates = [
+            (
+                s,
+                vias if may("schema", s) else [],
+                [r for r in rows if may("field", r[0])],
+            )
+            for s, vias, rows in self._template_holders(field)
+        ]
+        rules = [f for f in self._filename_rule_holders(field) if may("field", f)]
+        computed = [r for r in self._formula_holders(field) if may("field", r[0])]
+        yield
+        self._rewrite_templates(
+            templates,
+            lambda tpl, via: templating.rename_field(tpl, old, new, via),
+        )
+        self._rewrite_filename_rules(rules, new)
+        self._rewrite_formulas(computed, old, new)
+        self._rewrite_charts(owner, old, new, may)
 
     @staticmethod
     def check_state(kind: str, state: dict[str, Any]) -> None:
@@ -1636,9 +1670,9 @@ class SchemaService:
                 "Delete or repoint them first."
             )
         if self._audit:
-            self._audit.log_change("purge", "schema", schema.id, schema.to_dict(), None)
             # Its records go with it, and so does their history.
             self._audit.forget_records_in(schema_id=schema.id)
+            self._audit.log_change("purge", "schema", schema.id, schema.to_dict(), None)
         self._repo.purge(schema.id)
 
     def resolve(self, schema: SchemaDTO) -> ResolvedSchema:

@@ -32,6 +32,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.base import Executable
 from sqlalchemy.sql.expression import ClauseElement
 from sqlalchemy.orm import Session, aliased
+from sqlalchemy import inspect as object_state
 
 from civex.db.field_values import field_json, field_value
 from civex.db import read_scope
@@ -69,6 +70,21 @@ class _Explain(Executable, ClauseElement):
 @compiles(_Explain, "postgresql")
 def _compile_explain(element: _Explain, compiler: Any, **kw: Any) -> str:
     return "EXPLAIN (FORMAT JSON) " + compiler.process(element.stmt, **kw)
+
+
+def session_records(
+    session: Session, ids: Collection[uuid.UUID]
+) -> list[tuple[uuid.UUID, Record]]:
+    """The records of `ids` the session holds. Matched by the session's key,
+    never by reading the object: one expired since is read again for its id,
+    which fails if a purge has taken its row."""
+    return [
+        (key[0], row)
+        for row in session.identity_map.values()
+        if isinstance(row, Record)
+        and (key := object_state(row).identity)
+        and key[0] in ids
+    ]
 
 
 def _is_unfiltered(query: ResolvedQuery) -> bool:
@@ -1238,10 +1254,8 @@ class LocalRecordRepository:
             [{"id": rid, "data": data, "updated_at": stamp} for rid, data in rows],
         )
         # Copies of these records the session holds are out of date now.
-        changed = {rid for rid, _ in rows}
-        for held in list(self._s.identity_map.values()):
-            if isinstance(held, Record) and held.id in changed:
-                self._s.expire(held)
+        for _, held in session_records(self._s, {rid for rid, _ in rows}):
+            self._s.expire(held)
 
     def field_rows(
         self,
@@ -1582,6 +1596,59 @@ class LocalRecordRepository:
             )
         return total
 
+    def follow_parents(self, record_ids: list[uuid.UUID]) -> None:
+        """See the protocol. The database refuses, when the transaction
+        commits, a record whose parent is gone or in another collection."""
+        parent = aliased(Record)
+        same = {"updated_at": Record.updated_at}  # (or its on-update stamps it)
+        changed = False
+        look = list(record_ids)
+        for chunk in _chunks(look):
+            changed |= self._write_where(
+                and_(
+                    Record.id.in_(chunk),
+                    Record.parent_record_id.is_not(None),
+                    ~select(parent.id)
+                    .where(parent.id == Record.parent_record_id)
+                    .exists(),
+                ),
+                {"parent_record_id": None, **same},
+            )
+        while look:
+            found: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID]] = {}
+            for chunk in _chunks(look):
+                for rid, above, dataset in self._s.execute(
+                    select(Record.id, parent.id, parent.dataset_id)
+                    .join(parent, parent.id == Record.parent_record_id)
+                    .where(
+                        or_(Record.id.in_(chunk), Record.parent_record_id.in_(chunk)),
+                        Record.dataset_id != parent.dataset_id,
+                    )
+                ):
+                    found[rid] = (above, dataset)
+            # From the top down: one whose parent is itself to go waits for it.
+            going: dict[uuid.UUID, list[uuid.UUID]] = {}
+            for rid, (above, dataset) in found.items():
+                if above not in found:
+                    going.setdefault(dataset, []).append(rid)
+            for dataset, ids in going.items():
+                for chunk in _chunks(ids):
+                    changed |= self._write_where(
+                        Record.id.in_(chunk), {"dataset_id": dataset, **same}
+                    )
+            look = list(found) if going else []
+        if changed:
+            self._s.expire_all()
+
+    def _write_where(self, where: Any, values: dict[str, Any]) -> bool:
+        done = self._s.execute(
+            update(Record)
+            .where(where)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        return bool(done.rowcount)  # type: ignore[attr-defined]
+
     def move(
         self,
         ids: list[uuid.UUID],
@@ -1740,18 +1807,15 @@ class LocalRecordRepository:
         return won
 
     def purge_many(self, ids: list[uuid.UUID]) -> None:
-        """Permanently remove records and their workflow jobs. Parent links
-        among `ids` are cleared first, so the order they go in can't trip the
-        self-referencing foreign key."""
-        for chunk in _chunks(ids):
-            self._s.execute(
-                update(Record)
-                .where(Record.id.in_(chunk))
-                .values(parent_record_id=None)
-                .execution_options(synchronize_session=False)
-            )
+        """Permanently remove records and their workflow jobs. What sat under
+        them and is not among `ids` stays, under nothing (a record only this
+        copy has, say: a purge made elsewhere says nothing of it)."""
         for chunk in _chunks(ids):
             bulk_delete_jobs(self._s, WorkflowJob.record_id.in_(chunk))
+            self._write_where(
+                Record.parent_record_id.in_(chunk),
+                {"parent_record_id": None, "updated_at": Record.updated_at},
+            )
             self._s.execute(
                 delete(Record)
                 .where(Record.id.in_(chunk))
@@ -1792,20 +1856,8 @@ class LocalRecordRepository:
             )
             if not hit:
                 continue
-            self._s.execute(
-                update(Record)
-                .where(Record.id.in_(hit))
-                .values(parent_record_id=None)
-                .execution_options(synchronize_session=False)
-            )
-            bulk_delete_jobs(self._s, WorkflowJob.record_id.in_(hit))
-            self._s.execute(
-                delete(Record)
-                .where(Record.id.in_(hit))
-                .execution_options(synchronize_session=False)
-            )
+            self.purge_many(hit)
             gone.update(hit)
-        self._s.expire_all()
         return gone
 
     def delete(self, id: uuid.UUID) -> None:
