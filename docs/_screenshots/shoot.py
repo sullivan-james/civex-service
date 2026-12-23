@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import Locator, Page, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "docs" / "assets" / "screens"
@@ -311,7 +312,9 @@ class Shots:
 
     def settle(self) -> None:
         page = self.page
-        page.wait_for_load_state("networkidle")
+        # The page keeps one connection open for live updates, so it may never be idle.
+        with contextlib.suppress(PlaywrightTimeout):
+            page.wait_for_load_state("networkidle", timeout=1500)
         # Toasts cover the bottom right; tooltips open on focus.
         # A click outside an open dialog would start closing it.
         modal_open = page.locator("[role=dialog][aria-modal=true]").count() > 0
@@ -734,7 +737,7 @@ def guide_automate(page: Page, base: str) -> None:
     shot("report-run")
 
     page.goto(base + "/runs")
-    page.locator("tr", has_text="Overdue since").locator(
+    page.locator("tr", has_text="overdue since").locator(
         "a[href^='/runs/']"
     ).first.click()
     page.get_by_text("Steps").first.wait_for()
@@ -752,11 +755,11 @@ def guide_automate(page: Page, base: str) -> None:
     # Try it on a loan: the Test pane shows what a run would do, nothing saved.
     page.get_by_role("button", name="Sample record").click()
     page.get_by_role("menuitem", name="Choose…").click()
-    page.get_by_placeholder("Search Loan records").fill("Mei")
+    page.get_by_placeholder("Search loan…").fill("Mei")
     page.locator("main").get_by_text("Mei Lin").first.click()
     page.get_by_role("button", name="Test", exact=True).wait_for()
     page.get_by_role("button", name="Test", exact=True).click()
-    page.get_by_text("Returned, but it has no due date").last.wait_for(timeout=60000)
+    page.get_by_text("returned it, but it has no due date").last.wait_for(timeout=60000)
     page.wait_for_timeout(1000)
     shot("test")
     # Saved last, only to show it is a valid workflow; a device leaves it alone.

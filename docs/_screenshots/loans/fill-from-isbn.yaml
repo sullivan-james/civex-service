@@ -1,19 +1,24 @@
+format: 2
 name: fill-from-isbn
 description: Fill in a new book's publisher and year from its ISBN.
-setup:
-  hub: {image: python:3.12-slim}
+environment: {image: python:3.12-slim}
 permissions:
-  network:
-    steps: [openlibrary.org]
-  data:
-    - kind: book
-      fields: [publisher, year]
-      can: [update]
+  network: {steps: any}     # on a host, name the site: [openlibrary.org]
 triggers:
   record_updated:
     schema: book
     fields: [isbn]
 steps:
+  - id: read
+    name: Read the ISBN
+    uses: civex/records
+    config: {fields: [isbn]}
   - id: look-up
     name: Look up the ISBN
     run: python3 look_up.py
+    gets: [records]
+    gives: {found: table}
+  - id: save
+    name: Save what was found
+    uses: civex/save
+    gets: {rows: found}
