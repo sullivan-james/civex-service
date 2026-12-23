@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import os
 import time
@@ -308,10 +309,13 @@ class Flaky:
     def __init__(self, inner) -> None:
         self._inner = inner
         self._plan: dict[str, list[str]] = {}
+        # Done before each call: what happens on the device while it syncs.
+        self.meanwhile: Callable[[], None] | None = None
 
     def clear(self) -> None:
         """Drop any faults still planned, so the network behaves again."""
         self._plan.clear()
+        self.meanwhile = None
 
     def fail(self, method: str, how: str = "refuse", times: int = 1) -> None:
         self._plan.setdefault(method, []).extend([how] * times)
@@ -322,6 +326,8 @@ class Flaky:
             return target
 
         def call(*args, **kwargs):
+            if self.meanwhile is not None:
+                self.meanwhile()
             plan = self._plan.get(name) or []
             how = plan.pop(0) if plan else None
             if how == "refuse":

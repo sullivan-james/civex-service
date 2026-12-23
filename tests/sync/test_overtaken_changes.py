@@ -110,6 +110,29 @@ def test_a_change_made_while_copying_again_stays(two, authority, monkeypatch, wh
         assert (data["site"], data["depth"]) == ("typed meanwhile", 9.0)
 
 
+def test_an_edit_made_while_a_page_is_on_its_way_stays(two, authority, monkeypatch):
+    laptop, phone, rid = two
+    phone.record_svc.patch(rid, {"depth": 9.0})
+    phone.commit()
+    phone.sync_svc.sync()
+    wire = laptop._holder["inner"]
+    real, done = wire.feed, []
+
+    def feed(*args, **kwargs):
+        page = real(*args, **kwargs)
+        if not done:
+            done.append(page)
+            laptop.record_svc.patch(rid, {"site": "typed meanwhile"})
+            laptop.commit()
+        return page
+
+    monkeypatch.setattr(wire, "feed", feed)
+    laptop.sync_svc.sync()
+    _agree(authority, laptop, phone)
+    data = laptop.record_svc.get(rid).data
+    assert (data["site"], data["depth"]) == ("typed meanwhile", 9.0)
+
+
 def test_history_thinned_as_a_page_is_read_is_noticed(two, authority, monkeypatch):
     laptop, phone, rid = two
     laptop.record_svc.update(rid, {"site": "changed", "depth": 5.0})

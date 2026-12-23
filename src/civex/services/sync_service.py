@@ -1952,7 +1952,9 @@ class SyncService:
         # where it was. Its fate (applied whole, or held whole) is decided when
         # its last entry has arrived.
         arriving, to_hold = self._repo.arriving_action()
-        start = cursor  # what was staged before this pass is at or below it
+        start = cursor
+        # What was staged up to here was not checked against what is unsent now.
+        unchecked = cursor
         said = copied = False
         while True:
             page = (
@@ -1961,9 +1963,14 @@ class SyncService:
             if page is None or page.reset:
                 self._copy_again(transport, page.reset if page else None, report)
                 dirty = self._catch_up()
-                start = cursor = self._repo.meta().cursor
+                start = unchecked = cursor = self._repo.meta().cursor
                 mark, arriving, to_hold, copied = None, None, False, True
                 continue
+            # (asked again: people go on working while a page is on its way)
+            unsent = self._repo.dirty_entities()
+            if unsent - dirty:
+                unchecked = cursor
+            dirty = unsent
             entries = list(page.entries)
             if page.more or said:  # a long pull says so; a short one is quick
                 said = True
@@ -2035,7 +2042,7 @@ class SyncService:
                     if entry.hub_seq is None:
                         raise SyncError("The server sent a change without a number")
                     if arriving is not None and entry.op != arriving:
-                        self._settle_arriving(arriving, to_hold, dirty, start)
+                        self._settle_arriving(arriving, to_hold, dirty, unchecked)
                         arriving, to_hold = None, False
                     if (
                         owned is not None
@@ -2089,7 +2096,7 @@ class SyncService:
                 if entries:
                     self._flags_stale = True  # (something came in)
                 if arriving is not None and not page.more:
-                    self._settle_arriving(arriving, to_hold, dirty, start)
+                    self._settle_arriving(arriving, to_hold, dirty, unchecked)
                     arriving, to_hold = None, False
                 # The server may have looked past changes it did not send
                 # (ones this device may not see): the cursor goes where it
@@ -2148,10 +2155,10 @@ class SyncService:
     def _arriving_waits(
         self, op: str, dirty: set[tuple[str, uuid.UUID]], start: int
     ) -> bool:
-        """Whether an entry of an arriving action that an earlier pass kept (up
-        to number `start`) must wait for a push of this device's own *now*: the
-        person may have edited since, and a pass pulls before it pushes.
-        (What this pass staged was checked as it came in.)"""
+        """Whether an entry of an arriving action kept earlier (up to number
+        `start`) must wait for a push of this device's own *now*: the person
+        may have edited since, and a pass pulls before it pushes. (What was
+        staged after was checked as it came in.)"""
         above = self._above_dirty(dirty)
         after = 0
         while chunk := self._repo.arriving_entries(op, after, 500, upto=start):
@@ -4003,7 +4010,6 @@ class SyncService:
         past the cursor will say they moved, and the device must hold them by
         then or that, and every change after it, would be to a record it lacks."""
         self._flags_stale = True  # (records come in as the authority has them)
-        dirty = {(kind, str(i)) for kind, i in self._repo.dirty_entities()}
         held: set[str] = set()
         passes: list[tuple[str, int | None]] = [
             ("dataset", None),
@@ -4027,7 +4033,7 @@ class SyncService:
                     held.update(snap["id"] for snap in page.items)
                 self._join_page(
                     kind,
-                    [s for s in page.items if (kind, s["id"]) not in dirty],
+                    self._keep_unsent(kind, page.items, cursor),
                     waiting,
                     cursor,
                 )
@@ -4042,9 +4048,10 @@ class SyncService:
                     sum(len(v) for v in waiting.values()),
                     kind,
                 )
-        # (What this device made while the pages were read is its own to send.)
-        dirty = {(kind, str(i)) for kind, i in self._repo.dirty_entities()}
         gone = self._repo.record_ids_in(uuid.UUID(collection)) - held
+        # (What this device made while the pages were read is its own to send:
+        # asked after, so nothing made since is in `gone`.)
+        dirty = {(kind, str(i)) for kind, i in self._repo.dirty_entities()}
         for thing in sorted(gone):
             if ("record", thing) not in dirty:
                 self._applier.apply_purge("record", uuid.UUID(thing))

@@ -140,6 +140,29 @@ def scratch(ctx, step: int) -> None:
     ctx.record_svc.move("study", ids=[str(record.id)])
 
 
+def act_roughly(ctx, rng: random.Random, step: int) -> None:
+    """`act`, with whole collections made, deleted, restored and deleted for
+    good while others move records in and out of them (`study` stays: a device
+    may read nothing else)."""
+    if rng.random() > 0.25:
+        return act(ctx, rng, step)
+    try:
+        gone = sorted(c.name for c in ctx.collection_svc.list_deleted())
+        live = [n for n in _collections(ctx) if n != "study"]
+        what = rng.choice(["make", "delete", "delete", "restore", "purge"])
+        if what == "make":
+            ctx.collection_svc.create(f"made{step}")
+        elif what == "delete" and live:
+            ctx.collection_svc.delete(rng.choice(live))
+        elif what == "restore" and gone:
+            ctx.collection_svc.restore(rng.choice(gone))
+        elif what == "purge" and gone:
+            ctx.collection_svc.purge(rng.choice(gone))
+        ctx.commit()
+    except CivexError:
+        ctx._session.rollback()  # a thing a person couldn't do right now
+
+
 def act(ctx, rng: random.Random, step: int) -> None:
     """One random thing a person might do on this device."""
     choice = rng.choice(["records", "records", "records", "move", "rename", "unit"])
@@ -376,13 +399,15 @@ def play(
     act: Callable[[Any, random.Random, int], None],
     steps: int,
     watch: Callable[[Any, Callable[[], None]], None] = lambda ctx, do: do(),
+    busy: bool = False,
 ) -> list[tuple[Any, Any]]:
     """The run both scenarios share: three devices, a fourth that works
     offline and syncs only at the end and a fifth that may read `study` only,
     acting and syncing at random while the authority now and then thins its
     history or changes a unit. Returns each device with what it must end up
     equal to: the authority, or for the fifth what it may read of it. `watch`
-    is given each thing done, to do it."""
+    is given each thing done, to do it. `busy`: people go on working on a
+    device while it syncs."""
     first = device(project, authority, "d1", flaky=True)
     populate(first)
     connect(first)
@@ -417,25 +442,45 @@ def play(
                     rng.choice(["push", "feed", "hello"]),
                     rng.choice(["refuse", "lose_reply"]),
                 )
+            if busy:
+                does = act_in_study if who is limited else act
+
+                def meanwhile(who=who, does=does, step=step) -> None:
+                    if rng.random() < 0.2:
+                        watch(who, partial(does, who, rng, step))
+
+                flaky(who).meanwhile = meanwhile
             try:
                 who.sync_svc.sync()
             except SyncError as e:
                 if e.status == 500 or not e.retryable:
                     raise  # a fault, not the network: sync would stop here
                 # the network dropped it; it will be retried
+            finally:
+                flaky(who).meanwhile = None
 
     quiesce([*syncing, lagging])
     view.commit()
     return [(d, authority) for d in (*devices, lagging)] + [(limited, view)]
 
 
-def scenario(project, authority, seed, steps: int = 40) -> list[str]:
+def scenario(
+    project, authority, seed, steps: int = 40, rough: bool = False
+) -> list[str]:
     """Run the whole scenario against `authority` (any `AppContext`: a project
     in a folder, or one a host built its own way) and return every way a
-    device's copy differs from it afterwards, and every write lost to all."""
+    device's copy differs from it afterwards, and every write lost to all.
+    `rough`: whole collections come and go, and people work as devices sync."""
     meant = Intended()
     played = play(
-        project, authority, random.Random(seed), populate, act, steps, meant.watch
+        project,
+        authority,
+        random.Random(f"rough-{seed}") if rough else random.Random(seed),
+        populate,
+        act_roughly if rough else act,
+        steps,
+        meant.watch,
+        busy=rough,
     )
     problems = [p for ctx, against in played for p in unexplained(against, ctx)]
     problems += meant.lost(authority, [ctx for ctx, _ in played])

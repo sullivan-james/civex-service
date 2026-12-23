@@ -21,6 +21,12 @@ def test_devices_end_up_agreeing_whatever_the_order(project, seed):
     assert not problems, f"seed {seed}:\n" + "\n".join(problems)
 
 
+@pytest.mark.parametrize("seed", seeds({}))
+def test_devices_agree_though_collections_go_and_people_work_meanwhile(project, seed):
+    problems = scenario(project, project("authority"), seed, rough=True)
+    assert not problems, f"seed {seed}:\n" + "\n".join(problems)
+
+
 def test_the_random_actions_run_on_one_machine(project):
     """The scenario's actions are things a person could do; a failure here is
     the harness, not sync."""
