@@ -93,6 +93,7 @@ describe('SyncOutcome', () => {
           conflict({
             kind: 'rejected',
             field: null,
+            theirs: null,
             attempted: 'update',
             message: 'depth must be under 5',
             changes: [

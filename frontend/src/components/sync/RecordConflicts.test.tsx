@@ -58,6 +58,7 @@ describe('RecordConflicts', () => {
       conflict({
         kind: 'rejected',
         field: null,
+        theirs: null,
         attempted: 'create',
         message: 'site "z" is already used',
       }),

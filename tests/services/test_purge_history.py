@@ -89,14 +89,15 @@ def test_purging_a_tree_leaves_a_tombstone_for_each_record(ctx: AppContext, surv
     )
 
 
-def test_purging_a_collection_removes_its_records_history_and_it_is_the_tombstone(
+def test_purging_a_collection_leaves_its_tombstone_and_one_for_each_record(
     ctx: AppContext, survey
 ):
     ctx.collection_svc.delete("humpback")
     ctx.collection_svc.purge("humpback")
     ctx.commit()
     for key in ("enc", "rec", "keep"):
-        assert _history(ctx, survey[key].id) == []  # nothing: the collection says it
+        # Every copy is told what went, whatever it holds itself.
+        _assert_only_a_tombstone(_history(ctx, survey[key].id))
     assert not _holds(ctx, "Kept-Site")
     stones = [
         e
@@ -112,7 +113,8 @@ def test_purging_a_schema_removes_its_records_history_but_not_other_schemas(
     ctx.schema_svc.delete("recording")
     ctx.schema_svc.purge("recording")
     ctx.commit()
-    assert _history(ctx, survey["rec"].id) == []
+    _assert_only_a_tombstone(_history(ctx, survey["rec"].id))
+    assert not _holds(ctx, "Secret-Label")
     assert _history(ctx, survey["enc"].id)[0].new_data["data"]  # a different schema
 
 

@@ -14,7 +14,6 @@ const LABELS: Record<string, Partial<Record<ConflictTake, string>>> = {
   unfit: { theirs: 'Dismiss' },
 }
 
-
 export function takeLabel(
   kind: string,
   take: ConflictTake,

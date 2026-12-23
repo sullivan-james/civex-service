@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from civex.console import console
 from civex.main import app
 
 from services.tracked_helpers import (  # type: ignore[import-not-found]
@@ -17,6 +18,13 @@ from services.tracked_helpers import (  # type: ignore[import-not-found]
 )
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _wide(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A long temp path never wraps. (Set on the shared console: it may have
+    read COLUMNS already, when it was made.)"""
+    monkeypatch.setattr(console, "_width", 1000)
 
 
 def _cli(*args: str, input: str | None = None):  # noqa: A002 - CliRunner's name

@@ -3,6 +3,7 @@ happens to them when a volume is removed or a collection is renamed/purged."""
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from pathlib import Path
 
@@ -123,7 +124,7 @@ def test_files_added_through_the_cli_path_follow_the_collections_home(
     assert elsewhere["sha256"] == value["sha256"]
 
 
-def test_a_workflow_plugin_stores_files_in_the_trigger_records_collection(
+def test_a_file_a_workflow_saves_goes_where_its_collection_is_kept(
     ctx: AppContext, tmp_path: Path, make_collection, make_schema, make_record
 ) -> None:
     from civex.workflows.workflow_context import WorkflowContext
@@ -137,4 +138,8 @@ def test_a_workflow_plugin_stores_files_in_the_trigger_records_collection(
         record=record, dataset=ctx.collection_svc.get("study"), _app_ctx=ctx
     )
 
-    assert wf.store_file(b"made by a plugin", "out.txt").volume == "archive"
+    made = tmp_path / "out.txt"
+    made.write_bytes(b"made by a step")
+    sha = hashlib.sha256(made.read_bytes()).hexdigest()
+
+    assert wf.keep_file(sha, "out.txt", "study", lambda _: made).volume == "archive"

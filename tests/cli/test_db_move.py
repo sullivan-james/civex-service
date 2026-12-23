@@ -10,9 +10,17 @@ from typer.testing import CliRunner
 
 from civex.config import load_config
 from civex.context import AppContext
+from civex.console import console
 from civex.main import app
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _wide(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A long temp path never wraps. (Set on the shared console: it may have
+    read COLUMNS already, when it was made.)"""
+    monkeypatch.setattr(console, "_width", 1000)
 
 
 @pytest.fixture()

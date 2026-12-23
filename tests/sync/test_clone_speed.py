@@ -113,12 +113,12 @@ def test_writing_a_page_in_bulk_leaves_what_writing_one_at_a_time_does(
     fast = device(project, authority, "fast")
     assert connect(fast) == "joined"
 
-    def one_by_one(self, kind, snaps, waiting):
+    def one_by_one(self, kind, snaps, waiting, at):
         present = self._repo.existing_ids(
             kind, {p for s in snaps if (p := sync_service._sits_under(kind, s))}
         )
         for snap in snaps:
-            self._join_one(kind, snap, present, waiting)
+            self._join_one(kind, snap, present, waiting, at)
 
     monkeypatch.setattr(sync_service.SyncService, "_join_page", one_by_one)
     slow = device(project, authority, "slow")

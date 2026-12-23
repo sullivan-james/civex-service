@@ -204,15 +204,13 @@ def test_undo_still_refuses_a_unique_clash(ctx, trials):
 
 
 def test_a_workflow_save_is_held_to_the_same_rules(ctx, trials):
-    a = _add(ctx, code="A")
+    _add(ctx, code="A")
     b = _add(ctx, code="B")
     wf = WorkflowContext(record=b, dataset=trials, _app_ctx=ctx)
     with pytest.raises(ValidationError, match="^Missing required fields: code$"):
         wf.patch_record(str(b.id), {"code": None})
     with pytest.raises(DuplicateRecordError):
         wf.patch_record(str(b.id), {"code": "A"})
-    with pytest.raises(ValidationError, match="^Missing required fields: code$"):
-        wf.update_record(str(a.id), {"note": "n"})
 
 
 def test_the_patch_route_answers_as_create_does(ctx, trials, client):

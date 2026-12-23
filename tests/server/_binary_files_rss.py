@@ -15,6 +15,11 @@ from civex.domain import features as f
 from civex.project import Project
 
 
+def peak_kb() -> int:
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak // 1024 if sys.platform == "darwin" else peak  # (bytes on macOS)
+
+
 async def chunks(megabytes: int):
     block = b"\x00" + bytes(range(1, 256)) * 4112  # about 1 MB, with a NUL: not text
     for _ in range(megabytes):
@@ -31,10 +36,10 @@ async def main(project_dir: Path, megabytes: int) -> None:
     )
     ctx = build_context(project)
     try:
-        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        before = peak_kb()
         saved = await ctx.library_svc.put_file("steps/big/model.bin", chunks(megabytes))
         ctx.commit()
-        after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        after = peak_kb()
     finally:
         ctx.close()
     print(f"size={saved.size} binary={saved.binary} grew_kb={after - before}")
