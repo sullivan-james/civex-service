@@ -242,10 +242,6 @@ def now(
         _files_owed(c)
     except SyncBusy as e:
         console.print(f"[warning]{escape(str(e))}[/warning]")
-    except (SyncError, CivexError) as e:
-        fail(escape(str(e)))
-    finally:
-        c.close()
 
 
 def _files_owed(c) -> None:  # noqa: ANN001 — AppContext
@@ -1205,10 +1201,8 @@ def cancel(
             change = c.sync_svc.cancel_files(list(shas), direction)
             console.print(f"Cancelled {change.changed} transfer(s).")
             _unknown(change.unknown, "no record here cites")
-    except (ValueError, CivexError) as e:
+    except ValueError as e:
         fail(escape(str(e)))
-    finally:
-        c.close()
 
 
 def _lifted(change: HoldChange) -> None:

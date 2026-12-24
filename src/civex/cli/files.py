@@ -548,11 +548,8 @@ def files_download(
         shutil.move(str(download.path), output)
     except FileNotFoundError as e:
         fail(f"A file is no longer stored: {escape(str(e))}")
-    except CivexError as e:
-        fail(f"{escape(str(e))}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-        ctx.close()
     console.print(f"[success]Wrote {output}[/success]")
 
 

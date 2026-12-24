@@ -234,7 +234,7 @@ def record_find(
             search_fields=search_field or None,
             limit=limit,
         )
-    except (NotFoundError, ValidationError, ValueError) as e:
+    except ValueError as e:
         fail(f"{e}")
 
     if not records:
@@ -347,10 +347,8 @@ def record_summarise(
             ),
             request,
         )
-    except (NotFoundError, ValidationError, ValueError) as e:
+    except ValueError as e:
         fail(f"{e}")
-    finally:
-        ctx.close()
 
     columns, rows = summary.table_of(result)
     if out_format is not None:
@@ -455,10 +453,8 @@ def record_check(
             )
         else:
             report = ctx.quality_svc.check(query)
-    except (NotFoundError, ValidationError, ValueError) as e:
+    except ValueError as e:
         fail(f"{e}")
-    finally:
-        ctx.close()
 
     if issue is not None:
         if not found:

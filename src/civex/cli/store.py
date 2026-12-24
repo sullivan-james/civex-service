@@ -6,9 +6,6 @@ import typer
 
 from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
-from civex.domain.exceptions import (
-    CivexError,
-)
 
 app = typer.Typer(help="Manage file storage volumes", no_args_is_help=True)
 place_app = typer.Typer(
@@ -300,12 +297,8 @@ def store_gc(
             console.print(f"Rebuilt file-reference table ({count} references).")
         report = ctx.gc_svc.run(dry_run=not apply, grace_days=grace_days, volume=volume)
         label = ctx.config.store_config.label_of
-    except CivexError as e:
-        fail(f"{e}")
     except OSError as e:
         fail(f"Storage error while running GC: {e}")
-    finally:
-        ctx.close()
 
     def _fmt(b: int) -> str:
         if b >= 1_073_741_824:

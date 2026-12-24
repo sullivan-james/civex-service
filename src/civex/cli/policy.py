@@ -13,7 +13,6 @@ def policy_list() -> None:
     """List org-authored policy documents (_civex/policies/*.md)."""
     ctx = get_ctx()
     policies = ctx.policy_svc.list()
-    ctx.close()
 
     if not policies:
         console.print(

@@ -10,7 +10,6 @@ import typer
 from civex.cli.utils import fail, get_ctx as _ctx
 from civex.console import console
 from civex.domain.naming import safe_filename
-from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.tables import FORMATS
 from civex.services.archive import build_download
 
@@ -62,11 +61,8 @@ def view_export(
             )
     except FileNotFoundError:
         fail("A file in this export was not found locally or on remote")
-    except (NotFoundError, ValidationError) as e:
-        fail(f"{e}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-        ctx.close()
 
 
 @app.command("show")

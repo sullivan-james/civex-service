@@ -146,7 +146,6 @@ def demo(
     )
 
     ctx.commit()
-    ctx.close()
 
     console.print(f"[success]Demo project created at {resolved}[/success]")
     console.print("  Schemas     Deployment, Detection")

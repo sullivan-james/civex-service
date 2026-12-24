@@ -15,7 +15,6 @@ from rich.table import Table
 from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
 from civex.domain import file_import as fi
-from civex.domain.exceptions import CivexError
 from civex.domain.path_fields import FieldRule
 from civex.services.file_import_runs import RunInfo
 
@@ -498,8 +497,5 @@ def decide(
             ", ".join(f"{n:,} {s}" for s, n in sorted(got.items()))
             or "Nothing to decide."
         )
-    except CivexError as e:
-        fail(escape(str(e)))
     finally:
         signal.signal(signal.SIGINT, previous)
-        ctx.close()

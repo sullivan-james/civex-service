@@ -10,7 +10,7 @@ from rich.table import Table
 
 from civex.cli.utils import fail, cli_load_config, drain_jobs, get_ctx
 from civex.console import console
-from civex.domain.exceptions import CivexError, WorkflowValidationError
+from civex.domain.exceptions import WorkflowValidationError
 from civex.workflows.definition import WorkflowDef, load_workflow, workflow_files
 
 log = logging.getLogger(__name__)
@@ -186,11 +186,8 @@ def _dry_run(app_ctx, wf_def, record_ids: list[str], input_args: list[str]) -> N
                         f"  {change.action} {change.schema_name}.{f.field}: "
                         f"{_show_value(f.before)} -> {_show_value(f.after)}"
                     )
-    except CivexError as e:
-        fail(f"{e}")
     finally:
         app_ctx.rollback()
-        app_ctx.close()
     console.print(
         f"Dry run: nothing was kept. {len(record_ids) - failed}/{len(record_ids)} ran clean."
     )
@@ -264,11 +261,8 @@ def workflow_try(
             wf_def = found
         input_data = _resolve_inputs(wf_def, input_args, app_ctx) or None
         result = try_workflow(app_ctx, wf_def, record_id, input_data)
-    except CivexError as e:
-        fail(f"{e}")
     finally:
         app_ctx.rollback()
-        app_ctx.close()
 
     for step in result.steps:
         mark = {"success": "✓", "skipped": "⏭", "failed": "✗"}.get(step["status"], "?")
@@ -307,10 +301,6 @@ def _switch(stem: str, enabled: bool) -> None:
                 f"[error]{err['step'] or 'workflow'}: {err['message']}[/error]"
             )
         raise typer.Exit(1)
-    except CivexError as e:
-        fail(f"{e}")
-    finally:
-        app_ctx.close()
     state = (
         "on: its triggers start runs"
         if enabled

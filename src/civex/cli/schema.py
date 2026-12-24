@@ -8,7 +8,7 @@ from rich.table import Table
 from civex.cli.utils import fail, get_ctx as _ctx, queue_indexes
 from civex.console import console
 from civex.domain import units
-from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
+from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.query import RecordQuery
 
 app = typer.Typer(help="Manage schemas (data structure definitions)")
@@ -619,7 +619,7 @@ def schema_add_field(
         console.print(
             f"[success]Added '{field.name}' ({field.dtype}{ref}{req}){restr} to schema '{schema_name}'.[/success]"
         )
-    except (NotFoundError, AlreadyExistsError, ValidationError, ValueError) as e:
+    except ValueError as e:
         fail(f"{e}")
 
 

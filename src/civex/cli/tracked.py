@@ -14,7 +14,6 @@ from rich.table import Table
 
 from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
-from civex.domain.exceptions import CivexError
 from civex.services.tracking_service import TrackedDrive
 
 tracked_app = typer.Typer(
@@ -115,11 +114,8 @@ def check(drive: str = _DRIVE) -> None:
             console.print(
                 f"Changed: civex store tracked files {escape(drive)} --state changed"
             )
-    except CivexError as e:
-        fail(escape(str(e)))
     finally:
         signal.signal(signal.SIGINT, previous)
-        ctx.close()
 
 
 @tracked_app.command("pick")
