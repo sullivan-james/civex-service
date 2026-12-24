@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import { useQuery } from '@tanstack/react-query'
 import {
   viewsApi,
@@ -14,13 +15,8 @@ const shownIn = (schema: string) => [
   'dashboard',
 ]
 
-export function useViews(schemaName: string) {
-  return useQuery({
-    queryKey: ['views', schemaName],
-    queryFn: () => viewsApi.list(schemaName),
-    enabled: !!schemaName,
-  })
-}
+export const useViews = (schemaName: string) =>
+  useAsked(['views'], schemaName, viewsApi.list)
 
 /** Every saved view across every schema (the palette's filter search). */
 export function useAllViews(enabled = true) {

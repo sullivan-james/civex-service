@@ -13,20 +13,24 @@ const PHASES: [keyof RunPhases, string][] = [
 
 const secs = (s: number) => (s > 0 && s < 1 ? '<1s' : formatElapsed(s * 1000))
 
+/** One figure. Not known, it is not there; `live`, a dash holds its place. */
 function Cell({
   label,
+  live,
   children,
 }: {
   label: string
+  live: boolean
   children: React.ReactNode
 }) {
+  if (!children && !live) return null
   return (
     <div className="flex w-32 shrink-0 flex-col gap-1">
       <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
         {label}
       </dt>
       <dd className="flex flex-col gap-1 text-sm tabular-nums text-fg">
-        {children}
+        {children || <Pending />}
       </dd>
     </div>
   )
@@ -127,116 +131,84 @@ export default function RunStats({
       aria-label="Figures"
       className="flex flex-wrap gap-x-6 gap-y-3 rounded-md border border-border px-3 py-2"
     >
-      {minutes != null && minutes > 0 ? (
-        <Cell label="Runner time">
+      <Cell label="Runner time" live={live}>
+        {minutes != null && minutes > 0 && (
           <span>
             {runnerTime(minutes)}
             {runnerClass && (
               <span className="text-fg-muted"> · {runnerClass}</span>
             )}
           </span>
-        </Cell>
-      ) : (
-        live && (
-          <Cell label="Runner time">
-            <Pending />
-          </Cell>
-        )
-      )}
-      {phases ? (
+        )}
+      </Cell>
+      {(phases || live) && (
         <div className="flex min-w-56 flex-1 flex-col gap-1">
           <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
             Time in steps
           </dt>
           <dd className="flex flex-col gap-1 tabular-nums">
-            <Phases phases={phases} />
+            {phases ? (
+              <Phases phases={phases} />
+            ) : (
+              <>
+                <div className="h-1.5 w-full rounded-full bg-border-muted" />
+                <Pending />
+              </>
+            )}
           </dd>
         </div>
-      ) : (
-        live && (
-          <div className="flex min-w-56 flex-1 flex-col gap-1">
-            <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
-              Time in steps
-            </dt>
-            <dd className="flex flex-col gap-1">
-              <div className="h-1.5 w-full rounded-full bg-border-muted" />
-              <Pending />
-            </dd>
-          </div>
-        )
       )}
-      {perMinute != null ? (
-        <Cell label="Records a minute">
-          {perMinute < 10
+      <Cell label="Records a minute" live={live}>
+        {perMinute != null &&
+          (perMinute < 10
             ? perMinute.toFixed(1)
-            : Math.round(perMinute).toLocaleString()}
-        </Cell>
-      ) : (
-        live && (
-          <Cell label="Records a minute">
-            <Pending />
-          </Cell>
-        )
-      )}
-      {slowest ? (
-        <Cell label="Slowest step">
+            : Math.round(perMinute).toLocaleString())}
+      </Cell>
+      <Cell label="Slowest step" live={live}>
+        {slowest && (
           <span>
             {stepName(slowest.step)}{' '}
             <span className="text-fg-muted">{secs(slowest.seconds)}</span>
           </span>
-        </Cell>
-      ) : (
-        live && (
-          <Cell label="Slowest step">
-            <Pending />
-          </Cell>
-        )
-      )}
-      {memory ? (
-        <Cell label="Peak memory">
-          <span>
-            {Math.round(memory.peak).toLocaleString()} MB
-            {memory.given && (
-              <span className="text-fg-muted">
-                {' '}
-                of {memory.given.toLocaleString()}
-              </span>
-            )}
-          </span>
-          {memory.given ? (
-            <Meter
-              value={memory.peak}
-              max={memory.given}
-              label="Peak memory of what it was given"
-            />
-          ) : null}
-        </Cell>
-      ) : (
-        live && (
-          <Cell label="Peak memory">
-            <Pending />
-          </Cell>
-        )
-      )}
-      {cpu ? (
-        <Cell label="CPU">
-          <span>{cpuAverageText(cpu.used, cpu.given)}</span>
-          <span className="text-xs text-fg-muted">in its busiest step</span>
-          {cpu.given ? (
-            <Meter
-              value={cpu.used}
-              max={cpu.given}
-              label="CPU used of what it was given"
-            />
-          ) : null}
-        </Cell>
-      ) : (
-        live && (
-          <Cell label="CPU">
-            <Pending />
-          </Cell>
-        )
-      )}
+        )}
+      </Cell>
+      <Cell label="Peak memory" live={live}>
+        {memory && (
+          <>
+            <span>
+              {Math.round(memory.peak).toLocaleString()} MB
+              {memory.given && (
+                <span className="text-fg-muted">
+                  {' '}
+                  of {memory.given.toLocaleString()}
+                </span>
+              )}
+            </span>
+            {memory.given ? (
+              <Meter
+                value={memory.peak}
+                max={memory.given}
+                label="Peak memory of what it was given"
+              />
+            ) : null}
+          </>
+        )}
+      </Cell>
+      <Cell label="CPU" live={live}>
+        {cpu && (
+          <>
+            <span>{cpuAverageText(cpu.used, cpu.given)}</span>
+            <span className="text-xs text-fg-muted">in its busiest step</span>
+            {cpu.given ? (
+              <Meter
+                value={cpu.used}
+                max={cpu.given}
+                label="CPU used of what it was given"
+              />
+            ) : null}
+          </>
+        )}
+      </Cell>
     </dl>
   )
 }

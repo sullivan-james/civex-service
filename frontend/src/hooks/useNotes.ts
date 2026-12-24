@@ -1,16 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
+import { useAsked } from './useAsked'
 import { notesApi } from '../api/notes'
 import { useAction } from './useAction'
 
 /** A record's threads, oldest first, resolved ones too, each with its
  * replies. */
-export function useNotes(recordId: string | null | undefined) {
-  return useQuery({
-    queryKey: ['notes', recordId],
-    queryFn: () => notesApi.notes(recordId!),
-    enabled: !!recordId,
-  })
-}
+export const useNotes = (recordId: string | null | undefined) =>
+  useAsked(['notes'], recordId, notesApi.notes)
 
 /** Add, reply to, change, resolve, reopen or delete a record's notes. Each
  * changes the record (its count of open threads), every list it is in, its

@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   releasesApi,
@@ -18,13 +19,8 @@ export function useReleaseCodeFile(name: string, path: string) {
   })
 }
 
-export function useRelease(name: string) {
-  return useQuery({
-    queryKey: ['releases', name],
-    queryFn: () => releasesApi.get(name),
-    enabled: !!name,
-  })
-}
+export const useRelease = (name: string) =>
+  useAsked(['releases'], name, releasesApi.get)
 
 /** What yanking would give up (asked when the dialog opens). */
 export function useYankPlan(name: string) {
@@ -55,13 +51,10 @@ export function useReleaseCitation(name: string) {
 /** The release compared with the data now. Inline for a typical release; a
  * large one (`compare_in_background`) waits for `compareRelease`, whose job
  * puts its answer here. Any record edit refreshes it (keyed under records). */
-export function useReleaseComparison(name: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ['records', 'release-compare', name],
-    queryFn: () => releasesApi.compare(name),
-    enabled: !!name && enabled,
+export const useReleaseComparison = (name: string, enabled: boolean) =>
+  useAsked(['records', 'release-compare'], name, releasesApi.compare, {
+    enabled,
   })
-}
 
 export function useComparedRecords(
   name: string,

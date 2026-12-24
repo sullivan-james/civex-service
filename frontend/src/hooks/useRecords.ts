@@ -1,3 +1,4 @@
+import { KEEP, useAsked } from './useAsked'
 import {
   keepPreviousData,
   useQuery,
@@ -132,54 +133,32 @@ export function useRecordCounts(
 }
 
 /** The listed records' locations, for the explorer's map. */
-export function useRecordPoints(body: PointsRequest | null) {
-  return useQuery({
-    queryKey: ['records', 'points', body],
-    queryFn: () => recordsApi.points(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useRecordPoints = (body: PointsRequest | null) =>
+  useAsked(['records', 'points'], body, recordsApi.points, KEEP)
 
 /** A summary of the records a query lists (`null` waits). Keyed under
  * `records`, so any record edit refreshes it. */
-export function useRecordSummary(body: SummaryRequest | null) {
-  return useQuery({
-    queryKey: ['records', 'summary', body],
-    queryFn: () => recordsApi.summary(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useRecordSummary = (body: SummaryRequest | null) =>
+  useAsked(['records', 'summary'], body, recordsApi.summary, KEEP)
 
 /** What needs a look in the records a query lists (`null`: not asked). */
-export function useRecordQuality(body: RecordSelectionBody | null) {
-  return useQuery({
-    queryKey: ['records', 'quality', body],
-    queryFn: () => recordsApi.quality(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useRecordQuality = (body: RecordSelectionBody | null) =>
+  useAsked(['records', 'quality'], body, recordsApi.quality, KEEP)
 
 /** The records with one issue, a page at a time (`null`: none chosen). */
-export function useQualityRecords(body: QualityRecordsRequest | null) {
-  return useQuery({
-    queryKey: ['records', 'quality', 'records', body],
-    queryFn: () => recordsApi.qualityRecords(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useQualityRecords = (body: QualityRecordsRequest | null) =>
+  useAsked(
+    ['records', 'quality', 'records'],
+    body,
+    recordsApi.qualityRecords,
+    KEEP,
+  )
 
-export function useRecord(
+export const useRecord = (
   id: string | null | undefined,
   refetchInterval?: number | false,
-) {
-  return useQuery({
-    queryKey: ['record', id],
-    queryFn: () => recordsApi.get(id!),
-    enabled: !!id,
+) =>
+  useAsked(['record'], id, recordsApi.get, {
     refetchInterval: (query) => {
       const error = query.state.error
       // Confirmed gone -- polling on a schedule won't make it reappear,
@@ -188,7 +167,6 @@ export function useRecord(
       return refetchInterval ? livePoll(refetchInterval) : false
     },
   })
-}
 
 /** Under `records` so any record edit refreshes the counts. */
 export function useReferrers(id: string) {
@@ -417,36 +395,21 @@ export const useDeleteMatchingRecords = (datasetName: string) =>
 
 /** What a move would do, worked out by the server as the choices change;
  * nothing is asked while `body` is null (the choices are incomplete). */
-export function useMovePlan(body: MoveRecordsRequest | null) {
-  return useQuery({
-    queryKey: ['record-move-plan', body],
-    queryFn: () => recordsApi.movePlan(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useMovePlan = (body: MoveRecordsRequest | null) =>
+  useAsked(['record-move-plan'], body, recordsApi.movePlan, KEEP)
 
 /** What deleting a selection would take and how to confirm it (null waits). */
-export function useDeletePreview(
+export const useDeletePreview = (
   body: RecordSelectionBody | null,
   progressId?: string,
-) {
-  return useQuery({
-    queryKey: ['record-delete-preview', body],
-    queryFn: () => recordsApi.deletePreview(body!, progressId),
-    enabled: body !== null,
-  })
-}
+) =>
+  useAsked(['record-delete-preview'], body, (body) =>
+    recordsApi.deletePreview(body, progressId),
+  )
 
 /** What a bulk edit would do, asked again as the choices change (null waits). */
-export function useBulkEditPlan(body: BulkEditRequest | null) {
-  return useQuery({
-    queryKey: ['record-bulk-edit-plan', body],
-    queryFn: () => recordsApi.bulkEditPlan(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useBulkEditPlan = (body: BulkEditRequest | null) =>
+  useAsked(['record-bulk-edit-plan'], body, recordsApi.bulkEditPlan, KEEP)
 
 /** Moves records to another collection (or inside another record). Every
  * list of records may have changed: the ones they left, the ones they

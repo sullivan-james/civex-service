@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import {
   automationApi,
@@ -25,13 +26,8 @@ export function useWorkflows() {
   return useQuery({ queryKey: ['workflows'], queryFn: workflowsApi.list })
 }
 
-export function useWorkflow(stem: string) {
-  return useQuery({
-    queryKey: ['workflows', stem],
-    queryFn: () => workflowsApi.get(stem),
-    enabled: !!stem,
-  })
-}
+export const useWorkflow = (stem: string) =>
+  useAsked(['workflows'], stem, workflowsApi.get)
 
 export const useSaveWorkflow = () =>
   useToldAction(
@@ -161,13 +157,10 @@ export function useJobsPaged(
   }
 }
 
-export function useJobsAffectingRecord(recordId: string) {
-  return useQuery({
-    queryKey: ['jobs', 'affecting', recordId],
-    queryFn: () => jobsApi.list(undefined, undefined, 0, 10, recordId),
-    enabled: !!recordId,
-  })
-}
+export const useJobsAffectingRecord = (recordId: string) =>
+  useAsked(['jobs', 'affecting'], recordId, (recordId) =>
+    jobsApi.list(undefined, undefined, 0, 10, recordId),
+  )
 
 export function useActiveJobCount() {
   return useQuery({

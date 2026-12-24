@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import {
   useQuery,
   useMutation,
@@ -65,13 +66,8 @@ export function useSchemaLint() {
   return useQuery({ queryKey: ['schema-lint'], queryFn: schemasApi.lint })
 }
 
-export function useSchema(name: string) {
-  return useQuery({
-    queryKey: ['schemas', name],
-    queryFn: () => schemasApi.get(name),
-    enabled: !!name,
-  })
-}
+export const useSchema = (name: string) =>
+  useAsked(['schemas'], name, schemasApi.get)
 
 export function useSchemaDeleteImpact(name: string, enabled: boolean) {
   return useQuery({

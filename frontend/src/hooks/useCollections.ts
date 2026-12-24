@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import { useQuery } from '@tanstack/react-query'
 import { collectionsApi } from '../api/collections'
 import { withProgress } from '../components/files/fileFlows'
@@ -7,13 +8,8 @@ export function useCollections() {
   return useQuery({ queryKey: ['collections'], queryFn: collectionsApi.list })
 }
 
-export function useCollection(name: string) {
-  return useQuery({
-    queryKey: ['collections', name],
-    queryFn: () => collectionsApi.get(name),
-    enabled: !!name,
-  })
-}
+export const useCollection = (name: string) =>
+  useAsked(['collections'], name, collectionsApi.get)
 
 export const useCreateCollection = () =>
   useToldAction(collectionsApi.create, {

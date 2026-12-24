@@ -1,8 +1,5 @@
-import {
-  keepPreviousData,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { KEEP, useAsked } from './useAsked'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   transfersApi,
   type Transfer,
@@ -46,15 +43,11 @@ export function useTransfers() {
 }
 
 /** What a transfer would do; re-asked as the form changes, never changes anything. */
-export function useTransferPreview(spec: TransferSpec | null) {
-  return useQuery({
-    queryKey: [...KEY, 'preview', spec],
-    queryFn: () => transfersApi.preview(spec as TransferSpec),
-    enabled: spec !== null,
-    placeholderData: keepPreviousData,
+export const useTransferPreview = (spec: TransferSpec | null) =>
+  useAsked([...KEY, 'preview'], spec, transfersApi.preview, {
+    ...KEEP,
     retry: false,
   })
-}
 
 const MOVED = { stale: [KEY, ...STORAGE] }
 

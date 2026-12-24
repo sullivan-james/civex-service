@@ -5,7 +5,6 @@ import type {
   Funding,
   Licence,
   Party,
-  RelatedIdentifier,
 } from '../../api/citation'
 import {
   Button,
@@ -159,18 +158,151 @@ export function CitationEditor({
           onChange={(licence) => set({ licence })}
         />
 
-        <FundingCard
-          funding={draft.funding}
+        <EntriesCard
+          title="Funding"
+          entries={draft.funding}
+          added={{ funder_name: '' }}
+          removes="funding"
           onChange={(funding) => set({ funding })}
+          row={(f, change, hideLabel, remove) => (
+            <>
+              {FUNDING.map(({ key, label, info }) => (
+                <TextField
+                  key={key}
+                  label={label}
+                  info={info}
+                  hideLabel={hideLabel}
+                  value={f[key] ?? ''}
+                  onValue={(v) => change({ [key]: v })}
+                />
+              ))}
+              {remove}
+            </>
+          )}
         />
-        <RelatedCard
-          related={draft.related_identifiers}
-          relations={lists?.relations ?? []}
-          schemes={lists?.schemes ?? []}
+        <EntriesCard
+          title="Related works"
+          info="Papers, data or software this data relates to."
+          entries={draft.related_identifiers}
+          added={{ relation: 'IsSupplementTo', identifier: '', scheme: 'DOI' }}
+          removes="related work"
           onChange={(related_identifiers) => set({ related_identifiers })}
+          row={(r, change, hideLabel, remove) => (
+            <>
+              <SelectField
+                label="This data"
+                hideLabel={hideLabel}
+                value={r.relation}
+                onValue={(relation) => change({ relation })}
+              >
+                <Options of={lists?.relations} />
+              </SelectField>
+              <SelectField
+                label="Kind of id"
+                hideLabel={hideLabel}
+                value={r.scheme}
+                onValue={(scheme) => change({ scheme })}
+              >
+                <Options of={lists?.schemes} />
+              </SelectField>
+              <TextField
+                label="Identifier"
+                hideLabel={hideLabel}
+                value={r.identifier}
+                onValue={(identifier) => change({ identifier })}
+              />
+              {remove}
+            </>
+          )}
         />
       </div>
     </Page>
+  )
+}
+
+/** A list of entries changed one at a time: `row` draws one, given how to
+ * change it. */
+function EntriesCard<T>({
+  title,
+  info,
+  entries,
+  added,
+  removes,
+  rowClass = 'flex items-end gap-2',
+  onChange,
+  row,
+}: {
+  title: string
+  info?: string
+  entries: T[]
+  /** What Add adds. */
+  added: T
+  /** What a row is, for its Remove button. */
+  removes: string
+  rowClass?: string
+  onChange: (next: T[]) => void
+  row: (
+    entry: T,
+    set: (patch: Partial<T>) => void,
+    /** The labels stand over the first row only. */
+    hideLabel: boolean,
+    remove: React.ReactNode,
+  ) => React.ReactNode
+}) {
+  return (
+    <Card
+      title={title}
+      count={entries.length}
+      info={info}
+      action={
+        <Button size="sm" onClick={() => onChange([...entries, added])}>
+          <Plus className="h-4 w-4" aria-hidden="true" /> Add
+        </Button>
+      }
+    >
+      {entries.length === 0 ? (
+        <p className="text-sm text-fg-muted">None yet.</p>
+      ) : (
+        <ul className="divide-y divide-border text-sm">
+          {entries.map((entry, i) => (
+            <li key={i} className={`${rowClass} py-3 first:pt-0 last:pb-0`}>
+              {row(
+                entry,
+                (patch) => onChange(replace(entries, i, patch)),
+                i > 0,
+                <Remove
+                  what={removes}
+                  list={entries}
+                  i={i}
+                  onChange={onChange}
+                />,
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+function Remove<T>({
+  what,
+  list,
+  i,
+  onChange,
+}: {
+  what: string
+  list: T[]
+  i: number
+  onChange: (next: T[]) => void
+}) {
+  return (
+    <IconButton
+      icon={Trash2}
+      variant="subtle"
+      aria-label={`Remove ${what} ${i + 1}`}
+      onClick={() => onChange(list.filter((_, j) => j !== i))}
+    />
   )
 }
 
@@ -192,113 +324,75 @@ function PeopleCard({
   roles?: string[]
   onChange: (next: Party[]) => void
 }) {
-  const contributor = roles !== undefined
   return (
-    <Card
+    <EntriesCard
       title={title}
-      count={people.length}
-      action={
-        <Button
-          size="sm"
-          onClick={() =>
-            onChange([
-              ...people,
-              contributor
-                ? { ...NEW_PERSON, role: roles[0] ?? '' }
-                : NEW_PERSON,
-            ])
-          }
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" /> Add
-        </Button>
-      }
-    >
-      {people.length === 0 ? (
-        <p className="text-sm text-fg-muted">None yet.</p>
-      ) : (
-        <ul className="divide-y divide-border text-sm">
-          {people.map((p, i) => (
-            <li key={i} className="space-y-2 py-3 first:pt-0 last:pb-0">
-              <div className="flex items-end gap-2">
-                <SelectField
-                  label="Kind"
-                  hideLabel={i > 0}
-                  value={p.type}
-                  onValue={(v) =>
-                    onChange(
-                      replace(people, i, {
-                        type: v as Party['type'],
-                      }),
-                    )
-                  }
-                >
-                  <option value="person">Person</option>
-                  <option value="organisation">Organisation</option>
-                </SelectField>
-                {p.type === 'person' ? (
-                  <>
-                    <TextField
-                      label="Given names"
-                      hideLabel={i > 0}
-                      value={p.given ?? ''}
-                      onValue={(v) =>
-                        onChange(replace(people, i, { given: v }))
-                      }
-                    />
-                    <TextField
-                      label="Family name"
-                      hideLabel={i > 0}
-                      value={p.family ?? ''}
-                      onValue={(v) =>
-                        onChange(replace(people, i, { family: v }))
-                      }
-                    />
-                    <TextField
-                      label="ORCID"
-                      hideLabel={i > 0}
-                      info="e.g. 0000-0002-1825-0097"
-                      value={p.orcid ?? ''}
-                      onValue={(v) =>
-                        onChange(replace(people, i, { orcid: v }))
-                      }
-                    />
-                  </>
-                ) : (
-                  <TextField
-                    label="Name"
-                    hideLabel={i > 0}
-                    value={p.name ?? ''}
-                    onValue={(v) => onChange(replace(people, i, { name: v }))}
-                  />
-                )}
-                {roles !== undefined && (
-                  <SelectField
-                    label="Role"
-                    hideLabel={i > 0}
-                    value={p.role ?? ''}
-                    onValue={(v) => onChange(replace(people, i, { role: v }))}
-                  >
-                    <Options of={roles} />
-                  </SelectField>
-                )}
-                <IconButton
-                  icon={Trash2}
-                  variant="subtle"
-                  aria-label={`Remove ${title.toLowerCase()} ${i + 1}`}
-                  onClick={() => onChange(people.filter((_, j) => j !== i))}
+      entries={people}
+      added={roles ? { ...NEW_PERSON, role: roles[0] ?? '' } : NEW_PERSON}
+      removes={title.toLowerCase()}
+      rowClass="space-y-2"
+      onChange={onChange}
+      row={(p, set, hideLabel, remove) => (
+        <>
+          <div className="flex items-end gap-2">
+            <SelectField
+              label="Kind"
+              hideLabel={hideLabel}
+              value={p.type}
+              onValue={(v) => set({ type: v as Party['type'] })}
+            >
+              <option value="person">Person</option>
+              <option value="organisation">Organisation</option>
+            </SelectField>
+            {p.type === 'person' ? (
+              <>
+                <TextField
+                  label="Given names"
+                  hideLabel={hideLabel}
+                  value={p.given ?? ''}
+                  onValue={(given) => set({ given })}
                 />
-              </div>
-              <Affiliations
-                list={p.affiliations ?? []}
-                onChange={(affiliations) =>
-                  onChange(replace(people, i, { affiliations }))
-                }
+                <TextField
+                  label="Family name"
+                  hideLabel={hideLabel}
+                  value={p.family ?? ''}
+                  onValue={(family) => set({ family })}
+                />
+                <TextField
+                  label="ORCID"
+                  hideLabel={hideLabel}
+                  info="e.g. 0000-0002-1825-0097"
+                  value={p.orcid ?? ''}
+                  onValue={(orcid) => set({ orcid })}
+                />
+              </>
+            ) : (
+              <TextField
+                label="Name"
+                hideLabel={hideLabel}
+                value={p.name ?? ''}
+                onValue={(name) => set({ name })}
               />
-            </li>
-          ))}
-        </ul>
+            )}
+            {roles && (
+              <SelectField
+                label="Role"
+                hideLabel={hideLabel}
+                value={p.role ?? ''}
+                onValue={(role) => set({ role })}
+              >
+                <Options of={roles} />
+              </SelectField>
+            )}
+            {remove}
+          </div>
+          <Affiliations
+            list={p.affiliations ?? []}
+            onChange={(affiliations) => set({ affiliations })}
+          />
+        </>
       )}
-    </Card>
+    />
   )
 }
 
@@ -316,20 +410,15 @@ function Affiliations({
           <TextField
             label="Works at"
             value={a.name}
-            onValue={(v) => onChange(replace(list, i, { name: v }))}
+            onValue={(name) => onChange(replace(list, i, { name }))}
           />
           <TextField
             label="ROR id"
             info="e.g. https://ror.org/02mhbdp94"
             value={a.ror ?? ''}
-            onValue={(v) => onChange(replace(list, i, { ror: v }))}
+            onValue={(ror) => onChange(replace(list, i, { ror }))}
           />
-          <IconButton
-            icon={Trash2}
-            variant="subtle"
-            aria-label={`Remove affiliation ${i + 1}`}
-            onClick={() => onChange(list.filter((_, j) => j !== i))}
-          />
+          <Remove what="affiliation" list={list} i={i} onChange={onChange} />
         </div>
       ))}
       <Button
@@ -343,162 +432,17 @@ function Affiliations({
   )
 }
 
-function FundingCard({
-  funding,
-  onChange,
-}: {
-  funding: Funding[]
-  onChange: (next: Funding[]) => void
-}) {
-  return (
-    <Card
-      title="Funding"
-      count={funding.length}
-      action={
-        <Button
-          size="sm"
-          onClick={() => onChange([...funding, { funder_name: '' }])}
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" /> Add
-        </Button>
-      }
-    >
-      {funding.length === 0 ? (
-        <p className="text-sm text-fg-muted">None yet.</p>
-      ) : (
-        <ul className="divide-y divide-border text-sm">
-          {funding.map((f, i) => (
-            <li
-              key={i}
-              className="flex items-end gap-2 py-3 first:pt-0 last:pb-0"
-            >
-              <TextField
-                label="Funder"
-                hideLabel={i > 0}
-                value={f.funder_name}
-                onValue={(v) =>
-                  onChange(replace(funding, i, { funder_name: v }))
-                }
-              />
-              <TextField
-                label="Funder id"
-                hideLabel={i > 0}
-                info="A ROR id or a Crossref Funder ID (10.13039/...)."
-                value={f.funder_id ?? ''}
-                onValue={(v) => onChange(replace(funding, i, { funder_id: v }))}
-              />
-              <TextField
-                label="Grant number"
-                hideLabel={i > 0}
-                value={f.award_number ?? ''}
-                onValue={(v) =>
-                  onChange(replace(funding, i, { award_number: v }))
-                }
-              />
-              <TextField
-                label="Grant title"
-                hideLabel={i > 0}
-                value={f.award_title ?? ''}
-                onValue={(v) =>
-                  onChange(replace(funding, i, { award_title: v }))
-                }
-              />
-              <TextField
-                label="Grant address"
-                hideLabel={i > 0}
-                value={f.award_uri ?? ''}
-                onValue={(v) => onChange(replace(funding, i, { award_uri: v }))}
-              />
-              <IconButton
-                icon={Trash2}
-                variant="subtle"
-                aria-label={`Remove funding ${i + 1}`}
-                onClick={() => onChange(funding.filter((_, j) => j !== i))}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  )
-}
-
-function RelatedCard({
-  related,
-  relations,
-  schemes,
-  onChange,
-}: {
-  related: RelatedIdentifier[]
-  relations: string[]
-  schemes: string[]
-  onChange: (next: RelatedIdentifier[]) => void
-}) {
-  return (
-    <Card
-      title="Related works"
-      count={related.length}
-      info="Papers, data or software this data relates to."
-      action={
-        <Button
-          size="sm"
-          onClick={() =>
-            onChange([
-              ...related,
-              { relation: 'IsSupplementTo', identifier: '', scheme: 'DOI' },
-            ])
-          }
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" /> Add
-        </Button>
-      }
-    >
-      {related.length === 0 ? (
-        <p className="text-sm text-fg-muted">None yet.</p>
-      ) : (
-        <ul className="divide-y divide-border text-sm">
-          {related.map((r, i) => (
-            <li
-              key={i}
-              className="flex items-end gap-2 py-3 first:pt-0 last:pb-0"
-            >
-              <SelectField
-                label="This data"
-                hideLabel={i > 0}
-                value={r.relation}
-                onValue={(v) => onChange(replace(related, i, { relation: v }))}
-              >
-                <Options of={relations} />
-              </SelectField>
-              <SelectField
-                label="Kind of id"
-                hideLabel={i > 0}
-                value={r.scheme}
-                onValue={(v) => onChange(replace(related, i, { scheme: v }))}
-              >
-                <Options of={schemes} />
-              </SelectField>
-              <TextField
-                label="Identifier"
-                hideLabel={i > 0}
-                value={r.identifier}
-                onValue={(v) =>
-                  onChange(replace(related, i, { identifier: v }))
-                }
-              />
-              <IconButton
-                icon={Trash2}
-                variant="subtle"
-                aria-label={`Remove related work ${i + 1}`}
-                onClick={() => onChange(related.filter((_, j) => j !== i))}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  )
-}
+const FUNDING: { key: keyof Funding; label: string; info?: string }[] = [
+  { key: 'funder_name', label: 'Funder' },
+  {
+    key: 'funder_id',
+    label: 'Funder id',
+    info: 'A ROR id or a Crossref Funder ID (10.13039/...).',
+  },
+  { key: 'award_number', label: 'Grant number' },
+  { key: 'award_title', label: 'Grant title' },
+  { key: 'award_uri', label: 'Grant address' },
+]
 
 const OTHER = ''
 

@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import { useQuery } from '@tanstack/react-query'
 import { dbApi } from '../api/db'
 import { useAction } from './useAction'
@@ -42,15 +43,11 @@ export const usePreflightMove = () => useAction(dbApi.preflightMove)
 export const useStartMove = () => useAction(dbApi.startMove)
 
 /** Polls a running move every half second, and stops once it has ended. */
-export function useMoveJob(id: string | null) {
-  return useQuery({
-    queryKey: ['db', 'move', id],
-    queryFn: () => dbApi.getMove(id!),
-    enabled: !!id,
+export const useMoveJob = (id: string | null) =>
+  useAsked(['db', 'move'], id, dbApi.getMove, {
     refetchInterval: (query) =>
       query.state.data && query.state.data.status !== 'running' ? false : 500,
   })
-}
 
 export const useCancelMove = () => useAction(dbApi.cancelMove)
 

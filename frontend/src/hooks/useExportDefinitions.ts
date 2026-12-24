@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import { useQuery } from '@tanstack/react-query'
 import {
   exportDefinitionsApi,
@@ -10,24 +11,13 @@ const DEFINITIONS = ['export-definitions']
 const AVAILABLE = ['file-access', 'definitions']
 
 /** The exports saved with one schema. */
-export function useExportDefinitions(schema: string | undefined) {
-  return useQuery({
-    queryKey: [...DEFINITIONS, schema],
-    queryFn: () => exportDefinitionsApi.list(schema!),
-    enabled: !!schema,
-  })
-}
+export const useExportDefinitions = (schema: string | undefined) =>
+  useAsked(DEFINITIONS, schema, exportDefinitionsApi.list)
 
 /** The exports to offer on a record of a schema, or on a collection. */
-export function useAvailableExports(
+export const useAvailableExports = (
   where: { schema: string } | { collection: string } | null,
-) {
-  return useQuery({
-    queryKey: [...AVAILABLE, where],
-    queryFn: () => exportDefinitionsApi.available(where!),
-    enabled: where !== null,
-  })
-}
+) => useAsked(AVAILABLE, where, exportDefinitionsApi.available)
 
 /** Every saved export, whatever schema it is saved with. */
 export function useAllExports() {

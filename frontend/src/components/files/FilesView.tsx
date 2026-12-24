@@ -47,6 +47,7 @@ import {
   Pagination,
   TriggerPopover,
   useToast,
+  type Tone,
 } from '../ui'
 import { ProgressBar } from '../ui/ProgressBar'
 import { describeSyncProgress } from '../../utils/syncProgress'
@@ -319,6 +320,44 @@ export function FilesView({
   )
 }
 
+/** Chips that each narrow the list to one thing: a click picks it, another
+ * (or `all`) lists everything again. Nothing when there is nothing to pick. */
+function ChipFilter({
+  label,
+  all,
+  of,
+  value,
+  onChange,
+}: {
+  label: string
+  all?: string
+  of: { value: string; tone: Tone; text: string; why?: string }[]
+  value: string
+  onChange: (value: string) => void
+}) {
+  if (of.length === 0) return null
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label={label}>
+      {all && (
+        <Chip selected={!value} onClick={() => onChange('')}>
+          {all}
+        </Chip>
+      )}
+      {of.map((c) => (
+        <Chip
+          key={`${c.tone}:${c.value}`}
+          selected={value === c.value}
+          onClick={() => onChange(value === c.value ? '' : c.value)}
+          title={c.why || undefined}
+        >
+          <StatusDot tone={c.tone} />
+          {c.text}
+        </Chip>
+      ))}
+    </div>
+  )
+}
+
 /** A file's state on a host: nothing when it is there, else what is wrong in
  * plain words (never a drive, bucket or server). */
 function HostedFileStatus({ file }: { file: ListedFile }) {
@@ -365,20 +404,17 @@ function HostedStatus({
       files: count('unreachable'),
     },
   ].filter((p) => p.files > 0)
-  if (parts.length === 0) return null
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
-      {parts.map((p) => (
-        <Chip
-          key={p.place}
-          selected={value === p.place}
-          onClick={() => onChange(value === p.place ? '' : p.place)}
-        >
-          <StatusDot tone="attention" />
-          {p.label} · {p.files.toLocaleString()}
-        </Chip>
-      ))}
-    </div>
+    <ChipFilter
+      label="Status"
+      value={value}
+      onChange={onChange}
+      of={parts.map((p) => ({
+        value: p.place,
+        tone: 'attention',
+        text: `${p.label} · ${p.files.toLocaleString()}`,
+      }))}
+    />
   )
 }
 
@@ -529,29 +565,25 @@ function Places({
   onChange: (place: string) => void
 }) {
   const name = useVolumeLabel()
-  if (summary.length === 0) return null
   const files = summary.reduce((n, p) => n + p.files, 0)
   const bytes = summary.reduce((n, p) => n + p.bytes, 0)
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Where">
-      <Chip selected={!value} onClick={() => onChange('')}>
-        All · {files.toLocaleString()} · {formatSize(bytes)}
-      </Chip>
-      {summary.map((p) => (
-        <Chip
-          key={`${p.kind}:${p.place}`}
-          selected={value === p.place}
-          onClick={() => onChange(value === p.place ? '' : p.place)}
-          title={[p.reason, p.fix].filter(Boolean).join(' ') || undefined}
-        >
-          <StatusDot tone={PLACE_TONE[p.kind]} />
-          {placeLabel(p, name)} · {p.files.toLocaleString()}
-          {p.kind !== 'server' && p.kind !== 'missing'
+    <ChipFilter
+      label="Where"
+      all={`All · ${files.toLocaleString()} · ${formatSize(bytes)}`}
+      value={value}
+      onChange={onChange}
+      of={summary.map((p) => ({
+        value: p.place,
+        tone: PLACE_TONE[p.kind],
+        text: `${placeLabel(p, name)} · ${p.files.toLocaleString()}${
+          p.kind !== 'server' && p.kind !== 'missing'
             ? ` · ${formatSize(p.bytes)}`
-            : ''}
-        </Chip>
-      ))}
-    </div>
+            : ''
+        }`,
+        why: [p.reason, p.fix].filter(Boolean).join(' '),
+      }))}
+    />
   )
 }
 
@@ -573,24 +605,17 @@ function OnServer({
   value: string
   onChange: (state: string) => void
 }) {
-  if (counts.length === 0) return null
   return (
-    <div
-      className="flex flex-wrap gap-2"
-      role="group"
-      aria-label="On the server"
-    >
-      {counts.map((c) => (
-        <Chip
-          key={c.state}
-          selected={value === c.state}
-          onClick={() => onChange(value === c.state ? '' : c.state)}
-        >
-          <StatusDot tone={c.state === 'sent' ? 'ok' : 'attention'} />
-          {SERVER_LABEL[c.state]} · {c.files.toLocaleString()}
-        </Chip>
-      ))}
-    </div>
+    <ChipFilter
+      label="On the server"
+      value={value}
+      onChange={onChange}
+      of={counts.map((c) => ({
+        value: c.state,
+        tone: c.state === 'sent' ? 'ok' : 'attention',
+        text: `${SERVER_LABEL[c.state]} · ${c.files.toLocaleString()}`,
+      }))}
+    />
   )
 }
 

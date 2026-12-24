@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import { useQuery } from '@tanstack/react-query'
 import { fileImportsApi, type ImportJob } from '../api/fileImports'
 import { useHasFeature } from './useFeatures'
@@ -18,17 +19,13 @@ export function useSavedImports() {
 }
 
 /** A scan, check, run or decision: polled while it runs. */
-export function useImportJob<R>(id: string | null) {
-  return useQuery({
-    queryKey: ['file-imports', 'job', id],
-    queryFn: () => fileImportsApi.job<R>(id!),
-    enabled: !!id,
+export const useImportJob = <R>(id: string | null) =>
+  useAsked(['file-imports', 'job'], id, fileImportsApi.job<R>, {
     refetchInterval: (q) =>
       (q.state.data as ImportJob<R> | undefined)?.status === 'running'
         ? 1000
         : false,
   })
-}
 
 export function useImportRun(id: string) {
   return useQuery({
