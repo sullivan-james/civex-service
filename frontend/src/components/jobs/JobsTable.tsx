@@ -1,5 +1,5 @@
 import { paging, sorting } from '../../lib/lists'
-import { pluralise } from '../../lib/utils'
+import { counted, pluralise } from '../../lib/utils'
 import { useCallback, useMemo, useState } from 'react'
 import { useListParams } from '../../hooks/useListParams'
 import { useBulkSelection } from '../../hooks/useBulkSelection'
@@ -437,7 +437,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
       )}
       {confirmDelete && (
         <ConfirmDialog
-          title={`Delete ${deleteCount.toLocaleString()} ${deleteCount === 1 ? 'run' : 'runs'}`}
+          title={`Delete ${counted(deleteCount, 'run')}`}
           body={
             <p>
               A waiting run never starts, a running one stops before its next
@@ -459,7 +459,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
       )}
       {confirmAll && narrowed && (
         <ConfirmDialog
-          title={`Re-run ${total.toLocaleString()} ${total === 1 ? 'run' : 'runs'}`}
+          title={`Re-run ${counted(total, 'run')}`}
           body={
             <p>
               Queues a new run of each of the {total.toLocaleString()} runs that
@@ -529,8 +529,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
           role="status"
           className="flex flex-wrap items-center gap-2 text-sm text-fg-muted"
         >
-          Queued {outcome.started.length} run
-          {outcome.started.length === 1 ? '' : 's'}.
+          Queued {pluralise(outcome.started.length, 'run')}.
           {outcome.skipped.length > 0 &&
             ` ${outcome.skipped.length} couldn't be repeated: ${[
               ...new Set(outcome.skipped.map((k) => k.reason)),

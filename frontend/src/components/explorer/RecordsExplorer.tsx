@@ -1,3 +1,4 @@
+import type { Schema } from '../../api/schemas'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { hostRelease } from '../../utils/host'
@@ -100,7 +101,7 @@ import type { NavTarget } from '../../utils/pins'
 import { applyExplorerPatch, viewPatch } from '../../utils/explorerState'
 import { ancestorSchemas } from '../../utils/hierarchy'
 import { errorMessage } from '../../lib/errors'
-import { pluralise } from '../../lib/utils'
+import { counted, pluralise } from '../../lib/utils'
 import { displayLabel } from '../../utils/naming'
 import { useHasFeature } from '../../hooks/useFeatures'
 
@@ -187,6 +188,10 @@ export function RecordsExplorer({
     JSON.stringify([listedName, x.rootId, x.query, state.page, state.pageSize]),
   )
   const { selected, allMatching } = picked
+  /** The records ticked, as an action on them is sent. */
+  const chosen = allMatching
+    ? { query: x.query, collection: dataset ?? '' }
+    : { ids: [...selected] }
   // The same records, as their files (and those of everything beneath them):
   // one set of filters for both, held in the address like the rest.
   const [params, setParams] = useSearchParams()
@@ -550,13 +555,7 @@ export function RecordsExplorer({
 
   const deleteStageId = useProgressId(confirmDelete)
   const deletePreview = useDeletePreview(
-    confirmDelete && dataset
-      ? selectionBody(
-          allMatching
-            ? { query: x.query, collection: dataset }
-            : { ids: [...selected] },
-        )
-      : null,
+    confirmDelete && dataset ? selectionBody(chosen) : null,
     deleteStageId,
   )
   const deleteStage = useProgressWatch(
@@ -604,6 +603,11 @@ export function RecordsExplorer({
   // One way to create anything: a single New menu. What is being listed comes
   // first (under the record being browsed when that is its parent), then the
   // other places a record can start, then import.
+  const startItem = (s: Schema, parent?: string): MenuItem => ({
+    label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
+    icon: Plus,
+    to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, ...(parent && { parent }) })}`,
+  })
   const newItems: MenuItem[] = dataset
     ? [
         ...(listed
@@ -615,16 +619,8 @@ export function RecordsExplorer({
               },
             ]
           : []),
-        ...childStarters.map((s) => ({
-          label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
-          icon: Plus,
-          to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, parent: x.rootId! })}`,
-        })),
-        ...otherStarters.map((s) => ({
-          label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
-          icon: Plus,
-          to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name })}`,
-        })),
+        ...childStarters.map((s) => startItem(s, x.rootId!)),
+        ...otherStarters.map((s) => startItem(s)),
         // Inside a record there is no spreadsheet to put in: an import is of
         // records at the top of a collection.
         ...(x.rootId
@@ -1059,7 +1055,7 @@ export function RecordsExplorer({
                             : plural(listedLabel)}
                         </p>
                       )}
-                      {listed && !!issuesFound && !showChecks && !showFiles && (
+                      {listed && !!issuesFound && !aside && (
                         // A fact beside the count: nothing is shown when all is well.
                         <Button
                           size="sm"
@@ -1067,8 +1063,7 @@ export function RecordsExplorer({
                           onClick={() => setShow('checks')}
                         >
                           <AlertTriangle size={14} className="text-attention" />
-                          {issuesFound.toLocaleString()}{' '}
-                          {issuesFound === 1 ? 'problem' : 'problems'}
+                          {counted(issuesFound, 'problem')}
                         </Button>
                       )}
                       {/* Beside the count of the records whose columns they are. */}
@@ -1085,11 +1080,10 @@ export function RecordsExplorer({
                           }
                         >
                           <MessageSquare size={14} />
-                          {openNotes.toLocaleString()}{' '}
-                          {openNotes === 1 ? 'open note' : 'open notes'}
+                          {counted(openNotes, 'open note')}
                         </Button>
                       )}
-                      {(showChecks || showFiles) && (
+                      {aside && (
                         <Button
                           size="sm"
                           variant="link"
@@ -1202,11 +1196,7 @@ export function RecordsExplorer({
                               {dataset && !(allKinds && allMatching) && (
                                 <BulkRunWorkflow
                                   workflows={runnable}
-                                  selection={
-                                    allMatching
-                                      ? { query: x.query, collection: dataset }
-                                      : { ids: [...selected] }
-                                  }
+                                  selection={chosen}
                                   count={bulkCount}
                                 />
                               )}
@@ -1388,11 +1378,7 @@ export function RecordsExplorer({
 
       {moving && dataset && (listed || allKinds) && (
         <MoveRecordsDialog
-          selection={
-            allMatching
-              ? { query: x.query, collection: dataset }
-              : { ids: [...selected] }
-          }
+          selection={chosen}
           count={bulkCount}
           listed={listed}
           schemas={x.schemas}
@@ -1404,11 +1390,7 @@ export function RecordsExplorer({
 
       {editing && dataset && listed && (
         <BulkEditDialog
-          selection={
-            allMatching
-              ? { query: x.query, collection: dataset }
-              : { ids: [...selected] }
-          }
+          selection={chosen}
           count={bulkCount}
           listed={listed}
           onClose={() => setEditing(false)}
