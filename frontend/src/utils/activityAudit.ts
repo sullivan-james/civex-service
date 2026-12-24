@@ -1,5 +1,4 @@
 import type { AuditEvent, AuditLogEntry, AuditPart } from '../api/audit'
-import { describeAuditEntry as describeCollectionEntry } from './collectionAudit'
 import { describeAuditEntry as describeRecordEntry } from './recordAudit'
 import {
   describeAuditEntry as describeSchemaEntry,
@@ -14,9 +13,8 @@ export function describeAnyAuditEntry(entry: AuditLogEntry): AuditSummary {
       return describeRecordEntry(entry)
     case 'schema':
     case 'field':
-      return describeSchemaEntry(entry)
     case 'dataset':
-      return describeCollectionEntry(entry)
+      return describeSchemaEntry(entry)
     case 'dashboard':
       return { title: 'Analytics page edited', detail: null }
     case 'note':
@@ -152,55 +150,33 @@ function describeEvent(event: AuditEvent): AuditSummary {
   if (event.entry) return describeAnyAuditEntry(event.entry)
   const batch = event.batch!
   const total = event.parts.reduce((n, p) => n + p.count, 0)
-  const items = (n: number) =>
-    `${n.toLocaleString()} ${n === 1 ? 'item' : 'items'}`
-  switch (batch.kind) {
-    case 'import':
-      return {
-        title: `Imported ${batch.label ?? 'data'}`,
-        detail: describeParts(event.parts),
-      }
-    case 'workflow':
-      return {
-        title: `Workflow “${batch.label ?? 'run'}” made ${items(total)} changes`,
-        detail: describeParts(event.parts),
-      }
-    case 'undo':
-      return {
-        title: batch.label ?? `Undid ${items(total)}`,
-        detail: describeParts(event.parts),
-      }
-    case 'delete':
-      return {
-        title: `Deleted ${describeParts(event.parts).replace(/ deleted/g, '')}`,
-        detail: null,
-      }
-    case 'restore':
-      return {
-        title: `Restored ${describeParts(event.parts).replace(/ restored/g, '')}`,
-        detail: null,
-      }
-    case 'purge':
-      return {
-        title: `Permanently deleted ${describeParts(event.parts).replace(/ permanently deleted/g, '')}`,
-        detail: null,
-      }
-    case 'move':
-      return {
-        title: `Moved ${describeParts(event.parts).replace(/ updated/g, '')}`,
-        detail: null,
-      }
-    case 'edit':
-      return {
-        title: `Edited ${describeParts(event.parts).replace(/ updated/g, '')}`,
-        detail: batch.label ? `Changed ${batch.label}` : null,
-      }
-    default:
-      return {
-        title: `${batch.kind} (${items(total)})`,
-        detail: describeParts(event.parts),
-      }
+  const items = `${total.toLocaleString()} ${total === 1 ? 'item' : 'items'}`
+  const parts = describeParts(event.parts)
+  const verb = VERBS[batch.kind]
+  if (verb)
+    return {
+      title: `${verb} ${parts.split(` ${PAST[batch.kind] ?? PAST.update}`).join('')}`,
+      detail:
+        batch.kind === 'edit' && batch.label ? `Changed ${batch.label}` : null,
+    }
+  const titles: Record<string, string> = {
+    import: `Imported ${batch.label ?? 'data'}`,
+    workflow: `Workflow “${batch.label ?? 'run'}” made ${items} changes`,
+    undo: batch.label ?? `Undid ${items}`,
   }
+  return {
+    title: titles[batch.kind] ?? `${batch.kind} (${items})`,
+    detail: parts,
+  }
+}
+
+/** Batches titled by what they did, so the parts needn't say it again. */
+const VERBS: Record<string, string> = {
+  delete: 'Deleted',
+  restore: 'Restored',
+  purge: 'Permanently deleted',
+  move: 'Moved',
+  edit: 'Edited',
 }
 
 /** A note's entry in words: added, replied, edited, resolved, reopened,
