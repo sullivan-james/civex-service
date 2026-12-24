@@ -3,7 +3,6 @@ import { counted } from '../../lib/utils'
 import { useRevertAfter, useRevertAfterPlan } from '../../hooks/useAudit'
 import type { AuditEventQuery } from '../../api/audit'
 import { formatTimestamp } from '../../utils/dates'
-import { FormDialog, Spinner } from '../ui'
 
 /** Roll back to a point: everything written after this line, by anyone and
  * narrowed by the page's filters, is undone as one new event. Edits made

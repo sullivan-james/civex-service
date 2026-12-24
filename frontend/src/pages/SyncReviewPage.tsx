@@ -1,3 +1,4 @@
+import { withRange } from '../hooks/useRangeSelect'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import type {
@@ -301,20 +302,8 @@ export default function SyncReviewPage() {
           selection={{
             selected,
             onToggle: (id) =>
-              setSelected((s) => {
-                const next = new Set(s)
-                if (!next.delete(id)) next.add(id)
-                return next
-              }),
-            onSetMany: (ids, on) =>
-              setSelected((s) => {
-                const next = new Set(s)
-                for (const id of ids) {
-                  if (on) next.add(id)
-                  else next.delete(id)
-                }
-                return next
-              }),
+              setSelected((s) => withRange(s, [id], !s.has(id))),
+            onSetMany: (ids, on) => setSelected((s) => withRange(s, ids, on)),
             onToggleAll: () =>
               setSelected((s) =>
                 s.size === items.length

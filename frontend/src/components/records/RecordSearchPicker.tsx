@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ComponentProps } from 'react'
 import { recordsApi, type CivexRecord } from '../../api/records'
 import { Chip, IconButton, Input, ListButton } from '../ui'
 import { CollectionMarker } from './CollectionMarker'
@@ -60,46 +60,67 @@ export function useRecordSearch(
   return { results, loading }
 }
 
-function ResultsDropdown({
-  currentCollection,
+/** The text box and, while it has focus, what was found for it. */
+function SearchBox({
+  schemaName,
+  placeholder,
+  onOpen,
+  open,
   loading,
   results,
-  emptyMessage,
   isSelected,
   onSelect,
-}: {
-  currentCollection: string | null
+  children,
+  ...input
+}: Omit<ComponentProps<typeof Input>, 'results' | 'onSelect'> & {
+  schemaName: string
+  onOpen: (open: boolean) => void
+  open: boolean
   loading: boolean
   results: CivexRecord[]
-  emptyMessage: string
   isSelected: (id: string) => boolean
   onSelect: (record: CivexRecord) => void
 }) {
+  const currentCollection = useCollectionName()
   return (
-    <div className="absolute z-30 mt-1 w-full bg-canvas border border-border rounded-md shadow-sm max-h-48 overflow-y-auto text-sm">
-      {loading && <div className="px-3 py-2 text-fg-muted">Loading…</div>}
-      {!loading && results.length === 0 && (
-        <div className="px-3 py-2 text-fg-muted italic">{emptyMessage}</div>
+    <>
+      <Input
+        type="text"
+        onFocus={() => onOpen(true)}
+        onBlur={() => setTimeout(() => onOpen(false), 150)}
+        placeholder={placeholder ?? `Search ${schemaName} records…`}
+        {...input}
+      />
+      {children}
+      {open && (
+        <div className="absolute z-30 mt-1 w-full bg-canvas border border-border rounded-md shadow-sm max-h-48 overflow-y-auto text-sm">
+          {loading && <div className="px-3 py-2 text-fg-muted">Loading…</div>}
+          {!loading && results.length === 0 && (
+            <div className="px-3 py-2 text-fg-muted italic">
+              No records found
+            </div>
+          )}
+          {results.map((record) => (
+            <ListButton
+              key={record.id}
+              onMouseDown={() => onSelect(record)}
+              disabled={isSelected(record.id)}
+              className="truncate"
+            >
+              <span className="font-mono text-xs text-fg-muted">
+                {record.id.slice(0, 8)}
+              </span>
+              {record.natural_name && (
+                <span className="ml-2 text-fg">{record.natural_name}</span>
+              )}
+              {record.collection && record.collection !== currentCollection && (
+                <CollectionMarker name={record.collection} />
+              )}
+            </ListButton>
+          ))}
+        </div>
       )}
-      {results.map((record) => (
-        <ListButton
-          key={record.id}
-          onMouseDown={() => onSelect(record)}
-          disabled={isSelected(record.id)}
-          className="truncate"
-        >
-          <span className="font-mono text-xs text-fg-muted">
-            {record.id.slice(0, 8)}
-          </span>
-          {record.natural_name && (
-            <span className="ml-2 text-fg">{record.natural_name}</span>
-          )}
-          {record.collection && record.collection !== currentCollection && (
-            <CollectionMarker name={record.collection} />
-          )}
-        </ListButton>
-      ))}
-    </div>
+    </>
   )
 }
 
@@ -140,7 +161,6 @@ export function RecordSearchPicker({
   // outside the default/unfiltered first page.
   const [fetchedRecord, setFetchedRecord] = useState<CivexRecord | null>(null)
   const { results, loading } = useRecordSearch(schemaName, search, collection)
-  const currentCollection = useCollectionName()
 
   const selectedRecord = value
     ? (results.find((r) => r.id === value) ??
@@ -161,10 +181,6 @@ export function RecordSearchPicker({
     }
   }, [value, selectedRecord])
 
-  function handleFocus() {
-    setOpen(true)
-  }
-
   function handleSelect(record: CivexRecord) {
     onChange(record.id)
     setOpen(false)
@@ -184,43 +200,38 @@ export function RecordSearchPicker({
 
   return (
     <div className={`relative ${className ?? ''}`}>
-      <Input
+      <SearchBox
+        schemaName={schemaName}
+        open={open}
+        onOpen={setOpen}
+        loading={loading}
+        results={results}
+        onSelect={handleSelect}
+        isSelected={(id) => id === value}
         id={id}
         aria-describedby={ariaDescribedby}
         aria-label={ariaLabel}
         aria-invalid={ariaInvalid}
         required={required}
         aria-required={required}
-        type="text"
         value={displayValue}
         onChange={(e) => {
           setSearch(e.target.value)
           onChange(undefined)
           setOpen(true)
         }}
-        onFocus={handleFocus}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder={placeholder ?? `Search ${schemaName} records…`}
+        placeholder={placeholder}
         className={value ? 'w-full pr-8' : 'w-full'}
-      />
-      {value && (
-        <IconButton
-          icon={X}
-          onMouseDown={handleClear}
-          className="absolute right-1 top-1/2 -translate-y-1/2"
-          aria-label="Clear selection"
-        />
-      )}
-      {open && (
-        <ResultsDropdown
-          currentCollection={currentCollection}
-          loading={loading}
-          results={results}
-          emptyMessage="No records found"
-          isSelected={(id) => id === value}
-          onSelect={handleSelect}
-        />
-      )}
+      >
+        {value && (
+          <IconButton
+            icon={X}
+            onMouseDown={handleClear}
+            className="absolute right-1 top-1/2 -translate-y-1/2"
+            aria-label="Clear selection"
+          />
+        )}
+      </SearchBox>
     </div>
   )
 }
@@ -252,7 +263,6 @@ export function MultiRecordSearchPicker({
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
   const { results, loading } = useRecordSearch(schemaName, search)
-  const currentCollection = useCollectionName()
 
   const resultLabels = useMemo(
     () => Object.fromEntries(results.map((r) => [r.id, recordLabel(r)])),
@@ -314,32 +324,26 @@ export function MultiRecordSearchPicker({
           ))}
         </div>
       )}
-      <Input
+      <SearchBox
+        schemaName={schemaName}
+        open={open}
+        onOpen={setOpen}
+        loading={loading}
+        results={results}
+        onSelect={handleSelect}
+        isSelected={(recordId) => value.includes(recordId)}
         id={id}
         aria-describedby={ariaDescribedby}
         aria-label={ariaLabel}
         aria-invalid={ariaInvalid}
-        type="text"
         value={search}
         onChange={(e) => {
           setSearch(e.target.value)
           setOpen(true)
         }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder={placeholder ?? `Search ${schemaName} records…`}
+        placeholder={placeholder}
         className="w-full"
       />
-      {open && (
-        <ResultsDropdown
-          currentCollection={currentCollection}
-          loading={loading}
-          results={results}
-          emptyMessage="No records found"
-          isSelected={(recordId) => value.includes(recordId)}
-          onSelect={handleSelect}
-        />
-      )}
     </div>
   )
 }

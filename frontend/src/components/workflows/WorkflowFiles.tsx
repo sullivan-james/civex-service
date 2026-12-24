@@ -87,7 +87,6 @@ export function WorkflowFilesProvider({
       setFailure,
       refresh: () => setTick((t) => t + 1),
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listed, bins, scripts, folder, failure])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

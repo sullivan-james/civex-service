@@ -2,7 +2,7 @@ import { UndoPlanDialog } from './UndoPlanDialog'
 import { counted } from '../../lib/utils'
 import { useState } from 'react'
 import { useBatchRevertPlan, useRevertBatch } from '../../hooks/useAudit'
-import { FormDialog, Checkbox, Spinner } from '../ui'
+import { Checkbox } from '../ui'
 
 /** Undo a bulk edit as the one thing it was: every record it changed gets its
  * old values back, each judged as a single revert would judge it. Says what

@@ -49,15 +49,17 @@ type FieldFormProps = {
   | { mode: 'edit'; field: SchemaField }
 )
 
+/** Whether a rule says something. */
+const isSaid = (v: unknown) =>
+  v !== undefined &&
+  v !== null &&
+  v !== '' &&
+  !(Array.isArray(v) && v.length === 0)
+
 /** Keep only the rules that say something. */
 function tidy(rules: Rules): Rules | undefined {
-  const out: Rules = {}
-  for (const [k, v] of Object.entries(rules)) {
-    if (v === undefined || v === null || v === '') continue
-    if (Array.isArray(v) && v.length === 0) continue
-    out[k] = v
-  }
-  return Object.keys(out).length ? out : undefined
+  const said = Object.entries(rules).filter(([, v]) => isSaid(v))
+  return said.length ? Object.fromEntries(said) : undefined
 }
 
 /** One field's identity and rules. What can be set comes from the server's
@@ -183,7 +185,6 @@ export function FieldForm(props: FieldFormProps) {
       addField.mutate(body, { onSuccess: (f) => onDone(f.name) })
     } else {
       const trimmedName = name.trim()
-      const trimmedLabel = label.trim()
       // '' clears one; undefined leaves it untouched.
       const changed = (now: string, was: string | null | undefined) =>
         now.trim() !== (was ?? '') ? now.trim() : undefined
@@ -191,11 +192,7 @@ export function FieldForm(props: FieldFormProps) {
         {
           fieldName: props.field.name,
           rename: trimmedName !== props.field.name ? trimmedName : undefined,
-          // '' clears the label; undefined leaves it untouched.
-          label:
-            trimmedLabel !== (props.field.label ?? '')
-              ? trimmedLabel
-              : undefined,
+          label: changed(label, props.field.label),
           description: changed(description, props.field.description),
           term: changed(term, props.field.term),
           required,
@@ -210,17 +207,8 @@ export function FieldForm(props: FieldFormProps) {
   // choice's values, a quantity's unit, a link's target) is part of the kind
   // and shows inline; on an existing field, so does any rule already set.
   // Everything else waits behind "More rules".
-  const isSet = (key: string) => {
-    const v = rules[key]
-    return !(
-      v === undefined ||
-      v === null ||
-      v === '' ||
-      (Array.isArray(v) && v.length === 0)
-    )
-  }
   const leads = (key: string) =>
-    key === focus || (mode === 'edit' && isSet(key))
+    key === focus || (mode === 'edit' && isSaid(rules[key]))
   const all = descriptor?.restrictions ?? []
   const lead = all.filter((d) => leads(d.key))
   const more = all.filter((d) => !leads(d.key))

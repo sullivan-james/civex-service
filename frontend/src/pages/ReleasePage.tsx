@@ -634,12 +634,6 @@ function StorageDriveDialog({
   )
 }
 
-const KIND_WORDS: Record<ComparedKind, string> = {
-  added: 'added',
-  changed: 'changed',
-  removed: 'removed',
-}
-
 /** The release compared with the data now, record by record (never from
  * history, so every copy says the same): counts per collection, each opening
  * the records it means, and the schemas and fields changed since. A large
@@ -676,7 +670,7 @@ function Changes({ release }: { release: Release }) {
       <Button
         size="sm"
         variant="ghost"
-        title={`Show the ${pluralise(n, 'record')} ${KIND_WORDS[kind]}`}
+        title={`Show the ${pluralise(n, 'record')} ${kind}`}
         onClick={() => setPicked({ kind, collection })}
       >
         {n.toLocaleString()}
@@ -691,27 +685,19 @@ function Changes({ release }: { release: Release }) {
       render: (c) =>
         (c.collection ?? 'Gone') + (c.in_scope ? '' : ' (not in the release)'),
     },
-    {
-      key: 'added',
-      header: 'Added',
+    ...(
+      [
+        ['added', 'Added'],
+        ['changed', 'Changed'],
+        ['removed', 'Removed'],
+      ] as const
+    ).map(([kind, header]): DataTableColumn<CollectionComparison> => ({
+      key: kind,
+      header,
       align: 'right',
       rawCell: true,
-      render: (c) => count(c.added, 'added', c.collection_id),
-    },
-    {
-      key: 'changed',
-      header: 'Changed',
-      align: 'right',
-      rawCell: true,
-      render: (c) => count(c.changed, 'changed', c.collection_id),
-    },
-    {
-      key: 'removed',
-      header: 'Removed',
-      align: 'right',
-      rawCell: true,
-      render: (c) => count(c.removed, 'removed', c.collection_id),
-    },
+      render: (c) => count(c[kind], kind, c.collection_id),
+    })),
   ]
   const nothing =
     !data.added && !data.changed && !data.removed && !data.structure.length
@@ -726,7 +712,7 @@ function Changes({ release }: { release: Release }) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {(['added', 'changed', 'removed'] as const).map((k) => (
             <span key={k} className="flex items-center gap-1">
-              {count(data[k], k)} {KIND_WORDS[k]}
+              {count(data[k], k)} {k}
             </span>
           ))}
         </div>
@@ -808,7 +794,7 @@ function ComparedRecords({
   ]
   return (
     <Card
-      title={`Records ${KIND_WORDS[kind]}${collectionName ? ` in ${collectionName}` : ''}`}
+      title={`Records ${kind}${collectionName ? ` in ${collectionName}` : ''}`}
       action={
         <Button size="sm" onClick={onClose}>
           Close

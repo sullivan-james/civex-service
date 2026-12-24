@@ -282,6 +282,42 @@ export default function RecordDetailPage() {
     )
   }
 
+  const fieldValues = (
+    <UploadCollectionContext.Provider value={record.dataset_id}>
+      <div className="mb-3">
+        <RecordStorageSummary
+          recordId={record.id}
+          name={record.natural_name ?? record.id.slice(0, 8)}
+          filesHref={showContains ? '?show=files' : undefined}
+        />
+      </div>
+      <RecordFieldGrid
+        fields={foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields}
+        data={record.data}
+        computed={{
+          values: record.derived,
+          errors: record.formula_errors,
+        }}
+        referenceLabels={record.reference_labels}
+        referenceCollections={record.reference_collections}
+        onSave={saveField}
+        fileSaver={saveFile}
+        readOnly={
+          can('write_records', record.dataset_id)
+            ? undefined
+            : why('write_records')
+        }
+        errors={saveErrors}
+        onDismissError={() => updateRecord.reset()}
+        marked={conflictLayout.marked}
+        extra={(field) => clashView(field.name)}
+      />
+      {showDeleted && (
+        <DeletedFieldValues fields={record.deleted_fields ?? []} />
+      )}
+    </UploadCollectionContext.Provider>
+  )
+
   return (
     <CollectionTimeZone
       timeZone={collection?.timezone}
@@ -475,48 +511,7 @@ export default function RecordDetailPage() {
                     </Button>
                   )}
                 </header>
-                <div className="min-w-0 p-4">
-                  <UploadCollectionContext.Provider value={record.dataset_id}>
-                    <div className="mb-3">
-                      <RecordStorageSummary
-                        recordId={record.id}
-                        name={record.natural_name ?? record.id.slice(0, 8)}
-                        filesHref={showContains ? '?show=files' : undefined}
-                      />
-                    </div>
-                    <RecordFieldGrid
-                      stacked={false}
-                      fields={
-                        foldFields
-                          ? allFields.slice(0, FIELDS_FIRST)
-                          : allFields
-                      }
-                      data={record.data}
-                      computed={{
-                        values: record.derived,
-                        errors: record.formula_errors,
-                      }}
-                      referenceLabels={record.reference_labels}
-                      referenceCollections={record.reference_collections}
-                      onSave={saveField}
-                      fileSaver={saveFile}
-                      readOnly={
-                        can('write_records', record.dataset_id)
-                          ? undefined
-                          : why('write_records')
-                      }
-                      errors={saveErrors}
-                      onDismissError={() => updateRecord.reset()}
-                      marked={conflictLayout.marked}
-                      extra={(field) => clashView(field.name)}
-                    />
-                    {showDeleted && (
-                      <DeletedFieldValues
-                        fields={record.deleted_fields ?? []}
-                      />
-                    )}
-                  </UploadCollectionContext.Provider>
-                </div>
+                <div className="min-w-0 p-4">{fieldValues}</div>
               </section>
               <section
                 aria-label="Contains"
@@ -532,57 +527,7 @@ export default function RecordDetailPage() {
               </section>
             </div>
           ) : (
-            <div className="min-w-0">
-              <UploadCollectionContext.Provider value={record.dataset_id}>
-                <div className="mb-3">
-                  <RecordStorageSummary
-                    recordId={record.id}
-                    name={record.natural_name ?? record.id.slice(0, 8)}
-                    filesHref={showContains ? '?show=files' : undefined}
-                  />
-                </div>
-                <RecordFieldGrid
-                  stacked={!!(showContains && collection)}
-                  fields={
-                    foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields
-                  }
-                  data={record.data}
-                  computed={{
-                    values: record.derived,
-                    errors: record.formula_errors,
-                  }}
-                  referenceLabels={record.reference_labels}
-                  referenceCollections={record.reference_collections}
-                  onSave={saveField}
-                  fileSaver={saveFile}
-                  readOnly={
-                    can('write_records', record.dataset_id)
-                      ? undefined
-                      : why('write_records')
-                  }
-                  errors={saveErrors}
-                  onDismissError={() => updateRecord.reset()}
-                  marked={conflictLayout.marked}
-                  extra={(field) => clashView(field.name)}
-                />
-                {canFold && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="mt-2"
-                    aria-expanded={allFieldsShown}
-                    onClick={() => setAllFieldsShown((on) => !on)}
-                  >
-                    {allFieldsShown
-                      ? 'Show fewer'
-                      : `Show all ${allFields.length} fields`}
-                  </Button>
-                )}
-                {showDeleted && (
-                  <DeletedFieldValues fields={record.deleted_fields ?? []} />
-                )}
-              </UploadCollectionContext.Provider>
-            </div>
+            <div className="min-w-0">{fieldValues}</div>
           )}
         </TabPanel>
 

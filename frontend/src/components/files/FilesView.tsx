@@ -1,4 +1,4 @@
-import { sorting } from '../../lib/lists'
+import { paging, sorting } from '../../lib/lists'
 import { counted, pluralise } from '../../lib/utils'
 import { useState } from 'react'
 import { Link } from 'react-router'
@@ -299,15 +299,7 @@ export function FilesView({
             },
           ]}
         />
-        {total > list.size && (
-          <Pagination
-            page={list.page}
-            pageSize={list.size}
-            total={total}
-            onPage={(page) => list.set({ page })}
-            onPageSize={(size) => list.set({ size, page: 0 })}
-          />
-        )}
+        {total > list.size && <Pagination {...paging(list, total)} />}
       </div>
 
       {acting === 'free' && (
