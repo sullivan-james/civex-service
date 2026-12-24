@@ -272,7 +272,7 @@ class Licence:
         return self.name or self.spdx_id or ""
 
     def to_dict(self) -> dict[str, Any]:
-        return _compact({"spdx_id": self.spdx_id, "name": self.name, "url": self.url})
+        return _compact(dataclasses.asdict(self))
 
 
 def known_licence(spdx_id: str) -> str | None:
@@ -478,16 +478,7 @@ class Funding:
     award_uri: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return _compact(
-            {
-                "funder_name": self.funder_name,
-                "funder_id": self.funder_id,
-                "funder_id_type": self.funder_id_type,
-                "award_number": self.award_number,
-                "award_title": self.award_title,
-                "award_uri": self.award_uri,
-            }
-        )
+        return _compact(dataclasses.asdict(self))
 
 
 _FUNDING_KEYS = (

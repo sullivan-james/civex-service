@@ -386,13 +386,7 @@ class SyncBatchInfo:
     created_at: str  # ISO 8601
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": str(self.id),
-            "kind": self.kind,
-            "label": self.label,
-            "ref": self.ref,
-            "created_at": self.created_at,
-        }
+        return {**dataclasses.asdict(self), "id": str(self.id)}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> SyncBatchInfo:
@@ -788,24 +782,9 @@ class Hello:
     stores_files: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {
-            "protocol_version": self.protocol_version,
-            "stores_files": self.stores_files,
-            "project_id": str(self.project_id),
-            "head_seq": self.head_seq,
-            "empty": self.empty,
-            "seeded_by": self.seeded_by,
-            "device_name": self.device_name,
-            "counts": self.counts,
-            "feed_floor": self.feed_floor,
-            "protocol_min": self.protocol_min,
-            "protocol_max": self.protocol_max,
-            "server_version": self.server_version,
-            "capabilities": self.capabilities,
-            "protocol_retiring": self.protocol_retiring,
-        }
-        if self.readable is not None:
-            out["readable"] = self.readable
+        out = {**dataclasses.asdict(self), "project_id": str(self.project_id)}
+        if self.readable is None:
+            del out["readable"]
         return out
 
     @classmethod
