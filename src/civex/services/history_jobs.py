@@ -13,10 +13,10 @@ and then once a day, a chunk per transaction with a pause between."""
 from __future__ import annotations
 
 import logging
-import threading
 from dataclasses import dataclass
 
 from civex.context import ContextFactory, local_context
+from civex.services.background import BackgroundThread
 
 log = logging.getLogger(__name__)
 
@@ -33,38 +33,13 @@ class CompactionProgress:
     kept: int
 
 
-class HistoryJobs:
+class HistoryJobs(BackgroundThread):
+    name = "history-compaction"
+
     def __init__(self, make_context: ContextFactory = local_context) -> None:
-        # Opens a context on the project this host serves: the one in the
-        # current directory for `civex serve`, whichever project a host that
-        # serves many hands it.
-        self._make_context = make_context
-        self._lock = threading.Lock()
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        super().__init__(make_context)
         self.progress: CompactionProgress | None = None
         self.error: str | None = None
-
-    @property
-    def running(self) -> bool:
-        thread = self._thread
-        return thread is not None and thread.is_alive()
-
-    def ensure_running(self) -> None:
-        with self._lock:
-            if self.running:
-                return
-            self._stop.clear()
-            self._thread = threading.Thread(
-                target=self._run, daemon=True, name="history-compaction"
-            )
-            self._thread.start()
-
-    def shutdown(self) -> None:
-        self._stop.set()
-        thread = self._thread
-        if thread is not None:
-            thread.join(2.0)
 
     def _run(self) -> None:
         try:
@@ -109,37 +84,15 @@ THIN_FIRST_DELAY_SECONDS = 60.0
 THIN_EVERY_SECONDS = 24 * 3600.0
 
 
-class ThinningJobs:
+class ThinningJobs(BackgroundThread):
+    name = "history-thinning"
+
     def __init__(self, make_context: ContextFactory = local_context) -> None:
-        self._make_context = make_context
-        self._lock = threading.Lock()
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        super().__init__(make_context)
         self.last_thinned: int | None = None  # entries, in the last pass
         self.error: str | None = None
 
-    @property
-    def running(self) -> bool:
-        thread = self._thread
-        return thread is not None and thread.is_alive()
-
-    def ensure_running(self) -> None:
-        with self._lock:
-            if self.running:
-                return
-            self._stop.clear()
-            self._thread = threading.Thread(
-                target=self._loop, daemon=True, name="history-thinning"
-            )
-            self._thread.start()
-
-    def shutdown(self) -> None:
-        self._stop.set()
-        thread = self._thread
-        if thread is not None:
-            thread.join(2.0)
-
-    def _loop(self) -> None:
+    def _run(self) -> None:
         wait = THIN_FIRST_DELAY_SECONDS
         while not self._stop.wait(wait):
             self.run_once()

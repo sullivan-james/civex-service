@@ -17,9 +17,8 @@ queued runs when the server is back.
 from __future__ import annotations
 
 import logging
-import threading
 
-from civex.context import AppContext, ContextFactory, local_context
+from civex.context import ContextFactory, local_context
 from civex.domain.exceptions import ValidationError
 from civex.domain.transfers import (
     CONTROL_CANCEL,
@@ -28,6 +27,7 @@ from civex.domain.transfers import (
     TransferRecord,
     TransferSpec,
 )
+from civex.services.background import BackgroundThread
 from civex.services.transfer_engine import TransferControl
 from civex.services.transfer_worker import TransferWorker
 
@@ -38,54 +38,26 @@ log = logging.getLogger(__name__)
 IDLE_POLL = 3.0
 
 
-class TransferJobs:
+class TransferJobs(BackgroundThread):
+    name = "transfer-worker"
+
     def __init__(self, make_context: ContextFactory = local_context) -> None:
-        # Opens a context on the project this host moves files for, afresh
-        # each time: a transfer runs for hours, and volumes may be edited
-        # meanwhile. The cwd project for `civex serve`.
-        self._make_context = make_context
-        self._lock = threading.Lock()
-        self._wake = threading.Event()
-        self._stopping = threading.Event()
-        self._thread: threading.Thread | None = None
+        super().__init__(make_context)
         self._current: str | None = None
         self._control: TransferControl | None = None
         self._progress: TransferProgress | None = None
-        self._worker = TransferWorker(self._context)
+        self._worker = TransferWorker(self._make_context)
 
     # -- the worker ------------------------------------------------------------
 
-    def ensure_worker(self) -> None:
-        """Start the worker thread if it isn't running. Safe to call any time."""
-        with self._lock:
-            if self._thread is not None and self._thread.is_alive():
-                return
-            self._stopping.clear()
-            self._thread = threading.Thread(
-                target=self._loop, daemon=True, name="transfer-worker"
-            )
-            self._thread.start()
-
-    def shutdown(self) -> None:
-        self._stopping.set()
-        self._wake.set()
-        with self._lock:
-            thread = self._thread
-        if thread is not None:
-            thread.join(2.0)
-            if not thread.is_alive():
-                with self._lock:
-                    if self._thread is thread:
-                        self._thread = None
-
-    def _loop(self) -> None:
-        while not self._stopping.is_set():
+    def _run(self) -> None:
+        while not self._stop.is_set():
             try:
                 self._worker.drain(
                     on_job_start=self._began,
                     on_job_end=self._ended,
                     on_progress=self._progressed,
-                    should_stop=self._stopping.is_set,
+                    should_stop=self._stop.is_set,
                 )
             except Exception:  # noqa: BLE001 - keep the worker alive
                 log.exception("The transfer worker hit an error")
@@ -111,7 +83,7 @@ class TransferJobs:
     def start(self, spec: TransferSpec) -> TransferRecord:
         """Check the transfer is possible (raising ValidationError, saying why,
         if not) and put it in the queue; it runs when its turn comes."""
-        ctx = self._context()
+        ctx = self._make_context()
         try:
             record = ctx.transfer_svc.create(spec)
         finally:
@@ -122,7 +94,7 @@ class TransferJobs:
     def resume(self, transfer_id: str) -> TransferRecord:
         if self.is_live(transfer_id):
             raise ValidationError("It is already running.")
-        ctx = self._context()
+        ctx = self._make_context()
         try:
             record = ctx.transfer_svc.begin_resume(transfer_id)
         finally:
@@ -143,7 +115,7 @@ class TransferJobs:
         moved back, and no file is ever lost."""
         if self._ask(transfer_id, CONTROL_CANCEL):
             return None
-        ctx = self._context()
+        ctx = self._make_context()
         try:
             return ctx.transfer_svc.cancel_idle(transfer_id)
         finally:
@@ -152,7 +124,7 @@ class TransferJobs:
     def _ask(self, transfer_id: str, action: str) -> bool:
         """Record the request (so a process other than this one acts on it) and,
         for the transfer running here, act on it at once."""
-        ctx = self._context()
+        ctx = self._make_context()
         try:
             ctx.transfer_svc.request_control(transfer_id, action)
         except ValidationError:
@@ -180,11 +152,8 @@ class TransferJobs:
             return self._progress if self._current == transfer_id else None
 
     def _kick(self) -> None:
-        self.ensure_worker()
+        self.ensure_running()
         self._wake.set()
-
-    def _context(self) -> AppContext:
-        return self._make_context()
 
 
 jobs = TransferJobs()
