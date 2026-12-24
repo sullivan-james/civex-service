@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import type { FilePreview } from '../../api/fileAccess'
 import { pathsToRows } from '../../utils/fileTree'
 import { formatSize } from '../../utils/storage'
@@ -25,8 +25,8 @@ export function FilePreviewList({ data }: { data: FilePreview }) {
     <div className="space-y-2">
       <p className="text-sm text-fg-muted">
         {[
-          counted(total, 'file') + ` (${formatSize(data.bytes ?? 0)})`,
-          tables.length > 0 ? counted(tables.length, 'table') : null,
+          countOf(total, 'file') + ` (${formatSize(data.bytes ?? 0)})`,
+          tables.length > 0 ? countOf(tables.length, 'table') : null,
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -40,7 +40,7 @@ export function FilePreviewList({ data }: { data: FilePreview }) {
           className="rounded-md border border-attention-muted bg-attention-subtle px-3 py-2"
         >
           <p className="mb-2 text-sm font-medium text-fg">
-            {counted(missing, 'file')} can’t be reached right now
+            {countOf(missing, 'file')} can’t be reached right now
           </p>
           <UnreachableList groups={data.unavailable ?? []} />
         </section>

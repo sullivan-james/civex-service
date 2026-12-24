@@ -1,4 +1,4 @@
-import { counted } from '../../../lib/utils'
+import { countOf } from '../../../lib/utils'
 import { useEffect, useState } from 'react'
 import type { FreeUp } from '../../../api/remote'
 import {
@@ -41,7 +41,7 @@ export function ComputerFilesDefault() {
       <span className="text-fg-muted">
         {s.files_to_fetch === 0
           ? 'Every file this computer keeps is here.'
-          : `${counted(s.files_to_fetch, 'file')} this computer keeps ${s.files_to_fetch === 1 ? "isn't" : "aren't"} downloaded yet. They download in the background while Civex is running.`}
+          : `${countOf(s.files_to_fetch, 'file')} this computer keeps ${s.files_to_fetch === 1 ? "isn't" : "aren't"} downloaded yet. They download in the background while Civex is running.`}
       </span>
       {missing > 0 && (
         <span className="text-fg-muted">
@@ -119,7 +119,7 @@ export function FreeUpDialog({
   run: () => Promise<FreeUp>
   onClose: () => void
 }) {
-  const [counted, setCounted] = useState<FreeUp | null>(null)
+  const [countOf, setCounted] = useState<FreeUp | null>(null)
   const [failed, setFailed] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -134,7 +134,7 @@ export function FreeUpDialog({
     // Counted once, when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const c = counted
+  const c = countOf
   const kept = [
     c?.kept_shared
       ? `${c.kept_shared.toLocaleString()} in a collection kept on this computer`

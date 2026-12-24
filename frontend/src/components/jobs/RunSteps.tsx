@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Badge, Button, Disclosure, Spinner } from '../ui'
@@ -39,7 +39,7 @@ export function ProblemLine({
   return (
     <li>
       <span className="font-medium">
-        {counted(problem.count, unit)} not saved:
+        {countOf(problem.count, unit)} not saved:
       </span>{' '}
       {problem.reason}
       {shown.length > 0 && (
@@ -68,7 +68,7 @@ function savedText(
     saved.unchanged && `${saved.unchanged.toLocaleString()} unchanged`,
     saved.not_saved && `${saved.not_saved.toLocaleString()} not saved`,
     saved.not_for_step &&
-      `${counted(saved.not_for_step, saved.unit)} not for this step`,
+      `${countOf(saved.not_for_step, saved.unit)} not for this step`,
   ].filter(Boolean)
   const verb = trial ? 'Would save' : 'Saved'
   return `${verb} ${parts.join(' · ') || 'nothing'}`
@@ -288,7 +288,7 @@ function FlowRaw({ source, stepId }: { source: FlowSource; stepId: string }) {
 }
 
 /** The line between two steps: what the first passed to the next (its
- * results, files by name and size). From what the run counted until the step's own record is read. */
+ * results, files by name and size). From what the run countOf until the step's own record is read. */
 function Handoff({
   source,
   st,
@@ -310,7 +310,7 @@ function Handoff({
       if (g.items > 0)
         parts.push(
           `${g.name} (${g.items.toLocaleString()}${
-            g.records > 1 ? ` from ${counted(g.records, 'record')}` : ''
+            g.records > 1 ? ` from ${countOf(g.records, 'record')}` : ''
           })`,
         )
   } else if (st.outputs) {
@@ -591,7 +591,7 @@ export default function RunSteps({
   })()
   const anyEnv = steps.some(hasEnv)
 
-  /** "rows (8)": what it got, as the run counted it. */
+  /** "rows (8)": what it got, as the run countOf it. */
   const gotLines = (st: RunStepDetail) =>
     (st.got ?? []).map((g) =>
       g.count == null ? g.name : `${g.name} (${g.count.toLocaleString()})`,
@@ -673,7 +673,7 @@ export default function RunSteps({
             {g.name}
             <span className="text-fg-muted">
               {' '}
-              · {g.items.toLocaleString()} from {counted(g.records, 'record')}
+              · {g.items.toLocaleString()} from {countOf(g.records, 'record')}
             </span>
           </p>
         ))

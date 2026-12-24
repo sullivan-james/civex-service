@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { useRestorePlan } from '../../hooks/useRestore'
 import { RestoreDialog } from '../trash/RestoreDialog'
@@ -28,7 +28,7 @@ export function SchemaMissing({
       />
       <p className="text-sm text-fg-muted">
         {plan.records > 0
-          ? `Restoring it brings back the ${counted(plan.records, 'record')} deleted with it.`
+          ? `Restoring it brings back the ${countOf(plan.records, 'record')} deleted with it.`
           : 'No records were deleted with it.'}
       </p>
       <Button variant="primary" onClick={() => setRestoring(true)}>

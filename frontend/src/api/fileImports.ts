@@ -170,7 +170,7 @@ export interface ImportRun {
   counts: Record<string, number>
   error: string | null
   /** False while the run is still counting what it will copy. */
-  counted: boolean
+  countOf: boolean
   confirmed_bytes: number | null
   /** Stopped to have this size confirmed before copying. */
   needs_confirm: number | null

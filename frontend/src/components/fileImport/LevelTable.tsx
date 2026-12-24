@@ -42,12 +42,12 @@ export function LevelTable({
       name,
       schema.fields.find((f) => f.name === name)?.label ?? null,
     )
-  const counted = level.records.length > 0
+  const countOf = level.records.length > 0
   const all = [...new Set(news.flatMap((r) => stillNeeds(level, r.key, given)))]
   const alike = news.every(
     (r) => stillNeeds(level, r.key, given).length === all.length,
   )
-  const missing = counted ? all : stillNeeds(level, ALL, given)
+  const missing = countOf ? all : stillNeeds(level, ALL, given)
   const ids = level.records.map((r) => r.key)
   const toggle = (id: string) =>
     setTicked((s) => {
@@ -64,7 +64,7 @@ export function LevelTable({
           <span className="font-medium">
             {displayLabel(schema.name, schema.label)}
           </span>
-          {counted && (
+          {countOf && (
             <span className="text-fg-muted">
               {level.new.toLocaleString()} new · {level.there.toLocaleString()}{' '}
               already there
@@ -79,14 +79,14 @@ export function LevelTable({
       }
     >
       <div className="space-y-3 p-3">
-        {(news.length > 0 || !counted) && (
+        {(news.length > 0 || !countOf) && (
           <Button size="sm" onClick={() => setSetting(true)}>
             {ticked.size
               ? `Set values for ${ticked.size}`
               : 'Set values for all'}
           </Button>
         )}
-        {counted && (
+        {countOf && (
           <DataTable
             rows={level.records}
             getRowId={(r) => r.key}

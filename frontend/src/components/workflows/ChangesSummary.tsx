@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '../ui'
@@ -34,24 +34,24 @@ export function changesSentence(kinds: KindChanges[], past = false): string {
     const kind = k.kind ?? 'record'
     if (k.created)
       parts.push(
-        `${v('Creates', 'Created')} ${counted(k.created, `${kind} record`)}`,
+        `${v('Creates', 'Created')} ${countOf(k.created, `${kind} record`)}`,
       )
     if (k.updated)
       parts.push(
-        `${v('Updates', 'Updated')} ${k.fields.length ? `${listed(k.fields)} on ` : ''}${counted(k.updated, kind)}`,
+        `${v('Updates', 'Updated')} ${k.fields.length ? `${listed(k.fields)} on ` : ''}${countOf(k.updated, kind)}`,
       )
   }
   const files = kinds.reduce((n, k) => n + (k.files || 0), 0)
   if (files)
-    parts.push(`${v('Attaches', 'Attached')} ${counted(files, 'file')}`)
+    parts.push(`${v('Attaches', 'Attached')} ${countOf(files, 'file')}`)
   for (const k of kinds) {
     if (k.deleted)
       parts.push(
-        `${v('Deletes', 'Deleted')} ${counted(k.deleted, k.kind ?? 'record')}`,
+        `${v('Deletes', 'Deleted')} ${countOf(k.deleted, k.kind ?? 'record')}`,
       )
     if (k.restored)
       parts.push(
-        `${v('Restores', 'Restored')} ${counted(k.restored, k.kind ?? 'record')}`,
+        `${v('Restores', 'Restored')} ${countOf(k.restored, k.kind ?? 'record')}`,
       )
   }
   return parts.join(' · ')
@@ -179,7 +179,7 @@ export function ChangesSummary({
       {open && <ChangesTables kinds={kinds} linkRecords={linkRecords} />}
       {open && !!more && (
         <p className="text-xs text-fg-muted">
-          and {counted(more, 'more change')}
+          and {countOf(more, 'more change')}
         </p>
       )}
     </div>

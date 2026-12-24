@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import {
   blockerTarget,
@@ -25,7 +25,7 @@ const KIND_WORD: Record<RestoreKind, string> = {
   field: 'field',
 }
 
-const records = (n: number) => counted(n, 'record')
+const records = (n: number) => countOf(n, 'record')
 
 /** Restore one deleted thing, after saying what that does. When something
  * above it is still deleted, offers to restore that instead (and what was

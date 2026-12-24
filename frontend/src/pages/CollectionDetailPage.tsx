@@ -1,4 +1,4 @@
-import { counted } from '../lib/utils'
+import { countOf } from '../lib/utils'
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router'
 import {
@@ -308,7 +308,7 @@ export default function CollectionDetailPage() {
                 <>
                   <p>
                     {recordCount > 0
-                      ? `Delete "${collection.name}" and its ${counted(recordCount, 'record')}?`
+                      ? `Delete "${collection.name}" and its ${countOf(recordCount, 'record')}?`
                       : `Delete "${collection.name}"? It has no records.`}
                   </p>
                   <p className="mt-2">
@@ -318,7 +318,7 @@ export default function CollectionDetailPage() {
               }
               confirmLabel={
                 recordCount > 0
-                  ? `Delete collection and ${counted(recordCount, 'record')}`
+                  ? `Delete collection and ${countOf(recordCount, 'record')}`
                   : 'Delete collection'
               }
               variant="danger"

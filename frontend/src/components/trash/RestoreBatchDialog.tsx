@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useRestoreAll, useRestoreAllPlan } from '../../hooks/useRestore'
 import { useProgressId, useProgressWatch } from '../../hooks/useStagingProgress'
 import { FormDialog, Button, StagingProgress } from '../ui'
@@ -69,14 +69,14 @@ export function RestoreBatchDialog({
         <>
           <p className="text-sm text-fg">
             {[
-              plan.collections > 0 && counted(plan.collections, 'collection'),
-              plan.schemas > 0 && counted(plan.schemas, 'schema'),
-              plan.fields > 0 && counted(plan.fields, 'field'),
-              plan.records > 0 && counted(plan.records, 'record'),
+              plan.collections > 0 && countOf(plan.collections, 'collection'),
+              plan.schemas > 0 && countOf(plan.schemas, 'schema'),
+              plan.fields > 0 && countOf(plan.fields, 'field'),
+              plan.records > 0 && countOf(plan.records, 'record'),
             ]
               .filter(Boolean)
               .join(', ')}{' '}
-            come back, {counted(plan.restores, 'record')} in all, with the
+            come back, {countOf(plan.restores, 'record')} in all, with the
             parent first so everything lands where it was.
           </p>
           {restore.isPending && (

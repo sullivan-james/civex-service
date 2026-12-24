@@ -101,7 +101,7 @@ import type { NavTarget } from '../../utils/pins'
 import { applyExplorerPatch, viewPatch } from '../../utils/explorerState'
 import { ancestorSchemas } from '../../utils/hierarchy'
 import { errorMessage } from '../../lib/errors'
-import { counted, pluralise } from '../../lib/utils'
+import { countOf, pluralise } from '../../lib/utils'
 import { displayLabel } from '../../utils/naming'
 import { useHasFeature } from '../../hooks/useFeatures'
 
@@ -225,7 +225,7 @@ export function RecordsExplorer({
     )
   // How many listed records have something to look at: the data check reads
   // every listed record, so it is asked by itself only for a list up to
-  // CHECK_COUNT_UP_TO records; a bigger one is counted once Checks is opened.
+  // CHECK_COUNT_UP_TO records; a bigger one is countOf once Checks is opened.
   // Shared with ChecksView (the same query, under `records`, so an edit
   // counts again).
   const listedTotal = x.page.data?.total ?? 0
@@ -1063,7 +1063,7 @@ export function RecordsExplorer({
                           onClick={() => setShow('checks')}
                         >
                           <AlertTriangle size={14} className="text-attention" />
-                          {counted(issuesFound, 'problem')}
+                          {countOf(issuesFound, 'problem')}
                         </Button>
                       )}
                       {/* Beside the count of the records whose columns they are. */}
@@ -1080,7 +1080,7 @@ export function RecordsExplorer({
                           }
                         >
                           <MessageSquare size={14} />
-                          {counted(openNotes, 'open note')}
+                          {countOf(openNotes, 'open note')}
                         </Button>
                       )}
                       {aside && (

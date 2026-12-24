@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { problemFrom } from '../../api/fileAccess'
 import { releasesApi, type ReleaseVerify } from '../../api/releases'
 import {
@@ -95,14 +95,14 @@ export function gatherRelease(ctx: FlowContext, name: string, volume: string) {
     const started = await releasesApi.gatherFiles(name, volume)
     const drive = loadedVolumeLabel(ctx.qc, volume)
     if (started.transfer_id) {
-      const title = `Moving ${counted(started.files, 'file')} to ${drive}…`
+      const title = `Moving ${countOf(started.files, 'file')} to ${drive}…`
       j.update({ title })
       await waitForMove(ctx, j, started.transfer_id, title)
       refreshPlaces(ctx)
     }
     ctx.toast.success(
       started.files
-        ? `Moved ${counted(started.files, 'file')} of ${name} onto ${drive}.`
+        ? `Moved ${countOf(started.files, 'file')} of ${name} onto ${drive}.`
         : `Every file of ${name} is already on ${drive}.`,
     )
   })
@@ -122,7 +122,7 @@ export function deepVerify(
     done(result)
     if (result.matches)
       ctx.toast.success(
-        `${name} is intact: ${counted(result.files_read, 'file')} read back.`,
+        `${name} is intact: ${countOf(result.files_read, 'file')} read back.`,
       )
     else ctx.toast.error(`${name} does not match: ${result.problems[0] ?? ''}`)
   })

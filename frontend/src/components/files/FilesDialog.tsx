@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { fileAccessApi, type FileSelection } from '../../api/fileAccess'
 import { PROJECT, useDriveChoice } from '../../hooks/useDriveChoice'
@@ -96,7 +96,7 @@ export function FilesDialog({
   const label = zip
     ? `Download${some}`
     : onDrive
-      ? `Put${some || ` ${counted(plan.available, 'file')}`} on ${drive.target === PROJECT ? 'the project folder' : drive.target}`
+      ? `Put${some || ` ${countOf(plan.available, 'file')}`} on ${drive.target === PROJECT ? 'the project folder' : drive.target}`
       : missing > 0
         ? `Save${some}`
         : 'Save to folder'
@@ -112,7 +112,7 @@ export function FilesDialog({
         <div className="space-y-4 text-sm">
           <ToDownloadNotice toFetch={plan.to_fetch} />
           <p className="text-fg-muted">
-            {counted(plan.total, 'file')} ({formatSize(plan.bytes)}). Nothing
+            {countOf(plan.total, 'file')} ({formatSize(plan.bytes)}). Nothing
             has been {zip ? 'downloaded' : 'made'} yet.
           </p>
 
@@ -125,7 +125,7 @@ export function FilesDialog({
           {missing > 0 && (
             <section aria-label="Files that can’t be reached">
               <p className="mb-2 font-medium text-fg">
-                {counted(missing, 'file')} can’t be reached
+                {countOf(missing, 'file')} can’t be reached
               </p>
               <UnreachableList groups={plan.unavailable} />
             </section>

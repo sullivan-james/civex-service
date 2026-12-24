@@ -1,10 +1,10 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import type { QueryClient } from '@tanstack/react-query'
 import { recordsApi, type BulkEditRequest } from '../../api/records'
 import { invalidateRecordNames } from '../../hooks/useRecordName'
 import { job, tracked, type FlowContext } from '../files/fileFlows'
 
-const records = (n: number) => counted(n, 'record')
+const records = (n: number) => countOf(n, 'record')
 
 /** Everything that may show the records an edit changed, or the runs it
  * started. */

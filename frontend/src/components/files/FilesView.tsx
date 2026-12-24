@@ -1,5 +1,5 @@
 import { paging, sorting } from '../../lib/lists'
-import { counted, pluralise } from '../../lib/utils'
+import { countOf, pluralise } from '../../lib/utils'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type {
@@ -123,7 +123,7 @@ export function FilesView({
     ? pick
     : { ...pick, shas: [...picked.selected] }
   const count = picked.count(total)
-  const what = counted(count, 'file')
+  const what = countOf(count, 'file')
 
   // A kind of file is a file field ("Selection table"): named as the field is.
   const kindLabel = (name: string) => {
@@ -562,7 +562,7 @@ const SERVER_LABEL: Record<ServerState, string> = {
 
 /** Whether the server has the files, each a filter like a place: click one
  * to list only those, click it again to list them all. Shown only while the
- * project follows a server. A file on no drive here isn't counted: nothing
+ * project follows a server. A file on no drive here isn't countOf: nothing
  * here can send it, and the places say it is missing. */
 function OnServer({
   counts,
@@ -624,7 +624,7 @@ function Sending({ unsent }: { unsent: number }) {
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm">
       <span className="text-fg-muted">
-        {counted(unsent, 'file')} here {unsent === 1 ? 'isn’t' : 'aren’t'} on
+        {countOf(unsent, 'file')} here {unsent === 1 ? 'isn’t' : 'aren’t'} on
         the server yet
         {canGo ? '.' : ': the drive holding them can’t be read.'}
       </span>

@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { DecisionBar } from './ApprovalBar'
 import { useQuery } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
@@ -21,7 +21,7 @@ export function ReviewBar({ run }: { run: RunRow }) {
   return (
     <DecisionBar run={run} label="Waiting for review">
       <p className="text-sm">
-        Holds {counted(n, 'change')}, saved only when approved
+        Holds {countOf(n, 'change')}, saved only when approved
         {run.held_until && ` (until ${formatTimestamp(run.held_until)})`}.
       </p>
       {data?.held?.length ? (
@@ -58,7 +58,7 @@ export function NotAllowed({ run }: { run: RunRow }) {
   if (count === 0) return null
   const list = data?.not_allowed ?? []
   return (
-    <Disclosure summary={`Not saved: ${counted(count, 'change')}`}>
+    <Disclosure summary={`Not saved: ${countOf(count, 'change')}`}>
       <ul className="flex flex-col gap-1 p-3 text-sm">
         {list.map((n, i) => (
           <li key={i}>

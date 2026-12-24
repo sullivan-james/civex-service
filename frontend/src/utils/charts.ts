@@ -232,7 +232,7 @@ export function measureFields(usable: Usable[], measure: string): Choice[] {
   )
 }
 
-/** The kinds beneath `listed`, whose records can be counted inside its. */
+/** The kinds beneath `listed`, whose records can be countOf inside its. */
 export function kindsBeneath(listed: Schema, schemas: Schema[]): Choice[] {
   const out: Choice[] = []
   let level = [listed.id]

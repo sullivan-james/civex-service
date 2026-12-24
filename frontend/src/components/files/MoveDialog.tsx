@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -61,7 +61,7 @@ function moveSentence(plan: MovePlan, drive: string): string {
     plan.freed_bytes > 0
       ? `, and frees ${formatSize(plan.freed_bytes)} on other drives`
       : ''
-  return `Moves ${counted(moving, 'file')}${size} onto ${drive}${freed}.`
+  return `Moves ${countOf(moving, 'file')}${size} onto ${drive}${freed}.`
 }
 
 /** Whether a move would change nothing: nothing to copy, download or point

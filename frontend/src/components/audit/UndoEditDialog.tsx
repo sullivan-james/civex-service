@@ -1,5 +1,5 @@
 import { UndoPlanDialog } from './UndoPlanDialog'
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { useBatchRevertPlan, useRevertBatch } from '../../hooks/useAudit'
 import { Checkbox } from '../ui'
@@ -36,9 +36,9 @@ export function UndoEditDialog({
           <p className="text-sm text-fg">
             {nothing
               ? 'Nothing in this edit can be undone now.'
-              : `${counted(plan.applied, 'record')} get their old values back.`}
+              : `${countOf(plan.applied, 'record')} get their old values back.`}
             {plan.same > 0 &&
-              ` ${counted(plan.same, 'record')} already have them.`}
+              ` ${countOf(plan.same, 'record')} already have them.`}
           </p>
           {plan.conflicts > 0 && (
             <label className="flex items-center gap-2 text-sm text-fg">
@@ -46,7 +46,7 @@ export function UndoEditDialog({
                 checked={force}
                 onChange={(e) => setForce(e.target.checked)}
               />
-              {counted(plan.conflicts, 'record')} were edited again since. Put
+              {countOf(plan.conflicts, 'record')} were edited again since. Put
               their old values back too
             </label>
           )}

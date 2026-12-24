@@ -1,4 +1,4 @@
-import { counted } from '../lib/utils'
+import { countOf } from '../lib/utils'
 import type { RunChanges, RunRow } from '../api/workflows'
 import { firstLine } from '../utils/stepGave'
 
@@ -31,7 +31,7 @@ export function runTally(run: RunRow, changes?: RunChanges | null): RunTally {
 
 /** The run in one sentence: where it stands or what it came to. */
 export function verdictText(run: RunRow, t: RunTally): string {
-  const of = run.total ? ` of ${counted(run.total, 'record')}` : ''
+  const of = run.total ? ` of ${countOf(run.total, 'record')}` : ''
   const failed = t.failed ?? 0
   const wrote = (t.created ?? 0) + (t.updated ?? 0)
   switch (run.status) {
@@ -39,7 +39,7 @@ export function verdictText(run: RunRow, t: RunTally): string {
       return 'Waiting to start'
     case 'running':
       return run.done != null && run.total
-        ? `Working: ${run.done.toLocaleString()} of ${counted(run.total, 'record')} done`
+        ? `Working: ${run.done.toLocaleString()} of ${countOf(run.total, 'record')} done`
         : 'Working'
     case 'cancelled':
       return run.done != null && run.total
@@ -47,7 +47,7 @@ export function verdictText(run: RunRow, t: RunTally): string {
         : 'Stopped'
     case 'failed':
       if (failed > 0)
-        return `Failed on ${of ? `${failed.toLocaleString()}${of}` : counted(failed, 'record')}`
+        return `Failed on ${of ? `${failed.toLocaleString()}${of}` : countOf(failed, 'record')}`
       return run.error ? `Failed: ${firstLine(run.error)}` : 'Failed'
     case 'review':
       return 'Waiting for review'
@@ -62,7 +62,7 @@ export function verdictText(run: RunRow, t: RunTally): string {
     default: {
       const saved =
         wrote > 0
-          ? `Saved ${counted(wrote, 'record')}${t.created ? ` (${t.created.toLocaleString()} new)` : ''}`
+          ? `Saved ${countOf(wrote, 'record')}${t.created ? ` (${t.created.toLocaleString()} new)` : ''}`
           : 'Done: nothing changed'
       return failed > 0
         ? `${saved}; ${failed.toLocaleString()}${of} failed`
@@ -83,7 +83,7 @@ const STARTED: Record<string, string> = {
 export function whyText(run: RunRow): string {
   const how = run.rerun_of ? 'Run again' : (STARTED[run.trigger] ?? 'Started')
   const by = run.started_by ? ` by ${run.started_by}` : ''
-  const on = run.total ? ` on ${counted(run.total, 'record')}` : ''
+  const on = run.total ? ` on ${countOf(run.total, 'record')}` : ''
   return `${how}${by}${on}`
 }
 

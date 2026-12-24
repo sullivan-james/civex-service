@@ -1,5 +1,5 @@
 import { UndoPlanDialog } from './UndoPlanDialog'
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useRevertAfter, useRevertAfterPlan } from '../../hooks/useAudit'
 import type { AuditEventQuery } from '../../api/audit'
 import { formatTimestamp } from '../../utils/dates'
@@ -40,13 +40,13 @@ export function UndoAfterDialog({
           <p className="text-sm text-fg">
             {nothing
               ? 'Nothing after this can be undone.'
-              : `${counted(plan.applied, 'change')} to ${counted(plan.records, 'record')} (${counted(plan.fields, 'field')}) go back to how they were at ${formatTimestamp(when)}.`}
+              : `${countOf(plan.applied, 'change')} to ${countOf(plan.records, 'record')} (${countOf(plan.fields, 'field')}) go back to how they were at ${formatTimestamp(when)}.`}
             {narrowed && ' Only changes matching the filters count.'}
           </p>
           {!nothing && (
             <p className="text-sm text-fg">
               {plan.conflicts > 0
-                ? `${counted(plan.conflicts, 'change')} were edited again since: those later edits are overwritten.`
+                ? `${countOf(plan.conflicts, 'change')} were edited again since: those later edits are overwritten.`
                 : 'Later edits by anyone are overwritten.'}
             </p>
           )}
@@ -56,7 +56,7 @@ export function UndoAfterDialog({
               <ul className="list-disc pl-5">
                 {plan.not_undone.map((u) => (
                   <li key={`${u.kind}-${u.action}`}>
-                    {counted(u.count, u.kind)} {u.action}d
+                    {countOf(u.count, u.kind)} {u.action}d
                   </li>
                 ))}
               </ul>

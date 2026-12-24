@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunChanges } from '../../api/workflows'
@@ -59,7 +59,7 @@ export function Undo({ runId }: { runId: string }) {
   if (undo.data)
     return (
       <p role="status" className="text-sm text-fg">
-        Undone: {counted(undo.data.applied, 'change')} put back
+        Undone: {countOf(undo.data.applied, 'change')} put back
         {undo.data.left > 0 && `, ${undo.data.left.toLocaleString()} left`}.
       </p>
     )
@@ -81,7 +81,7 @@ export function Undo({ runId }: { runId: string }) {
           <p>
             {p.applied === 0
               ? 'Nothing this run did can be undone now.'
-              : `${counted(p.records, 'record')} get their old values back.`}
+              : `${countOf(p.records, 'record')} get their old values back.`}
             {p.left > 0 && ` ${p.left.toLocaleString()} can't be undone.`}
           </p>
           {p.conflicts > 0 && (
@@ -90,7 +90,7 @@ export function Undo({ runId }: { runId: string }) {
                 checked={force}
                 onChange={(e) => setForce(e.target.checked)}
               />
-              {counted(p.conflicts, 'change')} met a later edit. Undo those too
+              {countOf(p.conflicts, 'change')} met a later edit. Undo those too
             </label>
           )}
           {undo.error && (

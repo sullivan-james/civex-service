@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import type { UnavailableGroup } from '../../api/fileAccess'
 import { useHostedFiles } from '../../hooks/useFeatures'
 import { missingOnHub, TEMPORARILY_UNAVAILABLE } from '../../utils/hostedFiles'
@@ -16,7 +16,7 @@ export function UnreachableList({ groups }: { groups: UnavailableGroup[] }) {
             // On a host there are no drives to name: not there yet, or out of
             // reach for now.
             <>
-              <p className="font-medium text-fg">{counted(g.files, 'file')}</p>
+              <p className="font-medium text-fg">{countOf(g.files, 'file')}</p>
               <p className="text-fg-muted">
                 {g.volume ? TEMPORARILY_UNAVAILABLE : missingOnHub(g.reason)}
               </p>
@@ -24,7 +24,7 @@ export function UnreachableList({ groups }: { groups: UnavailableGroup[] }) {
           ) : (
             <>
               <p className="font-medium text-fg">
-                {counted(g.files, 'file')}{' '}
+                {countOf(g.files, 'file')}{' '}
                 {g.volume
                   ? `on “${name(g.volume)}”`
                   : 'not stored on any known drive'}

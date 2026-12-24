@@ -1,4 +1,4 @@
-import { counted } from '../../../lib/utils'
+import { countOf } from '../../../lib/utils'
 import { useEffect, useRef, useState } from 'react'
 import type { GCReport } from '../../../api/store'
 import { useRunGC, useVolumeLabel } from '../../../hooks/useStore'
@@ -85,7 +85,7 @@ export function CleanUpDialog({
         report && {
           label: deleting
             ? 'Deleting…'
-            : `Delete ${counted(report.deleted_count, 'file', 'files')} (${formatSize(report.deleted_bytes)})`,
+            : `Delete ${countOf(report.deleted_count, 'file', 'files')} (${formatSize(report.deleted_bytes)})`,
           variant: 'danger',
           disabled: gc.isPending,
           onClick: deleteThem,
@@ -108,7 +108,7 @@ export function CleanUpDialog({
         {freed && (
           <p className="text-success" role="status">
             {freed.deleted_count > 0
-              ? `Freed ${formatSize(freed.deleted_bytes)}: deleted ${counted(
+              ? `Freed ${formatSize(freed.deleted_bytes)}: deleted ${countOf(
                   freed.deleted_count,
                   'file',
                   'files',
@@ -122,7 +122,7 @@ export function CleanUpDialog({
             Nothing to clean up {where}. Every file is used by a record or a
             workflow run
             {report.protected_by_grace > 0 &&
-              `, or was added in the last ${days} ${days === 1 ? 'day' : 'days'} (${counted(report.protected_by_grace, 'file', 'files')})`}
+              `, or was added in the last ${days} ${days === 1 ? 'day' : 'days'} (${countOf(report.protected_by_grace, 'file', 'files')})`}
             .
           </p>
         )}
@@ -131,19 +131,19 @@ export function CleanUpDialog({
           <div className="space-y-2">
             <p className="text-fg">
               <strong>
-                {counted(report.deleted_count, 'file', 'files')} (
+                {countOf(report.deleted_count, 'file', 'files')} (
                 {formatSize(report.deleted_bytes)})
               </strong>{' '}
               {where} {report.deleted_count === 1 ? 'is' : 'are'} not used by
               any record or workflow run.
               {report.stale_scratch_removed > 0 &&
-                ` Plus ${counted(report.stale_scratch_removed, 'abandoned upload', 'abandoned uploads')}.`}
+                ` Plus ${countOf(report.stale_scratch_removed, 'abandoned upload', 'abandoned uploads')}.`}
             </p>
             {!volume && byVolume.length > 1 && (
               <ul className="text-fg-muted">
                 {byVolume.map((v) => (
                   <li key={v.volume}>
-                    {name(v.volume)}: {counted(v.files, 'file', 'files')} (
+                    {name(v.volume)}: {countOf(v.files, 'file', 'files')} (
                     {formatSize(v.bytes)})
                   </li>
                 ))}
@@ -153,7 +153,7 @@ export function CleanUpDialog({
               Deleting them can&apos;t be undone. Files added in the last {days}{' '}
               {days === 1 ? 'day' : 'days'} are kept
               {report.protected_by_grace > 0 &&
-                ` (${counted(report.protected_by_grace, 'file', 'files')} so far)`}
+                ` (${countOf(report.protected_by_grace, 'file', 'files')} so far)`}
               .
             </p>
           </div>

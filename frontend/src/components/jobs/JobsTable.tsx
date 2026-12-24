@@ -1,5 +1,5 @@
 import { paging, sorting } from '../../lib/lists'
-import { counted, pluralise } from '../../lib/utils'
+import { countOf, pluralise } from '../../lib/utils'
 import { useCallback, useMemo, useState } from 'react'
 import { useListParams } from '../../hooks/useListParams'
 import { useBulkSelection } from '../../hooks/useBulkSelection'
@@ -437,7 +437,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
       )}
       {confirmDelete && (
         <ConfirmDialog
-          title={`Delete ${counted(deleteCount, 'run')}`}
+          title={`Delete ${countOf(deleteCount, 'run')}`}
           body={
             <p>
               A waiting run never starts, a running one stops before its next
@@ -459,7 +459,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
       )}
       {confirmAll && narrowed && (
         <ConfirmDialog
-          title={`Re-run ${counted(total, 'run')}`}
+          title={`Re-run ${countOf(total, 'run')}`}
           body={
             <p>
               Queues a new run of each of the {total.toLocaleString()} runs that

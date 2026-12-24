@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { Link } from 'react-router'
 import type { RetentionReport, RetentionRequest } from '../../api/retention'
 import { useRetentionPreview, useRunRetention } from '../../hooks/useRetention'
@@ -16,24 +16,24 @@ function Lines({ report }: { report: RetentionReport }) {
     lines.push(
       `Deleted items removed for good: ${[
         report.deleted_collections &&
-          counted(report.deleted_collections, 'collection'),
-        report.deleted_schemas && counted(report.deleted_schemas, 'schema'),
-        report.deleted_records && counted(report.deleted_records, 'record'),
+          countOf(report.deleted_collections, 'collection'),
+        report.deleted_schemas && countOf(report.deleted_schemas, 'schema'),
+        report.deleted_records && countOf(report.deleted_records, 'record'),
       ]
         .filter(Boolean)
         .join(', ')}.`,
     )
   if (report.audit_entries)
     lines.push(
-      `Change history removed: ${counted(report.audit_entries, 'entry', 'entries')}.`,
+      `Change history removed: ${countOf(report.audit_entries, 'entry', 'entries')}.`,
     )
   if (report.values_thinned)
     lines.push(
-      `Details dropped: ${counted(report.values_thinned, 'old change')} (who, what and when are kept).`,
+      `Details dropped: ${countOf(report.values_thinned, 'old change')} (who, what and when are kept).`,
     )
   if (report.runs)
     lines.push(
-      `Workflow runs removed: ${counted(report.runs, 'run')}, with ${counted(report.run_steps, 'step log')}.`,
+      `Workflow runs removed: ${countOf(report.runs, 'run')}, with ${countOf(report.run_steps, 'step log')}.`,
     )
   return (
     <ul className="list-disc space-y-1 pl-5 text-sm text-fg">
@@ -49,7 +49,7 @@ function Kept({ report }: { report: RetentionReport }) {
     <div className="space-y-1 text-xs text-fg-muted">
       {report.audit_kept_restorable > 0 && (
         <p>
-          {counted(
+          {countOf(
             report.audit_kept_restorable,
             'older history entry',
             'older history entries',
@@ -59,7 +59,7 @@ function Kept({ report }: { report: RetentionReport }) {
       )}
       {report.audit_kept_unsynced > 0 && (
         <p>
-          {counted(
+          {countOf(
             report.audit_kept_unsynced,
             'older history entry',
             'older history entries',
@@ -69,7 +69,7 @@ function Kept({ report }: { report: RetentionReport }) {
       )}
       {(report.audit_kept_first_and_last ?? 0) > 0 && (
         <p>
-          {counted(
+          {countOf(
             report.audit_kept_first_and_last ?? 0,
             'older history entry',
             'older history entries',

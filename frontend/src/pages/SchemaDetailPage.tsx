@@ -1,4 +1,4 @@
-import { counted, pluralise } from '../lib/utils'
+import { countOf, pluralise } from '../lib/utils'
 import { usePermissions } from '../hooks/useMe'
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router'
@@ -37,7 +37,7 @@ import { describeAuditEntry as describeSchemaAuditEntry } from '../utils/schemaA
 import { WorkflowsPanel } from '../components/workflows/WorkflowsPanel'
 
 function describeDeleteImpact(childCount: number, recordCount: number): string {
-  const records = counted(recordCount, 'record')
+  const records = countOf(recordCount, 'record')
   const children = pluralise(childCount, 'child type')
   if (childCount > 0 && recordCount > 0) {
     return `Deleting it will also delete ${records} typed by it. This schema has ${children} that inherit from it — they'll keep working, pointing at a hidden parent, until it's restored.`
@@ -321,7 +321,7 @@ export default function SchemaDetailPage() {
               confirmLabel={
                 impactReady
                   ? recordCount > 0
-                    ? `Delete schema and ${counted(recordCount, 'record')}`
+                    ? `Delete schema and ${countOf(recordCount, 'record')}`
                     : 'Delete schema'
                   : 'Checking…'
               }

@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import type { QueryClient } from '@tanstack/react-query'
 import {
   fileAccessApi,
@@ -309,7 +309,7 @@ export function copyToDrive(
   const title =
     count === undefined
       ? 'Copying files…'
-      : `Copying ${counted(count, 'file')}…`
+      : `Copying ${countOf(count, 'file')}…`
   return job(ctx, title, async (j) => {
     reportExport(
       ctx.toast,
@@ -340,16 +340,16 @@ export function moveFiles(ctx: FlowContext, pick: FilePick, volume: string) {
     const fetched = started.downloaded ?? 0
     const drive = loadedVolumeLabel(ctx.qc, volume)
     if (started.transfer_id) {
-      const title = `Moving ${counted(started.files, 'file')} to ${drive}…`
+      const title = `Moving ${countOf(started.files, 'file')} to ${drive}…`
       j.update({ title, detail: undefined, progress: undefined })
       await waitForMove(ctx, j, started.transfer_id, title)
       refreshPlaces(ctx)
     }
     ctx.toast.success(
       [
-        started.files ? `Moved ${counted(started.files, 'file')}` : null,
+        started.files ? `Moved ${countOf(started.files, 'file')}` : null,
         fetched
-          ? `${started.files ? 'downloaded' : 'Downloaded'} ${counted(fetched, 'file')} from the server`
+          ? `${started.files ? 'downloaded' : 'Downloaded'} ${countOf(fetched, 'file')} from the server`
           : null,
       ]
         .filter(Boolean)
@@ -373,14 +373,14 @@ export function downloadFiles(ctx: FlowContext, pick: FilePick) {
 /** What a download did, in a person's terms: how many files came, the listed
  * rows that covers when records share files, and where any still are. */
 export function downloadReport(got: DownloadResult): string {
-  const parts = [`Downloaded ${counted(got.fetched, 'file')}.`]
+  const parts = [`Downloaded ${countOf(got.fetched, 'file')}.`]
   if (got.listed > got.fetched)
     parts.push(
       `Some records share a file, so ${got.listed.toLocaleString()} listed files are on this computer now.`,
     )
   for (const g of got.absent_where ?? [])
     parts.push(
-      `${counted(g.files, 'file')} not downloaded: ${g.reason} ${g.fix}`,
+      `${countOf(g.files, 'file')} not downloaded: ${g.reason} ${g.fix}`,
     )
   return parts.join(' ')
 }

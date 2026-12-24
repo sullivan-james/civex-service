@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { FormDialog, Spinner } from '../ui'
 
 /** Undoing, said before it is done: what would change (`children`, given the
@@ -62,7 +62,7 @@ export function UndoPlanDialog<
           {children(plan, nothing)}
           {plan.left > 0 && (
             <div className="space-y-1 text-sm text-fg-muted">
-              <p>{counted(plan.left, noun)} stay as they are:</p>
+              <p>{countOf(plan.left, noun)} stay as they are:</p>
               <ul className="list-disc pl-5">
                 {plan.reasons.slice(0, 5).map((r) => (
                   <li key={r.record_id}>{r.reason}</li>

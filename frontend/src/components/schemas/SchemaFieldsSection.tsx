@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router'
 import { errorMessage } from '../../lib/errors'
@@ -60,7 +60,7 @@ export function SchemaFieldsSection({
   // sees only some of it.
   const holding = deleteCheck.data?.holding ?? 0
   const deleteNote = [
-    holding > 0 && `${counted(holding, 'record')} hold a value for it.`,
+    holding > 0 && `${countOf(holding, 'record')} hold a value for it.`,
     deleteCheck.data?.partial &&
       'This copy holds only some of the records; the server may find more.',
   ]

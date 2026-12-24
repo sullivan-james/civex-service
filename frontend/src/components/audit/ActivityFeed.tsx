@@ -1,6 +1,6 @@
 import { paging, sorting } from '../../lib/lists'
 import { ACTION_VARIANT } from './actionVariant'
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { useMemo, useState } from 'react'
 import type { AuditEvent } from '../../api/audit'
 import { useAuditEvents, useAuditFilterFields } from '../../hooks/useAudit'
@@ -375,10 +375,10 @@ export function ActivityFeed({
             <div className="space-y-2">
               <p>
                 {[
-                  plan.collections && counted(plan.collections, 'collection'),
-                  plan.schemas && counted(plan.schemas, 'schema'),
-                  plan.fields && counted(plan.fields, 'field'),
-                  plan.records && counted(plan.records, 'record'),
+                  plan.collections && countOf(plan.collections, 'collection'),
+                  plan.schemas && countOf(plan.schemas, 'schema'),
+                  plan.fields && countOf(plan.fields, 'field'),
+                  plan.records && countOf(plan.records, 'record'),
                 ]
                   .filter(Boolean)
                   .join(', ')}{' '}

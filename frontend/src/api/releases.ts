@@ -100,14 +100,6 @@ export interface ReleaseRulesBody {
   leave_out_fields?: string[]
 }
 
-export interface ReleaseScopeBody {
-  collections?: string[] | null
-  query?: Record<string, unknown> | null
-  records?: string[] | null
-  rules?: ReleaseRulesBody | null
-  include_workflows?: boolean
-}
-
 /** What the rules left out of a release (`counts.omitted`). */
 export interface ReleaseOmitted {
   files: number
@@ -115,11 +107,6 @@ export interface ReleaseOmitted {
   kinds: Record<string, number>
   reasons: Record<string, number>
   fields: string[]
-}
-
-export interface KindTotals {
-  files: number
-  bytes: number
 }
 
 export interface ReleaseMetadata {
@@ -134,7 +121,7 @@ export interface ReleaseMetadata {
   descriptions?: boolean
 }
 
-/** What yanking would give up, counted by the clean-up's own rule. */
+/** What yanking would give up, countOf by the clean-up's own rule. */
 export interface YankPlan {
   name: string
   files: number

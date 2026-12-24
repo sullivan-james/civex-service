@@ -1,4 +1,4 @@
-import { counted } from '../../lib/utils'
+import { countOf } from '../../lib/utils'
 import { saveLine, type SaveRow, type SaveStage } from '../../api/saveStage'
 
 const what = (r: SaveRow) => {
@@ -6,7 +6,7 @@ const what = (r: SaveRow) => {
   return r.field ? `${kind} · ${r.field}` : `${kind} · New records`
 }
 
-/** What was saved per kind and field; what was already so is only counted,
+/** What was saved per kind and field; what was already so is only countOf,
  * in the line above. */
 export function SaveRows({
   stage,
@@ -48,7 +48,7 @@ export function SaveRows({
       )}
       {stage.more_rows > 0 && (
         <p className="text-xs text-fg-muted">
-          and {counted(stage.more_rows, 'more field')}
+          and {countOf(stage.more_rows, 'more field')}
         </p>
       )}
     </section>
