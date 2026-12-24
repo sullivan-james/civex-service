@@ -14,6 +14,7 @@ import {
   TabNav,
   TabPanel,
   useTabParam,
+  Problem,
 } from '../components/ui'
 import { HierarchySidebar } from '../components/explorer/HierarchySidebar'
 import { RecordsExplorer } from '../components/explorer/RecordsExplorer'
@@ -163,11 +164,7 @@ export default function CollectionsPage() {
         onChange={handleImportFile}
       />
 
-      {importError && (
-        <p role="alert" className="text-sm text-danger">
-          {importError}
-        </p>
-      )}
+      <Problem of={importError} />
 
       <TabPanel id="list" value={tab}>
         <DataTable

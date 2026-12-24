@@ -1,3 +1,4 @@
+import { useAsked } from './useAsked'
 import {
   useQuery,
   useMutation,
@@ -12,6 +13,7 @@ import { invalidateRecordNames } from './useRecordName'
 import { errorMessage } from '../lib/errors'
 import { withProgress } from '../components/files/fileFlows'
 import { useDebouncedValue } from './useDebouncedValue'
+import { useAction, useToldAction, useUndo } from './useAction'
 
 /**
  * Applies `updater` to every cached schema (list entries and single-schema
@@ -64,13 +66,8 @@ export function useSchemaLint() {
   return useQuery({ queryKey: ['schema-lint'], queryFn: schemasApi.lint })
 }
 
-export function useSchema(name: string) {
-  return useQuery({
-    queryKey: ['schemas', name],
-    queryFn: () => schemasApi.get(name),
-    enabled: !!name,
-  })
-}
+export const useSchema = (name: string) =>
+  useAsked(['schemas'], name, schemasApi.get)
 
 export function useSchemaDeleteImpact(name: string, enabled: boolean) {
   return useQuery({
@@ -80,36 +77,26 @@ export function useSchemaDeleteImpact(name: string, enabled: boolean) {
   })
 }
 
-export function useCreateSchema() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: schemasApi.create,
-    onSuccess: (created) => {
-      qc.invalidateQueries({ queryKey: ['schemas'] })
-      toast.success(`Schema "${created.name}" created`)
-    },
+export const useCreateSchema = () =>
+  useToldAction(schemasApi.create, {
+    stale: ['schemas'],
+    said: (created) => `Schema "${created.name}" created`,
   })
-}
 
-export function useSetUniqueKeys(name: string) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (keys: string[][]) => schemasApi.setUniqueKeys(name, keys),
-    onSuccess: () => toast.success(`Uniqueness rules for "${name}" saved`),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['schemas'] }),
+export const useSetUniqueKeys = (name: string) =>
+  useToldAction((keys: string[][]) => schemasApi.setUniqueKeys(name, keys), {
+    reload: ['schemas'],
+    always: true,
+    said: `Uniqueness rules for "${name}" saved`,
   })
-}
 
 /** Replace the charts a list of this kind opens with. */
 export function useSetCharts(name: string) {
-  const qc = useQueryClient()
   const toast = useToast()
-  return useMutation({
-    mutationFn: (charts: Chart[]) => schemasApi.setCharts(name, charts),
-    onError: (e) => toast.error(errorMessage(e)),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['schemas'] }),
+  return useAction((charts: Chart[]) => schemasApi.setCharts(name, charts), {
+    reload: ['schemas'],
+    always: true,
+    failed: (e) => toast.error(errorMessage(e)),
   })
 }
 
@@ -153,11 +140,9 @@ export function useUpdateSchema(name: string) {
   })
 }
 
-export function useAddField(schemaName: string) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (body: {
+export const useAddField = (schemaName: string) =>
+  useToldAction(
+    (body: {
       name: string
       label?: string
       description?: string
@@ -167,15 +152,13 @@ export function useAddField(schemaName: string) {
       restrictions?: Record<string, unknown>
       default?: unknown
     }) => schemasApi.addField(schemaName, body),
-    onSuccess: (field) => {
-      qc.invalidateQueries({ queryKey: ['schemas'] })
-      toast.success(
+    {
+      stale: ['schemas'],
+      said: (field) =>
         `Added ${displayLabel(field.name, field.label)} to every ${schemaName}.`,
-      )
+      toastErrors: true,
     },
-    onError: (err) => toast.error(errorMessage(err)),
-  })
-}
+  )
 
 export function useUpdateField(schemaName: string) {
   const qc = useQueryClient()
@@ -231,83 +214,40 @@ export function useUpdateField(schemaName: string) {
 }
 
 export function useDeleteSchema() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (vars: { name: string; undo?: () => Promise<unknown> }) =>
+  const undone = useUndo(['schemas'])
+  return useToldAction(
+    (v: { name: string; undo?: () => Promise<unknown> }) =>
       withProgress('Deleting records…', (pid) =>
-        schemasApi.delete(vars.name, pid),
+        schemasApi.delete(v.name, pid),
       ),
-    onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ['schemas'] })
-      qc.invalidateQueries({ queryKey: ['schemas-deleted'] })
-      qc.invalidateQueries({ queryKey: ['trash'] })
-      toast.success(`Schema "${vars.name}" moved to Recently Deleted`, {
-        action: vars.undo
-          ? {
-              label: 'Undo',
-              onClick: () => {
-                vars.undo!().then(
-                  () => {
-                    qc.invalidateQueries({ queryKey: ['schemas'] })
-                    qc.invalidateQueries({ queryKey: ['schemas-deleted'] })
-                    qc.invalidateQueries({ queryKey: ['trash'] })
-                    toast.success(`Schema "${vars.name}" restored`)
-                  },
-                  (err) => toast.error(errorMessage(err)),
-                )
-              },
-            }
-          : undefined,
-      })
+    {
+      stale: ['schemas'],
+      said: (_, { name, undo }) => [
+        `Schema "${name}" moved to Recently Deleted`,
+        undone(undo, `Schema "${name}" restored`),
+      ],
+      toastErrors: true,
     },
-    onError: (err) => toast.error(errorMessage(err)),
-  })
+  )
 }
 
-export function useDeletedSchemas() {
-  return useQuery({
-    queryKey: ['schemas-deleted'],
-    queryFn: schemasApi.listDeleted,
-  })
-}
-
-export function usePurgeSchema() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (name: string) =>
+export const usePurgeSchema = () =>
+  useToldAction(
+    (name: string) =>
       withProgress('Deleting for good…', (pid) => schemasApi.purge(name, pid)),
-    onSuccess: (_data, schemaName) => {
-      qc.invalidateQueries({ queryKey: ['schemas'] })
-      qc.invalidateQueries({ queryKey: ['schemas-deleted'] })
-      qc.invalidateQueries({ queryKey: ['trash'] })
-      toast.success(`Schema "${schemaName}" permanently deleted`)
+    {
+      stale: ['schemas'],
+      said: (_, name) => `Schema "${name}" permanently deleted`,
+      toastErrors: true,
     },
-    onError: (err) => toast.error(errorMessage(err)),
-  })
-}
+  )
 
-export function useDeleteField(schemaName: string) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (fieldName: string) =>
-      schemasApi.deleteField(schemaName, fieldName),
-    onSuccess: (_data, fieldName) => {
-      for (const key of [
-        'schemas',
-        'records',
-        'record',
-        'audit',
-        'record-audit',
-      ])
-        qc.invalidateQueries({ queryKey: [key] })
-      toast.success(`Field "${fieldName}" deleted. Restore it from Activity.`)
-    },
-    onError: (err) => toast.error(errorMessage(err)),
+export const useDeleteField = (schemaName: string) =>
+  useToldAction((field: string) => schemasApi.deleteField(schemaName, field), {
+    stale: ['schemas', 'records', 'record', 'audit'],
+    said: (_, field) => `Field "${field}" deleted. Restore it from Activity.`,
+    toastErrors: true,
   })
-}
 
 export function useReorderFields(schemaName: string) {
   const qc = useQueryClient()

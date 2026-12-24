@@ -44,7 +44,7 @@ def test_transfers_open_contexts_through_the_factory(tmp_path: Path):
         return build_local_context(load_config_at(root))
 
     jobs = TransferJobs(make_context)
-    ctx = jobs._context()
+    ctx = jobs._make_context()
     try:
         assert ctx.config.project_root == root
     finally:

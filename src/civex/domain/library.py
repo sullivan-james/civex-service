@@ -61,7 +61,6 @@ MAX_BYTES = 256 * 1024  # one file; a workflow is far smaller
 # Files that are not editable text (a JAR, a model): one file, and all of a workflow's
 # together. A host may set others (`[workflows] max_file_mb`, `max_files_mb`).
 MAX_FILE_BYTES = 100 * 1024 * 1024
-MAX_FILES_BYTES = 500 * 1024 * 1024
 SNIFF_BYTES = 8192
 MAX_BUNDLE = 50  # items in one publish
 MAX_VERSIONS = 5000  # versions a library holds, of everything together

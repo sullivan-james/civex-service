@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url, query } from './client'
 
 export interface VolumeStats {
   /** The volume's permanent key: what everything else refers to it by. */
@@ -140,8 +140,6 @@ export const storeApi = {
   listVolumes: () => api.get<VolumeStats[]>('/store/volumes'),
   allCollectionStorage: () =>
     api.get<CollectionStorageReport[]>('/store/collections'),
-  collectionStorage: (collectionId: string) =>
-    api.get<CollectionStorageReport>(`/store/collections/${collectionId}`),
   addVolume: (body: {
     name: string
     path: string
@@ -149,16 +147,14 @@ export const storeApi = {
     add_to_queue?: boolean
   }) => api.post<VolumeStats>('/store/volumes', body),
   browse: (path?: string, showHidden = false) => {
-    const params = new URLSearchParams()
-    if (path) params.set('path', path)
-    if (showHidden) params.set('show_hidden', 'true')
-    const query = params.toString()
-    return api.get<DirectoryListing>(`/store/browse${query ? `?${query}` : ''}`)
+    return api.get<DirectoryListing>(
+      `/store/browse${query({ path, show_hidden: showHidden })}`,
+    )
   },
   createFolder: (parent: string, name: string) =>
     api.post<{ path: string }>('/store/browse/folder', { parent, name }),
   inspectPath: (path: string) =>
-    api.get<PathInspection>(`/store/inspect?path=${encodeURIComponent(path)}`),
+    api.get<PathInspection>(url`/store/inspect?path=${path}`),
   updateVolume: (
     name: string,
     body: {

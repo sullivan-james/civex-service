@@ -14,15 +14,6 @@ export function addedOn(reason: string | null | undefined): string | null {
   return m ? m[1] : null
 }
 
-/** A file still arriving (within the wait for its device to upload it): where
- * the data says which device added it, that device is the one to upload it. */
-export function notOnHub(reason?: string | null): string {
-  const device = addedOn(reason)
-  return device
-    ? `Not on the server yet. It will appear when ‘${device}’ next syncs.`
-    : 'Not on the server yet. It will appear when the device that added it next syncs.'
-}
-
 /** A file past the wait: it is missing. */
 export function missingOnHub(reason?: string | null): string {
   const device = addedOn(reason)

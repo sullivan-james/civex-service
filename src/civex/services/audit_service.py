@@ -21,6 +21,8 @@ import uuid
 from collections.abc import Callable, Generator
 from typing import Any
 
+from civex.domain.chunks import chunks
+from civex.domain.ids import uuids
 from civex.domain.audit_filter import AuditFilter
 from civex.domain.audit_filters import parse_audit_filter
 from civex.domain.filters import FilterCondition, FilterGroup, FilterNode
@@ -109,11 +111,10 @@ class AuditService:
         record_svc: RecordService,
         collection_svc: CollectionService,
         files: ObjectStore,
-        sync_conflicts: Callable[[list[uuid.UUID]], dict[uuid.UUID, list[Any]]]
-        | None = None,
+        sync_conflicts: Callable[[list[uuid.UUID]], dict[uuid.UUID, list[Any]]],
     ) -> None:
-        # What became of each change sent to an authority (None: no sync, so
-        # nothing to say). A callable, so history reads it without knowing sync.
+        # What became of each change sent to an authority. A callable, so
+        # history reads it without knowing sync.
         self._sync_conflicts = sync_conflicts
         self._audit = audit
         self._schema_svc = schema_svc
@@ -144,7 +145,9 @@ class AuditService:
         read with `page(batch_id=)`."""
         found, total = self._audit.list_events(
             AuditFilter(
-                where=self._resolve(tree) if (tree := _parsed(where)) else None,
+                where=self._resolve(tree)
+                if (tree := parse_audit_filter(where))
+                else None,
                 search=search,
             ),
             limit=limit,
@@ -422,12 +425,7 @@ class AuditService:
         records) changed on each of these records (a page of them): by (run
         id, record id), its first `per_record` changes and how many more.
         Bounded: one read per run that wrote."""
-        wanted: list[uuid.UUID] = []
-        for r in record_ids:
-            try:
-                wanted.append(uuid.UUID(str(r)))
-            except ValueError:
-                continue
+        wanted = uuids(record_ids)
         if not wanted:
             return {}
         entries: list[tuple[str, AuditLogDTO]] = []
@@ -534,11 +532,7 @@ class AuditService:
     def _with_changes(self, entries: list[AuditLogDTO]) -> list[AuditLogDTO]:
         shapes = self._schema_svc.resolver()
         now = self._where_now(entries)
-        sync = (
-            self._sync_conflicts([e.id for e in entries])
-            if self._sync_conflicts and entries
-            else {}
-        )
+        sync = self._sync_conflicts([e.id for e in entries]) if entries else {}
         return [
             dataclasses.replace(
                 e,
@@ -832,7 +826,7 @@ class AuditService:
         deleted fields as (schema name, field id) and ids of the deleted records
         a history filter matches: all of them, however many. `progress` is told the
         stage (it has no steps to count: it is one statement)."""
-        tree = _parsed(where)
+        tree = parse_audit_filter(where)
         scope: list[FilterNode] = [
             FilterCondition("now", "eq", "deleted"),
             FilterCondition("change", "eq", "delete"),
@@ -1040,7 +1034,6 @@ class AuditService:
         batch_id: uuid.UUID | str,
         force: bool = False,
         dry_run: bool = True,
-        undoes: dict[str, Any] | None = None,
     ) -> Generator[BatchRevertDTO, None, None]:
         """`revert_batch` a chunk of `_BATCH_PAGE` changes at a time: after each
         chunk it yields what has been done so far (the same, growing, result),
@@ -1073,7 +1066,8 @@ class AuditService:
             )
         result = BatchRevertDTO(batch_id=batch.id)
         label = f"Undo {batch.label}" if batch.label else f"Undo a bulk {batch.kind}"
-        if undoes is None and batch.kind == "workflow" and batch.label:
+        undoes: dict[str, Any] | None = None
+        if batch.kind == "workflow" and batch.label:
             # A run's batch is labelled with its workflow and refers to the run.
             undoes = {"job_id": batch.ref, "workflow": batch.label}
         yield from self._revert_entries(
@@ -1162,7 +1156,7 @@ class AuditService:
                 raise NotFoundError(f"History entry '{anchor}' not found")
             entry = self._audit.get_audit(ids[0])
         assert entry is not None
-        tree = _parsed(where)
+        tree = parse_audit_filter(where)
         found, others = self._audit.entries_after(
             entry.id,
             AuditFilter(
@@ -1287,8 +1281,7 @@ class AuditService:
                 left_by(done)
                 queued.clear()
 
-            for start in range(0, len(update_ids), _BATCH_PAGE):
-                page = update_ids[start : start + _BATCH_PAGE]
+            for page in chunks(update_ids, _BATCH_PAGE):
                 read = {e.id: e for e in self._audit.get_audit_many(page)}
                 found = self._with_changes([read[i] for i in page if i in read])
                 now_records = {
@@ -1422,19 +1415,6 @@ class AuditService:
             ):
                 return str(ref.get("filename") or ref["sha256"])
         return None
-
-
-def _parsed(where: Any) -> FilterNode | None:
-    """A history filter as given (JSON text or already decoded) checked and
-    parsed; None when there is none. Anything malformed is a ValidationError."""
-    if where is None or where == "":
-        return None
-    if isinstance(where, str):
-        try:
-            where = json.loads(where)
-        except json.JSONDecodeError as e:
-            raise ValidationError(f"History filter isn't valid JSON: {e}")
-    return parse_audit_filter(where)
 
 
 def _schema_id(snapshot: dict[str, Any] | None) -> uuid.UUID | None:

@@ -17,7 +17,6 @@ import {
   ErrorState,
   InfoTip,
   Page,
-  Skeleton,
   TabNav,
   TabPanel,
   useTabParam,
@@ -31,6 +30,8 @@ import { TransferCard } from './TransferCard'
 import { useVolumeActions } from './useVolumeActions'
 import { driveName, NEEDS_ATTENTION } from '../../../utils/volumes'
 import { VolumeSpace } from './VolumeSpace'
+
+import { DriveLoading, DriveTitle, crumbs } from './drivePage'
 
 const STORAGE = '/settings/storage'
 const VOLUME_TABS = [{ id: 'contents' }, { id: 'moves' }] as const
@@ -111,13 +112,7 @@ export default function VolumePage() {
       .sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
   }, [collections, spreads, placements, name])
 
-  if (isLoading)
-    return (
-      <div className="space-y-3" aria-hidden="true">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-40 w-full" />
-      </div>
-    )
+  if (isLoading) return <DriveLoading />
   if (error) return <ErrorState message={errorMessage(error)} />
   if (!vol)
     return (
@@ -152,44 +147,34 @@ export default function VolumePage() {
       sharedBytes: r.sharedBytes,
       kind: 'collection',
     })),
-    ...(vol.shared_files > 0
-      ? [
-          {
-            key: '__shared',
-            name: 'Shared by several collections',
-            files: vol.shared_files,
-            bytes: vol.shared_bytes,
-            note: "The records of more than one collection use these copies. Each collection's own size leaves them out; they're counted once, here.",
-            kind: 'shared' as const,
-          },
-        ]
-      : []),
-    ...(vol.history_files > 0
-      ? [
-          {
-            key: '__history',
-            name: 'Workflow run history',
-            files: vol.history_files,
-            bytes: vol.history_bytes,
-            muted: true,
-            note: 'Kept because a workflow run took these files as input. No collection uses them now.',
-            kind: 'history' as const,
-          },
-        ]
-      : []),
-    ...(vol.unused_files > 0
-      ? [
-          {
-            key: '__unused',
-            name: 'Unused',
-            files: vol.unused_files,
-            bytes: vol.unused_bytes,
-            muted: true,
-            note: 'Nothing uses these files. Cleaning up reclaims the space.',
-            kind: 'unused' as const,
-          },
-        ]
-      : []),
+    ...[
+      {
+        key: '__shared',
+        name: 'Shared by several collections',
+        files: vol.shared_files,
+        bytes: vol.shared_bytes,
+        note: "The records of more than one collection use these copies. Each collection's own size leaves them out; they're counted once, here.",
+        kind: 'shared' as const,
+      },
+      {
+        key: '__history',
+        name: 'Workflow run history',
+        files: vol.history_files,
+        bytes: vol.history_bytes,
+        muted: true,
+        note: 'Kept because a workflow run took these files as input. No collection uses them now.',
+        kind: 'history' as const,
+      },
+      {
+        key: '__unused',
+        name: 'Unused',
+        files: vol.unused_files,
+        bytes: vol.unused_bytes,
+        muted: true,
+        note: 'Nothing uses these files. Cleaning up reclaims the space.',
+        kind: 'unused' as const,
+      },
+    ].filter((r) => r.files > 0),
   ]
 
   const tabs = [
@@ -204,18 +189,19 @@ export default function VolumePage() {
     <Page
       breadcrumbs={crumbs(driveName(vol))}
       title={
-        <span className="flex flex-wrap items-center gap-3">
-          {driveName(vol)}
-          <span className="text-sm font-normal">
+        <DriveTitle
+          name={driveName(vol)}
+          status={
             <VolumeStatus state={vol.state} reason={vol.reason} fix={vol.fix} />
-          </span>
+          }
+        >
           {vol.network && (
             <Badge variant="accent">
               <Network size={12} className="mr-1" aria-hidden="true" />
               Network
             </Badge>
           )}
-        </span>
+        </DriveTitle>
       }
       action={
         attention && vol.state === 'wrong_drive' ? (
@@ -385,14 +371,6 @@ export default function VolumePage() {
       )}
     </Page>
   )
-}
-
-function crumbs(name: string) {
-  return [
-    { label: 'Settings', to: '/settings' },
-    { label: 'Storage', to: STORAGE },
-    { label: name },
-  ]
 }
 
 function ShareBar({

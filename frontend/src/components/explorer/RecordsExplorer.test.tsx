@@ -1,15 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { ToastProvider } from '../ui'
+import { QueryClient } from '@tanstack/react-query'
+import { Route, Routes, useLocation } from 'react-router'
 import { RecordsExplorer, type RecordsExplorerProps } from './RecordsExplorer'
 import { HierarchySidebar } from './HierarchySidebar'
 import type { CivexRecord } from '../../api/records'
@@ -17,6 +10,8 @@ import type { Schema } from '../../api/schemas'
 import type { View } from '../../api/views'
 import { finishExport } from '../files/testSupport'
 import { setFieldTypesForTest } from '../../hooks/useFieldTypes'
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 // The map itself (OpenLayers) is not drawn here: a stand-in lists what it got.
 vi.mock('../geo/RecordsMap', () => ({
@@ -120,12 +115,6 @@ const EMPTY_TABLES: View = {
   sort: [],
 }
 
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
-
 interface Call {
   method: string
   path: string
@@ -212,32 +201,27 @@ function renderExplorer(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   })
-  return render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <Routes>
-            <Route
-              path="*"
-              element={
-                <>
-                  {/* the sidebar pages put beside the explorer */}
-                  {('dataset' in props ? props.dataset : 'hb') && (
-                    <HierarchySidebar
-                      dataset="hb"
-                      collectionId="hb"
-                      recordId={props.root?.id}
-                    />
-                  )}
-                  <RecordsExplorer dataset="hb" scopeLabel="hb" {...props} />
-                  <Probe />
-                </>
-              }
-            />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route
+        path="*"
+        element={
+          <>
+            {/* the sidebar pages put beside the explorer */}
+            {('dataset' in props ? props.dataset : 'hb') && (
+              <HierarchySidebar
+                dataset="hb"
+                collectionId="hb"
+                recordId={props.root?.id}
+              />
+            )}
+            <RecordsExplorer dataset="hb" scopeLabel="hb" {...props} />
+            <Probe />
+          </>
+        }
+      />
+    </Routes>,
+    { at: url, client },
   )
 }
 
@@ -261,23 +245,18 @@ beforeEach(() => {
   calls = []
   viewName = EMPTY_TABLES.name
   override = null
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        params: url.searchParams,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
-      })
-      return (
-        override?.(url, method) ??
-        handle(method, url.pathname, url.searchParams)
-      )
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      params: url.searchParams,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    return (
+      override?.(url, method) ?? handle(method, url.pathname, url.searchParams)
+    )
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -1051,10 +1030,7 @@ describe('RecordsExplorer', () => {
     const user = userEvent.setup()
     override = (url) =>
       url.pathname.endsWith('/records') && url.searchParams.get('filter')
-        ? new Response(JSON.stringify({ detail: 'Unknown filter field' }), {
-            status: 422,
-            headers: { 'Content-Type': 'application/json' },
-          })
+        ? json({ detail: 'Unknown filter field' }, 422)
         : undefined
     const f = JSON.stringify({
       schema: 'selection',

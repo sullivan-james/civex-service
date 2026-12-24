@@ -1,18 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { AuditLogEntry, RevertPlan } from '../../api/audit'
-import { ToastProvider } from '../ui/ToastProvider'
 import { describeAuditEntry } from '../../utils/recordAudit'
 import { AuditTrail } from './AuditTrail'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const ENTRY_ID = '11111111-0000-4000-8000-000000000001'
 
@@ -65,55 +58,44 @@ let currentPlan: RevertPlan
 let restorePlan: Record<string, unknown>
 
 function renderTrail(entry: AuditLogEntry = update) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <AuditTrail
-            queryKey={['records', 'r1', 'audit']}
-            fetchPage={async () => ({
-              items: [entry],
-              total: 1,
-              offset: 0,
-              limit: 50,
-            })}
-            describeEntry={describeAuditEntry}
-            emptyMessage="Nothing yet."
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <AuditTrail
+      queryKey={['records', 'r1', 'audit']}
+      fetchPage={async () => ({
+        items: [entry],
+        total: 1,
+        offset: 0,
+        limit: 50,
+      })}
+      describeEntry={describeAuditEntry}
+      emptyMessage="Nothing yet."
+    />,
   )
 }
 
 beforeEach(() => {
   calls = []
   currentPlan = plan()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/records/rec-9/restore-plan')
+      return json(restorePlan)
+    if (url.pathname === `/api/audit/${ENTRY_ID}/revert`) {
+      if (method === 'GET') return json(currentPlan)
+      return json({
+        audit_id: ENTRY_ID,
+        entity_id: update.entity_id,
+        kind: 'update',
+        applied: ['count'],
       })
-      if (url.pathname === '/api/records/rec-9/restore-plan')
-        return json(restorePlan)
-      if (url.pathname === `/api/audit/${ENTRY_ID}/revert`) {
-        if (method === 'GET') return json(currentPlan)
-        return json({
-          audit_id: ENTRY_ID,
-          entity_id: update.entity_id,
-          kind: 'update',
-          applied: ['count'],
-        })
-      }
-      return json({})
-    }),
-  )
+    }
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

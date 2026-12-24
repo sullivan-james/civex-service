@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url, query } from './client'
 import { apiUrl } from '../utils/host'
 
 /** A log civex keeps on this computer (`GET /logs`). */
@@ -36,21 +36,15 @@ export interface LogQuery {
 export const logsApi = {
   list: () => api.get<LogSource[]>('/logs'),
   read: (id: string, { lines = 500, level, q }: LogQuery = {}) => {
-    const p = new URLSearchParams({ lines: String(lines) })
-    if (level) p.set('level', level)
-    if (q) p.set('q', q)
-    return api.get<LogRead>(`/logs/${encodeURIComponent(id)}?${p}`)
+    return api.get<LogRead>(url`/logs/${id}` + query({ lines, level, q }))
   },
-  downloadUrl: (id: string) =>
-    apiUrl(`/logs/${encodeURIComponent(id)}/download`),
+  downloadUrl: (id: string) => apiUrl(url`/logs/${id}/download`),
   /** Show the log's folder in the file manager (from this computer only). */
   open: (id: string) =>
-    api.post<{ opened: boolean }>(`/logs/${encodeURIComponent(id)}/open`, {}),
+    api.post<{ opened: boolean }>(url`/logs/${id}/open`, {}),
 }
 
 /** The Logs page, at one log (and filter): where every "see the log" goes. */
 export function logHref(id: string, level?: string): string {
-  const p = new URLSearchParams({ log: id })
-  if (level) p.set('level', level)
-  return `/settings/logs?${p}`
+  return `/settings/logs${query({ log: id, level })}`
 }

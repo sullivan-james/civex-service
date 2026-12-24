@@ -33,7 +33,7 @@ class DashboardService:
         schema_svc: SchemaService,
         record_svc: RecordService,
         datasets: DatasetRepository,
-        audit_repo: AuditRepository | None = None,
+        audit_repo: AuditRepository,
         permissions: Permissions = EVERYTHING,
     ) -> None:
         self._repo = repo
@@ -165,15 +165,14 @@ class DashboardService:
         if before is not None and before.cards == stored:
             return self.page()
         after = self._repo.save(stored)
-        if self._audit:
-            if before is None:
-                self._audit.log_change(
-                    "create", "dashboard", after.id, None, after.to_dict()
-                )
-            else:
-                self._audit.log_change(
-                    "update", "dashboard", after.id, before.to_dict(), after.to_dict()
-                )
+        if before is None:
+            self._audit.log_change(
+                "create", "dashboard", after.id, None, after.to_dict()
+            )
+        else:
+            self._audit.log_change(
+                "update", "dashboard", after.id, before.to_dict(), after.to_dict()
+            )
         return self.page()
 
     def add(

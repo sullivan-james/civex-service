@@ -1,8 +1,6 @@
 import { useMemo } from 'react'
 import { useRecordGrowth } from '../../../hooks/useAnalytics'
 import type { AnalyticsFiltersState } from '../../../utils/analyticsFilters'
-import { errorMessage } from '../../../lib/errors'
-import { ErrorState, EmptyState } from '../../ui'
 import { recordGrowthSeries } from '../aggregate'
 import { TimeSeriesChart } from '../TimeSeriesChart'
 import { StatTile } from '../StatTile'
@@ -17,7 +15,8 @@ export interface RecordGrowthWidgetProps {
  * per dataset/schema combo left in range by the shared filter bar, so
  * narrowing to a single dataset or schema collapses it to a single trend. */
 export function RecordGrowthWidget({ filters }: RecordGrowthWidgetProps) {
-  const { data, isLoading, error } = useRecordGrowth(filters)
+  const query = useRecordGrowth(filters)
+  const data = query.data
 
   const { series, seriesKeys, total } = useMemo(
     () => recordGrowthSeries(data?.items ?? []),
@@ -30,28 +29,21 @@ export function RecordGrowthWidget({ filters }: RecordGrowthWidgetProps) {
       description="New records over time, by collection and schema"
       viewRunsTo="/collections"
       viewRunsLabel="View collections"
+      query={query}
+      empty={
+        series.length === 0 && {
+          title: 'No records yet',
+          message:
+            'Record creation will chart here once records are added in this range.',
+        }
+      }
     >
-      {error ? (
-        <ErrorState message={errorMessage(error)} />
-      ) : isLoading ? (
-        <div className="flex h-[240px] items-center justify-center text-sm text-fg-muted">
-          Loading…
-        </div>
-      ) : series.length === 0 ? (
-        <EmptyState
-          title="No records yet"
-          message="Record creation will chart here once records are added in this range."
-        />
-      ) : (
-        <>
-          <StatTile label="New records" value={formatCompactNumber(total)} />
-          <TimeSeriesChart
-            data={series}
-            series={seriesKeys}
-            formatValue={formatCompactNumber}
-          />
-        </>
-      )}
+      <StatTile label="New records" value={formatCompactNumber(total)} />
+      <TimeSeriesChart
+        data={series}
+        series={seriesKeys}
+        formatValue={formatCompactNumber}
+      />
     </WidgetCard>
   )
 }

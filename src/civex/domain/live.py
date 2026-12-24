@@ -15,7 +15,6 @@ processes (`Event`), are small dicts:
   (a run on this machine, or one a host makes: the host says so).
 * ``{"type": "transfer"}``: a move of files between drives changed.
 * ``{"type": "reset"}``: some were lost; read everything again.
-* ``{"type": "end"}``: the stream is to close (`Fanout.end_all`).
 
 `visible` turns them into what one reader is told (`ReadScope`): records in a
 collection they cannot see are left out, and so are those that cannot be
@@ -88,7 +87,6 @@ class _Queue:
         self._lock = threading.Lock()
         self._events: deque[Event] = deque()
         self._lost = False
-        self._ended = False
         self._ready = asyncio.Event()
 
     def put(self, events: list[Event]) -> None:
@@ -103,14 +101,6 @@ class _Queue:
         except RuntimeError:  # its loop has closed: nobody is reading
             self.close()
 
-    def end(self) -> None:
-        with self._lock:
-            self._ended = True
-        try:
-            self._loop.call_soon_threadsafe(self._ready.set)
-        except RuntimeError:
-            pass
-
     async def next(self, timeout: float) -> list[Event] | None:
         if not self._pending():
             try:
@@ -119,8 +109,6 @@ class _Queue:
                 return None
         self._ready.clear()
         with self._lock:
-            if self._ended:
-                return [{"type": "end"}]
             out: list[Event] = [{"type": "reset"}] if self._lost else list(self._events)
             self._events.clear()
             self._lost = False
@@ -128,7 +116,7 @@ class _Queue:
 
     def _pending(self) -> bool:
         with self._lock:
-            return self._ended or self._lost or bool(self._events)
+            return self._lost or bool(self._events)
 
     def close(self) -> None:
         self._owner._drop(self)
@@ -160,13 +148,6 @@ class Fanout:
     def lost(self) -> None:
         """Tell every subscriber some events may have been missed."""
         self.publish([{"type": "reset"}])
-
-    def end_all(self) -> None:
-        """End every stream reading from here (the server is stopping)."""
-        with self._lock:
-            subscribers = list(self._subscribers)
-        for q in subscribers:
-            q.end()
 
     @property
     def count(self) -> int:

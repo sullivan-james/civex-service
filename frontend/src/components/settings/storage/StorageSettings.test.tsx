@@ -1,16 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastProvider } from '../../ui/ToastProvider'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { QueryClient } from '@tanstack/react-query'
+import { Route, Routes, useLocation } from 'react-router'
 import StorageSettings from './StorageSettings'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../../test/render'
+import { json, onFetch } from '../../../test/server'
 
 const GB = 1024 ** 3
 
@@ -91,61 +86,56 @@ beforeEach(() => {
       on_unavailable: 'spill',
     },
   ]
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method, path: url.pathname + url.search, body })
-      const p = url.pathname
-      // The Tasks tab also lists exports and the saved filters they start from.
-      if (p === '/api/file-access/exports' || p === '/api/views')
-        return json([])
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method, path: url.pathname + url.search, body })
+    const p = url.pathname
+    // The Tasks tab also lists exports and the saved filters they start from.
+    if (p === '/api/file-access/exports' || p === '/api/views') return json([])
 
-      if (p === '/api/store/volumes' && method === 'GET') return json(volumes)
-      if (p === '/api/store/placement' && method === 'GET')
-        return json(placements)
-      if (p === '/api/store/transfers' && method === 'GET') return json([])
-      if (p === '/api/store/collections' && method === 'GET') return json([])
-      if (p === '/api/collections')
-        return json([
-          collection('c1', 'study', 120),
-          collection('c2', 'field-notes', 3),
-          collection('c3', 'zoo', 0),
-        ])
-      if (p === '/api/store/queue' && method === 'PUT') {
-        const queue: string[] = body.queue
-        volumes.forEach((v) => (v.in_queue = queue.includes(v.name)))
-        volumes.sort((a, b) => {
-          const ia = queue.indexOf(a.name)
-          const ib = queue.indexOf(b.name)
-          return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+    if (p === '/api/store/volumes' && method === 'GET') return json(volumes)
+    if (p === '/api/store/placement' && method === 'GET')
+      return json(placements)
+    if (p === '/api/store/transfers' && method === 'GET') return json([])
+    if (p === '/api/store/collections' && method === 'GET') return json([])
+    if (p === '/api/collections')
+      return json([
+        collection('c1', 'study', 120),
+        collection('c2', 'field-notes', 3),
+        collection('c3', 'zoo', 0),
+      ])
+    if (p === '/api/store/queue' && method === 'PUT') {
+      const queue: string[] = body.queue
+      volumes.forEach((v) => (v.in_queue = queue.includes(v.name)))
+      volumes.sort((a, b) => {
+        const ia = queue.indexOf(a.name)
+        const ib = queue.indexOf(b.name)
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+      })
+      return json(queue)
+    }
+    if (p.startsWith('/api/store/placement/')) {
+      const id = p.split('/').pop()!
+      placements = placements.filter((x) => x.collection_id !== id)
+      if (method === 'PUT')
+        placements.push({
+          collection_id: id,
+          collection_name: null,
+          volume: body.volume,
+          on_unavailable: body.on_unavailable ?? 'spill',
         })
-        return json(queue)
-      }
-      if (p.startsWith('/api/store/placement/')) {
-        const id = p.split('/').pop()!
-        placements = placements.filter((x) => x.collection_id !== id)
-        if (method === 'PUT')
-          placements.push({
-            collection_id: id,
-            collection_name: null,
-            volume: body.volume,
-            on_unavailable: body.on_unavailable ?? 'spill',
-          })
-        return method === 'DELETE'
-          ? new Response(null, { status: 204 })
-          : json({})
-      }
-      if (p.endsWith('/adopt')) return json({})
-      if (p.startsWith('/api/store/volumes/'))
-        return method === 'DELETE'
-          ? new Response(null, { status: 204 })
-          : json({})
-      return json({})
-    }),
-  )
+      return method === 'DELETE'
+        ? new Response(null, { status: 204 })
+        : json({})
+    }
+    if (p.endsWith('/adopt')) return json({})
+    if (p.startsWith('/api/store/volumes/'))
+      return method === 'DELETE'
+        ? new Response(null, { status: 204 })
+        : json({})
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -158,17 +148,14 @@ function renderAt(path = '/settings/storage') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="/settings/storage" element={<StorageSettings />} />
-          </Routes>
-          <Where />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <>
+      <Routes>
+        <Route path="/settings/storage" element={<StorageSettings />} />
+      </Routes>
+      <Where />
+    </>,
+    { at: path, client },
   )
 }
 

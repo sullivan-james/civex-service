@@ -23,6 +23,7 @@ import {
 import { normalizeNumericKey } from '../../utils/filenamePattern'
 import { DATE_KINDS } from '../../utils/filenameExtract'
 import {
+  FormDialog,
   Button,
   CheckRow,
   Chip,
@@ -30,15 +31,12 @@ import {
   Disclosure,
   Field,
   FileDropZone,
-  Input,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
   SegmentedControl,
-  Select,
-  Textarea,
   type DataTableColumn,
+  Options,
+  SelectField,
+  AreaField,
+  TextField,
 } from '../ui'
 
 /** What the dialog gives back: the pattern, and for a date read in two steps
@@ -259,217 +257,202 @@ export function PatternFromExampleDialog({
   ]
 
   return (
-    <Modal onClose={onClose} size="xl">
-      <ModalHeader>Build from an example</ModalHeader>
-      <ModalBody>
-        <div className="space-y-4">
-          {names.length === 0 ? (
-            <p className="text-sm text-fg-muted">
-              Add a file name or two to work from.
-            </p>
-          ) : (
-            <>
-              {names.length > 1 && (
-                <Field label="Example">
-                  <Select
-                    size="sm"
-                    value={example}
-                    onChange={(e) => chooseExample(e.target.value)}
-                  >
-                    {names.map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              )}
-              <Field
-                label={
-                  isDate
-                    ? 'Click the date in the name'
-                    : 'Click the part of the name you want'
-                }
-                info="Shift+click another part to take everything between. The other names are read the same way."
-              >
-                <div className="flex flex-wrap items-center gap-1 font-mono text-sm">
-                  {parts.map((part, i) => {
-                    const on = !!choice && i >= choice.from && i <= choice.to
-                    const sep = example.slice(
-                      part.end,
-                      parts[i + 1]?.start ?? part.end,
-                    )
-                    return (
-                      <span
-                        key={i}
-                        className="flex items-center gap-1"
-                        onClickCapture={(e) => {
-                          shift.current = e.shiftKey
-                        }}
-                      >
-                        <Chip
-                          selected={on}
-                          onClick={() => pick(i, shift.current)}
-                          aria-pressed={on}
-                        >
-                          {part.text}
-                        </Chip>
-                        {sep && <span className="text-fg-muted">{sep}</span>}
-                      </span>
-                    )
-                  })}
-                </div>
-              </Field>
-              {choice && hasNumberInside(parts, choice) && !isDate && (
-                <CheckRow
-                  compact
-                  title={`Just the number in it (${parts[choice.from].text.match(/[0-9]+/)?.[0]})`}
-                  checked={choice.digitsOnly}
-                  onChange={(on) => setChoice({ ...choice, digitsOnly: on })}
-                />
-              )}
-              {choice && !isDate && byText && (
-                <Field label="Find it by">
-                  <SegmentedControl
-                    label="Find it by"
-                    value={by}
-                    onChange={(v) => setBy(v)}
-                    options={[
-                      {
-                        value: 'place',
-                        label: `Its place: part ${choice.from + 1}`,
-                      },
-                      {
-                        value: 'text',
-                        label: `What comes before it: “${before}”`,
-                      },
-                    ]}
-                  />
-                </Field>
-              )}
-              {choice && isDate && formats.length === 0 && (
-                <p role="alert" className="text-sm text-danger">
-                  That doesn't read as a date. Select the whole date, for
-                  example 20240611 or 2024-06-11_142233.
-                </p>
-              )}
-              {formats.length > 1 && (
-                <Field label="It reads as">
-                  <Select
-                    size="sm"
-                    value={chosenFormat}
-                    onChange={(e) => {
-                      setFormat(e.target.value)
-                      setWritten(null)
+    <FormDialog
+      title="Build from an example"
+      size="xl"
+      onClose={onClose}
+      closable={false}
+      className="space-y-4"
+      action={{
+        label: 'Use this pattern',
+        disabled: !pattern || !!problem,
+        onClick: apply,
+      }}
+    >
+      {names.length === 0 ? (
+        <p className="text-sm text-fg-muted">
+          Add a file name or two to work from.
+        </p>
+      ) : (
+        <>
+          {names.length > 1 && (
+            <SelectField
+              label="Example"
+              size="sm"
+              value={example}
+              onValue={chooseExample}
+            >
+              <Options of={names} />
+            </SelectField>
+          )}
+          <Field
+            label={
+              isDate
+                ? 'Click the date in the name'
+                : 'Click the part of the name you want'
+            }
+            info="Shift+click another part to take everything between. The other names are read the same way."
+          >
+            <div className="flex flex-wrap items-center gap-1 font-mono text-sm">
+              {parts.map((part, i) => {
+                const on = !!choice && i >= choice.from && i <= choice.to
+                const sep = example.slice(
+                  part.end,
+                  parts[i + 1]?.start ?? part.end,
+                )
+                return (
+                  <span
+                    key={i}
+                    className="flex items-center gap-1"
+                    onClickCapture={(e) => {
+                      shift.current = e.shiftKey
                     }}
                   >
-                    {formats.map((f) => (
-                      <option key={f} value={f}>
-                        {describeDateFormat(markedText, f)}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              )}
-              {formats.length === 1 && (
-                <p className="text-sm">
-                  Reads as {describeDateFormat(markedText, formats[0])}.
-                </p>
-              )}
-            </>
-          )}
-
-          {problem && (
-            <p role="alert" className="text-sm text-danger">
-              The pattern can't be used: {problem}.
-            </p>
-          )}
-          {tried && (
-            <p role="status" className="text-sm" data-testid="summary">
-              {giving} of {names.length} names give a value
-              {clashing > 0 && (
-                <span className="text-danger">
-                  ; {clashing} give the same key as another
-                </span>
-              )}
-              .
-            </p>
-          )}
-          {names.length > 0 && (
-            <DataTable
-              columns={columns}
-              rows={rows}
-              getRowId={(r) => r.filename}
-              maxHeight="16rem"
-              dense
-              rowClassName={(r) =>
-                r.clashesWith.length > 0 ? 'bg-danger-subtle' : ''
-              }
+                    <Chip
+                      selected={on}
+                      onClick={() => pick(i, shift.current)}
+                      aria-pressed={on}
+                    >
+                      {part.text}
+                    </Chip>
+                    {sep && <span className="text-fg-muted">{sep}</span>}
+                  </span>
+                )
+              })}
+            </div>
+          </Field>
+          {choice && hasNumberInside(parts, choice) && !isDate && (
+            <CheckRow
+              compact
+              title={`Just the number in it (${parts[choice.from].text.match(/[0-9]+/)?.[0]})`}
+              checked={choice.digitsOnly}
+              onChange={(on) => setChoice({ ...choice, digitsOnly: on })}
             />
           )}
+          {choice && !isDate && byText && (
+            <Field label="Find it by">
+              <SegmentedControl
+                label="Find it by"
+                value={by}
+                onChange={(v) => setBy(v)}
+                options={[
+                  {
+                    value: 'place',
+                    label: `Its place: part ${choice.from + 1}`,
+                  },
+                  {
+                    value: 'text',
+                    label: `What comes before it: “${before}”`,
+                  },
+                ]}
+              />
+            </Field>
+          )}
+          {choice && isDate && formats.length === 0 && (
+            <p role="alert" className="text-sm text-danger">
+              That doesn't read as a date. Select the whole date, for example
+              20240611 or 2024-06-11_142233.
+            </p>
+          )}
+          {formats.length > 1 && (
+            <SelectField
+              label="It reads as"
+              size="sm"
+              value={chosenFormat}
+              onValue={(v) => {
+                setFormat(v)
+                setWritten(null)
+              }}
+            >
+              <Options
+                of={formats}
+                by={(f) => [f, describeDateFormat(markedText, f)]}
+              />
+            </SelectField>
+          )}
+          {formats.length === 1 && (
+            <p className="text-sm">
+              Reads as {describeDateFormat(markedText, formats[0])}.
+            </p>
+          )}
+        </>
+      )}
 
-          <Disclosure summary="Add more file names">
-            <div className="space-y-3 p-3">
-              <FileDropZone
-                multiple
-                onFiles={(files) => addNames(files.map((f) => f.name))}
-                inputLabel="Choose files to add their names"
-              >
-                Choose files to add their names. Nothing is uploaded.
-              </FileDropZone>
-              <Field label="Or paste names, one per line">
-                <Textarea
-                  size="sm"
-                  rows={3}
-                  value={pasted}
-                  onChange={(e) => setPasted(e.target.value)}
-                />
-              </Field>
-              <Button
-                size="sm"
-                disabled={!pasted.trim()}
-                onClick={() => {
-                  addNames(pasted.split('\n'))
-                  setPasted('')
-                }}
-              >
-                Add these names
-              </Button>
-            </div>
-          </Disclosure>
+      {problem && (
+        <p role="alert" className="text-sm text-danger">
+          The pattern can't be used: {problem}.
+        </p>
+      )}
+      {tried && (
+        <p role="status" className="text-sm" data-testid="summary">
+          {giving} of {names.length} names give a value
+          {clashing > 0 && (
+            <span className="text-danger">
+              ; {clashing} give the same key as another
+            </span>
+          )}
+          .
+        </p>
+      )}
+      {names.length > 0 && (
+        <DataTable
+          columns={columns}
+          rows={rows}
+          getRowId={(r) => r.filename}
+          maxHeight="16rem"
+          dense
+          rowClassName={(r) =>
+            r.clashesWith.length > 0 ? 'bg-danger-subtle' : ''
+          }
+        />
+      )}
 
-          <Disclosure summary="Write the pattern yourself">
-            <div className="p-3">
-              <Field
-                label="Pattern"
-                info={
-                  isDate
-                    ? 'Tokens YYYY MM DD HH mm SS; anything else is a regular expression, so [-_] takes a dash or an underscore.'
-                    : 'A regular expression. The part in brackets ( ) is the value.'
-                }
-              >
-                <Input
-                  size="sm"
-                  value={pattern}
-                  className="font-mono"
-                  onChange={(e) => setWritten(e.target.value)}
-                />
-              </Field>
-            </div>
-          </Disclosure>
+      <Disclosure summary="Add more file names">
+        <div className="space-y-3 p-3">
+          <FileDropZone
+            multiple
+            onFiles={(files) => addNames(files.map((f) => f.name))}
+            inputLabel="Choose files to add their names"
+          >
+            Choose files to add their names. Nothing is uploaded.
+          </FileDropZone>
+          <AreaField
+            label="Or paste names, one per line"
+            size="sm"
+            rows={3}
+            value={pasted}
+            onValue={setPasted}
+          />
+          <Button
+            size="sm"
+            disabled={!pasted.trim()}
+            onClick={() => {
+              addNames(pasted.split('\n'))
+              setPasted('')
+            }}
+          >
+            Add these names
+          </Button>
         </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="primary"
-          onClick={apply}
-          disabled={!pattern || !!problem}
-        >
-          Use this pattern
-        </Button>
-      </ModalFooter>
-    </Modal>
+      </Disclosure>
+
+      <Disclosure summary="Write the pattern yourself">
+        <div className="p-3">
+          <TextField
+            label="Pattern"
+            info={
+              isDate
+                ? 'Tokens YYYY MM DD HH mm SS; anything else is a regular expression, so [-_] takes a dash or an underscore.'
+                : 'A regular expression. The part in brackets ( ) is the value.'
+            }
+            size="sm"
+            value={pattern}
+            className="font-mono"
+            onValue={setWritten}
+          />
+        </div>
+      </Disclosure>
+    </FormDialog>
   )
 }
 

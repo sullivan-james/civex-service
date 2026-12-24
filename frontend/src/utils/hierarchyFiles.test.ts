@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Schema } from '../api/schemas'
-import { schemaTreeHasFiles, viewHasFileColumns } from './hierarchy'
+import { schemaTreeHasFiles } from './hierarchy'
 
 const field = (name: string, type: string) => ({
   id: name,
@@ -64,43 +64,5 @@ describe('schemaTreeHasFiles', () => {
     const filesElsewhere = schema('elsewhere', null, [['f', 'file']])
 
     expect(schemaTreeHasFiles(other, [other, filesElsewhere])).toBe(false)
-  })
-})
-
-describe('viewHasFileColumns', () => {
-  it('needs a file column among the view’s columns', () => {
-    expect(
-      viewHasFileColumns({ schema_id: 'selection', columns: ['table'] }, all),
-    ).toBe(true)
-    expect(
-      viewHasFileColumns({ schema_id: 'selection', columns: ['extras'] }, all),
-    ).toBe(true)
-  })
-
-  it('is false when the file fields are not shown', () => {
-    expect(
-      viewHasFileColumns({ schema_id: 'selection', columns: ['site'] }, all),
-    ).toBe(false)
-    expect(
-      viewHasFileColumns({ schema_id: 'selection', columns: [] }, all),
-    ).toBe(false)
-  })
-
-  it('knows an inherited file column', () => {
-    const parent = schema('parent', null, [['scan', 'file']])
-    const child = schema('child', 'parent', [])
-
-    expect(
-      viewHasFileColumns({ schema_id: 'child', columns: ['scan'] }, [
-        parent,
-        child,
-      ]),
-    ).toBe(true)
-  })
-
-  it('is false for a view of a schema that is gone', () => {
-    expect(
-      viewHasFileColumns({ schema_id: 'nope', columns: ['table'] }, all),
-    ).toBe(false)
   })
 })

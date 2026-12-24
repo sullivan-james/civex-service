@@ -16,6 +16,9 @@ but its exceptions.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
+import dataclasses
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -128,8 +131,6 @@ RESOURCE_TYPES: tuple[str, ...] = ("Dataset",)
 ORCID_URL = "https://orcid.org/"
 ROR_URL = "https://ror.org/"
 DOI_URL = "https://doi.org/"
-# Crossref's Open Funder Registry lives under this DOI prefix.
-FUNDREF_PREFIX = "10.13039/"
 
 _ORCID = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 # https://ror.readme.io/docs/identifier: a leading 0, six Crockford base32
@@ -272,7 +273,7 @@ class Licence:
         return self.name or self.spdx_id or ""
 
     def to_dict(self) -> dict[str, Any]:
-        return _compact({"spdx_id": self.spdx_id, "name": self.name, "url": self.url})
+        return _compact(dataclasses.asdict(self))
 
 
 def known_licence(spdx_id: str) -> str | None:
@@ -478,16 +479,7 @@ class Funding:
     award_uri: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return _compact(
-            {
-                "funder_name": self.funder_name,
-                "funder_id": self.funder_id,
-                "funder_id_type": self.funder_id_type,
-                "award_number": self.award_number,
-                "award_title": self.award_title,
-                "award_uri": self.award_uri,
-            }
-        )
+        return _compact(dataclasses.asdict(self))
 
 
 _FUNDING_KEYS = (
@@ -527,20 +519,13 @@ def check_funding(raw: Any) -> Funding | None:
 
 
 @dataclass
-class RelatedIdentifier:
+class RelatedIdentifier(Plain):
     """Another work this one stands in a relation to: `relation` is a
     DataCite relationType, `scheme` a relatedIdentifierType."""
 
     relation: str
     identifier: str
     scheme: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "relation": self.relation,
-            "identifier": self.identifier,
-            "scheme": self.scheme,
-        }
 
 
 def check_related(raw: Any) -> RelatedIdentifier | None:

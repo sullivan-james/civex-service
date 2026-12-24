@@ -11,9 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from civex.domain.exceptions import ValidationError
-from civex.domain.filters import FilterNode, leaves, parse_filter_tree
-from civex.domain.run_filters import RunField as AuditField
+from civex.domain.filters import FilterNode
+from civex.domain.run_filters import RunField as AuditField, parse_given
 
 KINDS = [
     "record",
@@ -92,25 +91,7 @@ AUDIT_FIELDS: list[AuditField] = [
         _CHOICE_OPS,
     ),
 ]
-_BY_NAME = {f.name: f for f in AUDIT_FIELDS}
 
 
-def parse_audit_filter(raw: Any) -> FilterNode:
-    """Parse and check a history filter: known fields, an operator each accepts,
-    no schema-qualified conditions. Raises ValidationError otherwise."""
-    tree = parse_filter_tree(raw)
-    for leaf in leaves(tree):
-        if leaf.schema is not None:
-            raise ValidationError("History filters can't name a schema.")
-        spec = _BY_NAME.get(leaf.field)
-        if spec is None:
-            raise ValidationError(
-                f"Unknown history field '{leaf.field}'. Must be one of: "
-                f"{', '.join(_BY_NAME)}"
-            )
-        if leaf.op not in spec.operators:
-            raise ValidationError(
-                f"'{leaf.op}' doesn't apply to {spec.label}; use one of "
-                f"{', '.join(spec.operators)}"
-            )
-    return tree
+def parse_audit_filter(given: Any) -> FilterNode | None:
+    return parse_given(given, "history", AUDIT_FIELDS)

@@ -10,29 +10,47 @@ fast-fail checks ahead of the real call, not replaced by it.
 
 from __future__ import annotations
 
-from typing import Any
-
 from civex.services.ai.tools._shared import (
+    ActTool,
+    Refused,
+    collection_names,
+    filled,
+    given,
+    need_collection,
+    need_record,
+    need_schema,
     propose,
     q,
-    record_or_none,
-    tool_error,
+    schema_names,
     validate_via,
 )
-from civex.services.ai.tools.base import AiTool, AiToolContext
+from civex.services.ai.tools.base import AiToolContext
 from civex.services.schema_service import VALID_DTYPES
 
-_FIELD_TYPE_DESCRIPTION = (
-    "Exactly one of these values, verbatim — no brackets, no generics, no "
-    "combining two types into one string. For a link to another schema use "
-    "'reference' or 'reference_list', not 'string'."
-)
+_SLUG = {
+    "type": "string",
+    "description": "Machine key: lowercase letters, digits and underscores, not starting with a digit (e.g. soil_sample). Workflows and CSV headers reference this.",
+}
+_LABEL = {
+    "type": "string",
+    "description": "Human-facing display name; free text with spaces and capitals (e.g. 'Soil Sample'). Set this whenever the natural name is not already a slug.",
+}
+_FIELD_TYPE = {
+    "type": "string",
+    "enum": sorted(VALID_DTYPES),
+    "description": (
+        "Exactly one of these values, verbatim — no brackets, no generics, no "
+        "combining two types into one string. For a link to another schema use "
+        "'reference' or 'reference_list', not 'string'."
+    ),
+}
+# What the services call it, where that isn't what the request does.
+_ARGUMENT = {"rename": "new_name", "default": "default_value"}
 
 
-class CreateRecordTool(AiTool):
+class CreateRecordTool(ActTool):
     name = "create_record"
     description = "Propose creating a new record in a collection. Requires user approval in the UI before it is saved."
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
@@ -52,22 +70,14 @@ class CreateRecordTool(AiTool):
         "required": ["collection", "schema", "data"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         collection, schema = tool_input["collection"], tool_input["schema"]
         data = tool_input.get("data") or {}
-        collection_names = {
-            d.name for d in ctx.collection_svc.list_all(with_count=False)
-        }
-        schema_names = {s.name for s in ctx.schema_svc.list_all()}
-        if collection not in collection_names:
-            return tool_error(f"Collection '{collection}' does not exist.")
-        if schema not in schema_names:
-            return tool_error(f"Schema '{schema}' does not exist.")
-        err = validate_via(ctx, ctx.record_svc.add, collection, schema, data)
-        if err:
-            return err
+        need_collection(ctx, collection)
+        need_schema(ctx, schema)
+        validate_via(ctx, ctx.record_svc.add, collection, schema, data)
         return propose(
-            "create_record",
+            self.name,
             f"Create a new '{schema}' record in collection '{collection}'.",
             "POST",
             f"/api/collections/{q(collection)}/records",
@@ -76,10 +86,9 @@ class CreateRecordTool(AiTool):
         )
 
 
-class UpdateRecordTool(AiTool):
+class UpdateRecordTool(ActTool):
     name = "update_record"
     description = "Propose updating fields on an existing record. Requires user approval in the UI."
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
@@ -95,23 +104,18 @@ class UpdateRecordTool(AiTool):
         "required": ["record_id", "data"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
-        rid = tool_input["record_id"]
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         data = tool_input.get("data") or {}
-        rec = record_or_none(ctx, rid)
-        if rec is None:
-            return tool_error(f"Record '{rid}' not found.")
+        rec = need_record(ctx, tool_input["record_id"])
         if not data:
-            return tool_error("No fields provided to update.")
+            raise Refused("No fields provided to update.")
         # Only the fields named change, merged when the change is approved
         # (`merge`): PATCH alone replaces the whole data, which would clear
         # every field left out, and a snapshot taken now would undo whatever
         # changed the record before approval (another proposal included).
-        err = validate_via(ctx, ctx.record_svc.patch, str(rec.id), data)
-        if err:
-            return err
+        validate_via(ctx, ctx.record_svc.patch, str(rec.id), data)
         return propose(
-            "update_record",
+            self.name,
             f"Update record {str(rec.id)[:8]} ({rec.schema_name}) — set {', '.join(data.keys())}.",
             "PATCH",
             f"/api/records/{q(rec.id)}",
@@ -120,12 +124,11 @@ class UpdateRecordTool(AiTool):
         )
 
 
-class DeleteRecordTool(AiTool):
+class DeleteRecordTool(ActTool):
     name = "delete_record"
     description = (
         "Propose deleting a record. Destructive — requires user approval in the UI."
     )
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
@@ -137,13 +140,10 @@ class DeleteRecordTool(AiTool):
         "required": ["record_id"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
-        rid = tool_input["record_id"]
-        rec = record_or_none(ctx, rid)
-        if rec is None:
-            return tool_error(f"Record '{rid}' not found.")
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
+        rec = need_record(ctx, tool_input["record_id"])
         return propose(
-            "delete_record",
+            self.name,
             f"Delete record {str(rec.id)[:8]} ({rec.schema_name}). This cannot be undone.",
             "DELETE",
             f"/api/records/{q(rec.id)}",
@@ -156,7 +156,7 @@ class DeleteRecordTool(AiTool):
         )
 
 
-class CreateSchemaTool(AiTool):
+class CreateSchemaTool(ActTool):
     name = "create_schema"
     description = (
         "Propose creating a new schema, optionally with all of its fields, in a single proposal. "
@@ -165,18 +165,11 @@ class CreateSchemaTool(AiTool):
         "and every field as one approval instead of forcing the user to click Approve once per field via "
         "add_schema_field. Only use add_schema_field afterward for fields added to an already-existing schema."
     )
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
-            "name": {
-                "type": "string",
-                "description": "Machine key: lowercase letters, digits and underscores, not starting with a digit (e.g. soil_sample). Workflows and CSV headers reference this.",
-            },
-            "label": {
-                "type": "string",
-                "description": "Human-facing display name; free text with spaces and capitals (e.g. 'Soil Sample'). Set this whenever the natural name is not already a slug.",
-            },
+            "name": _SLUG,
+            "label": _LABEL,
             "description": {"type": "string"},
             "parent": {
                 "type": "string",
@@ -188,19 +181,9 @@ class CreateSchemaTool(AiTool):
                 "items": {
                     "type": "object",
                     "properties": {
-                        "name": {
-                            "type": "string",
-                            "description": "Machine key: lowercase letters, digits and underscores, not starting with a digit (e.g. soil_sample). Workflows and CSV headers reference this.",
-                        },
-                        "label": {
-                            "type": "string",
-                            "description": "Human-facing display name; free text with spaces and capitals (e.g. 'Soil Sample'). Set this whenever the natural name is not already a slug.",
-                        },
-                        "type": {
-                            "type": "string",
-                            "enum": sorted(VALID_DTYPES),
-                            "description": _FIELD_TYPE_DESCRIPTION,
-                        },
+                        "name": _SLUG,
+                        "label": _LABEL,
+                        "type": _FIELD_TYPE,
                         "required": {"type": "boolean", "default": False},
                         "restrictions": {
                             "type": "object",
@@ -215,23 +198,23 @@ class CreateSchemaTool(AiTool):
         "required": ["name"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         name = tool_input["name"]
         parent = tool_input.get("parent")
         fields = tool_input.get("fields") or []
-        schema_names = {s.name for s in ctx.schema_svc.list_all()}
-        if name in schema_names:
-            return tool_error(
+        known = schema_names(ctx)
+        if name in known:
+            raise Refused(
                 f"Schema '{name}' already exists — do not retry create_schema for it. "
                 "If it's missing fields, call add_schema_field for each one instead; "
                 "to change an existing field, use update_schema_field."
             )
-        if parent and parent not in schema_names:
-            return tool_error(f"Parent schema '{parent}' does not exist.")
+        if parent and parent not in known:
+            raise Refused(f"Parent schema '{parent}' does not exist.")
         for f in fields:
             if not f.get("name") or not f.get("type"):
-                return tool_error("Each field needs a 'name' and 'type'.")
-        err = validate_via(
+                raise Refused("Each field needs a 'name' and 'type'.")
+        validate_via(
             ctx,
             ctx.schema_svc.create_with_fields,
             name,
@@ -240,17 +223,10 @@ class CreateSchemaTool(AiTool):
             fields,
             tool_input.get("label"),
         )
-        if err:
-            return err
-        body: dict[str, Any] = {"name": name}
-        if tool_input.get("label"):
-            body["label"] = tool_input["label"]
-        if tool_input.get("description"):
-            body["description"] = tool_input["description"]
-        if parent:
-            body["parent"] = parent
-        if fields:
-            body["fields"] = fields
+        body = {
+            "name": name,
+            **filled(tool_input, "label", "description", "parent", "fields"),
+        }
         extra = f" inheriting from '{parent}'" if parent else ""
         field_note = (
             f" with {len(fields)} field{'s' if len(fields) != 1 else ''}"
@@ -258,7 +234,7 @@ class CreateSchemaTool(AiTool):
             else ""
         )
         return propose(
-            "create_schema",
+            self.name,
             f"Create schema '{name}'{extra}{field_note}.",
             "POST",
             "/api/schemas",
@@ -267,10 +243,9 @@ class CreateSchemaTool(AiTool):
         )
 
 
-class UpdateSchemaTool(AiTool):
+class UpdateSchemaTool(ActTool):
     name = "update_schema"
     description = "Propose renaming a schema, changing its label or description, or setting its display fields. Requires user approval."
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
@@ -296,39 +271,23 @@ class UpdateSchemaTool(AiTool):
         "required": ["name"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         name = tool_input["name"]
-        schema_names = {s.name for s in ctx.schema_svc.list_all()}
-        if name not in schema_names:
-            return tool_error(f"Schema '{name}' does not exist.")
-        body = {
-            k: tool_input[k]
-            for k in ("rename", "label", "description", "display_template")
-            if tool_input.get(k) is not None
-        }
+        need_schema(ctx, name)
+        body = given(tool_input, "rename", "label", "description", "display_template")
         if not body:
-            return tool_error(
+            raise Refused(
                 "Nothing to change (provide rename, label, description, or display_template)."
             )
-        update_kwargs: dict[str, Any] = {}
-        if "rename" in body:
-            update_kwargs["new_name"] = body["rename"]
-        if "label" in body:
-            update_kwargs["label"] = body["label"]
-        if "description" in body:
-            update_kwargs["description"] = body["description"]
-        if "display_template" in body:
-            update_kwargs["display_template"] = body["display_template"]
-        err = validate_via(ctx, ctx.schema_svc.update, name, **update_kwargs)
-        if err:
-            return err
+        kwargs = {_ARGUMENT.get(k, k): v for k, v in body.items()}
+        validate_via(ctx, ctx.schema_svc.update, name, **kwargs)
         summary = (
             f"Rename schema '{name}' to '{body['rename']}'."
             if "rename" in body
             else f"Update schema '{name}'."
         )
         return propose(
-            "update_schema",
+            self.name,
             summary,
             "PATCH",
             f"/api/schemas/{q(name)}",
@@ -337,28 +296,23 @@ class UpdateSchemaTool(AiTool):
         )
 
 
-class DeleteSchemaTool(AiTool):
+class DeleteSchemaTool(ActTool):
     name = "delete_schema"
     description = (
         "Propose deleting a schema. Destructive — requires user approval in the UI."
     )
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {"name": {"type": "string"}},
         "required": ["name"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         name = tool_input["name"]
-        schema_names = {s.name for s in ctx.schema_svc.list_all()}
-        if name not in schema_names:
-            return tool_error(f"Schema '{name}' does not exist.")
-        err = validate_via(ctx, ctx.schema_svc.delete, name)
-        if err:
-            return err
+        need_schema(ctx, name)
+        validate_via(ctx, ctx.schema_svc.delete, name)
         return propose(
-            "delete_schema",
+            self.name,
             f"Delete schema '{name}'. This cannot be undone.",
             "DELETE",
             f"/api/schemas/{q(name)}",
@@ -367,12 +321,11 @@ class DeleteSchemaTool(AiTool):
         )
 
 
-class AddSchemaFieldTool(AiTool):
+class AddSchemaFieldTool(ActTool):
     name = "add_schema_field"
     description = (
         "Propose adding a field to an existing schema. Requires user approval."
     )
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
@@ -380,19 +333,9 @@ class AddSchemaFieldTool(AiTool):
                 "type": "string",
                 "description": "Schema to add the field to (must exist)",
             },
-            "name": {
-                "type": "string",
-                "description": "Machine key: lowercase letters, digits and underscores, not starting with a digit (e.g. soil_sample). Workflows and CSV headers reference this.",
-            },
-            "label": {
-                "type": "string",
-                "description": "Human-facing display name; free text with spaces and capitals (e.g. 'Soil Sample'). Set this whenever the natural name is not already a slug.",
-            },
-            "type": {
-                "type": "string",
-                "enum": sorted(VALID_DTYPES),
-                "description": _FIELD_TYPE_DESCRIPTION,
-            },
+            "name": _SLUG,
+            "label": _LABEL,
+            "type": _FIELD_TYPE,
             "required": {"type": "boolean", "default": False},
             "restrictions": {
                 "type": "object",
@@ -403,16 +346,14 @@ class AddSchemaFieldTool(AiTool):
         "required": ["schema", "name", "type"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         schema, fname, ftype = (
             tool_input["schema"],
             tool_input["name"],
             tool_input["type"],
         )
-        schema_names = {s.name for s in ctx.schema_svc.list_all()}
-        if schema not in schema_names:
-            return tool_error(f"Schema '{schema}' does not exist.")
-        err = validate_via(
+        need_schema(ctx, schema)
+        validate_via(
             ctx,
             ctx.schema_svc.add_field,
             schema,
@@ -423,21 +364,15 @@ class AddSchemaFieldTool(AiTool):
             default_value=tool_input.get("default"),
             label=tool_input.get("label"),
         )
-        if err:
-            return err
         body = {
             "name": fname,
             "type": ftype,
             "required": bool(tool_input.get("required", False)),
+            **filled(tool_input, "label", "restrictions"),
+            **given(tool_input, "default"),
         }
-        if tool_input.get("label"):
-            body["label"] = tool_input["label"]
-        if tool_input.get("restrictions"):
-            body["restrictions"] = tool_input["restrictions"]
-        if tool_input.get("default") is not None:
-            body["default"] = tool_input["default"]
         return propose(
-            "add_schema_field",
+            self.name,
             f"Add field '{fname}' ({ftype}) to schema '{schema}'.",
             "POST",
             f"/api/schemas/{q(schema)}/fields",
@@ -446,10 +381,9 @@ class AddSchemaFieldTool(AiTool):
         )
 
 
-class UpdateSchemaFieldTool(AiTool):
+class UpdateSchemaFieldTool(ActTool):
     name = "update_schema_field"
     description = "Propose changing a field on a schema (rename, required, restrictions, default). Requires user approval."
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
@@ -458,14 +392,8 @@ class UpdateSchemaFieldTool(AiTool):
                 "type": "string",
                 "description": "Current field name (must exist on the schema)",
             },
-            "rename": {
-                "type": "string",
-                "description": "Machine key: lowercase letters, digits and underscores, not starting with a digit (e.g. soil_sample). Workflows and CSV headers reference this.",
-            },
-            "label": {
-                "type": "string",
-                "description": "Human-facing display name; free text with spaces and capitals (e.g. 'Soil Sample'). Set this whenever the natural name is not already a slug.",
-            },
+            "rename": _SLUG,
+            "label": _LABEL,
             "required": {"type": "boolean"},
             "restrictions": {"type": "object"},
             "default": {"description": "New default value"},
@@ -473,41 +401,23 @@ class UpdateSchemaFieldTool(AiTool):
         "required": ["schema", "field"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         schema, field = tool_input["schema"], tool_input["field"]
-        schema_names = {s.name for s in ctx.schema_svc.list_all()}
-        if schema not in schema_names:
-            return tool_error(f"Schema '{schema}' does not exist.")
-        body = {
-            k: tool_input[k]
-            for k in ("rename", "label", "required", "restrictions", "default")
-            if tool_input.get(k) is not None
-        }
-        if not body:
-            return tool_error("Nothing to change on the field.")
-        update_field_kwargs: dict[str, Any] = {}
-        if "rename" in body:
-            update_field_kwargs["new_name"] = body["rename"]
-        if "label" in body:
-            update_field_kwargs["label"] = body["label"]
-        if "required" in body:
-            update_field_kwargs["required"] = body["required"]
-        if "restrictions" in body:
-            update_field_kwargs["restrictions"] = body["restrictions"]
-        if "default" in body:
-            update_field_kwargs["default_value"] = body["default"]
-        err = validate_via(
-            ctx, ctx.schema_svc.update_field, schema, field, **update_field_kwargs
+        need_schema(ctx, schema)
+        body = given(
+            tool_input, "rename", "label", "required", "restrictions", "default"
         )
-        if err:
-            return err
+        if not body:
+            raise Refused("Nothing to change on the field.")
+        kwargs = {_ARGUMENT.get(k, k): v for k, v in body.items()}
+        validate_via(ctx, ctx.schema_svc.update_field, schema, field, **kwargs)
         summary = (
             f"Rename field '{field}' to '{body['rename']}' on schema '{schema}'."
             if "rename" in body
             else f"Update field '{field}' on schema '{schema}'."
         )
         return propose(
-            "update_schema_field",
+            self.name,
             summary,
             "PATCH",
             f"/api/schemas/{q(schema)}/fields/{q(field)}",
@@ -516,26 +426,21 @@ class UpdateSchemaFieldTool(AiTool):
         )
 
 
-class DeleteSchemaFieldTool(AiTool):
+class DeleteSchemaFieldTool(ActTool):
     name = "delete_schema_field"
     description = "Propose removing a field from a schema. Destructive — requires user approval in the UI."
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {"schema": {"type": "string"}, "field": {"type": "string"}},
         "required": ["schema", "field"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         schema, field = tool_input["schema"], tool_input["field"]
-        schema_names = {s.name for s in ctx.schema_svc.list_all()}
-        if schema not in schema_names:
-            return tool_error(f"Schema '{schema}' does not exist.")
-        err = validate_via(ctx, ctx.schema_svc.delete_field, schema, field)
-        if err:
-            return err
+        need_schema(ctx, schema)
+        validate_via(ctx, ctx.schema_svc.delete_field, schema, field)
         return propose(
-            "delete_schema_field",
+            self.name,
             f"Remove field '{field}' from schema '{schema}'. This cannot be undone.",
             "DELETE",
             f"/api/schemas/{q(schema)}/fields/{q(field)}",
@@ -544,10 +449,9 @@ class DeleteSchemaFieldTool(AiTool):
         )
 
 
-class CreateCollectionTool(AiTool):
+class CreateCollectionTool(ActTool):
     name = "create_collection"
     description = "Propose creating a new collection. Requires user approval in the UI."
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
@@ -563,31 +467,23 @@ class CreateCollectionTool(AiTool):
         "required": ["name"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         name = tool_input["name"]
-        collection_names = {
-            d.name for d in ctx.collection_svc.list_all(with_count=False)
-        }
-        if name in collection_names:
-            return tool_error(
+        if name in collection_names(ctx):
+            raise Refused(
                 f"Collection '{name}' already exists — do not retry create_collection for it. "
                 "To change it, use update_collection instead."
             )
-        err = validate_via(
+        validate_via(
             ctx,
             ctx.collection_svc.create,
             name,
             tool_input.get("description"),
             scope=tool_input.get("scope") or "local",
         )
-        if err:
-            return err
-        body: dict[str, Any] = {"name": name}
-        for key in ("description", "scope"):
-            if tool_input.get(key):
-                body[key] = tool_input[key]
+        body = {"name": name, **filled(tool_input, "description", "scope")}
         return propose(
-            "create_collection",
+            self.name,
             f"Create collection '{name}'.",
             "POST",
             "/api/collections",
@@ -596,13 +492,12 @@ class CreateCollectionTool(AiTool):
         )
 
 
-class UpdateCollectionTool(AiTool):
+class UpdateCollectionTool(ActTool):
     name = "update_collection"
     description = (
         "Propose renaming a collection or changing its description or scope. "
         "Requires user approval."
     )
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {
@@ -617,23 +512,13 @@ class UpdateCollectionTool(AiTool):
         "required": ["name"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         name = tool_input["name"]
-        collection_names = {
-            d.name for d in ctx.collection_svc.list_all(with_count=False)
-        }
-        if name not in collection_names:
-            return tool_error(f"Collection '{name}' does not exist.")
-        body = {
-            k: tool_input[k]
-            for k in ("rename", "description", "scope")
-            if tool_input.get(k) is not None
-        }
+        need_collection(ctx, name)
+        body = given(tool_input, "rename", "description", "scope")
         if not body:
-            return tool_error(
-                "Nothing to change (provide rename, description or scope)."
-            )
-        err = validate_via(
+            raise Refused("Nothing to change (provide rename, description or scope).")
+        validate_via(
             ctx,
             ctx.collection_svc.update,
             name,
@@ -641,15 +526,13 @@ class UpdateCollectionTool(AiTool):
             description=body.get("description"),
             scope=body.get("scope"),
         )
-        if err:
-            return err
         summary = (
             f"Rename collection '{name}' to '{body['rename']}'."
             if "rename" in body
             else f"Update collection '{name}'."
         )
         return propose(
-            "update_collection",
+            self.name,
             summary,
             "PATCH",
             f"/api/collections/{q(name)}",
@@ -658,30 +541,23 @@ class UpdateCollectionTool(AiTool):
         )
 
 
-class DeleteCollectionTool(AiTool):
+class DeleteCollectionTool(ActTool):
     name = "delete_collection"
     description = (
         "Propose deleting a collection. Destructive — requires user approval in the UI."
     )
-    mutating = True
     input_schema = {
         "type": "object",
         "properties": {"name": {"type": "string"}},
         "required": ["name"],
     }
 
-    def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
+    def propose_from(self, tool_input: dict, ctx: AiToolContext) -> str:
         name = tool_input["name"]
-        collection_names = {
-            d.name for d in ctx.collection_svc.list_all(with_count=False)
-        }
-        if name not in collection_names:
-            return tool_error(f"Collection '{name}' does not exist.")
-        err = validate_via(ctx, ctx.collection_svc.delete, name)
-        if err:
-            return err
+        need_collection(ctx, name)
+        validate_via(ctx, ctx.collection_svc.delete, name)
         return propose(
-            "delete_collection",
+            self.name,
             f"Delete collection '{name}' and its records. This cannot be undone.",
             "DELETE",
             f"/api/collections/{q(name)}",

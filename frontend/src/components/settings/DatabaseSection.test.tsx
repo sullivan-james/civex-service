@@ -1,15 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import DatabaseSection from './DatabaseSection'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const STATUS = {
   url: 'sqlite:////p/_civex/civex.db',
@@ -86,38 +80,28 @@ let overrides: Handler[]
 beforeEach(() => {
   calls = []
   overrides = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
-      })
-      for (const h of overrides) {
-        const r = h(url, init)
-        if (r) return r
-      }
-      if (url.pathname === '/api/db/status') return json(STATUS)
-      if (url.pathname === '/api/db/summary') return json(SQLITE)
-      if (url.pathname === '/api/db/moves') return json([])
-      if (url.pathname === '/api/db/move/preflight') return json(preflight())
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    for (const h of overrides) {
+      const r = h(url, init)
+      if (r) return r
+    }
+    if (url.pathname === '/api/db/status') return json(STATUS)
+    if (url.pathname === '/api/db/summary') return json(SQLITE)
+    if (url.pathname === '/api/db/moves') return json([])
+    if (url.pathname === '/api/db/move/preflight') return json(preflight())
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
 function renderIt() {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <DatabaseSection />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderIn(<DatabaseSection />)
 }
 
 async function openWizard(user: ReturnType<typeof userEvent.setup>) {

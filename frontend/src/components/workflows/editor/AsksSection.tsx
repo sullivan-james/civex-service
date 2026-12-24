@@ -66,7 +66,7 @@ export function AsksSection({
             aria-label={`Name of the ${v.type}`}
             placeholder={v.type === 'value' ? 'Threshold' : 'Recordings'}
             value={v.label}
-            onChange={(e) => change(v.key, { label: e.target.value })}
+            onValue={(text) => change(v.key, { label: text })}
           />
           {v.type === 'value' ? (
             <>
@@ -76,9 +76,7 @@ export function AsksSection({
                 aria-label={`Default for ${v.label || v.key}`}
                 className="w-28"
                 value={v.default == null ? '' : String(v.default)}
-                onChange={(e) =>
-                  change(v.key, { default: asDefault(e.target.value) })
-                }
+                onValue={(text) => change(v.key, { default: asDefault(text) })}
               />
             </>
           ) : (

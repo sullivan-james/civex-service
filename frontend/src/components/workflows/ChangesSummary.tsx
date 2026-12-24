@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '../ui'
@@ -5,9 +6,6 @@ import type { KindChanges } from '../../api/workflows'
 import { formatBytes } from '../../utils/format'
 
 export type { KindChanges }
-
-const count = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 const listed = (fields: string[]) =>
   fields.length <= 3
@@ -36,23 +34,24 @@ export function changesSentence(kinds: KindChanges[], past = false): string {
     const kind = k.kind ?? 'record'
     if (k.created)
       parts.push(
-        `${v('Creates', 'Created')} ${count(k.created, `${kind} record`)}`,
+        `${v('Creates', 'Created')} ${countOf(k.created, `${kind} record`)}`,
       )
     if (k.updated)
       parts.push(
-        `${v('Updates', 'Updated')} ${k.fields.length ? `${listed(k.fields)} on ` : ''}${count(k.updated, kind)}`,
+        `${v('Updates', 'Updated')} ${k.fields.length ? `${listed(k.fields)} on ` : ''}${countOf(k.updated, kind)}`,
       )
   }
   const files = kinds.reduce((n, k) => n + (k.files || 0), 0)
-  if (files) parts.push(`${v('Attaches', 'Attached')} ${count(files, 'file')}`)
+  if (files)
+    parts.push(`${v('Attaches', 'Attached')} ${countOf(files, 'file')}`)
   for (const k of kinds) {
     if (k.deleted)
       parts.push(
-        `${v('Deletes', 'Deleted')} ${count(k.deleted, k.kind ?? 'record')}`,
+        `${v('Deletes', 'Deleted')} ${countOf(k.deleted, k.kind ?? 'record')}`,
       )
     if (k.restored)
       parts.push(
-        `${v('Restores', 'Restored')} ${count(k.restored, k.kind ?? 'record')}`,
+        `${v('Restores', 'Restored')} ${countOf(k.restored, k.kind ?? 'record')}`,
       )
   }
   return parts.join(' · ')
@@ -70,13 +69,10 @@ const OP: Record<string, string> = {
 export function ChangesTables({
   kinds,
   linkRecords,
-  wrap,
 }: {
   kinds: KindChanges[]
   /** Link each record's name to its page. */
   linkRecords?: boolean
-  /** A row per record, stacked, its values whole: for a narrow place. */
-  wrap?: boolean
 }) {
   const name = (r: KindChanges['rows'][number]) =>
     linkRecords && r.record && r.op !== 'delete' ? (
@@ -85,45 +81,6 @@ export function ChangesTables({
       </Link>
     ) : (
       r.name || (r.record ? r.record.slice(0, 8) : '')
-    )
-  if (wrap)
-    return (
-      <div className="flex flex-col gap-3">
-        {kinds
-          .filter((k) => k.rows.length > 0)
-          .map((k) => (
-            <ul
-              key={k.kind ?? ''}
-              aria-label={`Changes to ${k.kind ?? 'records'}`}
-              className="flex flex-col gap-1.5 text-xs"
-            >
-              {k.rows.map((r, i) => (
-                <li
-                  key={`${r.record ?? 'new'}-${r.op}-${i}`}
-                  className="flex flex-col gap-0.5 border-b border-border-muted pb-1.5"
-                >
-                  <span>
-                    {name(r)}{' '}
-                    <span className="text-fg-muted">
-                      {OP[r.op] ?? r.op} {k.kind ?? ''}
-                    </span>
-                  </span>
-                  {Object.entries(r.values).map(([f, c]) => (
-                    <span
-                      key={f}
-                      className="whitespace-pre-wrap [overflow-wrap:anywhere]"
-                    >
-                      <span className="text-fg-muted">{f}: </span>
-                      {r.op === 'update'
-                        ? `${show(c.old)} → ${show(c.new)}`
-                        : show(c.new)}
-                    </span>
-                  ))}
-                </li>
-              ))}
-            </ul>
-          ))}
-      </div>
     )
   return (
     <div className="flex flex-col gap-3">
@@ -222,7 +179,7 @@ export function ChangesSummary({
       {open && <ChangesTables kinds={kinds} linkRecords={linkRecords} />}
       {open && !!more && (
         <p className="text-xs text-fg-muted">
-          and {count(more, 'more change')}
+          and {countOf(more, 'more change')}
         </p>
       )}
     </div>

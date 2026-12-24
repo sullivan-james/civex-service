@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Card, Field, Input } from '../../ui'
+import { Button, Card, TextField } from '../../ui'
 import type {
   DraftEnvironment,
   DraftResources,
@@ -37,12 +37,10 @@ export function megabytes(size: string): number {
 function CommandRows({
   label,
   commands,
-  readOnly,
   onChange,
 }: {
   label: string
   commands: string[]
-  readOnly: boolean
   onChange: (commands: string[]) => void
 }) {
   const key = commands.join('\n')
@@ -56,7 +54,6 @@ function CommandRows({
       value={typed.text}
       placeholder="pip install pandas"
       onChange={(v) => {
-        if (readOnly) return
         const list = v
           .split('\n')
           .map((l) => l.trim())
@@ -72,11 +69,9 @@ function CommandRows({
  * Empty is the default, shown greyed. */
 export function ResourcesFields({
   resources,
-  readOnly = false,
   onChange,
 }: {
   resources: DraftResources
-  readOnly?: boolean
   onChange: (r: DraftResources) => void
 }) {
   const set = (patch: Partial<DraftResources>) => {
@@ -87,62 +82,55 @@ export function ResourcesFields({
   }
   const num = (v: string) => (v.trim() === '' ? undefined : Number(v))
   return (
-    <fieldset
-      disabled={readOnly}
-      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-    >
-      <Field label="CPU cores">
-        <Input
-          size="sm"
-          type="number"
-          min={0.25}
-          step={0.25}
-          placeholder={String(RESOURCE_DEFAULTS.cpu)}
-          value={resources.cpu ?? ''}
-          onChange={(e) => set({ cpu: num(e.target.value) })}
-        />
-      </Field>
-      <Field label="Memory (MB)">
-        <Input
-          size="sm"
-          type="number"
-          min={1}
-          placeholder={String(megabytes(RESOURCE_DEFAULTS.memory))}
-          value={resources.memory ? megabytes(resources.memory) : ''}
-          onChange={(e) =>
-            set({
-              memory: e.target.value ? `${e.target.value}m` : undefined,
-            })
-          }
-        />
-      </Field>
-      <Field label="Scratch (MB)">
-        <Input
-          size="sm"
-          type="number"
-          min={1}
-          placeholder={String(megabytes(RESOURCE_DEFAULTS.scratch))}
-          value={resources.scratch ? megabytes(resources.scratch) : ''}
-          onChange={(e) =>
-            set({
-              scratch: e.target.value ? `${e.target.value}m` : undefined,
-            })
-          }
-        />
-      </Field>
-      <Field label="Minutes">
-        <Input
-          size="sm"
-          type="number"
-          min={1}
-          placeholder={String(RESOURCE_DEFAULTS.timeout / 60)}
-          value={resources.timeout ? resources.timeout / 60 : ''}
-          onChange={(e) => {
-            const m = num(e.target.value)
-            set({ timeout: m ? Math.round(m * 60) : undefined })
-          }}
-        />
-      </Field>
+    <fieldset className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <TextField
+        label="CPU cores"
+        size="sm"
+        type="number"
+        min={0.25}
+        step={0.25}
+        placeholder={String(RESOURCE_DEFAULTS.cpu)}
+        value={resources.cpu ?? ''}
+        onValue={(v) => set({ cpu: num(v) })}
+      />
+      <TextField
+        label="Memory (MB)"
+        size="sm"
+        type="number"
+        min={1}
+        placeholder={String(megabytes(RESOURCE_DEFAULTS.memory))}
+        value={resources.memory ? megabytes(resources.memory) : ''}
+        onValue={(v) =>
+          set({
+            memory: v ? `${v}m` : undefined,
+          })
+        }
+      />
+      <TextField
+        label="Scratch (MB)"
+        size="sm"
+        type="number"
+        min={1}
+        placeholder={String(megabytes(RESOURCE_DEFAULTS.scratch))}
+        value={resources.scratch ? megabytes(resources.scratch) : ''}
+        onValue={(v) =>
+          set({
+            scratch: v ? `${v}m` : undefined,
+          })
+        }
+      />
+      <TextField
+        label="Minutes"
+        size="sm"
+        type="number"
+        min={1}
+        placeholder={String(RESOURCE_DEFAULTS.timeout / 60)}
+        value={resources.timeout ? resources.timeout / 60 : ''}
+        onValue={(v) => {
+          const m = num(v)
+          set({ timeout: m ? Math.round(m * 60) : undefined })
+        }}
+      />
     </fieldset>
   )
 }
@@ -155,7 +143,6 @@ export function EnvironmentSection({
   setUp,
   onSetUp,
   onChange,
-  readOnly = false,
 }: {
   environment: DraftEnvironment | null
   problems?: Record<string, string>
@@ -165,12 +152,11 @@ export function EnvironmentSection({
   setUp?: { running: boolean; output: string | null; ok: boolean | null }
   onSetUp?: () => void
   onChange: (environment: DraftEnvironment) => void
-  readOnly?: boolean
 }) {
   // One environment for every place: a computer adapts it when the workflow is installed there.
   const env = environment ?? { image: DEFAULT_ENVIRONMENT, layers: [] }
   const write = (next: Partial<DraftEnvironment>) =>
-    !readOnly && onChange({ ...env, ...next })
+    onChange({ ...env, ...next })
   return (
     <Card title="Environment">
       <div className="flex flex-col gap-3">
@@ -194,11 +180,10 @@ export function EnvironmentSection({
               <CommandRows
                 label="Setup commands"
                 commands={env.layers}
-                readOnly={readOnly}
                 onChange={(layers) => write({ layers })}
               />
             </div>
-            {!readOnly && onSetUp && hasCommands && (
+            {onSetUp && hasCommands && (
               <div className="space-y-1">
                 <Button size="sm" disabled={setUp?.running} onClick={onSetUp}>
                   {setUp?.running ? 'Setting up…' : 'Set up now'}

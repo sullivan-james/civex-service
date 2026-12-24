@@ -13,6 +13,7 @@ point leaves the project as it was or one step further, never between.
 
 from __future__ import annotations
 
+import dataclasses
 import bisect
 import contextlib
 import itertools
@@ -446,12 +447,7 @@ class MissingFilesReport:
     server_checked: bool = True
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "shas": self.shas,
-            "ignored": self.ignored,
-            "groups": [g.to_dict() for g in self.groups],
-            "server_checked": self.server_checked,
-        }
+        return dataclasses.asdict(self)
 
 
 @dataclass(frozen=True)
@@ -2364,7 +2360,7 @@ class SyncService:
                 if len(plain) < RUN_MIN:
                     return [], len(plain) + 1
                 run = plain
-                self._repo.insert_pulled_entries(run)
+                self._repo.insert_entries([(e, e.hub_seq) for e in run])
                 if kind == "delete":
                     self._repo.soft_delete_records(
                         [(e.entity_id, stamp_of(e)) for e in run]
@@ -3097,16 +3093,15 @@ class SyncService:
         pack_max = (limit() if callable(limit) else None) if packing else None
         batches = getattr(transport, "takes_direct_batches", None)
         batching = packing and callable(batches) and bool(batches())
-        direct: list[tuple[str, BinaryIO, int]] = []
-        direct_bytes = 0
         arrived: list[str] = []
+        # Files gathered to go together: in a pack, or straight to storage.
+        pack: list[tuple[str, BinaryIO, int]] = []
+        direct: list[tuple[str, BinaryIO, int]] = []
         # What is on its way: the hashes sent together, and the answer to come
         # (per hash: None when stored, else why not; a hash missing from it was
         # not answered and is simply left for the next pass).
         # (and whether it is a big file: those are counted apart).
         flying: list[tuple[list[str], Future[dict[str, str | None]], bool]] = []
-        pack: list[tuple[str, BinaryIO, int]] = []
-        pack_bytes = 0
         failed = threading.Event()
         group_began: list[float] = []
         # Between the parts of a big file: stop when the file is no longer to
@@ -3138,34 +3133,21 @@ class SyncService:
             finally:
                 f.close()
 
-        def run_pack(items: list[tuple[str, BinaryIO, int]]) -> dict[str, str | None]:
-            try:
-                if failed.is_set() or switched.is_set():
-                    return {}
-                counted = [(sha, _Counting(f, meter), size) for sha, f, size in items]
-                with budget.hold(transfer_budget.PACK_HELD_BYTES):
-                    return transport.upload_pack(counted)  # type: ignore[attr-defined,arg-type]
-            except FileNotFoundError:
-                # One went while it was read (a tracked file found changed):
-                # the pack is left for the next pass, which settles that one.
-                return {}
-            except BaseException:
-                failed.set()
-                raise
-            finally:
-                for _, f, _ in items:
-                    f.close()
-
-        def run_direct(
-            items: list[tuple[str, BinaryIO, int]],
+        def run_batch(
+            items: list[tuple[str, BinaryIO, int]], straight: bool
         ) -> dict[str, str | None]:
             try:
                 if failed.is_set() or switched.is_set():
                     return {}
                 counted = [(sha, _Counting(f, meter), size) for sha, f, size in items]
-                return transport.upload_direct_batch(counted)  # type: ignore[attr-defined,arg-type]
+                if straight:
+                    return transport.upload_direct_batch(counted)  # type: ignore[attr-defined,arg-type]
+                with budget.hold(transfer_budget.PACK_HELD_BYTES):
+                    return transport.upload_pack(counted)  # type: ignore[attr-defined,arg-type]
             except (UploadStopped, FileNotFoundError):
-                return {}  # left for the next pass (FileNotFoundError: see run_pack)
+                # Left for the next pass. (One went while it was read, a tracked
+                # file found changed: the next pass settles that one.)
+                return {}
             except BaseException:
                 failed.set()
                 raise
@@ -3216,11 +3198,10 @@ class SyncService:
                 settle(sha, None)
             arrived.clear()
 
-        def send_pack() -> None:
-            nonlocal pack_bytes
-            items = list(pack)
-            pack.clear()
-            pack_bytes = 0
+        def send_batch(batch: list[tuple[str, BinaryIO, int]]) -> None:
+            """Send what `pack` or `direct` has gathered, and empty it."""
+            items = list(batch)
+            batch.clear()
             try:
                 while (
                     pool is not None
@@ -3228,29 +3209,8 @@ class SyncService:
                 ):
                     reap(False)
                 assert pool is not None
-                flying.append(
-                    ([s for s, _, _ in items], pool.submit(run_pack, items), False)
-                )
-            except BaseException:
-                for _, f, _ in items:
-                    f.close()
-                raise
-
-        def send_direct() -> None:
-            nonlocal direct_bytes
-            items = list(direct)
-            direct.clear()
-            direct_bytes = 0
-            try:
-                while (
-                    pool is not None
-                    and sum(1 for *_, big in flying if not big) >= packs_cap
-                ):
-                    reap(False)
-                assert pool is not None
-                flying.append(
-                    ([s for s, _, _ in items], pool.submit(run_direct, items), False)
-                )
+                sending = pool.submit(run_batch, items, batch is direct)
+                flying.append(([s for s, _, _ in items], sending, False))
             except BaseException:
                 for _, f, _ in items:
                     f.close()
@@ -3295,24 +3255,14 @@ class SyncService:
             """Wait for the files in flight, then keep every one that arrived
             (confirmed and committed together), whatever happened to the
             others. The first failure is raised once that is done."""
-            nonlocal spent, pack_bytes, direct_bytes
+            nonlocal spent
             error: BaseException | None = None
-            if pack:
-                if quiet:
-                    for _, f, _ in pack:
-                        f.close()
-                    pack.clear()
-                    pack_bytes = 0
-                else:
-                    send_pack()
-            if direct:
-                if quiet:
-                    for _, f, _ in direct:
-                        f.close()
-                    direct.clear()
-                    direct_bytes = 0
-                else:
-                    send_direct()
+            for batch in (pack, direct):
+                if batch and not quiet:
+                    send_batch(batch)
+                for _, f, _ in batch:
+                    f.close()
+                batch.clear()
             # Each one is kept as it finishes, not when the last does: small
             # files that are done are not held up by a big one still going.
             while flying:
@@ -3342,8 +3292,9 @@ class SyncService:
             if error is not None and not quiet:
                 raise error
 
-        def add_big(sha: str, size: int) -> None:
-            """Send a big file through its lane."""
+        def opened(sha: str, size: int | None = None) -> BinaryIO | None:
+            """The copy here, to send (counted as tried), or None once it is
+            settled why not: it can't be read, or is not `size` long."""
             nonlocal tried
             tried += 1
             if not group_began:
@@ -3352,63 +3303,45 @@ class SyncService:
                 f = self._files.open(sha)
             except VolumeUnavailableError as e:
                 settle(sha, str(e))
-                return
-            except (FileNotFoundError, OSError):
-                settle(sha, "its copy here couldn't be read")
-                return
-            send_big(sha, f, size)
-
-        def add_direct(sha: str, size: int) -> None:
-            """Send a file straight to storage, in a batch with others."""
-            nonlocal tried, direct_bytes
-            tried += 1
-            if not group_began:
-                group_began.append(time.monotonic())
-            try:
-                f = self._files.open(sha)
-            except VolumeUnavailableError as e:
-                settle(sha, str(e))
-                return
-            except (FileNotFoundError, OSError):
-                settle(sha, "its copy here couldn't be read")
-                return
-            if f.seek(0, 2) != size:
-                f.close()
-                settle(sha, "its copy here is not the size recorded")
-                return
-            f.seek(0)
-            if direct and direct_bytes + size > DIRECT_BATCH_BYTES:
-                send_direct()
-            direct.append((sha, f, size))
-            direct_bytes += size
-            if direct_bytes >= DIRECT_BATCH_BYTES or len(direct) >= FILE_BATCH_MAX:
-                send_direct()
-
-        def add(sha: str, size: int) -> None:
-            nonlocal tried, pack_bytes
-            tried += 1
-            if not group_began:
-                group_began.append(time.monotonic())
-            try:
-                f = self._files.open(sha)
-            except VolumeUnavailableError as e:
-                settle(sha, str(e))
-                return
+                return None
             except (FileNotFoundError, OSError):
                 # (Too many files open at once is an OSError too: that one
                 # waits for the next pass, as a file that can't be read does.)
                 settle(sha, "its copy here couldn't be read")
-                return
-            if packing:
+                return None
+            if size is not None:
                 if f.seek(0, 2) != size:  # shorter or longer than recorded
                     f.close()
                     settle(sha, "its copy here is not the size recorded")
-                    return
+                    return None
                 f.seek(0)
+            return f
+
+        def held(batch: list[tuple[str, BinaryIO, int]]) -> int:
+            return sum(size for *_, size in batch)
+
+        def add_big(sha: str, size: int) -> None:
+            """Send a big file through its lane."""
+            if (f := opened(sha)) is not None:
+                send_big(sha, f, size)
+
+        def add_direct(sha: str, size: int) -> None:
+            """Send a file straight to storage, in a batch with others."""
+            if (f := opened(sha, size)) is None:
+                return
+            if direct and held(direct) + size > DIRECT_BATCH_BYTES:
+                send_batch(direct)
+            direct.append((sha, f, size))
+            if held(direct) >= DIRECT_BATCH_BYTES or len(direct) >= FILE_BATCH_MAX:
+                send_batch(direct)
+
+        def add(sha: str, size: int) -> None:
+            if (f := opened(sha, size if packing else None)) is None:
+                return
+            if packing:
                 pack.append((sha, f, size))
-                pack_bytes += size
-                if pack_bytes >= PACK_BYTES or len(pack) >= PACK_FILES:
-                    send_pack()
+                if held(pack) >= PACK_BYTES or len(pack) >= PACK_FILES:
+                    send_batch(pack)
                 return
             if pool is not None:
                 flying.append(([sha], pool.submit(run, f, sha, size), False))

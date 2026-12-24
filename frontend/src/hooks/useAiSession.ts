@@ -7,25 +7,14 @@ import type {
   UserEntry,
 } from '../types/ai'
 import { projectKey } from '../utils/host'
+import { keep, keptJson } from '../utils/kept'
 
 const sessionsKey = () => projectKey('civex-ai-sessions')
 const MAX_SESSIONS = 15
 
-function loadSessions(): StoredSession[] {
-  try {
-    return JSON.parse(localStorage.getItem(sessionsKey()) ?? '[]')
-  } catch {
-    return []
-  }
-}
-
-function saveSessions(sessions: StoredSession[]): void {
-  try {
-    localStorage.setItem(sessionsKey(), JSON.stringify(sessions))
-  } catch {
-    /* quota exceeded */
-  }
-}
+const loadSessions = () => keptJson<StoredSession[]>(sessionsKey(), [])
+const saveSessions = (sessions: StoredSession[]) =>
+  keep(sessionsKey(), JSON.stringify(sessions))
 
 /** Owns everything the AI chat UI needs beyond the raw model stream: the
  * localStorage-backed session list (History pane), which session is active,

@@ -11,7 +11,7 @@ import { useUISettings } from '../../../hooks/useUISettings'
 import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
 import { isBusy } from '../../../utils/transfers'
-import { Button, Modal, ModalBody, ModalFooter, ModalHeader } from '../../ui'
+import { FormDialog, Options } from '../../ui'
 import { driveName } from '../../../utils/volumes'
 
 export interface TransferPreset {
@@ -62,147 +62,130 @@ export function NewTransferModal({
   const plan = preview.data
 
   return (
-    <Modal onClose={onClose} size="lg" dismissible={!start.isPending}>
-      <ModalHeader onClose={onClose}>Move files</ModalHeader>
-      <ModalBody>
-        <div className="space-y-4 text-sm">
-          <fieldset className="flex gap-4">
-            <legend className="sr-only">What to move</legend>
-            {(['drain', 'consolidate'] as const).map((k) => (
-              <label key={k} className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  checked={kind === k}
-                  onChange={() => setKind(k)}
-                />
-                {k === 'drain' ? 'Empty a drive' : 'Gather a collection'}
-              </label>
-            ))}
-          </fieldset>
-
-          {kind === 'drain' ? (
-            <label className="block">
-              <span className="text-fg-muted">Move everything off</span>
-              <select
-                className="mt-1 block w-full rounded-md border border-border bg-canvas px-2 py-1.5 text-fg"
-                value={source}
-                onChange={(e) => setSource(e.target.value)}
-              >
-                <option value="">Choose a drive…</option>
-                {volumes.map((v) => (
-                  <option key={v.name} value={v.name}>
-                    {driveName(v)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <label className="block">
-              <span className="text-fg-muted">Collection</span>
-              <select
-                className="mt-1 block w-full rounded-md border border-border bg-canvas px-2 py-1.5 text-fg"
-                value={collectionId}
-                onChange={(e) => setCollectionId(e.target.value)}
-              >
-                <option value="">Choose a collection…</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          <label className="block">
-            <span className="text-fg-muted">Put the files on</span>
-            <select
-              className="mt-1 block w-full rounded-md border border-border bg-canvas px-2 py-1.5 text-fg"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-            >
-              <option value="">Choose a drive…</option>
-              {volumes
-                .filter((v) => kind !== 'drain' || v.name !== source)
-                .map((v) => (
-                  <option key={v.name} value={v.name} disabled={!v.available}>
-                    {driveName(v)}
-                    {v.disk_free_bytes != null
-                      ? ` — ${formatSize(v.disk_free_bytes)} free`
-                      : ''}
-                    {!v.available ? ' (not available)' : ''}
-                  </option>
-                ))}
-            </select>
+    <FormDialog
+      title="Move files"
+      size="lg"
+      onClose={onClose}
+      busy={start.isPending}
+      className="space-y-4 text-sm"
+      action={{
+        label: waiting ? 'Add to queue' : 'Start moving',
+        disabled: !spec || !plan?.can_proceed || start.isPending,
+        onClick: () => spec && start.mutate(spec, { onSuccess: onClose }),
+      }}
+    >
+      <fieldset className="flex gap-4">
+        <legend className="sr-only">What to move</legend>
+        {(['drain', 'consolidate'] as const).map((k) => (
+          <label key={k} className="flex items-center gap-2">
+            <input
+              type="radio"
+              checked={kind === k}
+              onChange={() => setKind(k)}
+            />
+            {k === 'drain' ? 'Empty a drive' : 'Gather a collection'}
           </label>
+        ))}
+      </fieldset>
 
-          {kind === 'drain' && (
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={freeze}
-                onChange={(e) => setFreeze(e.target.checked)}
-              />
-              Make the drive read-only while it runs (restored afterwards)
-            </label>
-          )}
-          {advanced && (
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={verifyFull}
-                onChange={(e) => setVerifyFull(e.target.checked)}
-              />
-              Read each copy back and check it (slower)
-            </label>
-          )}
-
-          <section
-            aria-live="polite"
-            className="rounded-md bg-canvas-inset p-3"
+      {kind === 'drain' ? (
+        <label className="block">
+          <span className="text-fg-muted">Move everything off</span>
+          <select
+            className="mt-1 block w-full rounded-md border border-border bg-canvas px-2 py-1.5 text-fg"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
           >
-            {!spec && <p className="text-fg-muted">Choose what and where.</p>}
-            {spec && preview.isError && (
-              <p className="text-danger">{errorMessage(preview.error)}</p>
-            )}
-            {plan && (
-              <div className="space-y-1">
-                <p className="font-medium text-fg">
-                  {plan.files} files ({formatSize(plan.bytes)}) would move
-                  {plan.already_there > 0 &&
-                    `; ${plan.already_there} already there`}
-                  .
-                </p>
-                {plan.warnings.map((w) => (
-                  <p key={w} className="text-attention">
-                    {w}
-                  </p>
-                ))}
-                {plan.problems.map((w) => (
-                  <p key={w} className="text-danger">
-                    {w}
-                  </p>
-                ))}
-              </div>
-            )}
-          </section>
-          {start.isError && (
-            <p className="text-danger">{errorMessage(start.error)}</p>
-          )}
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose} disabled={start.isPending}>
-          Cancel
-        </Button>
-        <Button
-          variant="primary"
-          disabled={!spec || !plan?.can_proceed || start.isPending}
-          onClick={() => spec && start.mutate(spec, { onSuccess: onClose })}
+            <option value="">Choose a drive…</option>
+            <Options of={volumes} by={(v) => [v.name, driveName(v)]} />
+          </select>
+        </label>
+      ) : (
+        <label className="block">
+          <span className="text-fg-muted">Collection</span>
+          <select
+            className="mt-1 block w-full rounded-md border border-border bg-canvas px-2 py-1.5 text-fg"
+            value={collectionId}
+            onChange={(e) => setCollectionId(e.target.value)}
+          >
+            <option value="">Choose a collection…</option>
+            <Options of={collections} by={(c) => [c.id, c.name]} />
+          </select>
+        </label>
+      )}
+
+      <label className="block">
+        <span className="text-fg-muted">Put the files on</span>
+        <select
+          className="mt-1 block w-full rounded-md border border-border bg-canvas px-2 py-1.5 text-fg"
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
         >
-          {waiting ? 'Add to queue' : 'Start moving'}
-        </Button>
-      </ModalFooter>
-    </Modal>
+          <option value="">Choose a drive…</option>
+          {volumes
+            .filter((v) => kind !== 'drain' || v.name !== source)
+            .map((v) => (
+              <option key={v.name} value={v.name} disabled={!v.available}>
+                {driveName(v)}
+                {v.disk_free_bytes != null
+                  ? ` — ${formatSize(v.disk_free_bytes)} free`
+                  : ''}
+                {!v.available ? ' (not available)' : ''}
+              </option>
+            ))}
+        </select>
+      </label>
+
+      {kind === 'drain' && (
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={freeze}
+            onChange={(e) => setFreeze(e.target.checked)}
+          />
+          Make the drive read-only while it runs (restored afterwards)
+        </label>
+      )}
+      {advanced && (
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={verifyFull}
+            onChange={(e) => setVerifyFull(e.target.checked)}
+          />
+          Read each copy back and check it (slower)
+        </label>
+      )}
+
+      <section aria-live="polite" className="rounded-md bg-canvas-inset p-3">
+        {!spec && <p className="text-fg-muted">Choose what and where.</p>}
+        {spec && preview.isError && (
+          <p className="text-danger">{errorMessage(preview.error)}</p>
+        )}
+        {plan && (
+          <div className="space-y-1">
+            <p className="font-medium text-fg">
+              {plan.files} files ({formatSize(plan.bytes)}) would move
+              {plan.already_there > 0 &&
+                `; ${plan.already_there} already there`}
+              .
+            </p>
+            {plan.warnings.map((w) => (
+              <p key={w} className="text-attention">
+                {w}
+              </p>
+            ))}
+            {plan.problems.map((w) => (
+              <p key={w} className="text-danger">
+                {w}
+              </p>
+            ))}
+          </div>
+        )}
+      </section>
+      {start.isError && (
+        <p className="text-danger">{errorMessage(start.error)}</p>
+      )}
+    </FormDialog>
   )
 }

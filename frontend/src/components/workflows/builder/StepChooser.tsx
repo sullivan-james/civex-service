@@ -71,7 +71,7 @@ export function StepChooser({
           aria-label="Search steps"
           placeholder="Search steps"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onValue={setQ}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && shown.length > 0) {
               e.preventDefault()

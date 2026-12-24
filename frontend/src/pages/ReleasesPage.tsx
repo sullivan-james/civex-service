@@ -1,3 +1,4 @@
+import { paging } from '../lib/lists'
 import type { Release } from '../api/releases'
 import {
   Badge,
@@ -107,13 +108,7 @@ export default function ReleasesPage() {
           }
           emptyMessage="Make one when the data is ready to cite: it freezes the records as they are and keeps the files they cite."
         />
-        <Pagination
-          page={list.page}
-          pageSize={list.size}
-          total={matching.length}
-          onPage={(page) => list.set({ page })}
-          onPageSize={(size) => list.set({ size })}
-        />
+        <Pagination {...paging(list, matching.length)} />
       </div>
     </Page>
   )

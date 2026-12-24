@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { auditApi } from '../../api/audit'
 import { importsApi, type ImportSheet } from '../../api/imports'
+import type { Schema } from '../../api/schemas'
 import { useSchemas } from '../../hooks/useSchemas'
 import { errorMessage } from '../../lib/errors'
 import { Button, FormError, ProgressBar, Stepper } from '../ui'
@@ -31,7 +32,8 @@ const STEPS = [
   { label: 'Import' },
 ]
 
-type Phase = 'file' | 'columns' | 'check' | 'import' | 'done'
+const PHASES = ['file', 'columns', 'check', 'import', 'done'] as const
+type Phase = (typeof PHASES)[number]
 
 /** Bringing a spreadsheet in, one full page at a time: choose the file, say
  * where each column goes, see what will happen (and which rows won't work), then
@@ -108,6 +110,13 @@ export function ImportWizard({
         }
       : null
 
+  /** What each column is taken to be, and how a row finds its record. */
+  function suggest(read: ImportSheet, kind?: Schema) {
+    const s = suggestSettings(read.columns, kind)
+    setSettings(s)
+    setMatch(suggestMatch(s, kind))
+  }
+
   function startFrom(read: ImportSheet, name: string, sha256: string) {
     setFile({ sha256, filename: name })
     // Chosen here: a new collection named from the file, unless one is picked.
@@ -118,9 +127,7 @@ export function ImportWizard({
       ? { kind: 'existing', name: first.name }
       : { kind: 'new', label: nameFromFile(name) }
     setTarget(next)
-    const s = suggestSettings(read.columns, first)
-    setSettings(s)
-    setMatch(suggestMatch(s, first))
+    suggest(read, first)
     setIfExists('update')
     setPhase('columns')
   }
@@ -128,20 +135,11 @@ export function ImportWizard({
   function pickTarget(next: Target) {
     if (!sheet) return
     setTarget(next)
-    const s = suggestSettings(
-      sheet.columns,
+    suggest(
+      sheet,
       next.kind === 'existing'
         ? topLevel.find((k) => k.name === next.name)
         : undefined,
-    )
-    setSettings(s)
-    setMatch(
-      suggestMatch(
-        s,
-        next.kind === 'existing'
-          ? topLevel.find((k) => k.name === next.name)
-          : undefined,
-      ),
     )
   }
 
@@ -151,9 +149,7 @@ export function ImportWizard({
     try {
       const read = await importsApi.inspect(file.sha256, file.filename, name)
       setSheet(read)
-      const s = suggestSettings(read.columns, schema)
-      setSettings(s)
-      setMatch(suggestMatch(s, schema))
+      suggest(read, schema)
     } catch (e) {
       setError(errorMessage(e))
     }
@@ -227,13 +223,11 @@ export function ImportWizard({
     void queryClient.invalidateQueries()
   }
 
-  const active =
-    phase === 'file' ? 0 : phase === 'columns' ? 1 : phase === 'check' ? 2 : 3
   const kind = choices ? buildRequest(choices).kind : ''
 
   return (
     <div className="max-w-5xl space-y-6">
-      <Stepper steps={STEPS} activeIndex={phase === 'done' ? 4 : active} />
+      <Stepper steps={STEPS} activeIndex={PHASES.indexOf(phase)} />
 
       {phase === 'file' && (
         <FileStep collectionId={collectionId} onRead={startFrom} />

@@ -1,3 +1,4 @@
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -28,15 +29,6 @@ import { Search, Star } from './ui/icons'
 const MIN_RECORD_QUERY = 2
 const NO_RECORDS: CivexRecord[] = []
 
-function useDebounced<T>(value: T, ms: number): T {
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return debounced
-}
-
 /** Ctrl+K: jump to a collection, schema, saved filter, record or place by
  * typing; with nothing typed, the pinned and recent things. A star on any
  * result pins it. Mounted only while open, so its queries run only then. */
@@ -56,7 +48,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
   // One request for records of every schema and collection, once the
   // person has paused typing.
-  const recordQuery = useDebounced(query.trim(), 250)
+  const recordQuery = useDebouncedValue(query.trim(), 250)
   const recordSearch = useQuery({
     queryKey: ['palette-records', recordQuery],
     queryFn: () => recordsApi.search(recordQuery, 8),

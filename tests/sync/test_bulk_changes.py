@@ -473,11 +473,11 @@ def test_a_run_the_database_refuses_is_settled_on_its_own(
     real = pair[0].sync_repo.insert_entries
     failed = []
 
-    def refuse(rows):
+    def refuse(*args):
         if not failed:
             failed.append(1)
             raise ValueError("refused")
-        return real(rows)
+        return real(*args)
 
     monkeypatch.setattr(pair[0].sync_repo, "insert_entries", refuse)
     answers = both(pair, [batch])
@@ -590,10 +590,10 @@ def test_a_restore_action_that_cannot_go_in_bulk_is_settled_whole(
     svc = pair[0].authority_svc
     real = svc._fast_change
 
-    def doubtful(who, entry, kind, run, cache, whole=False):
+    def doubtful(who, entry, kind, cache, whole=False):
         if entry.entity_id == kids[0]:
             return None
-        return real(who, entry, kind, run, cache, whole=whole)
+        return real(who, entry, kind, cache, whole=whole)
 
     monkeypatch.setattr(svc, "_fast_change", doubtful)
     back = f.restored(parents)

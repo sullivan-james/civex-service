@@ -2,51 +2,38 @@ import { useQuery } from '@tanstack/react-query'
 import { analyticsApi } from '../api/analytics'
 import type { AnalyticsFiltersState } from '../utils/analyticsFilters'
 
-export function useRecordCounts(filters: AnalyticsFiltersState) {
-  return useQuery({
-    queryKey: ['analytics', 'records', 'counts', filters],
-    queryFn: () => analyticsApi.recordCounts(filters),
-  })
+/** A hook that asks one of these questions of what a filter covers. */
+function analytics<T>(
+  name: string,
+  ask: (filters: AnalyticsFiltersState) => Promise<T>,
+) {
+  return function useAnalytics(filters: AnalyticsFiltersState) {
+    return useQuery({
+      queryKey: ['analytics', name, filters],
+      queryFn: () => ask(filters),
+    })
+  }
 }
 
-export function useRecordGrowth(filters: AnalyticsFiltersState) {
-  return useQuery({
-    queryKey: ['analytics', 'records', 'growth', filters],
-    queryFn: () => analyticsApi.recordGrowth(filters),
-  })
-}
-
-export function useJobStatusCounts(filters: AnalyticsFiltersState) {
-  return useQuery({
-    queryKey: ['analytics', 'jobs', 'status', filters],
-    queryFn: () => analyticsApi.jobStatusCounts(filters),
-  })
-}
-
-export function useJobDurationStats(filters: AnalyticsFiltersState) {
-  return useQuery({
-    queryKey: ['analytics', 'jobs', 'duration', filters],
-    queryFn: () => analyticsApi.jobDurationStats(filters),
-  })
-}
-
-export function useStepFailureCounts(filters: AnalyticsFiltersState) {
-  return useQuery({
-    queryKey: ['analytics', 'jobs', 'failures-by-step', filters],
-    queryFn: () => analyticsApi.stepFailureCounts(filters),
-  })
-}
-
-export function useJobTriggerBreakdown(filters: AnalyticsFiltersState) {
-  return useQuery({
-    queryKey: ['analytics', 'jobs', 'by-trigger', filters],
-    queryFn: () => analyticsApi.jobTriggerBreakdown(filters),
-  })
-}
-
-export function useAuditEventCounts(filters: AnalyticsFiltersState) {
-  return useQuery({
-    queryKey: ['analytics', 'audit', 'events', filters],
-    queryFn: () => analyticsApi.auditEventCounts(filters),
-  })
-}
+export const useRecordCounts = analytics('records', analyticsApi.recordCounts)
+export const useRecordGrowth = analytics('growth', analyticsApi.recordGrowth)
+export const useJobStatusCounts = analytics(
+  'status',
+  analyticsApi.jobStatusCounts,
+)
+export const useJobDurationStats = analytics(
+  'duration',
+  analyticsApi.jobDurationStats,
+)
+export const useStepFailureCounts = analytics(
+  'failures',
+  analyticsApi.stepFailureCounts,
+)
+export const useJobTriggerBreakdown = analytics(
+  'triggers',
+  analyticsApi.jobTriggerBreakdown,
+)
+export const useAuditEventCounts = analytics(
+  'audit',
+  analyticsApi.auditEventCounts,
+)

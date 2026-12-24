@@ -9,6 +9,7 @@ and the UI that builds the filter (`GET /jobs/filter-fields`). A leaf naming a
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field as _field
 from typing import Any
 
@@ -116,21 +117,33 @@ RUN_FIELDS: list[RunField] = [
         ["eq", "ne", "in"],
     ),
 ]
-_BY_NAME = {f.name: f for f in RUN_FIELDS}
 
 
-def parse_run_filter(raw: Any) -> FilterNode:
-    """Parse and check a run filter: known fields, an operator each accepts,
-    no schema-qualified conditions. Raises ValidationError otherwise."""
-    tree = parse_filter_tree(raw)
+def parse_run_filter(given: Any) -> FilterNode | None:
+    return parse_given(given, "run", RUN_FIELDS)
+
+
+def parse_given(given: Any, what: str, fields: list[RunField]) -> FilterNode | None:
+    """A filter as given (JSON text or already decoded), parsed and checked
+    against `fields`: ones it knows, an operator each accepts, no
+    schema-qualified conditions (ValidationError otherwise). None: none given."""
+    if given is None or given == "":
+        return None
+    if isinstance(given, str):
+        try:
+            given = json.loads(given)
+        except json.JSONDecodeError as e:
+            raise ValidationError(f"{what.capitalize()} filter isn't valid JSON: {e}")
+    tree = parse_filter_tree(given)
+    known = {f.name: f for f in fields}
     for leaf in leaves(tree):
         if leaf.schema is not None:
-            raise ValidationError("Run filters can't name a schema.")
-        spec = _BY_NAME.get(leaf.field)
+            raise ValidationError(f"{what.capitalize()} filters can't name a schema.")
+        spec = known.get(leaf.field)
         if spec is None:
             raise ValidationError(
-                f"Unknown run field '{leaf.field}'. Must be one of: "
-                f"{', '.join(_BY_NAME)}"
+                f"Unknown {what} field '{leaf.field}'. Must be one of: "
+                f"{', '.join(known)}"
             )
         if leaf.op not in spec.operators:
             raise ValidationError(

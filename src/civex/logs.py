@@ -21,6 +21,8 @@ supplies, so nothing else on the computer can be read through this.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 import json
 import os
 import re
@@ -72,20 +74,12 @@ class LogSource:
 
 
 @dataclass(frozen=True)
-class LogLine:
+class LogLine(Plain):
     time: str | None
     level: str | None  # lower case, one of LEVELS, when the line says
     message: str
     #: A JSON line's other fields (logger, request id, error, ...).
     fields: dict[str, Any]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "time": self.time,
-            "level": self.level,
-            "message": self.message,
-            "fields": self.fields,
-        }
 
 
 def _desktop_log() -> Path:

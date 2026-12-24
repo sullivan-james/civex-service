@@ -29,6 +29,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from civex.domain.chunks import chunks
+from civex.domain.ids import uuids
 from civex.domain import bundle as spec
 from civex.domain import permissions
 from civex.domain import release as rules
@@ -138,7 +140,7 @@ def estimate(
     collections: Callable[[], dict[uuid.UUID, str]],
     structure: Callable[[], dict[str, Any]],
     repo: Any,
-    query_sample: Callable[[Any, int], tuple[int, list[Any]]] | None,
+    query_sample: Callable[[Any, int], tuple[int, list[Any]]],
     max_bytes: int | None = None,
     max_file_bytes: int | None = None,
     check_fit: bool = False,
@@ -150,8 +152,6 @@ def estimate(
     seen = _Seen()
     ruled = scope.rules
     if scope.query is not None:
-        if query_sample is None:
-            raise NotImplementedError("This project cannot sample a query")
         total, records = query_sample(scope.query, sample)
         for r in records:
             seen.add(
@@ -172,14 +172,7 @@ def estimate(
             chosen: list[uuid.UUID] | None = [by_name[n] for n in scope.collections]
         else:
             chosen = list(readable) if len(readable) < len(names) else None
-        ids: list[uuid.UUID] | None = None
-        if scope.records is not None:
-            ids = []
-            for raw in dict.fromkeys(scope.records):
-                try:
-                    ids.append(uuid.UUID(str(raw)))
-                except ValueError:
-                    continue
+        ids = None if scope.records is None else uuids(dict.fromkeys(scope.records))
         per = repo.records_per_collection(chosen, ids)
         per = {cid: n for cid, n in per.items() if cid in readable}
         total = sum(per.values())
@@ -236,8 +229,8 @@ def _read_rows(
         for sid, by_name in rules.stored_fields(structure).items()
     }
     by_id = {str(cid): n for cid, n in readable.items()}
-    for at in range(0, len(ids), _PAGE):
-        for _, cid, sid, _, data in repo.stored_rows(ids[at : at + _PAGE]):
+    for part in chunks(ids, _PAGE):
+        for _, cid, sid, _, data in repo.stored_rows(part):
             collection = by_id.get(cid)
             if collection is None:
                 continue  # a collection the caller cannot read

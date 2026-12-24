@@ -76,15 +76,7 @@ function PageActionsMenu({ actions }: { actions: PageMenuAction[] }) {
   return (
     <Menu
       items={actions}
-      trigger={({ open, toggle }) => (
-        <IconButton
-          icon={MoreVertical}
-          aria-label="More actions"
-          onClick={toggle}
-          aria-expanded={open}
-          aria-haspopup="menu"
-        />
-      )}
+      button={<IconButton icon={MoreVertical} aria-label="More actions" />}
     />
   )
 }

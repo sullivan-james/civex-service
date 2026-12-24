@@ -1,17 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../../ui/ToastProvider'
 import StorageSettings from './StorageSettings'
 import { TasksTab } from './TasksTab'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../../test/render'
+import { json, onFetch } from '../../../test/server'
 
 const status = (over: Record<string, unknown> = {}) => ({
   bucket: null,
@@ -37,44 +30,33 @@ let bucket: ReturnType<typeof status>
 
 beforeEach(() => {
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method, path: url.pathname, body })
-      const p = url.pathname
-      if (p === '/api/status/features') return json({ features, all: {} })
-      if (p === '/api/store/bucket' && method === 'GET') return json(bucket)
-      if (p === '/api/store/bucket/check')
-        return json({
-          ok: true,
-          problems: [],
-          warnings: ['The endpoint is plain http://'],
-        })
-      if (p === '/api/store/bucket' && method === 'PUT') {
-        bucket = status({ bucket: body.bucket, endpoint: body.endpoint })
-        return json(bucket)
-      }
-      if (p === '/api/store/volumes' || p === '/api/store/transfers')
-        return json([])
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method, path: url.pathname, body })
+    const p = url.pathname
+    if (p === '/api/status/features') return json({ features, all: {} })
+    if (p === '/api/store/bucket' && method === 'GET') return json(bucket)
+    if (p === '/api/store/bucket/check')
+      return json({
+        ok: true,
+        problems: [],
+        warnings: ['The endpoint is plain http://'],
+      })
+    if (p === '/api/store/bucket' && method === 'PUT') {
+      bucket = status({ bucket: body.bucket, endpoint: body.endpoint })
+      return json(bucket)
+    }
+    if (p === '/api/store/volumes' || p === '/api/store/transfers')
       return json([])
-    }),
-  )
+    return json([])
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())
 
 function show(ui: React.ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>{ui}</MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(ui)
 }
 
 describe('a project keeping its files in a bucket', () => {

@@ -1,8 +1,7 @@
-import { api, ApiError } from './client'
+import { api, ApiError, url } from './client'
 import type { RecordQueryParams, SortEntry } from './query'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { FilesLayout } from './views'
-import { apiUrl, hostFetch } from '../utils/host'
 
 /** The formats a table can be made in, with what each is for. */
 export type TableFormat = 'csv' | 'xlsx' | 'tsv' | 'json' | 'jsonl'
@@ -247,14 +246,6 @@ export interface FileProgress {
 
 const PROGRESS_HEADER = 'X-Civex-Progress'
 
-/** The file name a download response carries, if it says. */
-export function filenameOf(res: Response): string | null {
-  const header = res.headers.get('Content-Disposition') ?? ''
-  const star = /filename\*=UTF-8''([^;]+)/i.exec(header)
-  if (star) return decodeURIComponent(star[1])
-  return /filename="?([^";]+)"?/i.exec(header)?.[1] ?? null
-}
-
 /** Headers that tag a request with a progress id (JSON, as every body here is). */
 export const progressHeaders = (progressId?: string) =>
   progressId
@@ -412,17 +403,12 @@ export const fileAccessApi = {
 
   /** How far the request tagged with this id has got. 404 until it has begun. */
   progress: (progressId: string) =>
-    api.get<FileProgress>(
-      `/file-access/progress/${encodeURIComponent(progressId)}`,
-    ),
+    api.get<FileProgress>(url`/file-access/progress/${progressId}`),
 
   /** Ask the request tagged with this id to stop (work done a chunk at a
    * time stops before its next chunk and keeps what it has done). */
   stopProgress: (progressId: string) =>
-    api.post<void>(
-      `/file-access/progress/${encodeURIComponent(progressId)}/cancel`,
-      {},
-    ),
+    api.post<void>(url`/file-access/progress/${progressId}/cancel`, {}),
 
   /** The plan with its first `limit` files, so a person can see the folder it
    * would make before making it. */
@@ -453,25 +439,17 @@ export const fileAccessApi = {
 
   /** The same files and tables, as a zip with the same paths (or the table
    * itself, when that is all there is), with the name the server gave it. */
-  zip: async (
+  zip: (
     selection: FileSelection,
     allowPartial: boolean,
     progressId?: string,
     name?: string,
-  ) => {
-    const res = await hostFetch(apiUrl('/file-access/zip'), {
+  ) =>
+    api.file('/file-access/zip', {
       method: 'POST',
-      headers: progressHeaders(progressId) ?? {
-        'Content-Type': 'application/json',
-      },
+      headers: progressHeaders(progressId),
       body: JSON.stringify({ ...selection, allow_partial: allowPartial, name }),
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new ApiError(body.detail, res.status, body)
-    }
-    return { blob: await res.blob(), filename: filenameOf(res) }
-  },
+    }),
 
   /** A page of a selection's files and where all of them are. */
   files: (

@@ -1,5 +1,6 @@
+import { countOf } from '../lib/utils'
 import { useEffect, useState } from 'react'
-import { useParams, Link, useNavigate, useSearchParams } from 'react-router'
+import { useParams, useNavigate, useSearchParams } from 'react-router'
 import {
   useCollection,
   useUpdateCollection,
@@ -12,7 +13,6 @@ import {
   Badge,
   ErrorState,
   Field,
-  Input,
   Page,
   PinButton,
   TimeZoneSelect,
@@ -20,6 +20,7 @@ import {
   Subheading,
   TabPanel,
   useTabParam,
+  TextField,
 } from '../components/ui'
 import { CollectionTimeZone } from '../components/records/CollectionTimeZone'
 import { recordCollectionVisit } from '../hooks/useFrequentCollections'
@@ -29,7 +30,7 @@ import { collectionTarget } from '../utils/navTargets'
 import { RecordsExplorer } from '../components/explorer/RecordsExplorer'
 import { WithHierarchy } from '../components/explorer/HierarchySidebar'
 import { ActivityFeed } from '../components/audit/ActivityFeed'
-import { collectionsApi, type CollectionScope } from '../api/collections'
+import { type CollectionScope } from '../api/collections'
 import { CollectionScopeFields } from '../components/collections/CollectionScopeFields'
 import { inCollection } from '../utils/auditFilter'
 import { errorMessage } from '../lib/errors'
@@ -151,7 +152,6 @@ export default function CollectionDetailPage() {
   }
 
   const recordCount = collection.record_count
-  const shownTab = tab
 
   return (
     <CollectionTimeZone
@@ -216,27 +216,25 @@ export default function CollectionDetailPage() {
         >
           {editing && (
             <div className="border border-border rounded-md p-4 bg-canvas-subtle flex flex-col gap-3">
-              <Field label="Collection name">
-                <Input
-                  autoFocus
-                  value={nameValue}
-                  onChange={(e) => setNameValue(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSaveEdit()
-                    if (e.key === 'Escape') setEditing(false)
-                  }}
-                />
-              </Field>
-              <Field label="Description">
-                <Input
-                  value={descriptionValue}
-                  onChange={(e) => setDescriptionValue(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setEditing(false)
-                  }}
-                  placeholder="No description"
-                />
-              </Field>
+              <TextField
+                label="Collection name"
+                autoFocus
+                value={nameValue}
+                onValue={setNameValue}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveEdit()
+                  if (e.key === 'Escape') setEditing(false)
+                }}
+              />
+              <TextField
+                label="Description"
+                value={descriptionValue}
+                onValue={setDescriptionValue}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setEditing(false)
+                }}
+                placeholder="No description"
+              />
               <Field
                 label="Timezone"
                 info="Datetimes without a UTC offset are read in this zone, and everyone sees them in it. Existing values are not changed, only how they are shown."
@@ -272,28 +270,28 @@ export default function CollectionDetailPage() {
             </div>
           )}
 
-          {shownTab !== 'records' && (
+          {tab !== 'records' && (
             <div className="flex items-center gap-3">
               <Subheading as="h2">
-                {shownTab === 'exports' ? 'Exports' : 'Activity'}
+                {tab === 'exports' ? 'Exports' : 'Activity'}
               </Subheading>
               <Button size="sm" variant="link" to={tabHref('records')}>
                 Back to records
               </Button>
             </div>
           )}
-          <TabPanel id="records" value={shownTab}>
+          <TabPanel id="records" value={tab}>
             <RecordsExplorer
               dataset={collection.name}
               scopeLabel={collection.name}
             />
           </TabPanel>
 
-          <TabPanel id="exports" value={shownTab}>
+          <TabPanel id="exports" value={tab}>
             <CollectionExportsSection collection={collection.name} />
           </TabPanel>
 
-          <TabPanel id="activity" value={shownTab}>
+          <TabPanel id="activity" value={tab}>
             <ActivityFeed
               scope={inCollection(collection.name)}
               ns="history."
@@ -308,7 +306,7 @@ export default function CollectionDetailPage() {
                 <>
                   <p>
                     {recordCount > 0
-                      ? `Delete "${collection.name}" and its ${recordCount.toLocaleString()} record${recordCount === 1 ? '' : 's'}?`
+                      ? `Delete "${collection.name}" and its ${countOf(recordCount, 'record')}?`
                       : `Delete "${collection.name}"? It has no records.`}
                   </p>
                   <p className="mt-2">
@@ -318,15 +316,11 @@ export default function CollectionDetailPage() {
               }
               confirmLabel={
                 recordCount > 0
-                  ? `Delete collection and ${recordCount.toLocaleString()} record${recordCount === 1 ? '' : 's'}`
+                  ? `Delete collection and ${countOf(recordCount, 'record')}`
                   : 'Delete collection'
               }
               variant="danger"
-              warning={
-                deleteCollection.error
-                  ? errorMessage(deleteCollection.error)
-                  : undefined
-              }
+              error={deleteCollection.error}
               isPending={deleteCollection.isPending}
               onConfirm={() =>
                 deleteCollection.mutate(collection.name, {

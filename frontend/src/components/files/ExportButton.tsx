@@ -10,7 +10,6 @@ export function ExportButton({
   selection,
   folderName,
   preset,
-  scopeSchema,
   label = 'Export…',
   size = 'md',
 }: {
@@ -18,14 +17,12 @@ export function ExportButton({
   selection: FileSelection
   folderName: string
   preset?: MenuPreset
-  scopeSchema?: string
   label?: string
   size?: 'sm' | 'md'
 }) {
   const { openExport, dialogs } = useExportHost({
     selection,
     folderName,
-    scopeSchema,
   })
   return (
     <>

@@ -8,6 +8,7 @@ import { savedKind, type SavedKind } from './savedKinds'
  */
 
 import { projectKey } from './host'
+import { keep, kept } from './kept'
 
 // Per project: a host serving several keeps each one's apart (`utils/host`).
 export const pinsKey = () => projectKey('civex.pins')
@@ -32,8 +33,6 @@ export interface NavTarget {
   schema?: string
   view?: string
 }
-
-type ReadableStorage = Pick<Storage, 'getItem' | 'setItem'>
 
 export const targetKeys = {
   view: (schema: string, view: string) => `view:${schema}/${view}`,
@@ -69,54 +68,23 @@ export function parseTargets(raw: string | null): NavTarget[] {
   }
 }
 
-function write(storage: ReadableStorage, key: string, list: NavTarget[]) {
-  try {
-    storage.setItem(key, JSON.stringify(list))
-  } catch {
-    /* no storage: nothing is remembered */
-  }
-}
-
-export function readPins(storage: ReadableStorage): NavTarget[] {
-  try {
-    return parseTargets(storage.getItem(pinsKey()))
-  } catch {
-    return []
-  }
-}
+const targets = (key: string) => parseTargets(kept(key))
 
 /** Pins `target`, or unpins it when already pinned. New pins go last, so the
- * nav keeps the order they were added in. Returns the new list. */
-export function togglePin(
-  storage: ReadableStorage,
-  target: NavTarget,
-): NavTarget[] {
-  const pins = readPins(storage)
-  const next = pins.some((p) => p.key === target.key)
-    ? pins.filter((p) => p.key !== target.key)
-    : [...pins, target]
-  write(storage, pinsKey(), next)
-  return next
+ * nav keeps the order they were added in. */
+export function togglePin(target: NavTarget): void {
+  const pins = targets(pinsKey())
+  const others = pins.filter((p) => p.key !== target.key)
+  keep(
+    pinsKey(),
+    JSON.stringify(others.length < pins.length ? others : [...pins, target]),
+  )
 }
 
-export function readRecents(storage: ReadableStorage): NavTarget[] {
-  try {
-    return parseTargets(storage.getItem(recentsKey()))
-  } catch {
-    return []
-  }
-}
-
-/** Notes that `target` was just opened: it goes to the front, any earlier
- * entry for it is dropped, and the list is capped. */
-export function pushRecent(
-  storage: ReadableStorage,
-  target: NavTarget,
-): NavTarget[] {
-  const next = [
-    target,
-    ...readRecents(storage).filter((r) => r.key !== target.key),
-  ].slice(0, MAX_RECENTS)
-  write(storage, recentsKey(), next)
-  return next
+/** Notes that `target` was just opened, for the command palette's recent list:
+ * it goes to the front, any earlier entry for it is dropped, and the list is
+ * capped. */
+export function recordRecent(target: NavTarget): void {
+  const others = targets(recentsKey()).filter((r) => r.key !== target.key)
+  keep(recentsKey(), JSON.stringify([target, ...others].slice(0, MAX_RECENTS)))
 }

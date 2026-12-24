@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import uuid
 from datetime import datetime
@@ -8,10 +7,10 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from civex.domain.chunks import chunks
 from civex.config import ConfigStore
 from civex.domain.dtos import ErrorEnvelope, RecordDTO, WorkflowJobDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
-from civex.domain.filters import FilterNode
 from civex.domain.run_filters import parse_run_filter
 from civex.repositories.protocols import WorkflowJobRepository
 from civex.workflows.definition import (
@@ -19,6 +18,7 @@ from civex.workflows.definition import (
     WorkflowDef,
     can_run_in,
     load_workflow,
+    workflow_files,
     record_kind,
 )
 from civex.workflows.progress import RUNS
@@ -82,19 +82,6 @@ def follower_records(job: WorkflowJobDTO) -> list[uuid.UUID]:
     return ids
 
 
-def _parsed(where: Any) -> FilterNode | None:
-    """A run filter as given (JSON text or already decoded) checked and parsed;
-    None when there is none. Anything malformed is a ValidationError."""
-    if where is None or where == "":
-        return None
-    if isinstance(where, str):
-        try:
-            where = json.loads(where)
-        except json.JSONDecodeError as e:
-            raise ValidationError(f"Run filter isn't valid JSON: {e}")
-    return parse_run_filter(where)
-
-
 def _summarise(value: object) -> str | None:
     """A short, readable form of a field value for a run's record of what
     changed. None stays None, a file shows its name, a list its length."""
@@ -132,10 +119,7 @@ class WorkflowJobService:
         """Every parseable workflow. Every record write asks, so the files are
         only re-read when one has changed (name, size or mtime) -- a stat per
         file, not a YAML parse per file, per record."""
-        wf_dir = self._civex_dir / "workflows"
-        if not wf_dir.exists():
-            return []
-        paths = sorted(wf_dir.glob("*.yaml")) + sorted(wf_dir.glob("*.yml"))
+        paths = workflow_files(self._civex_dir / "workflows")
         stamp = tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in paths)
         if self._loaded is not None and self._loaded[0] == stamp:
             return self._loaded[1]
@@ -151,19 +135,13 @@ class WorkflowJobService:
     def find_workflow(self, name: str) -> WorkflowDef | None:
         """Match by workflow name or filename stem (with or without .yaml/.yml extension)."""
         stem = name.removesuffix(".yml").removesuffix(".yaml")
-        wf_dir = self._civex_dir / "workflows"
-        for path in sorted(wf_dir.glob("*.yaml")) + sorted(wf_dir.glob("*.yml")):
+        for path in workflow_files(self._civex_dir / "workflows"):
             try:
                 wf = load_workflow(path)
             except Exception as e:
                 log.warning("Skipping unparseable workflow file %s: %s", path, e)
                 continue
-            if (
-                wf.name == name
-                or wf.name == stem
-                or path.stem == name
-                or path.stem == stem
-            ):
+            if {wf.name, path.stem} & {name, stem}:
                 return wf
         return None
 
@@ -264,8 +242,8 @@ class WorkflowJobService:
         if self._records is None:
             raise ValidationError("This service can't read records.")
         hit: set[str] = set()
-        for i in range(0, len(record_ids), _PASSING_CHUNK):
-            chunk = [str(r) for r in record_ids[i : i + _PASSING_CHUNK]]
+        for part in chunks(record_ids, _PASSING_CHUNK):
+            chunk = [str(r) for r in part]
             found = self._records(
                 RecordQuery(schema=kind, filter_tree=where, ids=chunk), len(chunk)
             )
@@ -354,46 +332,6 @@ class WorkflowJobService:
             )
             jobs.append(job)
         return jobs
-
-    def trigger_for_batch(
-        self,
-        records: list[RecordDTO],
-        event: str,
-        depth: int = 0,
-        place: str = "device",
-        cause: dict | None = None,
-    ) -> list[WorkflowDef]:
-        """Enqueue the runs for many records that changed together (a push,
-        an import, a bulk edit): each workflow gets one run holding every
-        matching record (`trigger_detail["record_ids"]`, the first as its
-        anchor). Returns
-        the workflows that were started."""
-        if self.is_paused() or depth >= MAX_JOB_DEPTH or not records:
-            return []
-        started: dict[str, WorkflowDef] = {}
-        by_schema: dict[str, list[RecordDTO]] = {}
-        for r in records:
-            by_schema.setdefault(r.schema_name, []).append(r)
-        for schema_name, group in by_schema.items():
-            for wf in self.triggered_by(schema_name, event, place=place):
-                passed = set(self._passes(wf, [r.id for r in group]))
-                chosen = [r for r in group if r.id in passed]
-                if not chosen:
-                    continue
-                started[wf.name] = wf
-                for i in range(0, len(chosen), MAX_RUN_RECORDS):
-                    part = chosen[i : i + MAX_RUN_RECORDS]
-                    self._repo.enqueue(
-                        wf.name,
-                        part[0].id,
-                        event,
-                        depth=depth,
-                        trigger_detail={
-                            "record_ids": [str(r.id) for r in part],
-                            "caused_by": cause,
-                        },
-                    )
-        return list(started.values())
 
     def triggered_by(
         self,
@@ -849,7 +787,7 @@ class WorkflowJobService:
         where: Any = None,
     ) -> list[WorkflowJobDTO]:
         return self._repo.list_all(
-            where=_parsed(where),
+            where=parse_run_filter(where),
             workflow=workflow,
             affected_schema=affected_schema,
             trigger=trigger,
@@ -874,7 +812,7 @@ class WorkflowJobService:
         where: Any = None,
     ) -> int:
         return self._repo.count(
-            where=_parsed(where),
+            where=parse_run_filter(where),
             workflow=workflow,
             trigger=trigger,
             search=search,
@@ -889,11 +827,11 @@ class WorkflowJobService:
     ) -> list[uuid.UUID]:
         """Ids of every run a filter (and search) matches, newest first, at
         most `limit` (None: all of them)."""
-        return self._repo.ids_matching(_parsed(where), limit, search)
+        return self._repo.ids_matching(parse_run_filter(where), limit, search)
 
     def failure_groups(self, where: Any = None) -> list[dict]:
         """Failed runs a filter matches, grouped by workflow and what went wrong."""
-        return self._repo.failure_groups(_parsed(where))
+        return self._repo.failure_groups(parse_run_filter(where))
 
     def get_job(self, job_id: uuid.UUID) -> WorkflowJobDTO | None:
         return self._repo.get_by_id(job_id)

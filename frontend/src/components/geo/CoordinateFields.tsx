@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Input, Select } from '../ui'
+import { Input, Select, Problem } from '../ui'
 import {
   fromDms,
   parseCoordinates,
@@ -30,6 +30,37 @@ function parts(value: number | null, format: CoordFormat): string[] {
   return [String(d.degrees), String(d.minutes), fmt(d.seconds, 3)]
 }
 
+/** What the boxes of one axis say, without its hemisphere: nothing yet, a
+ * number, or why not. `outside`: numbers, but too big ones. */
+function readParts(
+  text: string[],
+  axis: Axis,
+): { size: number | null; error: string | null; outside?: boolean } {
+  if (text.every((t) => t.trim() === '')) return { size: null, error: null }
+  const nums = text.map((t) => (t.trim() === '' ? 0 : Number(t)))
+  if (nums.some(Number.isNaN)) return { size: null, error: 'Numbers only.' }
+  if (nums.some((n) => n < 0))
+    return {
+      size: null,
+      error: 'Enter it without a sign; use the hemisphere box.',
+    }
+  const [degrees, minutes = 0, seconds = 0] = nums
+  if (minutes >= 60 || seconds >= 60)
+    return {
+      size: null,
+      error: 'Minutes and seconds are under 60.',
+      outside: true,
+    }
+  const size = fromDms({ negative: false, degrees, minutes, seconds })
+  return size > LIMIT[axis]
+    ? {
+        size: null,
+        error: `${NAME[axis]} is at most ${LIMIT[axis]}°.`,
+        outside: true,
+      }
+    : { size, error: null }
+}
+
 function AxisInput({
   axis,
   value,
@@ -52,58 +83,16 @@ function AxisInput({
     if (value !== null) setSouth(value < 0)
   }
 
-  const filled = text.filter((t) => t.trim() !== '')
-  const nums = text.map((t) => (t.trim() === '' ? 0 : Number(t)))
-  let error: string | null = null
-  if (filled.length > 0) {
-    if (text.some((t) => t.trim() !== '' && Number.isNaN(Number(t))))
-      error = 'Numbers only.'
-    else if (nums.some((n) => n < 0))
-      error = 'Enter it without a sign; use the hemisphere box.'
-    else if (format !== 'dd' && (nums[1] >= 60 || (nums[2] ?? 0) >= 60))
-      error = 'Minutes and seconds are under 60.'
-    else {
-      const mag =
-        format === 'dd'
-          ? nums[0]
-          : format === 'ddm'
-            ? nums[0] + nums[1] / 60
-            : fromDms({
-                negative: false,
-                degrees: nums[0],
-                minutes: nums[1],
-                seconds: nums[2],
-              })
-      if (mag > LIMIT[axis]) error = `${NAME[axis]} is at most ${LIMIT[axis]}°.`
-    }
-  }
+  const { error } = readParts(text, axis)
 
   function update(i: number | null, v: string, hemisouth?: boolean) {
     const t = i === null ? text : text.map((x, j) => (j === i ? v : x))
     const s = hemisouth ?? south
     setText(t)
     setSouth(s)
-    const f = t.filter((x) => x.trim() !== '')
-    let n: number | null = null
-    const ns = t.map((x) => (x.trim() === '' ? 0 : Number(x)))
-    if (f.length && !ns.some((x) => Number.isNaN(x) || x < 0)) {
-      const mag =
-        format === 'dd'
-          ? ns[0]
-          : format === 'ddm'
-            ? ns[0] + ns[1] / 60
-            : fromDms({
-                negative: false,
-                degrees: ns[0],
-                minutes: ns[1],
-                seconds: ns[2],
-              })
-      const ok =
-        mag <= LIMIT[axis] &&
-        (format === 'dd' || (ns[1] < 60 && (ns[2] ?? 0) < 60))
-      n = ok ? (s ? -mag : mag) : null
-      if (!ok) return
-    }
+    const { size, outside } = readParts(t, axis)
+    if (outside) return
+    const n = size !== null && s ? -size : size
     setEmitted(n)
     onChange(n)
   }
@@ -124,8 +113,8 @@ function AxisInput({
               value={text[i]}
               aria-label={`${NAME[axis]} ${['degrees', 'minutes', 'seconds'][i]}`}
               aria-invalid={!!error}
-              placeholder={['0', '0', '0'][i]}
-              onChange={(e) => update(i, e.target.value)}
+              placeholder="0"
+              onValue={(v) => update(i, v)}
               className={format === 'dd' ? 'w-32' : i === 0 ? 'w-16' : 'w-20'}
             />
             <span className="text-fg-muted">{u}</span>
@@ -135,18 +124,14 @@ function AxisInput({
           size="sm"
           value={south ? HEMI[axis][1] : HEMI[axis][0]}
           aria-label={`${NAME[axis]} hemisphere`}
-          onChange={(e) => update(null, '', e.target.value === HEMI[axis][1])}
+          onValue={(v) => update(null, '', v === HEMI[axis][1])}
           className="w-16"
         >
           <option>{HEMI[axis][0]}</option>
           <option>{HEMI[axis][1]}</option>
         </Select>
       </div>
-      {error && (
-        <p role="alert" className="pl-[5.5rem] text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="pl-[5.5rem] text-xs" />
     </div>
   )
 }
@@ -198,9 +183,9 @@ export function CoordinateFields({
           value={paste}
           aria-invalid={bad}
           placeholder={`56°07'12"N 3°24'36"W   or   56.12, -3.41`}
-          onChange={(e) => {
-            setPaste(e.target.value)
-            const p = parseCoordinates(e.target.value)
+          onValue={(v) => {
+            setPaste(v)
+            const p = parseCoordinates(v)
             if (p && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180) {
               onChange(p[0], p[1])
             }

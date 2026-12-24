@@ -383,7 +383,6 @@ def run_move(
     spec: TargetSpec,
     progress: ProgressFn | None = None,
     cancel: threading.Event | None = None,
-    on_start: Callable[[MoveRecord], None] | None = None,
 ) -> MoveRecord:
     """Move every row to the target, verify, then switch config to it.
 
@@ -394,7 +393,7 @@ def run_move(
     if not _active.acquire(blocking=False):
         raise ValidationError("A database move is already running.")
     try:
-        return _run_move(config, spec, progress, cancel, on_start)
+        return _run_move(config, spec, progress, cancel)
     finally:
         _active.release()
 
@@ -414,7 +413,6 @@ def _run_move(
     spec: TargetSpec,
     progress: ProgressFn | None,
     cancel: threading.Event | None,
-    on_start: Callable[[MoveRecord], None] | None,
 ) -> MoveRecord:
     check = preflight(config, spec)
     if not check.can_proceed:
@@ -443,8 +441,6 @@ def _run_move(
         to_url=target.url,
     )
     _save(config, record)
-    if on_start:
-        on_start(record)
 
     created_sqlite = sqlite_file(target.url) if spec.kind == "sqlite" else None
     source = target_engine = None

@@ -1,3 +1,4 @@
+import { withRange } from '../hooks/useRangeSelect'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import type {
@@ -22,6 +23,8 @@ import {
   Page,
   Select,
   Skeleton,
+  Options,
+  Problem,
 } from '../components/ui'
 import { AuditValue } from '../components/audit/AuditValue'
 import {
@@ -32,7 +35,7 @@ import {
   useSyncConflicts,
 } from '../hooks/useRemote'
 import { errorMessage } from '../lib/errors'
-import { formatRecent } from '../lib/utils'
+import { formatRecent, pluralise } from '../lib/utils'
 
 /** What can be taken back: only "keep theirs" changed nothing, so only it. */
 interface Undo {
@@ -134,7 +137,7 @@ export default function SyncReviewPage() {
       take === 'theirs' && r.settled_ids.length > 0
         ? {
             ids: r.settled_ids,
-            text: `Kept theirs for ${r.done} change${r.done === 1 ? '' : 's'}.`,
+            text: `Kept theirs for ${pluralise(r.done, 'change')}.`,
           }
         : null,
     )
@@ -227,14 +230,13 @@ export default function SyncReviewPage() {
               size="sm"
               aria-label="Show"
               value={kind ?? ''}
-              onChange={(e) => setKind(e.target.value || null)}
+              onValue={(v) => setKind(v || null)}
             >
               <option value="">All ({all.length})</option>
-              {kinds.map(([k, n]) => (
-                <option key={k} value={k}>
-                  {kindLabel(k)} ({n})
-                </option>
-              ))}
+              <Options
+                of={kinds}
+                by={([k, n]) => [k, `${kindLabel(k)} (${n})`]}
+              />
             </Select>
           )}
           <Button size="sm" onClick={startBulk} disabled={items.length === 0}>
@@ -268,11 +270,7 @@ export default function SyncReviewPage() {
           {many.data.failed[0].message}
         </p>
       )}
-      {many.error && (
-        <p role="alert" className="mb-3 text-sm text-danger">
-          {errorMessage(many.error)}
-        </p>
-      )}
+      <Problem of={many.error} className="mb-3 text-sm" />
       {shownOfAll && <p className="mb-3 text-xs text-fg-muted">{shownOfAll}</p>}
 
       {isLoading ? (
@@ -301,20 +299,8 @@ export default function SyncReviewPage() {
           selection={{
             selected,
             onToggle: (id) =>
-              setSelected((s) => {
-                const next = new Set(s)
-                if (!next.delete(id)) next.add(id)
-                return next
-              }),
-            onSetMany: (ids, on) =>
-              setSelected((s) => {
-                const next = new Set(s)
-                for (const id of ids) {
-                  if (on) next.add(id)
-                  else next.delete(id)
-                }
-                return next
-              }),
+              setSelected((s) => withRange(s, [id], !s.has(id))),
+            onSetMany: (ids, on) => setSelected((s) => withRange(s, ids, on)),
             onToggleAll: () =>
               setSelected((s) =>
                 s.size === items.length
@@ -407,7 +393,7 @@ export default function SyncReviewPage() {
           }
           confirmDisabled={!count.data || count.data.done === 0}
           isPending={bulk.isPending}
-          warning={bulk.error ? errorMessage(bulk.error) : undefined}
+          error={bulk.error}
           onConfirm={() =>
             bulk.mutate(
               { take: 'theirs', ...scope },

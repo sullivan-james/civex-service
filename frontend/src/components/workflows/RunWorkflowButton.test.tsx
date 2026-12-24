@@ -1,18 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Route, Routes } from 'react-router'
 import type { Workflow } from '../../api/workflows'
-import { ToastProvider } from '../ui/ToastProvider'
 import { RunWorkflowButton } from './RunWorkflowButton'
 import StartRunPage from '../../pages/StartRunPage'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const RID = '3f2b8c1e-0000-4000-8000-123456789abc'
 
@@ -38,64 +32,53 @@ beforeEach(() => {
   calls = []
   runStatus = 200
   runBody = { id: 'j1' }
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push({
-        method: init?.method ?? 'GET',
-        path: url.pathname,
-        body:
-          init?.body instanceof FormData
-            ? 'form'
-            : init?.body
-              ? JSON.parse(String(init.body))
-              : undefined,
+  onFetch((url, init) => {
+    calls.push({
+      method: init?.method ?? 'GET',
+      path: url.pathname,
+      body:
+        init?.body instanceof FormData
+          ? 'form'
+          : init?.body
+            ? JSON.parse(String(init.body))
+            : undefined,
+    })
+    if (url.pathname.endsWith('/workflows')) return json(listed)
+    if (url.pathname.endsWith(`/records/${RID}`))
+      return json({
+        id: RID,
+        dataset_id: null,
+        schema_name: 'doc',
+        data: {},
+        natural_name: 'Scan 1',
+        ancestors: [],
       })
-      if (url.pathname.endsWith('/workflows')) return json(listed)
-      if (url.pathname.endsWith(`/records/${RID}`))
-        return json({
-          id: RID,
-          dataset_id: null,
-          schema_name: 'doc',
-          data: {},
-          natural_name: 'Scan 1',
-          ancestors: [],
-        })
-      if (url.pathname.endsWith('/run'))
-        return runStatus === 200
-          ? json(runBody, 202)
-          : json({ detail: 'The queue is full' }, runStatus)
-      return json({})
-    }),
-  )
+    if (url.pathname.endsWith('/run'))
+      return runStatus === 200
+        ? json(runBody, 202)
+        : json({ detail: 'The queue is full' }, runStatus)
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
 function renderIt(workflows: Workflow[], onStarted = () => {}) {
   listed = workflows
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <Routes>
-            <Route
-              path="/"
-              element={
-                <RunWorkflowButton
-                  workflows={workflows}
-                  recordId={RID}
-                  onStarted={onStarted}
-                />
-              }
-            />
-            <Route path="/records/:id/run/:stem" element={<StartRunPage />} />
-            <Route path="/records/:id" element={<p>the record</p>} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route
+        path="/"
+        element={
+          <RunWorkflowButton
+            workflows={workflows}
+            recordId={RID}
+            onStarted={onStarted}
+          />
+        }
+      />
+      <Route path="/records/:id/run/:stem" element={<StartRunPage />} />
+      <Route path="/records/:id" element={<p>the record</p>} />
+    </Routes>,
   )
 }
 

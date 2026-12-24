@@ -1,5 +1,13 @@
 import { useState } from 'react'
-import { CheckRow, Field, Input, Select } from '../../ui'
+import {
+  CheckRow,
+  Field,
+  Input,
+  Select,
+  Options,
+  SelectField,
+  TextField,
+} from '../../ui'
 import { WatchFields } from './WatchFields'
 import {
   WEEKDAYS,
@@ -33,8 +41,8 @@ function TimeInput({
       type="time"
       aria-label="Time (UTC)"
       value={`${two(hour)}:${two(minute)}`}
-      onChange={(e) => {
-        const [h, m] = e.target.value.split(':').map(Number)
+      onValue={(v) => {
+        const [h, m] = v.split(':').map(Number)
         if (!Number.isNaN(h) && !Number.isNaN(m)) onChange(h, m)
       }}
     />
@@ -60,40 +68,34 @@ function Repeats({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
-        <Field label="Every">
-          <Select
-            size="sm"
-            value={r.kind}
-            onChange={(e) => {
-              const kind = e.target.value as Repeat['kind']
-              setOther(kind === 'custom')
-              if (kind === 'hourly') set({ kind, minute: 0 })
-              else if (kind === 'daily') set({ kind, hour: 3, minute: 0 })
-              else if (kind === 'weekly')
-                set({ kind, day: 1, hour: 3, minute: 0 })
-              else set({ kind, text: cron })
-            }}
-          >
-            <option value="hourly">hour</option>
-            <option value="daily">day</option>
-            <option value="weekly">week</option>
-            <option value="custom">other…</option>
-          </Select>
-        </Field>
+        <SelectField
+          label="Every"
+          size="sm"
+          value={r.kind}
+          onValue={(v) => {
+            const kind = v as Repeat['kind']
+            setOther(kind === 'custom')
+            if (kind === 'hourly') set({ kind, minute: 0 })
+            else if (kind === 'daily') set({ kind, hour: 3, minute: 0 })
+            else if (kind === 'weekly')
+              set({ kind, day: 1, hour: 3, minute: 0 })
+            else set({ kind, text: cron })
+          }}
+        >
+          <option value="hourly">hour</option>
+          <option value="daily">day</option>
+          <option value="weekly">week</option>
+          <option value="custom">other…</option>
+        </SelectField>
         {r.kind === 'weekly' && (
-          <Field label="On">
-            <Select
-              size="sm"
-              value={r.day}
-              onChange={(e) => set({ ...r, day: Number(e.target.value) })}
-            >
-              {WEEKDAYS.map((d, i) => (
-                <option key={d} value={i}>
-                  {d}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <SelectField
+            label="On"
+            size="sm"
+            value={r.day}
+            onValue={(v) => set({ ...r, day: Number(v) })}
+          >
+            <Options of={WEEKDAYS} by={(d, i) => [i, d]} />
+          </SelectField>
         )}
         {(r.kind === 'daily' || r.kind === 'weekly') && (
           <Field label="At (UTC)">
@@ -105,29 +107,26 @@ function Repeats({
           </Field>
         )}
         {r.kind === 'hourly' && (
-          <Field label="Minutes past (UTC)">
-            <Input
-              size="sm"
-              type="number"
-              min={0}
-              max={59}
-              value={r.minute}
-              onChange={(e) =>
-                set({ ...r, minute: Math.min(59, Number(e.target.value) || 0) })
-              }
-            />
-          </Field>
+          <TextField
+            label="Minutes past (UTC)"
+            size="sm"
+            type="number"
+            min={0}
+            max={59}
+            value={r.minute}
+            onValue={(v) => set({ ...r, minute: Math.min(59, Number(v) || 0) })}
+          />
         )}
         {r.kind === 'custom' && (
-          <Field label="Schedule (UTC)" error={error}>
-            <Input
-              size="sm"
-              className="font-mono"
-              value={r.text}
-              placeholder="0 3 * * *"
-              onChange={(e) => onChange(e.target.value)}
-            />
-          </Field>
+          <TextField
+            label="Schedule (UTC)"
+            error={error}
+            size="sm"
+            className="font-mono"
+            value={r.text}
+            placeholder="0 3 * * *"
+            onValue={onChange}
+          />
         )}
       </div>
       {r.kind !== 'custom' && error && (
@@ -159,20 +158,14 @@ function AfterChoice({
         size="sm"
         aria-label="Workflow"
         value={after.workflow}
-        onChange={(e) =>
-          onChange({ after: { ...after, workflow: e.target.value } })
-        }
+        onValue={(v) => onChange({ after: { ...after, workflow: v } })}
       >
         {!chosen && (
           <option value={after.workflow}>
             {after.workflow || '— choose a workflow —'}
           </option>
         )}
-        {others.map((w) => (
-          <option key={w.stem} value={w.name}>
-            {w.name}
-          </option>
-        ))}
+        <Options of={others} by={(w) => [w.name, w.name]} />
       </Select>
       <div className="flex flex-wrap gap-4 text-sm" role="radiogroup">
         {(

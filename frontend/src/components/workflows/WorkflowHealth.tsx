@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router'
-import { Button, Card } from '../ui'
+import { Button, Card, Problem } from '../ui'
 import { useJobsPaged, useRerunJob } from '../../hooks/useWorkflows'
 
 const seconds = (j: {
@@ -95,11 +95,7 @@ export function WorkflowHealth({ workflow }: { workflow: string }) {
                 {rerun.isPending ? 'Starting…' : 'Re-run'}
               </Button>
             </div>
-            {rerun.error && (
-              <p role="alert" className="text-xs text-danger">
-                {rerun.error.message}
-              </p>
-            )}
+            <Problem of={rerun.error} className="text-xs" />
           </div>
         </Card>
       )}

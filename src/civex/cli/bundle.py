@@ -8,10 +8,9 @@ from typing import Optional
 import typer
 from rich.table import Table
 
-from civex.cli.utils import get_ctx
+from civex.cli.utils import fail, get_ctx
 from civex.console import console
-from civex.domain.bundle import EXTENSION, BundleError, ExportOptions, Manifest
-from civex.domain.exceptions import NotFoundError
+from civex.domain.bundle import EXTENSION, ExportOptions, Manifest
 from civex.services.bundle_service import BundlePlan, ImportResult
 
 app = typer.Typer(
@@ -100,16 +99,10 @@ def export(
         collections=collection or None,
     )
     ctx = get_ctx()
-    try:
-        if dry_run:
-            _print_plan(ctx.bundle_svc.plan_export(options), "Would export")
-            return
-        plan = ctx.bundle_svc.export(output, options)
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    if dry_run:
+        _print_plan(ctx.bundle_svc.plan_export(options), "Would export")
+        return
+    plan = ctx.bundle_svc.export(output, options)
     _print_plan(plan, f"Exported to {output}")
     console.print(f"[success]Wrote {output} ({_size(output.stat().st_size)})[/success]")
 
@@ -143,13 +136,7 @@ def show(
 ) -> None:
     """Say what a bundle holds, without importing anything."""
     ctx = get_ctx()
-    try:
-        manifest = ctx.bundle_svc.inspect(bundle_file)
-    except (NotFoundError, BundleError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    manifest = ctx.bundle_svc.inspect(bundle_file)
     _print_manifest(manifest, bundle_file)
 
 
@@ -209,25 +196,12 @@ def import_(
     neither the bundle nor this project is skipped and named.
     """
     ctx = get_ctx()
-    try:
-        try:
-            manifest = ctx.bundle_svc.inspect(bundle_file)
-        except (NotFoundError, BundleError) as e:
-            console.print(f"[error]{e}[/error]")
-            raise typer.Exit(1)
-        _print_manifest(manifest, bundle_file)
-        if not yes:
-            typer.confirm("Import into this project?", abort=True)
-        try:
-            result = ctx.bundle_svc.import_bundle(
-                bundle_file, workflows_off=workflows_off
-            )
-        except BundleError as e:
-            console.print(f"[error]{e}[/error]")
-            raise typer.Exit(1)
-        ctx.commit()
-    finally:
-        ctx.close()
+    manifest = ctx.bundle_svc.inspect(bundle_file)
+    _print_manifest(manifest, bundle_file)
+    if not yes:
+        typer.confirm("Import into this project?", abort=True)
+    result = ctx.bundle_svc.import_bundle(bundle_file, workflows_off=workflows_off)
+    ctx.commit()
     _print_result(result)
     console.print("[success]Import complete.[/success]")
 
@@ -237,18 +211,16 @@ _ANY_ARGS = {"allow_extra_args": True, "ignore_unknown_options": True}
 
 def dump_replaced(ctx: typer.Context) -> None:
     """Replaced by `civex bundle export`."""
-    console.print(
-        "[error]`civex dump` has been replaced by `civex bundle export`, which "
-        "writes a bundle (a zip) that keeps record ids and can carry the files.[/error]"
+    fail(
+        "`civex dump` has been replaced by `civex bundle export`, which "
+        "writes a bundle (a zip) that keeps record ids and can carry the files."
     )
-    raise typer.Exit(1)
 
 
 def restore_replaced(ctx: typer.Context) -> None:
     """Replaced by `civex bundle import`."""
-    console.print(
-        "[error]`civex restore` has been replaced by `civex bundle import`. A YAML "
+    fail(
+        "`civex restore` has been replaced by `civex bundle import`. A YAML "
         "dump from an older civex can be read by that civex and exported again as "
-        "a bundle.[/error]"
+        "a bundle."
     )
-    raise typer.Exit(1)

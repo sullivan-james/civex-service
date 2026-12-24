@@ -11,10 +11,10 @@ import {
   ConfirmDialog,
   DateInput,
   Field,
-  Input,
   Skeleton,
   Subheading,
   InfoTip,
+  TextField,
 } from '../ui'
 import {
   useForgetPurgedHistory,
@@ -22,53 +22,58 @@ import {
 } from '../../hooks/useRetention'
 import { RetentionCleanUpDialog } from './RetentionCleanUpDialog'
 
+const isDays = (text: string) =>
+  Number.isInteger(Number(text)) && Number(text) >= 1
+
+/** A period being chosen: so many days, or forever. */
+function usePeriod(saved: number | null, start: string) {
+  const [forever, setForever] = useState(saved === null)
+  const [days, setDays] = useState(saved ? String(saved) : start)
+  return {
+    forever,
+    setForever,
+    days,
+    setDays,
+    valid: forever || isDays(days),
+    value: forever ? null : Number(days),
+  }
+}
+
 /** A period in days, or forever when the box is ticked. */
 function KeepFor({
   label,
   foreverLabel,
   info,
-  forever,
-  days,
-  onForever,
-  onDays,
+  period,
 }: {
   label: string
   foreverLabel: string
   info: string
-  forever: boolean
-  days: string
-  onForever: (forever: boolean) => void
-  onDays: (days: string) => void
+  period: ReturnType<typeof usePeriod>
 }) {
-  const invalid =
-    !forever && !(Number.isInteger(Number(days)) && Number(days) >= 1)
   return (
     <div className="flex flex-wrap items-end gap-4">
-      <Field label={label} info={info}>
-        <Input
-          type="number"
-          min={1}
-          className="w-28"
-          value={days}
-          disabled={forever}
-          invalid={invalid}
-          onChange={(e) => onDays(e.target.value)}
-          aria-label={`${label}, days`}
-        />
-      </Field>
+      <TextField
+        label={label}
+        info={info}
+        type="number"
+        min={1}
+        className="w-28"
+        value={period.days}
+        disabled={period.forever}
+        invalid={!period.valid}
+        onValue={(v) => period.setDays(v)}
+        aria-label={`${label}, days`}
+      />
       <Field label={foreverLabel} layout="inline">
         <Checkbox
-          checked={forever}
-          onChange={(e) => onForever(e.target.checked)}
+          checked={period.forever}
+          onChange={(e) => period.setForever(e.target.checked)}
         />
       </Field>
     </div>
   )
 }
-
-const asDays = (value: number | null) => (value ? String(value) : '90')
-const toNumber = (forever: boolean, days: string) =>
-  forever ? null : Number(days)
 
 function RetentionForm({ settings }: { settings: RetentionSettings }) {
   const save = useSetRetention()
@@ -76,32 +81,16 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
     String(settings.purge_after_days),
   )
   const [auto, setAuto] = useState(settings.auto_purge_deleted)
-  const [auditForever, setAuditForever] = useState(settings.audit_days === null)
-  const [auditDays, setAuditDays] = useState(asDays(settings.audit_days))
-  const [runsForever, setRunsForever] = useState(settings.run_days === null)
-  const [runDays, setRunDays] = useState(asDays(settings.run_days))
-  const [valuesForever, setValuesForever] = useState(
-    settings.values_days === null,
-  )
-  const [valueDays, setValueDays] = useState(
-    settings.values_days ? String(settings.values_days) : '365',
-  )
-
-  const valid =
-    Number.isInteger(Number(restorable)) &&
-    Number(restorable) >= 1 &&
-    (auditForever ||
-      (Number.isInteger(Number(auditDays)) && Number(auditDays) >= 1)) &&
-    (runsForever ||
-      (Number.isInteger(Number(runDays)) && Number(runDays) >= 1)) &&
-    (valuesForever ||
-      (Number.isInteger(Number(valueDays)) && Number(valueDays) >= 1))
+  const audit = usePeriod(settings.audit_days, '90')
+  const runs = usePeriod(settings.run_days, '90')
+  const values = usePeriod(settings.values_days, '365')
+  const valid = isDays(restorable) && audit.valid && runs.valid && values.valid
   const next: RetentionSettings = {
     purge_after_days: Number(restorable),
     auto_purge_deleted: auto,
-    audit_days: toNumber(auditForever, auditDays),
-    run_days: toNumber(runsForever, runDays),
-    values_days: toNumber(valuesForever, valueDays),
+    audit_days: audit.value,
+    run_days: runs.value,
+    values_days: values.value,
   }
   const dirty = JSON.stringify(next) !== JSON.stringify(settings)
 
@@ -110,18 +99,15 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
       <div className="space-y-3">
         <Subheading>Deleted items</Subheading>
         <div className="flex flex-wrap items-end gap-4">
-          <Field
+          <TextField
             label="Restorable for (days)"
             info="How long a deleted collection, schema or record can be restored."
-          >
-            <Input
-              type="number"
-              min={1}
-              className="w-28"
-              value={restorable}
-              onChange={(e) => setRestorable(e.target.value)}
-            />
-          </Field>
+            type="number"
+            min={1}
+            className="w-28"
+            value={restorable}
+            onValue={setRestorable}
+          />
           <Field
             label="Delete them for good when cleaning up"
             info="Off: deleted items stay until you delete them. On: a clean-up permanently deletes whatever was deleted longer ago than this."
@@ -141,19 +127,13 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
           label="Keep history for (days)"
           foreverLabel="Keep history forever"
           info="Older entries are removed by a clean-up, except those about things that can still be restored."
-          forever={auditForever}
-          days={auditDays}
-          onForever={setAuditForever}
-          onDays={setAuditDays}
+          period={audit}
         />
         <KeepFor
           label="Keep details of changes for (days)"
           foreverLabel="Keep details forever"
           info="After this, a change to a record still shows who made it and when, but not what the values were, and it can't be undone. Checked daily."
-          forever={valuesForever}
-          days={valueDays}
-          onForever={setValuesForever}
-          onDays={setValueDays}
+          period={values}
         />
       </div>
 
@@ -163,10 +143,7 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
           label="Keep runs and logs for (days)"
           foreverLabel="Keep runs and logs forever"
           info="Finished runs and their step logs older than this are removed by a clean-up. A run that is waiting or running is never removed."
-          forever={runsForever}
-          days={runDays}
-          onForever={setRunsForever}
-          onDays={setRunDays}
+          period={runs}
         />
       </div>
 

@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { citationApi, type Citation } from '../api/citation'
+import { useQuery } from '@tanstack/react-query'
+import { citationApi } from '../api/citation'
+import { useAction } from './useAction'
 
 export function useCitation() {
   return useQuery({ queryKey: ['citation'], queryFn: citationApi.get })
@@ -13,10 +14,5 @@ export function useCitationLists() {
   })
 }
 
-export function useUpdateCitation() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (body: Partial<Citation>) => citationApi.update(body),
-    onSuccess: (data) => qc.setQueryData(['citation'], data),
-  })
-}
+export const useUpdateCitation = () =>
+  useAction(citationApi.update, { answers: ['citation'] })

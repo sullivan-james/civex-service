@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/utils'
 import { useHostedFiles } from '../../hooks/useFeatures'
 import { formatSize } from '../../utils/storage'
 
@@ -19,7 +20,7 @@ export function ToDownloadNotice({
       role="status"
       className="rounded-md border border-accent-muted bg-accent-subtle px-3 py-2 text-sm text-fg"
     >
-      {n.toLocaleString()} file{n === 1 ? '' : 's'}
+      {countOf(n, 'file')}
       {toFetch.bytes > 0 ? ` (${formatSize(toFetch.bytes)})` : ''}{' '}
       {n === 1 ? "isn't" : "aren't"} on this computer yet:{' '}
       {n === 1 ? 'it is' : 'they are'} downloaded from the server first.

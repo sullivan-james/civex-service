@@ -4,7 +4,7 @@ import { workflowsApi } from '../../api/workflows'
 import { scriptPaths } from '../../utils/stepScripts'
 import { failedAt, failedTheme, languageFor } from '../../utils/editorLanguages'
 import { useTheme } from '../../hooks/useTheme'
-import { Button, Card, ConfirmDialog, Input } from '../ui'
+import { Button, Card, ConfirmDialog, Input, Problem } from '../ui'
 import { useWorkflowFiles } from './WorkflowFiles'
 
 /** The workflow's files: a list, and a tab for each one open, with colour by
@@ -25,7 +25,7 @@ export function StepScripts({
 }) {
   const named = scriptPaths(content)
   const folder = workflow ? `steps/${workflow}/` : null
-  const { files, binaries, wanted, failure, refresh } = useWorkflowFiles()
+  const { files, binaries, failure, refresh } = useWorkflowFiles()
   const picker = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState<string | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -51,13 +51,12 @@ export function StepScripts({
     setTabs((t) => (t.includes(path) ? t : [...t, path]))
     setCurrent(path)
   }
-  // A name in the commands, or a failed run, asked for a file: opened once
-  // per ask (state adjusted while rendering, not in an effect).
+  // A failed run names a file: opened once per failure (state adjusted while
+  // rendering, not in an effect).
   const [seen, setSeen] = useState<object | null>(null)
-  const ask = wanted ?? failure
-  if (folder && ask && ask !== seen) {
-    setSeen(ask)
-    show(folder + ('file' in ask ? ask.file : ''))
+  if (folder && failure && failure !== seen) {
+    setSeen(failure)
+    show(folder + failure.file)
   }
   useEffect(() => {
     if (current && !(current in loaded) && !(current in scripts))
@@ -191,11 +190,7 @@ export function StepScripts({
             if (file && replacing) void upload(replacing, file)
           }}
         />
-        {uploadError && (
-          <p role="alert" className="text-sm text-danger">
-            {uploadError}
-          </p>
-        )}
+        <Problem of={uploadError} />
         {adding !== null && (
           <form
             className="flex gap-2"
@@ -209,7 +204,7 @@ export function StepScripts({
               aria-label="File name"
               placeholder="tools/clean.py"
               value={adding}
-              onChange={(e) => setAdding(e.target.value)}
+              onValue={setAdding}
             />
             <Button type="submit" size="sm" disabled={!adding.trim()}>
               Add
@@ -290,7 +285,7 @@ export function StepScripts({
                   autoFocus
                   aria-label="New file name"
                   value={renaming}
-                  onChange={(e) => setRenaming(e.target.value)}
+                  onValue={setRenaming}
                 />
                 <Button type="submit" size="sm">
                   Rename

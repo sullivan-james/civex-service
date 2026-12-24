@@ -4,7 +4,7 @@ import type { Schema } from '../../api/schemas'
 import { tableColumnChoices } from '../../utils/exportBuilder'
 import { TABLE_FORMATS } from '../../utils/tableFormats'
 import { ColumnPicker, type ExtraColumn } from '../views/ColumnPicker'
-import { Button, Checkbox, Input, Select } from '../ui'
+import { Button, Checkbox, Input, Select, Options } from '../ui'
 import { Columns3 } from '../ui/icons'
 
 /** The record's own columns, beside its fields. */
@@ -56,13 +56,9 @@ export function TableSettings({
           size="sm"
           value={table.format}
           aria-label={`${title}: format`}
-          onChange={(e) => onChange({ format: e.target.value as TableFormat })}
+          onValue={(v) => onChange({ format: v as TableFormat })}
         >
-          {TABLE_FORMATS.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.name}
-            </option>
-          ))}
+          <Options of={TABLE_FORMATS} by={(f) => [f.id, f.name]} />
         </Select>
         {!more && (
           <Button
@@ -83,7 +79,7 @@ export function TableSettings({
               placeholder={placeholder}
               aria-label={`${title}: file name`}
               className="w-44"
-              onChange={(e) => onChange({ name: e.target.value || null })}
+              onValue={(v) => onChange({ name: v || null })}
             />
             {choices && (
               <Button

@@ -9,6 +9,7 @@ import {
   Input,
   ListButton,
   Skeleton,
+  Problem,
 } from '../ui'
 import {
   ArrowUp,
@@ -97,12 +98,10 @@ export function FolderBrowser({
   initialPath,
   onSelect,
   onCancel,
-  selectLabel = 'Choose this folder',
 }: {
   initialPath?: string
   onSelect: (path: string) => void
   onCancel: () => void
-  selectLabel?: string
 }) {
   const [path, setPath] = useState<string | undefined>(initialPath || undefined)
   const [showHidden, setShowHidden] = useState(false)
@@ -269,7 +268,7 @@ export function FolderBrowser({
                 autoFocus
                 aria-label="New folder name"
                 value={naming}
-                onChange={(e) => setNaming(e.target.value)}
+                onValue={setNaming}
                 placeholder="New folder name"
                 className="flex-1"
               />
@@ -286,11 +285,7 @@ export function FolderBrowser({
               </Button>
             </form>
           )}
-          {createFolder.isError && (
-            <p role="alert" className="px-3 pt-2 text-xs text-danger">
-              {errorMessage(createFolder.error)}
-            </p>
-          )}
+          <Problem of={createFolder.error} className="px-3 pt-2 text-xs" />
 
           <div
             className={`flex-1 min-h-0 overflow-y-auto ${isFetching && listing ? 'opacity-60' : ''}`}
@@ -315,11 +310,7 @@ export function FolderBrowser({
               </div>
             ) : listing ? (
               <>
-                {error && (
-                  <p role="alert" className="px-3 pt-2 text-xs text-danger">
-                    {errorMessage(error)}
-                  </p>
-                )}
+                <Problem of={error} className="px-3 pt-2 text-xs" />
                 {listing.entries.length === 0 ? (
                   <p className="p-4 text-sm text-fg-muted">No folders here</p>
                 ) : (
@@ -368,7 +359,7 @@ export function FolderBrowser({
           disabled={!here || (!!error && !listing)}
           onClick={() => here && onSelect(here)}
         >
-          {selectLabel}
+          Choose this folder
         </Button>
       </div>
     </div>

@@ -19,13 +19,14 @@ know a file again; tracking files where they are can keep the same rows.
 
 from __future__ import annotations
 
+from civex.domain.chunks import chunks
 import json
 import os
 import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -255,32 +256,25 @@ class RunRows:
 
     def vkeys_holding(self, shas: Iterable[str]) -> dict[str, list[str | None]]:
         """For each content, the value keys of the files that brought it in."""
-        out: dict[str, list[str | None]] = {}
-        wanted = list(dict.fromkeys(shas))
-        for at in range(0, len(wanted), 500):
-            part = wanted[at : at + 500]
-            marks = ",".join("?" * len(part))
-            for sha, vkey in self.db.execute(
-                f"SELECT sha256, vkey FROM files WHERE sha256 IN ({marks}) "
-                f"AND state IN {SAVED}",
-                part,
-            ):
-                out.setdefault(sha, []).append(vkey)
-        return out
+        return self._saved_by("sha256", "vkey", shas)
 
     def shas_holding(self, vkeys: Iterable[str]) -> dict[str, list[str]]:
         """For each value key, the contents brought in with it."""
-        out: dict[str, list[str]] = {}
-        wanted = list(dict.fromkeys(vkeys))
-        for at in range(0, len(wanted), 500):
-            part = wanted[at : at + 500]
+        return self._saved_by("vkey", "sha256", vkeys)
+
+    def _saved_by(
+        self, by: str, column: str, wanted: Iterable[str]
+    ) -> dict[str, list[Any]]:
+        """`column` of the files brought in, for each of these values of `by`."""
+        out: dict[str, list[Any]] = {}
+        for part in chunks(list(dict.fromkeys(wanted)), 500):
             marks = ",".join("?" * len(part))
-            for vkey, sha in self.db.execute(
-                f"SELECT vkey, sha256 FROM files WHERE vkey IN ({marks}) "
+            for key, value in self.db.execute(
+                f"SELECT {by}, {column} FROM files WHERE {by} IN ({marks}) "
                 f"AND state IN {SAVED}",
                 part,
             ):
-                out.setdefault(vkey, []).append(sha)
+                out.setdefault(key, []).append(value)
         return out
 
     def page(
@@ -306,8 +300,7 @@ class RunRows:
         """The rows of these paths that there are."""
         out: dict[str, FileRow] = {}
         wanted = list(paths)
-        for at in range(0, len(wanted), 500):
-            part = wanted[at : at + 500]
+        for part in chunks(wanted, 500):
             marks = ",".join("?" * len(part))
             for t in self.db.execute(
                 f"{_COLUMNS} FROM files WHERE path IN ({marks})", part
@@ -341,15 +334,6 @@ class RunRows:
                         " undo = NULL WHERE path = ?",
                         (state, reason or None, r.path),
                     )
-
-    def iter_state(self, state: str, case: str | None = None) -> Iterator[FileRow]:
-        after = ""
-        while True:
-            page = self.page([state], case, after)
-            yield from page
-            if len(page) < 100:
-                return
-            after = page[-1].path
 
     def counts(self) -> dict[str, dict[str, int]]:
         """How many files are in each state, and for left-out ones by case."""

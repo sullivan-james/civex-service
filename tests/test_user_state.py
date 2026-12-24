@@ -26,13 +26,6 @@ def test_a_project_keeps_one_device_id_and_another_project_gets_its_own():
     assert user_state.device_id_for(second) != a
 
 
-def test_forgetting_a_device_means_a_new_one_next_time():
-    project = uuid.uuid4()
-    a = user_state.device_id_for(project)
-    user_state.forget_device(project)
-    assert user_state.device_id_for(project) != a
-
-
 def test_an_authority_is_known_by_its_address_however_it_ends():
     user_state.save_authority("https://hub.example/", "pub")
     assert user_state.authority_for("https://hub.example") == "pub"
@@ -53,8 +46,6 @@ def test_a_device_keeps_one_key_per_project_and_moves_it_with_its_id():
         key,
     )
     assert user_state.authority_for("https://hub.example") == "pub"
-    user_state.forget_device(new)
-    assert user_state.device_key_for(new) != key
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")

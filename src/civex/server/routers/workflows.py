@@ -172,10 +172,7 @@ def _triggers(wf: WorkflowDef) -> dict[str, WorkflowTriggerResponse] | None:
 
 def _inputs(wf: WorkflowDef) -> dict[str, WorkflowInputResponse] | None:
     return {
-        k: WorkflowInputResponse(
-            type=v.type, label=v.label, description=v.description, default=v.default
-        )
-        for k, v in (wf.inputs or {}).items()
+        k: WorkflowInputResponse.from_dto(v) for k, v in (wf.inputs or {}).items()
     } or None
 
 
@@ -305,10 +302,7 @@ def start_workflow_again(stem: str, ctx: AppContext = Depends(get_ctx)):
     hosted = ctx.project.hosted_runs
     if not isinstance(hosted, StopsWorkflows):
         raise HTTPException(501, detail="Workflows are not stopped here.")
-    try:
-        _, wf_def, _ = ctx.workflow_svc.get(stem)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    _, wf_def, _ = ctx.workflow_svc.get(stem)
     hosted.start_again(wf_def.name)
 
 
@@ -322,15 +316,10 @@ def schema_types(
     interface), for the editor's completion while writing step code."""
     from civex.workflows import authoring
 
-    try:
-        return WorkflowTypesResponse(
-            language=language,
-            source=authoring.schema_types(ctx, schema, language),
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return WorkflowTypesResponse(
+        language=language,
+        source=authoring.schema_types(ctx, schema, language),
+    )
 
 
 @router.get(
@@ -361,14 +350,11 @@ def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
 )
 def get_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
     """A step script (`run.script: steps/clean.py`) as the editor shows it."""
-    try:
-        return WorkflowScriptResponse(
-            path=path,
-            content=ctx.workflow_svc.read_script(path),
-            version=ctx.workflow_svc.script_version_of(path),
-        )
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return WorkflowScriptResponse(
+        path=path,
+        content=ctx.workflow_svc.read_script(path),
+        version=ctx.workflow_svc.script_version_of(path),
+    )
 
 
 def _saving(ctx: AppContext):
@@ -402,12 +388,9 @@ def _saving(ctx: AppContext):
 def save_step_script(
     path: str, body: WorkflowScriptSave, ctx: AppContext = Depends(get_ctx)
 ):
-    try:
-        with _saving(ctx):
-            ctx.workflow_svc.write_script(path, body.content, body.base_version)
-            ctx.commit()  # (a library version on a host; nothing on a machine)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    with _saving(ctx):
+        ctx.workflow_svc.write_script(path, body.content, body.base_version)
+        ctx.commit()  # (a library version on a host; nothing on a machine)
     return WorkflowScriptResponse(
         path=path,
         content=body.content,
@@ -462,12 +445,7 @@ def download_workflow_file(path: str, ctx: AppContext = Depends(get_ctx)):
 
     from fastapi.responses import StreamingResponse
 
-    try:
-        name, size, chunks = ctx.workflow_svc.open_file(path)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    name, size, chunks = ctx.workflow_svc.open_file(path)
     return StreamingResponse(
         chunks,
         media_type="application/octet-stream",
@@ -485,14 +463,9 @@ def download_workflow_file(path: str, ctx: AppContext = Depends(get_ctx)):
 )
 def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
     """Remove a file of a workflow's own folder (or a step script)."""
-    try:
-        with _saving(ctx):
-            ctx.workflow_svc.delete_script(path)
-            ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    with _saving(ctx):
+        ctx.workflow_svc.delete_script(path)
+        ctx.commit()
 
 
 @router.post(
@@ -538,8 +511,6 @@ def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
 def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
     try:
         path, wf, content = ctx.workflow_svc.get(stem)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except ValidationError:
         # Shown as text, to be fixed and saved; it never runs as it is.
         path, content = ctx.workflow_svc.read_anyway(stem)
@@ -590,8 +561,6 @@ def _rules_host(stem: str, ctx: AppContext) -> tuple[SetsWorkflowRules, str]:
         raise HTTPException(501, detail="Workflows have no rules here.")
     try:
         _, wf_def, _ = ctx.workflow_svc.get(stem)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except ValidationError:  # one that can't be read keeps its rules
         return hosted, _name_anyway(ctx, stem)
     return hosted, wf_def.name
@@ -652,10 +621,7 @@ def workflow_history(stem: str, ctx: AppContext = Depends(get_ctx)):
     """Every saved version (who, when, how many runs used it) and every change
     of which version runs, or of on/off."""
     _in_library(ctx)
-    try:
-        h = ctx.library_svc.history(stem)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    h = ctx.library_svc.history(stem)
     hosted = ctx.project.hosted_runs
     counts: dict[int, int] | None = None
     if isinstance(hosted, CountsRunsByVersion):
@@ -682,10 +648,7 @@ def workflow_history(stem: str, ctx: AppContext = Depends(get_ctx)):
 def workflow_version(stem: str, version: int, ctx: AppContext = Depends(get_ctx)):
     """One saved version: its text and the files it was saved with."""
     _in_library(ctx)
-    try:
-        content, files = ctx.library_svc.version_files(stem, version)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    content, files = ctx.library_svc.version_files(stem, version)
     prefix = f"steps/{stem}/"
     return WorkflowVersionResponse(
         version=version,
@@ -713,15 +676,10 @@ def use_workflow_version(
 ):
     """Make a saved version the one that runs (on or off stays as it is)."""
     _in_library(ctx)
-    try:
-        with _saving(ctx):
-            ctx.workflow_svc.use_version(stem, body.version)  # type: ignore[attr-defined]
-            ctx.commit()
-        path, wf, content = ctx.workflow_svc.get(stem)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    with _saving(ctx):
+        ctx.workflow_svc.use_version(stem, body.version)  # type: ignore[attr-defined]
+        ctx.commit()
+    path, wf, content = ctx.workflow_svc.get(stem)
     return _detail(
         stem,
         path.name,
@@ -744,8 +702,6 @@ def save_workflow(
             ctx.commit()
     except WorkflowValidationError as e:
         raise HTTPException(422, detail=e.errors)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     return _detail(stem, path.name, wf, body.content, ctx.workflow_svc.version_of(stem))
 
 
@@ -764,12 +720,8 @@ def set_workflow_enabled(
                 stem, body.enabled, body.base_version
             )
             ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except WorkflowValidationError as e:
         raise HTTPException(422, detail=e.errors)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     return _detail(stem, path.name, wf, content, ctx.workflow_svc.version_of(stem))
 
 
@@ -778,10 +730,7 @@ def delete_workflow(stem: str, force: bool = False, ctx: AppContext = Depends(ge
     # ValidationError (e.g. workflow still has active jobs, force=False)
     # isn't caught here -- see the matching comment on store.remove_volume:
     # the registered CivexError handler already maps it to 422 consistently.
-    try:
-        ctx.workflow_svc.delete(stem, force=force)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    ctx.workflow_svc.delete(stem, force=force)
     ctx.commit()
 
 
@@ -817,6 +766,24 @@ def _scripts(given: dict[str, str]) -> dict[str, str]:
         if problem:
             raise HTTPException(422, detail=problem)
     return given
+
+
+def _checked(ctx: AppContext, content: str) -> WorkflowDef:
+    """The workflow a trial was sent; 422 with every problem it has."""
+    try:
+        return ctx.workflow_svc.check(content)
+    except WorkflowValidationError as e:
+        raise HTTPException(422, detail=e.errors)
+
+
+def _recent(ctx: AppContext, wf_def: WorkflowDef, n: int) -> list[str]:
+    """The records changed last of the kind it runs on."""
+    kind = record_kind(wf_def)
+    if not kind:
+        raise HTTPException(
+            422, detail="Choose the kind of record it runs on to try it."
+        )
+    return [str(r.id) for r in ctx.record_svc.recently_changed(kind, n)]
 
 
 async def _form_inputs(
@@ -1050,10 +1017,7 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
     content, record_id, body_scripts = body.content, body.record_id, body.scripts
     if not record_id:
         raise HTTPException(422, detail="Choose a record to try it on.")
-    try:
-        wf_def = ctx.workflow_svc.check(content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
+    wf_def = _checked(ctx, content)
     input_data = (
         await _form_inputs(form, wf_def, record_id, ctx) if form is not None else None
     )
@@ -1109,20 +1073,12 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
         body = WorkflowTrialManyRequest.model_validate(raw)
     except (json.JSONDecodeError, ValueError, PydanticValidationError) as e:
         raise HTTPException(422, detail=f"Invalid request: {e}")
-    try:
-        wf_def = ctx.workflow_svc.check(body.content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
+    wf_def = _checked(ctx, body.content)
     sampled = not body.record_ids and body.made_up is None
     if body.made_up is not None:
         ids: list[str] = []
     elif sampled:
-        kind = record_kind(wf_def)
-        if not kind:
-            raise HTTPException(
-                422, detail="Choose the kind of record it runs on to try it."
-            )
-        ids = [str(r.id) for r in ctx.record_svc.recently_changed(kind, body.sample)]
+        ids = _recent(ctx, wf_def, body.sample)
     else:
         ids = body.record_ids
     trials: list[TrialOnRecord] = []
@@ -1288,10 +1244,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
     can't be tried on come back in `trials` with their `problem`. Names no
     records and it takes the most recently changed of the kind it runs on."""
     hosted = _trying(ctx)
-    try:
-        wf_def = ctx.workflow_svc.check(body.content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
+    wf_def = _checked(ctx, body.content)
     made_up = body.made_up
     sampled = not body.record_ids and made_up is None
     if made_up is not None:
@@ -1301,12 +1254,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             raise HTTPException(422, detail="The made-up record's id is not valid.")
         ids: list[str] = []
     elif sampled:
-        kind = record_kind(wf_def)
-        if not kind:
-            raise HTTPException(
-                422, detail="Choose the kind of record it runs on to try it."
-            )
-        ids = [str(r.id) for r in ctx.record_svc.recently_changed(kind, body.sample)]
+        ids = _recent(ctx, wf_def, body.sample)
     else:
         ids = list(dict.fromkeys(body.record_ids))
     given = _started_with(wf_def, _given_inputs(body.inputs, wf_def, ctx), body.values)
@@ -1499,11 +1447,8 @@ def run_workflow_on_many(
                 f"{record_kind(wf_def) or 'one kind of record'} records.",
             )
         query = body.model_copy(update={"schema_name": kind}).to_query()
-        try:
-            if count_matching(ctx, query) == 0:
-                return RunManyResponse()
-        except NotFoundError as e:
-            raise HTTPException(404, detail=str(e))
+        if count_matching(ctx, query) == 0:
+            return RunManyResponse()
         chunks = matching_record_ids(ctx, query)
 
     # Whole runs of up to MAX_RUN_RECORDS records.
@@ -1597,10 +1542,7 @@ async def run_workflow(
     if not record_id:
         raise HTTPException(422, detail="record_id is required")
 
-    try:
-        record = ctx.record_svc.get(record_id)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    record = ctx.record_svc.get(record_id)
 
     if record_kind(wf_def) and record.schema_name != record_kind(wf_def):
         raise HTTPException(

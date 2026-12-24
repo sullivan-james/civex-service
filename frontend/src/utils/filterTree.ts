@@ -52,11 +52,6 @@ export function operatorsFor(
   )
 }
 
-/** Operators whose value isn't a plain scalar the builder can render as a
- * single text input. */
-export const OPERATORS_WITHOUT_VALUE: FilterOp[] = ['is_null']
-export const OPERATORS_WITH_LIST_VALUE: FilterOp[] = ['in']
-
 // --- Wire shape (matches civex.domain.filters) ---
 
 export interface FilterConditionWire {

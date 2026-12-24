@@ -3,7 +3,6 @@ import {
   captureForDateFormat,
   dateFormats,
   describeDateFormat,
-  describePattern,
   keyClashes,
   nameParts,
   placePattern,
@@ -170,26 +169,5 @@ describe('keyClashes', () => {
       { filename: 'other.csv', value: null },
     ])
     expect([...clashes]).toEqual([['7', ['sel_07.csv', 'sel_7.csv']]])
-  })
-})
-
-describe('describePattern', () => {
-  it.each([
-    [placePattern(one(1)), 'the second part of the name'],
-    [placePattern(one(0)), 'the first part of the name'],
-    [placePattern(one(2, true)), 'the number in the third part of the name'],
-    [
-      placePattern({ from: 1, to: 2, digitsOnly: false }),
-      'parts 2 to 3 of the name',
-    ],
-    ['dive([0-9]+)', 'the number after “dive”'],
-    ['site_([^ ._-]+)', 'the part after “site_”'],
-    ['a\\+b_([^ ._-]+)', 'the part after “a+b_”'],
-  ])('%s', (pattern, words) => {
-    expect(describePattern(pattern)).toBe(words)
-  })
-
-  it('says nothing of a pattern written by hand', () => {
-    expect(describePattern('sel_(\\d{2})')).toBeNull()
   })
 })

@@ -1,16 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, useLocation } from 'react-router'
+import { QueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router'
 import type { WorkflowJob } from '../../api/workflows'
 import JobsTable from './JobsTable'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { Providers, renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const job = (over: Partial<WorkflowJob> = {}): WorkflowJob => ({
   id: 'aaaaaaaa-0000-4000-8000-000000000001',
@@ -82,64 +78,60 @@ beforeEach(() => {
   rerunPayloads = []
   deletePayloads = []
   matchingTotal = null
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push({ method: init?.method ?? 'GET', path: url.pathname })
-      if (url.pathname === '/api/workflows')
-        return json([
-          { name: 'compute', stem: 'compute' },
-          { name: 'follow-up', stem: 'follow-up' },
-        ])
-      if (url.pathname === '/api/jobs/filter-fields') return json(RUN_FIELDS)
-      if (url.pathname === '/api/jobs/failure-groups') {
-        groupQueries.push(url.searchParams)
-        // The server answers for the runs the filter covers: one record's, or all.
-        return json(
-          (url.searchParams.get('filter') ?? '').includes('"record"')
-            ? recordGroups
-            : groups,
-        )
+  onFetch((url, init) => {
+    calls.push({ method: init?.method ?? 'GET', path: url.pathname })
+    if (url.pathname === '/api/workflows')
+      return json([
+        { name: 'compute', stem: 'compute' },
+        { name: 'follow-up', stem: 'follow-up' },
+      ])
+    if (url.pathname === '/api/jobs/filter-fields') return json(RUN_FIELDS)
+    if (url.pathname === '/api/jobs/failure-groups') {
+      groupQueries.push(url.searchParams)
+      // The server answers for the runs the filter covers: one record's, or all.
+      return json(
+        (url.searchParams.get('filter') ?? '').includes('"record"')
+          ? recordGroups
+          : groups,
+      )
+    }
+    if (url.pathname === '/api/schemas') return json([])
+    if (url.pathname === '/api/jobs/delete') {
+      deletePayloads.push(JSON.parse(String(init?.body)))
+      return json({ deleted: 1 })
+    }
+    if (url.pathname === '/api/jobs/rerun') {
+      const payload = JSON.parse(String(init?.body)) as {
+        ids?: string[]
       }
-      if (url.pathname === '/api/schemas') return json([])
-      if (url.pathname === '/api/jobs/delete') {
-        deletePayloads.push(JSON.parse(String(init?.body)))
-        return json({ deleted: 1 })
-      }
-      if (url.pathname === '/api/jobs/rerun') {
-        const payload = JSON.parse(String(init?.body)) as {
-          ids?: string[]
-        }
-        rerunPayloads.push(payload)
-        const ids = payload.ids ?? ['matched-1', 'matched-2']
-        if (payload.ids) rerunBodies.push(ids)
-        return json({
-          started: ids.map((id) => job({ id: `new-${id.slice(-2)}` })),
-          skipped: skipped,
-        })
-      }
-      if (url.pathname === '/api/records/labels') {
-        const { ids } = JSON.parse(String(init?.body)) as { ids: string[] }
-        labelRequests.push(ids)
-        return json(
-          ids.map((id) => ({
-            id,
-            schema_name: 'Selection',
-            natural_name: `Name of ${id.slice(-1)}`,
-            deleted: false,
-          })),
-        )
-      }
-      if (url.pathname === '/api/jobs/count')
-        return json({ total: matchingTotal ?? jobs.length })
-      if (url.pathname === '/api/jobs') {
-        jobQueries.push(url.searchParams)
-        return json(jobs)
-      }
-      return json({})
-    }),
-  )
+      rerunPayloads.push(payload)
+      const ids = payload.ids ?? ['matched-1', 'matched-2']
+      if (payload.ids) rerunBodies.push(ids)
+      return json({
+        started: ids.map((id) => job({ id: `new-${id.slice(-2)}` })),
+        skipped: skipped,
+      })
+    }
+    if (url.pathname === '/api/records/labels') {
+      const { ids } = JSON.parse(String(init?.body)) as { ids: string[] }
+      labelRequests.push(ids)
+      return json(
+        ids.map((id) => ({
+          id,
+          schema_name: 'Selection',
+          natural_name: `Name of ${id.slice(-1)}`,
+          deleted: false,
+        })),
+      )
+    }
+    if (url.pathname === '/api/jobs/count')
+      return json({ total: matchingTotal ?? jobs.length })
+    if (url.pathname === '/api/jobs') {
+      jobQueries.push(url.searchParams)
+      return json(jobs)
+    }
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -150,13 +142,12 @@ function Loc() {
 
 function renderIt(recordId?: string, url = '/') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[url]}>
-        <JobsTable recordId={recordId} />
-        <Loc />
-      </MemoryRouter>
-    </QueryClientProvider>,
+  return renderIn(
+    <>
+      <JobsTable recordId={recordId} />
+      <Loc />
+    </>,
+    { at: url, client: qc },
   )
 }
 
@@ -776,11 +767,9 @@ describe("Runs table on a record: counts and bulk actions are that record's", ()
       defaultOptions: { queries: { retry: false } },
     })
     const page = (recordId?: string) => (
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <JobsTable recordId={recordId} />
-        </MemoryRouter>
-      </QueryClientProvider>
+      <Providers client={qc}>
+        <JobsTable recordId={recordId} />
+      </Providers>
     )
     const first = render(page())
     expect(await screen.findByText('448 failed runs')).toBeInTheDocument()

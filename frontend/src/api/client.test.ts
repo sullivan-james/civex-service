@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { api, ApiError } from './client'
+import { json, onFetch } from '../test/server'
 
 let sent: { url: string; init: RequestInit }[]
 
@@ -69,18 +70,14 @@ describe('api client headers', () => {
 
 describe('api client errors', () => {
   it('carry the whole response body, for refusals that explain themselves', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              detail: '2 files can’t be reached',
-              code: 'files_unavailable',
-              plan: { total: 4 },
-            }),
-            { status: 409, headers: { 'Content-Type': 'application/json' } },
-          ),
+    onFetch(async () =>
+      json(
+        {
+          detail: '2 files can’t be reached',
+          code: 'files_unavailable',
+          plan: { total: 4 },
+        },
+        409,
       ),
     )
 
@@ -96,10 +93,7 @@ describe('api client errors', () => {
   })
 
   it('have an empty body when the response had none', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('', { status: 500 })),
-    )
+    onFetch(async () => new Response('', { status: 500 }))
 
     const err = (await api.get('/x').catch((e) => e)) as ApiError
 
@@ -110,15 +104,12 @@ describe('api client errors', () => {
 
 describe('an answer that is a web page, not data', () => {
   it('says the server may be older than the page, instead of a parse error', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response('<!doctype html><html></html>', {
-            status: 200,
-            headers: { 'Content-Type': 'text/html; charset=utf-8' },
-          }),
-      ),
+    onFetch(
+      async () =>
+        new Response('<!doctype html><html></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
     )
     const error = (await api
       .get('/remote/files')

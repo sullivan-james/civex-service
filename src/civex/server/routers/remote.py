@@ -10,23 +10,28 @@ from typing import Any, Literal
 
 from civex import __version__
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from civex import keys
 from civex.context import AppContext
-from civex.domain.exceptions import NotAllowedError, NotFoundError, ValidationError
 from civex.domain.library import InstallPlan, LibraryItemDTO
 from civex.domain.rates import eta_seconds
 from civex.domain.sync import INVITE_HOURS, SENDING, SyncError, SyncProgress
 from civex.domain.features import REMOTE_DIAL
 from civex.domain.permissions import MANAGE_DEVICES
 from civex.server.deps import allows, get_ctx, requires
-from civex.server.models import WorkflowRunResponse
+from civex.server.models import FromDTO, WorkflowRunResponse
 from civex.services import link_state
 from civex.services.sync_jobs import sync_jobs
 from civex.services.sync_service import HoldChange
 
-router = APIRouter(prefix="/remote", tags=["sync"])
+# What follows an authority, and what is asked of this project as one.
+following = APIRouter(
+    prefix="/remote", tags=["sync"], dependencies=[requires(REMOTE_DIAL)]
+)
+devices = APIRouter(
+    prefix="/remote", tags=["sync"], dependencies=[allows(MANAGE_DEVICES)]
+)
 
 
 class SyncProgressResponse(BaseModel):
@@ -206,9 +211,12 @@ class OfflineDriveFiles(BaseModel):
     reason: str = Field(description="Why the drive can't be read, in its own words.")
 
 
-class MissingFileGroupResponse(BaseModel):
+class MissingFileGroupResponse(FromDTO):
     collection: str | None
-    schema_name: str = Field(description="The kind of record.")
+    schema_name: str = Field(
+        validation_alias=AliasChoices("schema_name", "schema"),
+        description="The kind of record.",
+    )
     field: str
     records: int
     files: int
@@ -272,7 +280,7 @@ class FilesWaitingResponse(BaseModel):
     )
 
 
-class SyncResultResponse(BaseModel):
+class SyncResultResponse(FromDTO):
     pulled: int = Field(description="Changes from others brought in.")
     pushed: int = Field(description="Changes of this project's that were sent.")
     conflicts: int = Field(description="Values that did not go in as made.")
@@ -489,20 +497,6 @@ def _uuids(values: list[str]) -> list[uuid.UUID]:
         raise HTTPException(422, detail="Not a conflict id")
 
 
-def _last_result() -> SyncResultResponse | None:
-    r = sync_jobs.worker.last_report
-    if r is None:
-        return None
-    return SyncResultResponse(
-        pulled=r.pulled,
-        pushed=r.pushed,
-        conflicts=r.conflicts,
-        rejected=r.rejected,
-        server_version=r.server_version,
-        notice=r.notice,
-    )
-
-
 def _progress_out(p: SyncProgress) -> SyncProgressResponse:
     """A step's progress with the time left and, in a sentence, what is holding
     it up (`link_state`)."""
@@ -516,46 +510,23 @@ def _progress_out(p: SyncProgress) -> SyncProgressResponse:
 
 def _status(ctx: AppContext) -> RemoteStatusResponse:
     s = ctx.sync_svc.status()
+    last, waiting, login = sync_jobs.worker.last_report, None, None
+    if w := s.files_waiting:
+        offline = [
+            OfflineDriveFiles(volume=v, files=n, reason=r) for v, n, r in w.offline
+        ]
+        waiting = FilesWaitingResponse(**{**vars(w), "offline": offline})
+    if sync_jobs.connecting and (asked := sync_jobs.awaiting):
+        login = AwaitingApprovalResponse(
+            code=asked.user_code,
+            expires_at=asked.expires_at,
+            verify_url=asked.verify_url,
+            address=sync_jobs.connecting_to,
+        )
     return RemoteStatusResponse(
-        configured=s.configured,
-        remote=s.remote,
-        project_id=s.project_id,
-        paused=s.paused,
-        interval_seconds=s.interval_seconds,
+        **{**vars(s), "files_waiting": waiting},
         upload_limit=ctx.config.sync.upload_limit,
-        serving=s.serving,
-        pending=s.pending,
-        seeding=s.seeding,
-        open_conflicts=s.open_conflicts,
-        last_synced_at=s.last_synced_at,
-        last_error=s.last_error,
-        last_error_at=s.last_error_at,
-        running=s.running,
-        download_files=s.download_files,
-        files_to_fetch=s.files_to_fetch,
-        files_missing=s.files_missing,
-        files_damaged=s.files_damaged,
-        files_arriving=s.files_arriving,
-        files_kept=s.files_kept,
-        files_not_here=s.files_not_here,
-        earlier_history=s.earlier_history,
-        files_to_send=s.files_to_send,
-        files_cancelled_up=s.files_cancelled_up,
-        files_cancelled_down=s.files_cancelled_down,
-        files_waiting=(
-            FilesWaitingResponse(
-                ready=w.ready,
-                offline=[
-                    OfflineDriveFiles(volume=v, files=n, reason=r)
-                    for v, n, r in w.offline
-                ],
-                staying=w.staying,
-                staying_kinds=w.staying_kinds,
-            )
-            if (w := s.files_waiting)
-            else None
-        ),
-        last_result=_last_result(),
+        last_result=SyncResultResponse.from_dto(last) if last else None,
         progress=(_progress_out(p) if (p := sync_jobs.progress) else None),
         files_progress=(_progress_out(f) if (f := sync_jobs.files_progress) else None),
         connecting=sync_jobs.connecting,
@@ -563,16 +534,7 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
         connect_error_kind=sync_jobs.connect_error_kind,
         connect_error_detail=sync_jobs.connect_error_detail,
         version=__version__,
-        awaiting_approval=(
-            AwaitingApprovalResponse(
-                code=login.user_code,
-                expires_at=login.expires_at,
-                verify_url=login.verify_url,
-                address=sync_jobs.connecting_to,
-            )
-            if (login := sync_jobs.awaiting) and sync_jobs.connecting
-            else None
-        ),
+        awaiting_approval=login,
     )
 
 
@@ -581,9 +543,7 @@ def _refuse(e: SyncError) -> HTTPException:
     return HTTPException(502 if e.retryable else 400, detail=str(e))
 
 
-@router.get(
-    "", dependencies=[requires(REMOTE_DIAL)], response_model=RemoteStatusResponse
-)
+@following.get("", response_model=RemoteStatusResponse)
 def status(ctx: AppContext = Depends(get_ctx)):
     """How this project stands with its authority."""
     return _status(ctx)
@@ -597,10 +557,9 @@ class RemoteKnownResponse(BaseModel):
     )
 
 
-@router.get(
+@following.get(
     "/known",
     response_model=RemoteKnownResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def known(url: str, ctx: AppContext = Depends(get_ctx)):
     """Whether this project's device is known to the authority at `url`."""
@@ -610,11 +569,10 @@ def known(url: str, ctx: AppContext = Depends(get_ctx)):
         return RemoteKnownResponse(joined=None)  # can't ask: nothing to promise
 
 
-@router.post(
+@following.post(
     "/connect",
     response_model=RemoteConnectResponse,
     status_code=202,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def connect(body: RemoteConnectRequest, ctx: AppContext = Depends(get_ctx)):
     """Point this project at an authority. An empty project becomes a copy of
@@ -645,10 +603,9 @@ def connect(body: RemoteConnectRequest, ctx: AppContext = Depends(get_ctx)):
     return RemoteConnectResponse(mode=mode)
 
 
-@router.post(
+@following.post(
     "/connect/cancel",
     response_model=RemoteStatusResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def cancel_connect(ctx: AppContext = Depends(get_ctx)):
     """Stop a connect under way: waiting for approval ends at once, a copy at
@@ -658,10 +615,9 @@ def cancel_connect(ctx: AppContext = Depends(get_ctx)):
     return _status(ctx)
 
 
-@router.post(
+@following.post(
     "/disconnect",
     response_model=RemoteStatusResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def disconnect(ctx: AppContext = Depends(get_ctx)):
     """Stop following the authority. The data here stays."""
@@ -670,7 +626,10 @@ def disconnect(ctx: AppContext = Depends(get_ctx)):
     return _status(ctx)
 
 
-@router.post("/sync", status_code=202, dependencies=[requires(REMOTE_DIAL)])
+@following.post(
+    "/sync",
+    status_code=202,
+)
 def sync_now(ctx: AppContext = Depends(get_ctx)):
     """Ask for a sync now. It runs in the background; `GET /remote` shows how it went."""
     if not ctx.sync_svc.configured:
@@ -716,7 +675,10 @@ class CancelFilesRequest(BaseModel):
     )
 
 
-@router.post("/files/send", status_code=202, dependencies=[requires(REMOTE_DIAL)])
+@following.post(
+    "/files/send",
+    status_code=202,
+)
 def send_files_now(
     body: FilesChosenRequest | None = None, ctx: AppContext = Depends(get_ctx)
 ):
@@ -732,7 +694,10 @@ def send_files_now(
     return _lifted(change)
 
 
-@router.post("/files/fetch", status_code=202, dependencies=[requires(REMOTE_DIAL)])
+@following.post(
+    "/files/fetch",
+    status_code=202,
+)
 def fetch_files_now(
     body: FilesChosenRequest | None = None, ctx: AppContext = Depends(get_ctx)
 ):
@@ -745,7 +710,9 @@ def fetch_files_now(
     return _lifted(change)
 
 
-@router.post("/files/cancel", dependencies=[requires(REMOTE_DIAL)])
+@following.post(
+    "/files/cancel",
+)
 def cancel_files(body: CancelFilesRequest, ctx: AppContext = Depends(get_ctx)):
     """Cancel these files' transfers: an upload stops at its next part and the
     file stays here, a download stops and the file stays on the server, until
@@ -756,7 +723,9 @@ def cancel_files(body: CancelFilesRequest, ctx: AppContext = Depends(get_ctx)):
     return {"cancelled": change.changed, "unknown": change.unknown}
 
 
-@router.post("/files/stop", dependencies=[requires(REMOTE_DIAL)])
+@following.post(
+    "/files/stop",
+)
 def stop_all_files(ctx: AppContext = Depends(get_ctx)):
     """Cancel every upload and download queued now (those under way stop at
     their next part). Files added later move as usual."""
@@ -790,10 +759,9 @@ def _server_reviews(ctx: AppContext, act):  # noqa: ANN001
             close()
 
 
-@router.get(
+@following.get(
     "/reviews",
     response_model=list[WorkflowRunResponse],
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def server_reviews(ctx: AppContext = Depends(get_ctx)):
     """Runs on the server waiting for you: to be approved before they run, or
@@ -805,10 +773,9 @@ def server_reviews(ctx: AppContext = Depends(get_ctx)):
     return [WorkflowRunResponse.model_validate(r) for r in got or []]
 
 
-@router.post(
+@following.post(
     "/reviews/{run_id}/{decision}",
     response_model=WorkflowRunResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def decide_server_review(
     run_id: str, decision: str, ctx: AppContext = Depends(get_ctx)
@@ -826,24 +793,14 @@ def _missing_response(report) -> MissingFilesResponse:  # noqa: ANN001
     return MissingFilesResponse(
         shas=report.shas,
         ignored=report.ignored,
-        groups=[
-            MissingFileGroupResponse(
-                collection=g.collection,
-                schema_name=g.schema,
-                field=g.field,
-                records=g.records,
-                files=g.files,
-            )
-            for g in report.groups
-        ],
+        groups=[MissingFileGroupResponse.from_dto(g) for g in report.groups],
         server_checked=report.server_checked,
     )
 
 
-@router.get(
+@following.get(
     "/files/missing",
     response_model=MissingFilesResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def missing_files(ctx: AppContext = Depends(get_ctx)):
     """Files records cite that this project never stored and nothing can supply,
@@ -854,10 +811,9 @@ def missing_files(ctx: AppContext = Depends(get_ctx)):
         raise _refuse(e)
 
 
-@router.post(
+@following.post(
     "/files/missing/ignore",
     response_model=MissingFilesDone,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def ignore_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx)):
     """Stop warning about these missing files (the records keep citing them)."""
@@ -867,10 +823,9 @@ def ignore_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(ge
         raise _refuse(e)
 
 
-@router.post(
+@following.post(
     "/files/missing/unignore",
     response_model=MissingFilesDone,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def unignore_missing_files(
     body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx)
@@ -882,10 +837,9 @@ def unignore_missing_files(
     return MissingFilesDone(count=ctx.sync_svc.unignore_missing(shas))
 
 
-@router.post(
+@following.post(
     "/files/missing/remove",
     response_model=MissingFilesRemoved,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def remove_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx)):
     """Clear these missing files from the records citing them: ordinary edits
@@ -897,16 +851,7 @@ def remove_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(ge
         raise _refuse(e)
     return MissingFilesRemoved(
         changed=result.changed,
-        groups=[
-            MissingFileGroupResponse(
-                collection=g.collection,
-                schema_name=g.schema,
-                field=g.field,
-                records=g.records,
-                files=g.files,
-            )
-            for g in result.groups
-        ],
+        groups=[MissingFileGroupResponse.from_dto(g) for g in result.groups],
         skipped=[
             SkippedRecord(record_id=str(s.record_id), name=s.name, reason=s.reason)
             for s in result.skipped
@@ -915,9 +860,7 @@ def remove_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(ge
     )
 
 
-@router.patch(
-    "", dependencies=[requires(REMOTE_DIAL)], response_model=RemoteStatusResponse
-)
+@following.patch("", response_model=RemoteStatusResponse)
 def update(body: RemoteUpdateRequest, ctx: AppContext = Depends(get_ctx)):
     """Pause or resume the schedule, change how often it looks, or choose which
     files this device keeps a copy of."""
@@ -934,9 +877,8 @@ def update(body: RemoteUpdateRequest, ctx: AppContext = Depends(get_ctx)):
     return _status(ctx)
 
 
-@router.get(
+@following.get(
     "/conflicts",
-    dependencies=[requires(REMOTE_DIAL)],
     response_model=list[ConflictResponse],
 )
 def conflicts(
@@ -954,19 +896,15 @@ def conflicts(
     return [ConflictResponse(**c.to_dict()) for c in found]
 
 
-@router.post(
+@following.post(
     "/conflicts/{conflict_id}/resolve",
-    dependencies=[requires(REMOTE_DIAL)],
     response_model=RemoteStatusResponse,
 )
 def resolve(conflict_id: str, body: ResolveRequest, ctx: AppContext = Depends(get_ctx)):
     """Settle a conflict. Putting a value back is an ordinary edit (checked, in the
     history, synced); it answers 409 with what is there now when the record's value
     changed since the conflict was recorded, unless `force`."""
-    try:
-        cid = uuid.UUID(conflict_id)
-    except ValueError:
-        raise HTTPException(422, detail="Not a conflict id")
+    [cid] = _uuids([conflict_id])
     ctx.sync_svc.resolve_conflict(cid, body.take, body.value, body.force)
     ctx.commit()
     if body.take == "retry":
@@ -974,9 +912,8 @@ def resolve(conflict_id: str, body: ResolveRequest, ctx: AppContext = Depends(ge
     return _status(ctx)
 
 
-@router.post(
+@following.post(
     "/conflicts/resolve-many",
-    dependencies=[requires(REMOTE_DIAL)],
     response_model=ResolveManyResponse,
 )
 def resolve_many(body: ResolveManyRequest, ctx: AppContext = Depends(get_ctx)):
@@ -1003,9 +940,8 @@ def resolve_many(body: ResolveManyRequest, ctx: AppContext = Depends(get_ctx)):
     )
 
 
-@router.post(
+@following.post(
     "/conflicts/reopen",
-    dependencies=[requires(REMOTE_DIAL)],
     response_model=ReopenResponse,
 )
 def reopen(body: ReopenRequest, ctx: AppContext = Depends(get_ctx)):
@@ -1041,7 +977,7 @@ class DeviceResponse(BaseModel):
     )
 
 
-class InviteResponse(BaseModel):
+class InviteResponse(FromDTO):
     name: str = Field(description="The device it is for.")
     created_at: str
     expires_at: str
@@ -1134,12 +1070,7 @@ def _authority(ctx: AppContext) -> AuthorityResponse:
             )
             for d in keys_svc.list_devices()
         ],
-        invites=[
-            InviteResponse(
-                name=i.name, created_at=i.created_at, expires_at=i.expires_at
-            )
-            for i in keys_svc.pending_invites()
-        ],
+        invites=[InviteResponse.from_dto(i) for i in keys_svc.pending_invites()],
         logins=[
             LoginResponse(
                 code=r.user_code,
@@ -1154,10 +1085,9 @@ def _authority(ctx: AppContext) -> AuthorityResponse:
     )
 
 
-@router.get(
+@devices.get(
     "/authority",
     response_model=AuthorityResponse,
-    dependencies=[allows(MANAGE_DEVICES)],
 )
 def authority(ctx: AppContext = Depends(get_ctx)):
     """Whether this project accepts devices, the devices that joined, and the
@@ -1165,45 +1095,36 @@ def authority(ctx: AppContext = Depends(get_ctx)):
     return _authority(ctx)
 
 
-@router.patch(
+@devices.patch(
     "/authority",
     response_model=AuthorityResponse,
-    dependencies=[allows(MANAGE_DEVICES)],
 )
 def update_authority(body: AuthorityUpdateRequest, ctx: AppContext = Depends(get_ctx)):
     """Start or stop accepting devices (the devices stay on record), and say
     what the library takes from them."""
-    try:
-        if body.library is not None:
-            ctx.sync_svc.set_library(body.library)
-        if body.stores_files is not None:
-            ctx.sync_svc.set_stores_files(body.stores_files)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    if body.library is not None:
+        ctx.sync_svc.set_library(body.library)
+    if body.stores_files is not None:
+        ctx.sync_svc.set_stores_files(body.stores_files)
     if body.serving is not None:
         ctx.sync_svc.set_serving(body.serving)
     return _authority(ctx)
 
 
-@router.post(
+@devices.post(
     "/authority/invites",
     response_model=InvitedResponse,
-    dependencies=[allows(MANAGE_DEVICES)],
 )
 def invite_device(body: InviteRequest, ctx: AppContext = Depends(get_ctx)):
     """Invite a device. The answer is the only time the invite is shown."""
-    try:
-        _, code = ctx.device_keys.invite(body.name, body.hours)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    _, code = ctx.device_keys.invite(body.name, body.hours)
     ctx.commit()
     return InvitedResponse(**_authority(ctx).model_dump(), invite=code)
 
 
-@router.post(
+@devices.post(
     "/authority/invites/{name}/cancel",
     response_model=AuthorityResponse,
-    dependencies=[allows(MANAGE_DEVICES)],
 )
 def cancel_invite(name: str, ctx: AppContext = Depends(get_ctx)):
     """Cancel a device's invite before it is used."""
@@ -1213,28 +1134,23 @@ def cancel_invite(name: str, ctx: AppContext = Depends(get_ctx)):
     return _authority(ctx)
 
 
-@router.post(
+@devices.post(
     "/authority/logins/{code}/approve",
     response_model=AuthorityResponse,
-    dependencies=[allows(MANAGE_DEVICES)],
 )
 def approve_login(
     code: str, body: ApproveLoginRequest, ctx: AppContext = Depends(get_ctx)
 ):
     """Let in the device showing this code, as `name`. It is a device from now
     on, exactly as if it had joined with an invite."""
-    try:
-        ctx.device_keys.approve_login(code, body.name)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    ctx.device_keys.approve_login(code, body.name)
     ctx.commit()
     return _authority(ctx)
 
 
-@router.post(
+@devices.post(
     "/authority/logins/{code}/deny",
     response_model=AuthorityResponse,
-    dependencies=[allows(MANAGE_DEVICES)],
 )
 def deny_login(code: str, ctx: AppContext = Depends(get_ctx)):
     """Turn away the device showing this code."""
@@ -1244,10 +1160,9 @@ def deny_login(code: str, ctx: AppContext = Depends(get_ctx)):
     return _authority(ctx)
 
 
-@router.post(
+@devices.post(
     "/authority/devices/{name}/revoke",
     response_model=AuthorityResponse,
-    dependencies=[allows(MANAGE_DEVICES)],
 )
 def revoke_device(name: str, ctx: AppContext = Depends(get_ctx)):
     """Stop a device syncing, at once: its session is refused from now on."""
@@ -1257,10 +1172,9 @@ def revoke_device(name: str, ctx: AppContext = Depends(get_ctx)):
     return _authority(ctx)
 
 
-@router.post(
+@devices.post(
     "/authority/devices/{name}/publish",
     response_model=AuthorityResponse,
-    dependencies=[allows(MANAGE_DEVICES)],
 )
 def allow_publish(
     name: str, body: DevicePublishRequest, ctx: AppContext = Depends(get_ctx)
@@ -1393,20 +1307,13 @@ def _plan(plan: InstallPlan) -> InstallPlanResponse:
 def _library(call):
     try:
         return call()
-    except NotAllowedError as e:
-        raise HTTPException(403, detail=str(e))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     except SyncError as e:
         raise _refuse(e)
 
 
-@router.get(
+@following.get(
     "/library",
     response_model=list[LibraryItemResponse],
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def library(ctx: AppContext = Depends(get_ctx)):
     """The workflows shared through the authority (the newest
@@ -1417,10 +1324,9 @@ def library(ctx: AppContext = Depends(get_ctx)):
     return [_item(i) for i in _library(ctx.library_svc.browse)]
 
 
-@router.get(
+@following.get(
     "/library/{kind}/{name}",
     response_model=LibraryItemResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def library_item(
     kind: str,
@@ -1432,10 +1338,9 @@ def library_item(
     return _item(_library(lambda: ctx.library_svc.show(kind, name, version)))
 
 
-@router.post(
+@following.post(
     "/library/publish",
     response_model=LibraryPublishResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def publish_to_library(body: LibraryPublishRequest, ctx: AppContext = Depends(get_ctx)):
     """Publish a workflow from this project to the library. New text is the
@@ -1447,10 +1352,9 @@ def publish_to_library(body: LibraryPublishRequest, ctx: AppContext = Depends(ge
     )
 
 
-@router.get(
+@following.get(
     "/library/{kind}/{name}/install",
     response_model=InstallPlanResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def install_plan(
     kind: str,
@@ -1469,10 +1373,9 @@ def install_plan(
     )
 
 
-@router.post(
+@following.post(
     "/library/{kind}/{name}/install",
     response_model=InstallPlanResponse,
-    dependencies=[requires(REMOTE_DIAL)],
 )
 def install(
     kind: str,
@@ -1490,8 +1393,9 @@ def install(
     )
 
 
-@router.delete(
-    "/library/{kind}/{name}", status_code=204, dependencies=[requires(REMOTE_DIAL)]
+@following.delete(
+    "/library/{kind}/{name}",
+    status_code=204,
 )
 def unpublish(
     kind: str,
@@ -1548,9 +1452,8 @@ class FreeUpResponse(BaseModel):
     done: bool = Field(description="False when only counted.")
 
 
-@router.get(
+@following.get(
     "/files",
-    dependencies=[requires(REMOTE_DIAL)],
     response_model=list[CollectionFilesResponse],
 )
 def collection_files(ctx: AppContext = Depends(get_ctx)):
@@ -1559,9 +1462,8 @@ def collection_files(ctx: AppContext = Depends(get_ctx)):
     return [CollectionFilesResponse(**vars(c)) for c in ctx.sync_svc.collection_files()]
 
 
-@router.patch(
+@following.patch(
     "/files/{collection}",
-    dependencies=[requires(REMOTE_DIAL)],
     response_model=list[CollectionFilesResponse],
 )
 def set_collection_mode(
@@ -1576,9 +1478,8 @@ def set_collection_mode(
     return [CollectionFilesResponse(**vars(c)) for c in ctx.sync_svc.collection_files()]
 
 
-@router.post(
+@following.post(
     "/files/{collection}/free-up",
-    dependencies=[requires(REMOTE_DIAL)],
     response_model=FreeUpResponse,
 )
 def free_up(

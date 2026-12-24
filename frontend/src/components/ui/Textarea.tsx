@@ -10,11 +10,13 @@ const sizes: Record<ControlSize, string> = {
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   size?: ControlSize
   invalid?: boolean
+  /** Told the text itself on each change, in place of `onChange`. */
+  onValue?: (value: string) => void
 }
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
   function Textarea(
-    { size = 'md', invalid = false, className = '', ...props },
+    { size = 'md', invalid = false, className = '', onValue, ...props },
     ref,
   ) {
     return (
@@ -22,6 +24,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
         ref={ref}
         className={`${controlBase} ${sizes[size]} ${controlBorder(invalid)} ${className}`}
         {...props}
+        onChange={onValue ? (e) => onValue(e.target.value) : props.onChange}
       />
     )
   },

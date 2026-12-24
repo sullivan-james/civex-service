@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { render, screen, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { emptyDraft, type Draft } from '../../utils/exportBuilder'
 import { SCHEMAS } from './exportsTestSupport'
 import { FilesStep } from './ExportSteps'
+import { Providers } from '../../test/render'
 
 let latest: Draft
 const remember = (d: Draft) => {
@@ -24,16 +24,14 @@ function Harness({
   useEffect(() => remember(draft), [draft])
   const [client] = useState(() => new QueryClient())
   return (
-    <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <FilesStep
-          schemas={SCHEMAS}
-          scopeSchema={scope}
-          draft={draft}
-          set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>
+    <Providers client={client}>
+      <FilesStep
+        schemas={SCHEMAS}
+        scopeSchema={scope}
+        draft={draft}
+        set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+      />
+    </Providers>
   )
 }
 

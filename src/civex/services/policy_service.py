@@ -60,9 +60,6 @@ class PolicyService:
     def __init__(self, civex_dir: Path) -> None:
         self._dir = civex_dir / "policies"
 
-    def license_text(self) -> str:
-        return _find_license_text()
-
     def list(self) -> list[PolicyDTO]:
         if not self._dir.is_dir():
             return []

@@ -140,8 +140,8 @@ export function ReferenceChips({
             aria-label={`Search ${schemaName || 'records'}`}
             placeholder={`Search ${schemaName || 'records'}…`}
             className="w-full"
-            onChange={(e) => {
-              setSearch(e.target.value)
+            onValue={(v) => {
+              setSearch(v)
               setActive(0)
             }}
             onKeyDown={(e) => {

@@ -57,19 +57,6 @@ export function listsAllKinds(
  * is the first column of every list). */
 export const ALL_KINDS_COLUMNS = ['@kind', '@collection', '@updated_at']
 
-export const EMPTY_EXPLORER_STATE: ExplorerState = {
-  schema: null,
-  within: null,
-  q: '',
-  qin: null,
-  filter: null,
-  sort: [],
-  cols: null,
-  view: null,
-  page: 0,
-  pageSize: DEFAULT_PAGE_SIZE,
-}
-
 function parseFilter(raw: string | null): FilterTreeWire | null {
   if (!raw) return null
   try {

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Field, Input } from '../../ui'
+import { Button, TextField } from '../../ui'
 import { useTestConnection } from '../../../hooks/useDb'
 import type { MoveKind } from '../../../api/db'
 import { destinationReady, toTarget, type Destination } from './destination'
@@ -76,71 +76,63 @@ export function DestinationStep({
       {value.kind === 'postgres' && (
         <div className="rounded-md border border-border bg-canvas p-3 space-y-3">
           {value.useUrl ? (
-            <Field label="Connection URL">
-              <Input
-                className="w-full font-mono"
-                placeholder="postgresql+psycopg2://user:password@host:5432/dbname"
-                value={value.url}
-                onChange={(e) => set({ url: e.target.value })}
-              />
-            </Field>
+            <TextField
+              label="Connection URL"
+              className="w-full font-mono"
+              placeholder="postgresql+psycopg2://user:password@host:5432/dbname"
+              value={value.url}
+              onValue={(v) => set({ url: v })}
+            />
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
               <div className="sm:col-span-4">
-                <Field label="Host">
-                  <Input
-                    className="w-full"
-                    value={value.host}
-                    onChange={(e) => set({ host: e.target.value })}
-                  />
-                </Field>
+                <TextField
+                  label="Host"
+                  className="w-full"
+                  value={value.host}
+                  onValue={(v) => set({ host: v })}
+                />
               </div>
               <div className="sm:col-span-2">
-                <Field label="Port">
-                  <Input
-                    className="w-full"
-                    inputMode="numeric"
-                    value={value.port}
-                    onChange={(e) => {
-                      setTouchedPort(true)
-                      set({ port: e.target.value.replace(/\D/g, '') })
-                    }}
-                    aria-invalid={touchedPort && value.port === ''}
-                  />
-                </Field>
+                <TextField
+                  label="Port"
+                  className="w-full"
+                  inputMode="numeric"
+                  value={value.port}
+                  onValue={(v) => {
+                    setTouchedPort(true)
+                    set({ port: v.replace(/\D/g, '') })
+                  }}
+                  aria-invalid={touchedPort && value.port === ''}
+                />
               </div>
               <div className="sm:col-span-6">
-                <Field
+                <TextField
                   label="Database"
                   info="It must already exist on the server, and be empty."
-                >
-                  <Input
-                    className="w-full"
-                    value={value.database}
-                    onChange={(e) => set({ database: e.target.value })}
-                  />
-                </Field>
+                  className="w-full"
+                  value={value.database}
+                  onValue={(v) => set({ database: v })}
+                />
               </div>
               <div className="sm:col-span-3">
-                <Field label="User">
-                  <Input
-                    className="w-full"
-                    value={value.user}
-                    autoComplete="off"
-                    onChange={(e) => set({ user: e.target.value })}
-                  />
-                </Field>
+                <TextField
+                  label="User"
+                  className="w-full"
+                  value={value.user}
+                  autoComplete="off"
+                  onValue={(v) => set({ user: v })}
+                />
               </div>
               <div className="sm:col-span-3">
-                <Field label="Password">
-                  <Input
-                    className="w-full"
-                    type="password"
-                    value={value.password}
-                    autoComplete="new-password"
-                    onChange={(e) => set({ password: e.target.value })}
-                  />
-                </Field>
+                <TextField
+                  label="Password"
+                  className="w-full"
+                  type="password"
+                  value={value.password}
+                  autoComplete="new-password"
+                  onValue={(v) => set({ password: v })}
+                />
               </div>
             </div>
           )}

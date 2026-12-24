@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/utils'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import type {
@@ -17,12 +18,11 @@ import {
   Button,
   CheckRow,
   Disclosure,
-  Field,
   FormGrid,
-  Input,
   NameLabelFields,
   Skeleton,
-  Textarea,
+  AreaField,
+  TextField,
 } from '../ui'
 import { nameError } from '../../utils/naming'
 import type { TemplateField } from '../templates/TemplateBuilder'
@@ -48,15 +48,17 @@ type FieldFormProps = {
   | { mode: 'edit'; field: SchemaField }
 )
 
+/** Whether a rule says something. */
+const isSaid = (v: unknown) =>
+  v !== undefined &&
+  v !== null &&
+  v !== '' &&
+  !(Array.isArray(v) && v.length === 0)
+
 /** Keep only the rules that say something. */
 function tidy(rules: Rules): Rules | undefined {
-  const out: Rules = {}
-  for (const [k, v] of Object.entries(rules)) {
-    if (v === undefined || v === null || v === '') continue
-    if (Array.isArray(v) && v.length === 0) continue
-    out[k] = v
-  }
-  return Object.keys(out).length ? out : undefined
+  const said = Object.entries(rules).filter(([, v]) => isSaid(v))
+  return said.length ? Object.fromEntries(said) : undefined
 }
 
 /** One field's identity and rules. What can be set comes from the server's
@@ -182,7 +184,6 @@ export function FieldForm(props: FieldFormProps) {
       addField.mutate(body, { onSuccess: (f) => onDone(f.name) })
     } else {
       const trimmedName = name.trim()
-      const trimmedLabel = label.trim()
       // '' clears one; undefined leaves it untouched.
       const changed = (now: string, was: string | null | undefined) =>
         now.trim() !== (was ?? '') ? now.trim() : undefined
@@ -190,11 +191,7 @@ export function FieldForm(props: FieldFormProps) {
         {
           fieldName: props.field.name,
           rename: trimmedName !== props.field.name ? trimmedName : undefined,
-          // '' clears the label; undefined leaves it untouched.
-          label:
-            trimmedLabel !== (props.field.label ?? '')
-              ? trimmedLabel
-              : undefined,
+          label: changed(label, props.field.label),
           description: changed(description, props.field.description),
           term: changed(term, props.field.term),
           required,
@@ -209,17 +206,8 @@ export function FieldForm(props: FieldFormProps) {
   // choice's values, a quantity's unit, a link's target) is part of the kind
   // and shows inline; on an existing field, so does any rule already set.
   // Everything else waits behind "More rules".
-  const isSet = (key: string) => {
-    const v = rules[key]
-    return !(
-      v === undefined ||
-      v === null ||
-      v === '' ||
-      (Array.isArray(v) && v.length === 0)
-    )
-  }
   const leads = (key: string) =>
-    key === focus || (mode === 'edit' && isSet(key))
+    key === focus || (mode === 'edit' && isSaid(rules[key]))
   const all = descriptor?.restrictions ?? []
   const lead = all.filter((d) => leads(d.key))
   const more = all.filter((d) => !leads(d.key))
@@ -272,15 +260,15 @@ export function FieldForm(props: FieldFormProps) {
             onEnter={submit}
             autoFocus
           />
-          <Field label="Description" span={12}>
-            <Textarea
-              size="sm"
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="What it holds"
-            />
-          </Field>
+          <AreaField
+            label="Description"
+            span={12}
+            size="sm"
+            rows={2}
+            value={description}
+            onValue={setDescription}
+            placeholder="What it holds"
+          />
         </FormGrid>
         {!descriptor?.computed && (
           <CheckRow
@@ -295,14 +283,14 @@ export function FieldForm(props: FieldFormProps) {
           <FieldIndexRow schemaName={schemaName} fieldName={editing.name} />
         )}
         {mode === 'create' && descriptor?.supports_default !== false && (
-          <Field label="Default value" span={6}>
-            <Input
-              value={defaultVal}
-              onChange={(e) => setDefaultVal(e.target.value)}
-              placeholder="None"
-              className="max-w-sm"
-            />
-          </Field>
+          <TextField
+            label="Default value"
+            span={6}
+            value={defaultVal}
+            onValue={setDefaultVal}
+            placeholder="None"
+            className="max-w-sm"
+          />
         )}
       </section>
 
@@ -320,18 +308,15 @@ export function FieldForm(props: FieldFormProps) {
         >
           <div className="space-y-5 px-4 pb-4 pt-2">
             {more.map(renderRule)}
-            <Field
+            <TextField
               label="Term"
               info="The concept this field stands for in a shared vocabulary, as a web address."
-            >
-              <Input
-                size="sm"
-                value={term}
-                onChange={(e) => setTerm(e.target.value)}
-                placeholder="https://…"
-                className="max-w-xl"
-              />
-            </Field>
+              size="sm"
+              value={term}
+              onValue={setTerm}
+              placeholder="https://…"
+              className="max-w-xl"
+            />
           </div>
         </Disclosure>
       )}
@@ -401,7 +386,7 @@ function FieldCheckWarning({
 }) {
   const parts = [
     check.breaks_rule > 0 &&
-      `${check.breaks_rule.toLocaleString()} record${check.breaks_rule === 1 ? '' : 's'} no longer pass${check.breaks_rule === 1 ? 'es' : ''} these rules`,
+      `${countOf(check.breaks_rule, 'record')} no longer pass${check.breaks_rule === 1 ? 'es' : ''} these rules`,
     check.blank > 0 &&
       `${check.blank.toLocaleString()} leave${check.blank === 1 ? 's' : ''} this field empty`,
   ].filter(Boolean)

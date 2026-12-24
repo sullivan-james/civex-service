@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Given } from '../../api/fileImports'
 import { recordsApi } from '../../api/records'
 import type { Schema } from '../../api/schemas'
 import { LevelTable } from './LevelTable'
+import { Providers } from '../../test/render'
 
 beforeEach(() => {
   vi.spyOn(recordsApi, 'list').mockResolvedValue({
@@ -33,7 +33,7 @@ const SCHEMA = {
 function Host({ onGiven }: { onGiven: (g: Given) => void }) {
   const [given, setGiven] = useState<Given>({})
   return (
-    <QueryClientProvider client={new QueryClient()}>
+    <Providers>
       <LevelTable
         level={{
           kind: 'encounter',
@@ -56,7 +56,7 @@ function Host({ onGiven }: { onGiven: (g: Given) => void }) {
           onGiven(g)
         }}
       />
-    </QueryClientProvider>
+    </Providers>
   )
 }
 

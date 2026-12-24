@@ -1,18 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui/ToastProvider'
+import { Route, Routes } from 'react-router'
 import RecordDetailPage from './RecordDetailPage'
+import { renderIn } from '../test/render'
+import { json, onFetch } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 const field = (name: string) => ({
   id: name,
@@ -55,43 +49,33 @@ function renderPage(
   after: Record<string, unknown> = { title: 'Dune', status: 'on shelf' },
 ) {
   const saves: Record<string, unknown>[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), 'http://x').pathname
-      if (path === '/api/records/b1' && init?.method === 'PATCH') {
-        saves.push(JSON.parse(String(init.body)))
-        return patch.shift() ?? json(record({}))
-      }
-      if (path === '/api/records/b1')
-        return json(
-          record(saves.length ? after : { title: 'Dune', status: 'on shelf' }),
-        )
-      if (path === '/api/collections/c1')
-        return json({
-          id: 'c1',
-          name: 'library',
-          timezone: null,
-          scope: 'local',
-        })
-      if (path === '/api/schemas') return json([BOOK])
-      if (path === '/api/store/volumes') return json([])
-      if (path.endsWith('/record-counts')) return json({})
-      if (path === '/api/workflows' || path === '/api/jobs') return json([])
-      return json({})
-    }),
-  )
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={['/records/b1']}>
-          <Routes>
-            <Route path="/records/:id" element={<RecordDetailPage />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  onFetch(({ pathname: path }, init) => {
+    if (path === '/api/records/b1' && init?.method === 'PATCH') {
+      saves.push(JSON.parse(String(init.body)))
+      return patch.shift() ?? json(record({}))
+    }
+    if (path === '/api/records/b1')
+      return json(
+        record(saves.length ? after : { title: 'Dune', status: 'on shelf' }),
+      )
+    if (path === '/api/collections/c1')
+      return json({
+        id: 'c1',
+        name: 'library',
+        timezone: null,
+        scope: 'local',
+      })
+    if (path === '/api/schemas') return json([BOOK])
+    if (path === '/api/store/volumes') return json([])
+    if (path.endsWith('/record-counts')) return json({})
+    if (path === '/api/workflows' || path === '/api/jobs') return json([])
+    return json({})
+  })
+  renderIn(
+    <Routes>
+      <Route path="/records/:id" element={<RecordDetailPage />} />
+    </Routes>,
+    { at: '/records/b1' },
   )
   return saves
 }

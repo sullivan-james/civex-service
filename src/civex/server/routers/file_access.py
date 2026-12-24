@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from civex import fs_open
 from civex.domain.features import OPEN_FOLDER, SERVER_PATH_EXPORT, VOLUMES
 from civex.context import AppContext
-from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
+from civex.domain.exceptions import CivexError
 from civex.domain.hosts import is_loopback
 from civex.domain.file_access import (
     copy_key,
@@ -23,6 +23,7 @@ from civex.domain.naming import safe_filename
 from civex.domain.query import RecordQuery
 from civex.domain.sync import SyncError
 from civex.domain.tables import TableSpec
+from civex.server.errors import unprocessable
 from civex.server.deps import current_project, get_ctx, requires
 from civex.server.downloads import new_temp_dir, serve, temp_paths
 from civex.server.models import (
@@ -145,10 +146,7 @@ def _selection(body: FileSelectionRequest, ctx: AppContext) -> FileSelection:
     selection = _base_selection(body, ctx)
     sent = body.model_fields_set
     if body.tables is not None:
-        try:
-            selection.tables = [TableSpec(**t.model_dump()) for t in body.tables]
-        except ValidationError as e:
-            raise HTTPException(422, detail=str(e))
+        selection.tables = [TableSpec(**t.model_dump()) for t in body.tables]
     if "files" in sent:
         selection.files = body.files
     if body.sort:
@@ -163,10 +161,7 @@ def _base_selection(body: FileSelectionRequest, ctx: AppContext) -> FileSelectio
         schema_name, _, export_name = body.export.partition("/")
         if not export_name:
             raise HTTPException(422, detail="An export is named schema/name.")
-        try:
-            definition = ctx.export_def_svc.get(schema_name, export_name)
-        except NotFoundError as e:
-            raise HTTPException(404, detail=str(e))
+        definition = ctx.export_def_svc.get(schema_name, export_name)
         run = ctx.export_def_svc.selection(
             definition, collection=body.collection, within=body.within
         )
@@ -177,10 +172,7 @@ def _base_selection(body: FileSelectionRequest, ctx: AppContext) -> FileSelectio
         schema_name, _, view_name = body.view.partition("/")
         if not view_name:
             raise HTTPException(422, detail="A view is named schema/view.")
-        try:
-            selection = ctx.view_svc.file_selection(schema_name, view_name)
-        except NotFoundError as e:
-            raise HTTPException(404, detail=str(e))
+        selection = ctx.view_svc.file_selection(schema_name, view_name)
         if selection is None:
             raise HTTPException(
                 422, detail=f"The view '{body.view}' has no file columns."
@@ -249,10 +241,8 @@ def plan_files(
             plan = svc.preview(selection, shown)
             return plan.to_dict(body.include_items, body.offset, body.limit)
         plan = svc.plan(selection, progress=progress)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     return plan.to_dict(body.include_items, body.offset, body.limit)
 
 
@@ -298,10 +288,8 @@ def export_files(
         return JSONResponse(
             status_code=409, content={"detail": str(e), "code": "links_not_possible"}
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     opened = (
         body.open
         and OPEN_FOLDER in ctx.features
@@ -333,19 +321,14 @@ def gather_files(
     answered and nothing is done. 422 when they are all already there."""
     items = _picked(body, ctx, progress)
     svc = ctx.file_access_svc
-    try:
-        volume = svc.drive_key(body.volume)  # a key or a label: the key
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    volume = svc.drive_key(body.volume)  # a key or a label: the key
     if dry_run:
         plan = svc.plan_move(items, volume)
         return JSONResponse({"plan": vars(plan)}, status_code=200)
     try:
         shas, downloaded, _ = svc.to_move(items, volume, progress)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     ctx.commit()
     if not shas:
         if downloaded:  # those only on the server came straight there
@@ -380,20 +363,15 @@ def _picked(body: FilePickRequest, ctx: AppContext, progress: Progress | None = 
     selection = _base_selection(body, ctx)
     if body.sort:
         selection.query.sort = body.sort
-    try:
-        return ctx.file_access_svc.chosen(
-            selection,
-            body.place,
-            body.name,
-            body.shas,
-            body.used_by,
-            progress,
-            server=body.server,
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return ctx.file_access_svc.chosen(
+        selection,
+        body.place,
+        body.name,
+        body.shas,
+        body.used_by,
+        progress,
+        server=body.server,
+    )
 
 
 @router.post("/files")
@@ -434,21 +412,16 @@ def _list_files(body: FileListRequest, ctx: AppContext) -> dict:
     selection = _base_selection(body, ctx)
     if body.sort:
         selection.query.sort = body.sort
-    try:
-        listing = ctx.file_access_svc.listing(
-            selection,
-            body.place,
-            body.name,
-            body.order,
-            body.offset,
-            body.limit,
-            body.used_by,
-            server=body.server,
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    listing = ctx.file_access_svc.listing(
+        selection,
+        body.place,
+        body.name,
+        body.order,
+        body.offset,
+        body.limit,
+        body.used_by,
+        server=body.server,
+    )
     return {
         "total": listing.total,
         "summary": [vars(p) for p in listing.summary],
@@ -511,8 +484,6 @@ def free_up_files(
         report = ctx.file_access_svc.free_up(items, dry_run=dry_run)
     except SyncError as e:
         raise HTTPException(503, detail=f"The server can't be reached to check: {e}")
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     ctx.commit()
     return {**vars(report), "done": not dry_run}
 
@@ -536,19 +507,16 @@ def available_definitions(
     and/or `within`."""
     if schema is not None and collection is not None:
         raise HTTPException(422, detail="Give 'schema' or 'collection', not both.")
-    try:
-        if schema is None and collection is None:
-            found = ctx.export_def_svc.list_all()
-        elif schema is not None:
-            found = ctx.export_def_svc.available_on(schema)
-        else:
-            # A collection holds records of every schema: the exports to offer
-            # on it are those saved with a schema it has records of.
-            ctx.collection_svc.get(collection or "")
-            present = ctx.record_svc.schema_counts(RecordQuery(collection=collection))
-            found = ctx.export_def_svc.for_collection(sorted(present))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    if schema is None and collection is None:
+        found = ctx.export_def_svc.list_all()
+    elif schema is not None:
+        found = ctx.export_def_svc.available_on(schema)
+    else:
+        # A collection holds records of every schema: the exports to offer
+        # on it are those saved with a schema it has records of.
+        ctx.collection_svc.get(collection or "")
+        present = ctx.record_svc.schema_counts(RecordQuery(collection=collection))
+        found = ctx.export_def_svc.for_collection(sorted(present))
     return [ExportDefinitionResponse.from_dto(d) for d in found]
 
 
@@ -593,10 +561,8 @@ def zip_files(
     selection = _selection(body, ctx)
     try:
         plan = svc.plan(selection, progress=progress, fetch=True)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     if not plan.complete and not body.allow_partial:
         return _unreachable(FilesUnavailableError(plan))
     with temp_paths() as tmp:

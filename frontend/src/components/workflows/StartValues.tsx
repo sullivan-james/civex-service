@@ -39,7 +39,7 @@ export function StartValueFields({
             size="sm"
             className="w-32"
             value={given[a.name] ?? ''}
-            onChange={(e) => onChange({ ...given, [a.name]: e.target.value })}
+            onValue={(v) => onChange({ ...given, [a.name]: v })}
           />
         </label>
       ))}

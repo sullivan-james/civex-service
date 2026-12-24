@@ -12,11 +12,9 @@ from rich.markup import escape
 from rich.syntax import Syntax
 from rich.table import Table
 
-from civex.cli.utils import get_ctx as _ctx
+from civex.cli.utils import fail, get_ctx as _ctx
 from civex.console import console
-from civex.domain.exceptions import CivexError
 from civex.domain.library import ABSENT, DIFFERENT, KINDS, OLDER, SAME
-from civex.domain.sync import SyncError
 
 app = typer.Typer(
     help="Share workflows through the authority: publish them from "
@@ -40,26 +38,15 @@ def _here(item) -> str:  # noqa: ANN001 - LibraryItemDTO
 
 def _kind(kind: str) -> str:
     if kind not in KINDS:
-        console.print("[error]Say workflow.[/error]")
-        raise typer.Exit(1)
+        fail("Say workflow.")
     return kind
-
-
-def _fail(e: Exception) -> typer.Exit:
-    console.print(f"[error]{escape(str(e))}[/error]")
-    return typer.Exit(1)
 
 
 @app.command("list")
 def library_list() -> None:
     """What the library holds, and where each stands here."""
     c = _ctx()
-    try:
-        items = c.library_svc.browse()
-    except (CivexError, SyncError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    items = c.library_svc.browse()
     if not items:
         console.print("The library is empty.")
         return
@@ -89,12 +76,7 @@ def library_show(
 ) -> None:
     """Print a shared workflow and its versions, to read it first."""
     c = _ctx()
-    try:
-        item = c.library_svc.show(_kind(kind), name, version)
-    except (CivexError, SyncError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    item = c.library_svc.show(_kind(kind), name, version)
     console.print(
         f"[bold]{escape(item.filename)}[/bold]  version {item.version}, published by "
         f"{escape(item.published_by or 'unknown')} at {item.published_at}  "
@@ -122,13 +104,8 @@ def library_publish(
 ) -> None:
     """Publish a workflow, with the files of its own folder."""
     c = _ctx()
-    try:
-        result = c.library_svc.publish(_kind(kind), name)
-        c.commit()
-    except (CivexError, SyncError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    result = c.library_svc.publish(_kind(kind), name)
+    c.commit()
     for i in result.items:
         console.print(f"Published {escape(i.filename)} (version {i.version}).")
     for warning in result.warnings:
@@ -158,36 +135,31 @@ def library_install(
     kind = _kind(kind)
     args = (kind, name, version, replace, force)
     c = _ctx()
-    try:
-        plan = c.library_svc.plan_install(*args)
-        for step in plan.steps:
-            i = step.item
-            if step.here == SAME:
-                state = "unchanged"
-            elif step.local_version:
-                state = f"v{step.local_version} → v{i.version}"
-            elif step.here == DIFFERENT:
-                state = "replaces yours"
-            else:
-                state = "new"
-            console.print(
-                f"  {escape(step.path)}  [dim]{state}; v{i.version} by "
-                f"{escape(i.published_by or 'unknown')}; sha256 {i.sha256[:12]}…[/dim]"
-            )
-        for warning in plan.warnings:
-            console.print(f"  [warning]{escape(warning)}[/warning]")
-        if plan.blocked:
-            raise _fail(ValueError(" ".join(plan.blocked)))
-        if plan.nothing_to_do:
-            console.print("Already installed.")
-            return
-        if not yes and not typer.confirm("Install?"):
-            raise typer.Exit(1)
-        done = c.library_svc.install(*args)
-    except (CivexError, SyncError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    plan = c.library_svc.plan_install(*args)
+    for step in plan.steps:
+        i = step.item
+        if step.here == SAME:
+            state = "unchanged"
+        elif step.local_version:
+            state = f"v{step.local_version} → v{i.version}"
+        elif step.here == DIFFERENT:
+            state = "replaces yours"
+        else:
+            state = "new"
+        console.print(
+            f"  {escape(step.path)}  [dim]{state}; v{i.version} by "
+            f"{escape(i.published_by or 'unknown')}; sha256 {i.sha256[:12]}…[/dim]"
+        )
+    for warning in plan.warnings:
+        console.print(f"  [warning]{escape(warning)}[/warning]")
+    if plan.blocked:
+        fail(" ".join(plan.blocked))
+    if plan.nothing_to_do:
+        console.print("Already installed.")
+        return
+    if not yes and not typer.confirm("Install?"):
+        raise typer.Exit(1)
+    done = c.library_svc.install(*args)
     for warning in done.warnings:
         if warning not in plan.warnings:
             console.print(f"[warning]{escape(warning)}[/warning]")
@@ -207,11 +179,6 @@ def library_remove(
 ) -> None:
     """Take something out of the library. Copies already installed stay."""
     c = _ctx()
-    try:
-        c.library_svc.unpublish(_kind(kind), name, version, force)
-        c.commit()
-    except (CivexError, SyncError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    c.library_svc.unpublish(_kind(kind), name, version, force)
+    c.commit()
     console.print(f"Removed {escape(name)} from the library.")

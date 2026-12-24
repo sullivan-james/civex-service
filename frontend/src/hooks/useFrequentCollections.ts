@@ -1,60 +1,24 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useCollections } from './useCollections'
 import {
-  readVisits,
-  recordVisit,
+  parseVisits,
   topCollections,
   visitsKey,
 } from '../utils/collectionVisits'
+import { kept, onKept } from '../utils/kept'
 
-const VISIT_EVENT = 'civex:collection-visit'
-
-/** Notes that `name` was opened, for the nav's "most used" list. */
-export function recordCollectionVisit(name: string) {
-  try {
-    recordVisit(localStorage, name)
-    window.dispatchEvent(new Event(VISIT_EVENT))
-  } catch {
-    /* no storage: nothing is remembered */
-  }
-}
+export { recordVisit as recordCollectionVisit } from '../utils/collectionVisits'
 
 /** The collections opened most often in this browser (see
  * utils/collectionVisits), for the nav. Refreshes when a collection is
  * opened here or in another tab. */
 export function useFrequentCollections(limit = 5) {
   const { data: collections } = useCollections()
-  const [visits, setVisits] = useState(() => {
-    try {
-      return readVisits(localStorage)
-    } catch {
-      return {}
-    }
-  })
-
-  useEffect(() => {
-    const refresh = () => {
-      try {
-        setVisits(readVisits(localStorage))
-      } catch {
-        /* keep what we have */
-      }
-    }
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === visitsKey()) refresh()
-    }
-    window.addEventListener(VISIT_EVENT, refresh)
-    window.addEventListener('storage', onStorage)
-    return () => {
-      window.removeEventListener(VISIT_EVENT, refresh)
-      window.removeEventListener('storage', onStorage)
-    }
-  }, [])
-
+  const visits = useSyncExternalStore(onKept, () => kept(visitsKey()))
   return useMemo(() => {
     const byName = new Map((collections ?? []).map((c) => [c.name, c]))
-    return topCollections(visits, [...byName.keys()], limit).map((name) =>
-      byName.get(name)!,
+    return topCollections(parseVisits(visits), [...byName.keys()], limit).map(
+      (name) => byName.get(name)!,
     )
   }, [collections, visits, limit])
 }

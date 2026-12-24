@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { TableSpec } from './fileAccess'
 import type { FilesLayout } from './views'
@@ -55,8 +55,7 @@ export interface UpdateExportDefinition {
   volume?: string | null
 }
 
-const base = (schema: string) =>
-  `/schemas/${encodeURIComponent(schema)}/exports`
+const base = (schema: string) => url`/schemas/${schema}/exports`
 
 export const exportDefinitionsApi = {
   list: (schema: string) => api.get<ExportDefinition[]>(base(schema)),

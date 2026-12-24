@@ -1,6 +1,5 @@
-import { api } from './client'
-import { parseSSE } from '../lib/sse'
-import { apiUrl, hostFetch } from '../utils/host'
+import { api, respond, url } from './client'
+import { readEvents } from '../lib/sse'
 
 export interface AiConfig {
   configured: boolean
@@ -116,7 +115,7 @@ export const aiApi = {
     baseUrl: string = 'http://localhost:11434/v1',
   ): Promise<OllamaModel[]> => {
     const { models } = await api.get<{ models: OllamaModel[] }>(
-      `/ai/ollama/models?base_url=${encodeURIComponent(baseUrl)}`,
+      url`/ai/ollama/models?base_url=${baseUrl}`,
     )
     return models
   },
@@ -159,21 +158,10 @@ export async function* streamChat(
   messages: ChatMessage[],
   signal?: AbortSignal,
 ): AsyncGenerator<AiEvent> {
-  const res = await hostFetch(apiUrl('/ai/chat'), {
+  const res = await respond('/ai/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages }),
     signal,
   })
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as Record<string, unknown>
-    throw new Error((err.detail as string) ?? `HTTP ${res.status}`)
-  }
-  for await (const data of parseSSE(res.body!.getReader())) {
-    try {
-      yield JSON.parse(data) as AiEvent
-    } catch {
-      // skip malformed lines
-    }
-  }
+  yield* readEvents<AiEvent>(res.body!)
 }

@@ -1,14 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui'
+import { screen, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router'
 import WorkflowPage from './WorkflowPage'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../test/render'
+import { json, onFetch } from '../test/server'
 
 const version = (v: number, pins: Record<string, number>) => ({
   version: v,
@@ -46,68 +41,58 @@ const shared = (name: string, over: Record<string, unknown> = {}) => ({
 })
 
 beforeEach(() => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/workflows')
-        return json([
-          {
-            name: 'tidy',
-            description: null,
-            steps: 1,
-            filename: 'tidy.yaml',
-            stem: 'tidy',
-            record_schema: null,
-            inputs: null,
-            runs_on: ['record_created on encounter'],
-          },
-        ])
-      if (url.pathname === '/api/remote')
-        return json({ serving: false, remote: 'https://hub.test' })
-      if (url.pathname === '/api/remote/library')
-        return json([
-          shared('tidy'),
-          shared('from-elsewhere', { here: 'absent', local_version: null }),
-          {
-            ...shared('shared_step'),
-            kind: 'plugin',
-            provides: 'project.shared_step',
-            version: 2,
-            local_version: 1,
-            here: 'older',
-          },
-        ])
-      if (url.pathname === '/api/remote/library/workflow/from-elsewhere')
-        return json(shared('from-elsewhere'))
-      if (url.pathname === '/api/steps') return json([])
-      if (url.pathname === '/api/workflows/tidy')
-        return json({
+  onFetch((url) => {
+    if (url.pathname === '/api/workflows')
+      return json([
+        {
+          name: 'tidy',
+          description: null,
+          steps: 1,
+          filename: 'tidy.yaml',
           stem: 'tidy',
-          name: 'Tidy',
-          content: 'name: Tidy\nsteps: []\n',
-          version: 1,
-        })
-      if (['/api/schemas', '/api/collections'].includes(url.pathname))
-        return json([])
-      return json({})
-    }),
-  )
+          record_schema: null,
+          inputs: null,
+          runs_on: ['record_created on encounter'],
+        },
+      ])
+    if (url.pathname === '/api/remote')
+      return json({ serving: false, remote: 'https://hub.test' })
+    if (url.pathname === '/api/remote/library')
+      return json([
+        shared('tidy'),
+        shared('from-elsewhere', { here: 'absent', local_version: null }),
+        {
+          ...shared('shared_step'),
+          kind: 'plugin',
+          provides: 'project.shared_step',
+          version: 2,
+          local_version: 1,
+          here: 'older',
+        },
+      ])
+    if (url.pathname === '/api/remote/library/workflow/from-elsewhere')
+      return json(shared('from-elsewhere'))
+    if (url.pathname === '/api/steps') return json([])
+    if (url.pathname === '/api/workflows/tidy')
+      return json({
+        stem: 'tidy',
+        name: 'Tidy',
+        content: 'name: Tidy\nsteps: []\n',
+        version: 1,
+      })
+    if (['/api/schemas', '/api/collections'].includes(url.pathname))
+      return json([])
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
 function renderAt(url: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <Routes>
-            <Route path="/workflows/:stem" element={<WorkflowPage />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route path="/workflows/:stem" element={<WorkflowPage />} />
+    </Routes>,
+    { at: url },
   )
 }
 

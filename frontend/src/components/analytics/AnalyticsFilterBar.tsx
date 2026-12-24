@@ -1,10 +1,11 @@
 import {
   Field,
-  Select,
   Button,
   FormGrid,
   FormFooter,
   DateTimeInput,
+  Options,
+  SelectField,
 } from '../ui'
 import {
   utcToDatetimeLocal,
@@ -27,47 +28,25 @@ const BUCKET_OPTIONS: AnalyticsFilterOption[] = [
   { value: 'month', label: 'Month' },
 ]
 
+type Dimension = (typeof DIMENSIONS)[number][1]
+
+const DIMENSIONS = [
+  ['Dataset', 'dataset'],
+  ['Schema', 'schema'],
+  ['Workflow', 'workflowId'],
+  ['Plugin', 'pluginId'],
+  ['Status', 'status'],
+  ['Trigger', 'trigger'],
+  ['Entity type', 'entityType'],
+  ['Action', 'action'],
+] as const satisfies [string, keyof AnalyticsFiltersState][]
+
 export interface AnalyticsFilterBarProps {
   filters: AnalyticsFiltersState
   onChange: (patch: Partial<AnalyticsFiltersState>) => void
   onReset?: () => void
-  datasetOptions?: AnalyticsFilterOption[]
-  schemaOptions?: AnalyticsFilterOption[]
-  workflowOptions?: AnalyticsFilterOption[]
-  pluginOptions?: AnalyticsFilterOption[]
-  statusOptions?: AnalyticsFilterOption[]
-  triggerOptions?: AnalyticsFilterOption[]
-  entityTypeOptions?: AnalyticsFilterOption[]
-  actionOptions?: AnalyticsFilterOption[]
-  className?: string
-}
-
-function DimensionSelect({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string
-  value: string | null
-  options: AnalyticsFilterOption[]
-  onChange: (value: string | null) => void
-}) {
-  return (
-    <Field label={label} span={4}>
-      <Select
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value || null)}
-      >
-        <option value="">All</option>
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </Select>
-    </Field>
-  )
+  /** What each dimension can be narrowed to. */
+  options: Partial<Record<Dimension, AnalyticsFilterOption[]>>
 }
 
 /** Presentational, page-agnostic filter bar for the analytics dashboard --
@@ -81,20 +60,10 @@ export function AnalyticsFilterBar({
   filters,
   onChange,
   onReset,
-  datasetOptions = [],
-  schemaOptions = [],
-  workflowOptions = [],
-  pluginOptions = [],
-  statusOptions = [],
-  triggerOptions = [],
-  entityTypeOptions = [],
-  actionOptions = [],
-  className = '',
+  options,
 }: AnalyticsFilterBarProps) {
   return (
-    <FormGrid
-      className={`p-4 border border-border rounded-md bg-canvas-subtle ${className}`}
-    >
+    <FormGrid className="p-4 border border-border rounded-md bg-canvas-subtle">
       <Field label="From" span={4}>
         <DateTimeInput
           value={utcToDatetimeLocal(filters.start)}
@@ -113,69 +82,27 @@ export function AnalyticsFilterBar({
         />
       </Field>
 
-      <Field label="Bucket" span={4}>
-        <Select
-          value={filters.bucket}
-          onChange={(e) =>
-            onChange({ bucket: e.target.value as AnalyticsBucket })
-          }
-        >
-          {BUCKET_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      <SelectField
+        label="Bucket"
+        span={4}
+        value={filters.bucket}
+        onValue={(v) => onChange({ bucket: v as AnalyticsBucket })}
+      >
+        <Options of={BUCKET_OPTIONS} />
+      </SelectField>
 
-      <DimensionSelect
-        label="Dataset"
-        value={filters.dataset}
-        options={datasetOptions}
-        onChange={(dataset) => onChange({ dataset })}
-      />
-      <DimensionSelect
-        label="Schema"
-        value={filters.schema}
-        options={schemaOptions}
-        onChange={(schema) => onChange({ schema })}
-      />
-      <DimensionSelect
-        label="Workflow"
-        value={filters.workflowId}
-        options={workflowOptions}
-        onChange={(workflowId) => onChange({ workflowId })}
-      />
-      <DimensionSelect
-        label="Plugin"
-        value={filters.pluginId}
-        options={pluginOptions}
-        onChange={(pluginId) => onChange({ pluginId })}
-      />
-      <DimensionSelect
-        label="Status"
-        value={filters.status}
-        options={statusOptions}
-        onChange={(status) => onChange({ status })}
-      />
-      <DimensionSelect
-        label="Trigger"
-        value={filters.trigger}
-        options={triggerOptions}
-        onChange={(trigger) => onChange({ trigger })}
-      />
-      <DimensionSelect
-        label="Entity type"
-        value={filters.entityType}
-        options={entityTypeOptions}
-        onChange={(entityType) => onChange({ entityType })}
-      />
-      <DimensionSelect
-        label="Action"
-        value={filters.action}
-        options={actionOptions}
-        onChange={(action) => onChange({ action })}
-      />
+      {DIMENSIONS.map(([label, dimension]) => (
+        <SelectField
+          key={dimension}
+          label={label}
+          span={4}
+          value={filters[dimension] ?? ''}
+          onValue={(v) => onChange({ [dimension]: v || null })}
+        >
+          <option value="">All</option>
+          <Options of={options[dimension] ?? []} />
+        </SelectField>
+      ))}
 
       {onReset && (
         <FormFooter>

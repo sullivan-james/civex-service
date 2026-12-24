@@ -1,24 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { screen } from '@testing-library/react'
+import { Route, Routes } from 'react-router'
 import { fakeServer } from '../components/files/testSupport'
 import ReleaseCodeFilePage from './ReleaseCodeFilePage'
+import { renderIn } from '../test/render'
 
 function renderWith(body: unknown) {
   fakeServer({ '/api/releases/v1/code/steps/a/run.sh': body } as never)
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const { container } = render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/releases/v1/code/steps/a/run.sh']}>
-        <Routes>
-          <Route
-            path="/releases/:name/code/*"
-            element={<ReleaseCodeFilePage />}
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+  const { container } = renderIn(
+    <Routes>
+      <Route path="/releases/:name/code/*" element={<ReleaseCodeFilePage />} />
+    </Routes>,
+    { at: '/releases/v1/code/steps/a/run.sh' },
   )
   return container
 }

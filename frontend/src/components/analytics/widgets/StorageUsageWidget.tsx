@@ -1,7 +1,5 @@
 import { useHostedFiles } from '../../../hooks/useFeatures'
 import { useVolumes } from '../../../hooks/useStore'
-import { errorMessage } from '../../../lib/errors'
-import { ErrorState, EmptyState } from '../../ui'
 import { StatTile } from '../StatTile'
 import { formatBytes } from '../format'
 import { WidgetCard } from '../WidgetCard'
@@ -18,7 +16,8 @@ export function StorageUsageWidget() {
 }
 
 function DriveUsage() {
-  const { data: volumes, isLoading, error } = useVolumes()
+  const query = useVolumes()
+  const volumes = query.data
 
   return (
     <WidgetCard
@@ -26,19 +25,16 @@ function DriveUsage() {
       description="Used space by drive"
       viewRunsTo="/settings/storage"
       viewRunsLabel="Manage drives"
+      query={query}
+      loadingHeight="h-[80px]"
+      empty={
+        (!volumes || volumes.length === 0) && {
+          title: 'No drives configured',
+          message: 'Add a storage drive in Settings to see usage here.',
+        }
+      }
     >
-      {error ? (
-        <ErrorState message={errorMessage(error)} />
-      ) : isLoading ? (
-        <div className="flex h-[80px] items-center justify-center text-sm text-fg-muted">
-          Loading…
-        </div>
-      ) : !volumes || volumes.length === 0 ? (
-        <EmptyState
-          title="No drives configured"
-          message="Add a storage drive in Settings to see usage here."
-        />
-      ) : (
+      {volumes && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {volumes.map((vol) => (
             <StatTile

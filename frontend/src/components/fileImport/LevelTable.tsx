@@ -10,15 +10,7 @@ import {
   type ChangeRow,
 } from '../records/fieldChangeRows'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
-import {
-  Button,
-  DataTable,
-  Disclosure,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-} from '../ui'
+import { FormDialog, Button, DataTable, Disclosure } from '../ui'
 import { ALL, giveRecord, giveValues, shown, stillNeeds } from './plan'
 
 /** One kind above the files': which of its records are new, what those still
@@ -200,23 +192,18 @@ function SetValues({
   )
   const values = changesOf(rows, new Map(fields.map((f) => [f.name, f])))
   return (
-    <Modal onClose={onClose} size="md">
-      <ModalHeader onClose={onClose}>{title}</ModalHeader>
-      <ModalBody>
-        <div className="space-y-4">
-          <FieldChanges fields={fields} rows={rows} onRows={setRows} />
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="primary"
-          disabled={!values}
-          onClick={() => values && onSet(values)}
-        >
-          Set
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title={title}
+      size="md"
+      onClose={onClose}
+      className="space-y-4"
+      action={{
+        label: 'Set',
+        disabled: !values,
+        onClick: () => values && onSet(values),
+      }}
+    >
+      <FieldChanges fields={fields} rows={rows} onRows={setRows} />
+    </FormDialog>
   )
 }

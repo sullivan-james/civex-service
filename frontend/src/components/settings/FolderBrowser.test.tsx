@@ -1,15 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import { FolderBrowser } from './FolderBrowser'
 import { breadcrumbs } from '../../utils/storage'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const LOCATIONS = [
   {
@@ -66,42 +62,38 @@ beforeEach(() => {
     '/mnt/nas': ['backups'],
   }
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname + url.search,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname + url.search,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/store/browse/folder' && method === 'POST') {
+      const { parent, name } = JSON.parse(String(init?.body))
+      const made = `${parent}/${name}`
+      fs[made] = []
+      fs[parent] = [...fs[parent], name]
+      return json({ path: made }, 201)
+    }
+    if (url.pathname === '/api/store/browse') {
+      const path = url.searchParams.get('path') ?? '/home/me'
+      if (!(path in fs))
+        return json({ detail: `Folder '${path}' not found` }, 404)
+      return json({
+        path,
+        parent: path === '/' ? null : dirname(path),
+        entries: fs[path].map((name) => ({
+          name,
+          path: `${path === '/' ? '' : path}/${name}`,
+        })),
+        truncated: false,
+        locations: LOCATIONS,
+        hint,
       })
-      if (url.pathname === '/api/store/browse/folder' && method === 'POST') {
-        const { parent, name } = JSON.parse(String(init?.body))
-        const made = `${parent}/${name}`
-        fs[made] = []
-        fs[parent] = [...fs[parent], name]
-        return json({ path: made }, 201)
-      }
-      if (url.pathname === '/api/store/browse') {
-        const path = url.searchParams.get('path') ?? '/home/me'
-        if (!(path in fs))
-          return json({ detail: `Folder '${path}' not found` }, 404)
-        return json({
-          path,
-          parent: path === '/' ? null : dirname(path),
-          entries: fs[path].map((name) => ({
-            name,
-            path: `${path === '/' ? '' : path}/${name}`,
-          })),
-          truncated: false,
-          locations: LOCATIONS,
-          hint,
-        })
-      }
-      return json({})
-    }),
-  )
+    }
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -111,10 +103,9 @@ function renderIt(props: Partial<Parameters<typeof FolderBrowser>[0]> = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
-    <QueryClientProvider client={client}>
-      <FolderBrowser onSelect={onSelect} onCancel={onCancel} {...props} />
-    </QueryClientProvider>,
+  renderIn(
+    <FolderBrowser onSelect={onSelect} onCancel={onCancel} {...props} />,
+    { client },
   )
   return { onSelect, onCancel }
 }

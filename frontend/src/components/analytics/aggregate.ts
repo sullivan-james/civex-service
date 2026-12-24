@@ -84,38 +84,30 @@ export function recordGrowthSeries(
   return { series, seriesKeys, total }
 }
 
-/** Sums per-dataset-per-schema record counts into one total per schema,
- * most records first -- the widget cares about "which schema has the most
- * records", not the per-dataset split. */
-export function sumRecordCountsBySchema(
-  items: RecordCount[],
+/** The counts added up per thing `by` names, the most first. */
+function totalsBy<T extends { count: number }>(
+  items: T[],
+  by: (item: T) => string,
 ): BarBreakdownDatum[] {
   const totals = new Map<string, number>()
-  for (const item of items) {
-    totals.set(
-      item.schema_name,
-      (totals.get(item.schema_name) ?? 0) + item.count,
-    )
-  }
+  for (const item of items)
+    totals.set(by(item), (totals.get(by(item)) ?? 0) + item.count)
   return [...totals.entries()]
     .sort(([, a], [, b]) => b - a)
     .map(([label, value]) => ({ label, value }))
 }
 
+/** Sums per-dataset-per-schema record counts into one total per schema,
+ * most records first -- the widget cares about "which schema has the most
+ * records", not the per-dataset split. */
+export const sumRecordCountsBySchema = (items: RecordCount[]) =>
+  totalsBy(items, (item) => item.schema_name)
+
 /** Sums per-bucket-per-plugin failure counts into one total per plugin,
  * most failures first -- the widget cares about "which plugin fails most
  * in this range", not a per-bucket trend. */
-export function sumFailuresByStep(
-  items: StepFailurePoint[],
-): BarBreakdownDatum[] {
-  const totals = new Map<string, number>()
-  for (const item of items) {
-    totals.set(item.plugin, (totals.get(item.plugin) ?? 0) + item.count)
-  }
-  return [...totals.entries()]
-    .sort(([, a], [, b]) => b - a)
-    .map(([label, value]) => ({ label, value }))
-}
+export const sumFailuresByStep = (items: StepFailurePoint[]) =>
+  totalsBy(items, (item) => item.plugin)
 
 export interface AuditActivitySummary {
   /** One point per bucket, one numeric key per action present anywhere in
@@ -157,17 +149,5 @@ export function auditActivitySeries(
 /** Sums per-bucket-per-entity-type audit counts into one total per entity
  * type, most active first -- the entity-type breakdown widget cares about
  * "what's being changed most in this range", not a per-bucket trend. */
-export function sumAuditByEntityType(
-  items: AuditEventPoint[],
-): BarBreakdownDatum[] {
-  const totals = new Map<string, number>()
-  for (const item of items) {
-    totals.set(
-      item.entity_type,
-      (totals.get(item.entity_type) ?? 0) + item.count,
-    )
-  }
-  return [...totals.entries()]
-    .sort(([, a], [, b]) => b - a)
-    .map(([label, value]) => ({ label, value }))
-}
+export const sumAuditByEntityType = (items: AuditEventPoint[]) =>
+  totalsBy(items, (item) => item.entity_type)

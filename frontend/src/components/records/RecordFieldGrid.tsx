@@ -21,6 +21,7 @@ import {
   FormError,
   IconButton,
   Tooltip,
+  Problem,
 } from '../ui'
 import { Paperclip, X } from '../ui/icons'
 import { DynamicField, type FileRef } from './DynamicField'
@@ -273,11 +274,7 @@ function FileControl({
       >
         {multiple ? 'Add files' : items.length ? 'Replace' : 'Add file'}
       </FileDropZone>
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="text-xs" />
 
       {removing && (
         <ConfirmDialog
@@ -552,7 +549,6 @@ export function RecordFieldGrid({
   fileSaver,
   holdFiles,
   computed,
-  stacked = false,
 }: {
   fields: Field[]
   data: Record<string, unknown>
@@ -585,18 +581,10 @@ export function RecordFieldGrid({
   marked?: ReadonlySet<string>
   /** Under the rows: the "+ Add field" row on a record form. */
   footer?: ReactNode
-  /** Each label above its value, for a narrow column (a rail). */
-  stacked?: boolean
 }) {
   return (
     <>
-      <dl
-        className={
-          stacked
-            ? 'grid grid-cols-1 items-start gap-y-0.5 [&>div:not(:first-child)>dt]:mt-3 [&_dt]:pt-0 [&_dt]:text-xs'
-            : 'grid grid-cols-[minmax(8rem,14rem)_1fr] items-start gap-x-6 gap-y-3'
-        }
-      >
+      <dl className="grid grid-cols-[minmax(8rem,14rem)_1fr] items-start gap-x-6 gap-y-3">
         {fields.map((field) => {
           const numeric = field.type === 'integer' || field.type === 'float'
           const hints = restrictionHints(field)

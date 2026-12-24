@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import type { Schema } from '../../api/schemas'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { hostRelease } from '../../utils/host'
 import {
@@ -24,7 +24,6 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
-  Input,
   Pagination,
   Menu,
   StagingProgress,
@@ -33,10 +32,10 @@ import {
   type MenuItem,
   TriggerPopover,
   TableSkeleton,
-  Field,
   Skeleton,
   SplitPane,
   Subheading,
+  TextField,
 } from '../ui'
 import {
   AlertTriangle,
@@ -101,7 +100,7 @@ import type { NavTarget } from '../../utils/pins'
 import { applyExplorerPatch, viewPatch } from '../../utils/explorerState'
 import { ancestorSchemas } from '../../utils/hierarchy'
 import { errorMessage } from '../../lib/errors'
-import { pluralise } from '../../lib/utils'
+import { countOf, pluralise } from '../../lib/utils'
 import { displayLabel } from '../../utils/naming'
 import { useHasFeature } from '../../hooks/useFeatures'
 
@@ -120,24 +119,15 @@ const CHECK_COUNT_UP_TO = 5000
 export interface RecordsExplorerProps extends ExplorerScope {
   /** Shown as the first crumb when browsing a whole collection. */
   scopeLabel?: string
-  /** Extra buttons on the toolbar (e.g. Import). */
-  toolbarActions?: ReactNode
-  /** Shown instead of the table when there is nothing in scope at all. */
   /** Choosing a record (e.g. the one a workflow test runs on): a row click
    * and each row's own button call this instead of opening the record, and
    * the tools that change, export, release or pin records are hidden. */
   onPick?: (row: RecordsTableRow) => void
   /** Leave the runs bar to the page around (a record page shows it at the top). */
   runsBarOutside?: boolean
-  /** Where the charts go, when the page around draws them as a panel of its own
-   * (a record page); the list then has the whole width. */
-  chartsHost?: HTMLElement | null
   /** Draw the controls as the header and toolbar of the panel this sits in
    * (a record page): one title row, one row of filters, then the records. */
   panel?: boolean
-  /** Where the search, saved filters and filter conditions go, above the
-   * charts they also decide (a record page draws both in one place). */
-  filterHost?: HTMLElement | null
   /** The label of each row's button when `onPick` is set. */
   pickLabel?: string
 }
@@ -163,12 +153,9 @@ function pickKind(what: string): string {
 
 export function RecordsExplorer({
   scopeLabel,
-  toolbarActions,
   onPick,
   runsBarOutside = false,
-  chartsHost = null,
   panel = false,
-  filterHost = null,
   pickLabel = 'Choose',
   ...scope
 }: RecordsExplorerProps) {
@@ -200,6 +187,10 @@ export function RecordsExplorer({
     JSON.stringify([listedName, x.rootId, x.query, state.page, state.pageSize]),
   )
   const { selected, allMatching } = picked
+  /** The records ticked, as an action on them is sent. */
+  const chosen = allMatching
+    ? { query: x.query, collection: dataset ?? '' }
+    : { ids: [...selected] }
   // The same records, as their files (and those of everything beneath them):
   // one set of filters for both, held in the address like the rest.
   const [params, setParams] = useSearchParams()
@@ -511,7 +502,7 @@ export function RecordsExplorer({
           within: x.rootId ?? null,
         }}
         onFilter={setFilter}
-        enabled={chartsHost ? rowsIn : chartsOn}
+        enabled={chartsOn}
         onShow={() => setChartsAsked(true)}
         // Inside a record the switch in the panel's header chooses what to show,
         // so the column has no expand or fold buttons of its own.
@@ -563,13 +554,7 @@ export function RecordsExplorer({
 
   const deleteStageId = useProgressId(confirmDelete)
   const deletePreview = useDeletePreview(
-    confirmDelete && dataset
-      ? selectionBody(
-          allMatching
-            ? { query: x.query, collection: dataset }
-            : { ids: [...selected] },
-        )
-      : null,
+    confirmDelete && dataset ? selectionBody(chosen) : null,
     deleteStageId,
   )
   const deleteStage = useProgressWatch(
@@ -617,6 +602,11 @@ export function RecordsExplorer({
   // One way to create anything: a single New menu. What is being listed comes
   // first (under the record being browsed when that is its parent), then the
   // other places a record can start, then import.
+  const startItem = (s: Schema, parent?: string): MenuItem => ({
+    label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
+    icon: Plus,
+    to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, ...(parent && { parent }) })}`,
+  })
   const newItems: MenuItem[] = dataset
     ? [
         ...(listed
@@ -628,16 +618,8 @@ export function RecordsExplorer({
               },
             ]
           : []),
-        ...childStarters.map((s) => ({
-          label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
-          icon: Plus,
-          to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, parent: x.rootId! })}`,
-        })),
-        ...otherStarters.map((s) => ({
-          label: `New ${displayLabel(s.name, s.label).toLowerCase()}`,
-          icon: Plus,
-          to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name })}`,
-        })),
+        ...childStarters.map((s) => startItem(s, x.rootId!)),
+        ...otherStarters.map((s) => startItem(s)),
         // Inside a record there is no spreadsheet to put in: an import is of
         // records at the top of a collection.
         ...(x.rootId
@@ -661,17 +643,11 @@ export function RecordsExplorer({
     (mayWrite ? (
       <Menu
         items={newItems}
-        trigger={({ open, toggle }) => (
-          <Button
-            variant="primary"
-            size="sm"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onClick={toggle}
-          >
+        button={
+          <Button variant="primary" size="sm">
             <Plus size={14} /> New <ChevronDown size={14} />
           </Button>
-        )}
+        }
       />
     ) : (
       <Button variant="primary" size="sm" disabled title={why('write_records')}>
@@ -773,19 +749,19 @@ export function RecordsExplorer({
   const panelMode = panel && inside && !!listed && !aside
   const searchBox = (
     <div className="w-full sm:w-auto sm:min-w-[14rem] sm:max-w-xl sm:flex-1">
-      <Field label="Search records" hideLabel>
-        <Input
-          type="search"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          placeholder={
-            showFiles
-              ? 'Search files…'
-              : `Search ${listedLabel.toLowerCase() || 'records'}…`
-          }
-          className="w-full"
-        />
-      </Field>
+      <TextField
+        label="Search records"
+        hideLabel
+        type="search"
+        value={searchInput}
+        onValue={setSearchInput}
+        placeholder={
+          showFiles
+            ? 'Search files…'
+            : `Search ${listedLabel.toLowerCase() || 'records'}…`
+        }
+        className="w-full"
+      />
     </div>
   )
   const viewsBar = (
@@ -880,18 +856,29 @@ export function RecordsExplorer({
     </>
   )
 
+  const kindChips = kindsInside.map((l) => (
+    <Chip
+      key={l.schema.id}
+      selected={l.schema.id === listed?.id}
+      onClick={() => pickLevel(l.schema.name)}
+    >
+      {displayLabel(l.schema.name, l.schema.label)}
+      <span className="text-xs font-normal opacity-70">
+        {(l.count ?? 0).toLocaleString()}
+      </span>
+    </Chip>
+  ))
+  const oneKind = kindsInside.length === 1 && (
+    <Subheading as="h2" className="mr-1">
+      {displayLabel(kindsInside[0].schema.name, kindsInside[0].schema.label)}{' '}
+      <span className="font-normal text-fg-muted">
+        {(kindsInside[0].count ?? 0).toLocaleString()}
+      </span>
+    </Subheading>
+  )
+
   return (
     <div>
-      {chartsHost && chartsElement && createPortal(chartsElement, chartsHost)}
-      {filterHost &&
-        createPortal(
-          <div className="space-y-2">
-            {searchBox}
-            {viewsBar}
-            {filterControls}
-          </div>,
-          filterHost,
-        )}
       <div className={`min-w-0 ${inside ? 'space-y-2' : 'space-y-3'}`}>
         {/* Under a record's own heading ("Inside this …") its name and the
             kind listed would only repeat it: the chips say the kind. */}
@@ -906,65 +893,29 @@ export function RecordsExplorer({
             className="flex flex-wrap items-center gap-2"
             aria-label="Kinds inside"
           >
-            {kindsInside.map((l) => (
-              <Chip
-                key={l.schema.id}
-                selected={l.schema.id === listed?.id}
-                onClick={() => pickLevel(l.schema.name)}
-              >
-                {displayLabel(l.schema.name, l.schema.label)}
-                <span className="text-xs font-normal opacity-70">
-                  {(l.count ?? 0).toLocaleString()}
-                </span>
-              </Chip>
-            ))}
+            {kindChips}
           </div>
         )}
 
         {panelMode && (
           <>
             <div className="-mx-4 -mt-4 flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-              {kindsInside.length > 1 &&
-                kindsInside.map((l) => (
-                  <Chip
-                    key={l.schema.id}
-                    selected={l.schema.id === listed?.id}
-                    onClick={() => pickLevel(l.schema.name)}
-                  >
-                    {displayLabel(l.schema.name, l.schema.label)}
-                    <span className="text-xs font-normal opacity-70">
-                      {(l.count ?? 0).toLocaleString()}
-                    </span>
-                  </Chip>
-                ))}
-              {kindsInside.length === 1 && (
-                <Subheading as="h2" className="mr-1">
-                  {displayLabel(
-                    kindsInside[0].schema.name,
-                    kindsInside[0].schema.label,
-                  )}{' '}
-                  <span className="font-normal text-fg-muted">
-                    {(kindsInside[0].count ?? 0).toLocaleString()}
-                  </span>
-                </Subheading>
-              )}
+              {kindsInside.length > 1 && kindChips}
+              {oneKind}
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 {columnsButton}
-                {!chartsHost && (
-                  // What the panel shows: the records, their charts, or both.
-                  <SegmentedControl<ExplorerLayout>
-                    size="sm"
-                    label="Show"
-                    value={layout}
-                    options={[
-                      { value: 'records', label: 'Records' },
-                      { value: 'both', label: 'Both' },
-                      { value: 'charts', label: 'Charts' },
-                    ]}
-                    onChange={setLayout}
-                  />
-                )}
-                {toolbarActions}
+                {/* What the panel shows: the records, their charts, or both. */}
+                <SegmentedControl<ExplorerLayout>
+                  size="sm"
+                  label="Show"
+                  value={layout}
+                  options={[
+                    { value: 'records', label: 'Records' },
+                    { value: 'both', label: 'Both' },
+                    { value: 'charts', label: 'Charts' },
+                  ]}
+                  onChange={setLayout}
+                />
                 {newMenu}
               </div>
             </div>
@@ -982,37 +933,22 @@ export function RecordsExplorer({
             <div
               className={`flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-10 max-sm:[&_input]:min-h-10`}
             >
-              {inside && kindsInside.length === 1 && (
-                <Subheading as="h2" className="mr-1">
-                  {displayLabel(
-                    kindsInside[0].schema.name,
-                    kindsInside[0].schema.label,
-                  )}{' '}
-                  <span className="font-normal text-fg-muted">
-                    {(kindsInside[0].count ?? 0).toLocaleString()}
-                  </span>
-                </Subheading>
-              )}
-              {!filterHost && searchBox}
+              {inside && oneKind}
+              {searchBox}
               {inside && listed && !aside && (
                 <>
                   {columnsButton}
-                  {!chartsHost && (
-                    <Button
-                      size="sm"
-                      aria-pressed={!chartsHidden}
-                      onClick={() =>
-                        setLayout(chartsHidden ? 'both' : 'records')
-                      }
-                    >
-                      <BarChart3 size={14} /> Charts
-                    </Button>
-                  )}
+                  <Button
+                    size="sm"
+                    aria-pressed={!chartsHidden}
+                    onClick={() => setLayout(chartsHidden ? 'both' : 'records')}
+                  >
+                    <BarChart3 size={14} /> Charts
+                  </Button>
                   {!onPick && exportActions}
                 </>
               )}
               <div className="ml-auto flex flex-wrap items-center gap-2">
-                {toolbarActions}
                 {/* The record's own page has its star. */}
                 {pinTarget && !inside && !onPick && (
                   <PinButton
@@ -1031,23 +967,15 @@ export function RecordsExplorer({
 
             {/* The view's own controls: which rows (saved filters and the conditions
             below), which columns, and Export of what that leaves. */}
-            {!filterHost && (
-              <div className="flex flex-wrap items-start gap-2">
-                <div className="min-w-0 flex-1">{viewsBar}</div>
-                {!(inside && listed && !aside) && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!onPick && exportActions}
-                  </div>
-                )}
-              </div>
-            )}
-            {filterHost && !(inside && listed && !aside) && (
-              <div className="flex flex-wrap items-center gap-2">
-                {!onPick && exportActions}
-              </div>
-            )}
-
-            {!filterHost && filterControls}
+            <div className="flex flex-wrap items-start gap-2">
+              <div className="min-w-0 flex-1">{viewsBar}</div>
+              {!(inside && listed && !aside) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {!onPick && exportActions}
+                </div>
+              )}
+            </div>
+            {filterControls}
           </>
         )}
 
@@ -1090,7 +1018,7 @@ export function RecordsExplorer({
               // Charts alone: the records step aside (the count stays above).
               sideOnly={chartsOnly && !aside}
               side={
-                chartsHost || chartsHidden || aside || x.page.error
+                chartsHidden || aside || x.page.error
                   ? undefined
                   : chartsElement
               }
@@ -1120,7 +1048,7 @@ export function RecordsExplorer({
                             : plural(listedLabel)}
                         </p>
                       )}
-                      {listed && !!issuesFound && !showChecks && !showFiles && (
+                      {listed && !!issuesFound && !aside && (
                         // A fact beside the count: nothing is shown when all is well.
                         <Button
                           size="sm"
@@ -1128,8 +1056,7 @@ export function RecordsExplorer({
                           onClick={() => setShow('checks')}
                         >
                           <AlertTriangle size={14} className="text-attention" />
-                          {issuesFound.toLocaleString()}{' '}
-                          {issuesFound === 1 ? 'problem' : 'problems'}
+                          {countOf(issuesFound, 'problem')}
                         </Button>
                       )}
                       {/* Beside the count of the records whose columns they are. */}
@@ -1146,11 +1073,10 @@ export function RecordsExplorer({
                           }
                         >
                           <MessageSquare size={14} />
-                          {openNotes.toLocaleString()}{' '}
-                          {openNotes === 1 ? 'open note' : 'open notes'}
+                          {countOf(openNotes, 'open note')}
                         </Button>
                       )}
-                      {(showChecks || showFiles) && (
+                      {aside && (
                         <Button
                           size="sm"
                           variant="link"
@@ -1263,11 +1189,7 @@ export function RecordsExplorer({
                               {dataset && !(allKinds && allMatching) && (
                                 <BulkRunWorkflow
                                   workflows={runnable}
-                                  selection={
-                                    allMatching
-                                      ? { query: x.query, collection: dataset }
-                                      : { ids: [...selected] }
-                                  }
+                                  selection={chosen}
                                   count={bulkCount}
                                 />
                               )}
@@ -1449,11 +1371,7 @@ export function RecordsExplorer({
 
       {moving && dataset && (listed || allKinds) && (
         <MoveRecordsDialog
-          selection={
-            allMatching
-              ? { query: x.query, collection: dataset }
-              : { ids: [...selected] }
-          }
+          selection={chosen}
           count={bulkCount}
           listed={listed}
           schemas={x.schemas}
@@ -1465,11 +1383,7 @@ export function RecordsExplorer({
 
       {editing && dataset && listed && (
         <BulkEditDialog
-          selection={
-            allMatching
-              ? { query: x.query, collection: dataset }
-              : { ids: [...selected] }
-          }
+          selection={chosen}
           count={bulkCount}
           listed={listed}
           onClose={() => setEditing(false)}

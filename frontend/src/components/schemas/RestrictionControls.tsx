@@ -25,6 +25,8 @@ import {
   Textarea,
   TimeZoneSelect,
   Tooltip,
+  Options,
+  Problem,
 } from '../ui'
 import { LocatorMap } from '../ui/LocatorMap'
 import { X } from '../ui/icons'
@@ -37,11 +39,7 @@ import {
 } from '../../utils/dates'
 import { ACCEPT_PRESETS, buildAccept, parseAccept } from '../../utils/accept'
 import { GEOMETRY_TYPES } from '../../utils/geo'
-import {
-  PRECISIONS,
-  isValidPartialDate,
-  type Precision,
-} from '../../utils/partialDates'
+import { PRECISIONS, isValidPartialDate } from '../../utils/partialDates'
 import { UNIT_GROUPS, canonicalUnit, dimensionOf } from '../../utils/units'
 import { displayLabel } from '../../utils/naming'
 import { FILENAME_FORMAT_TOKENS_HELP } from '../../utils/filenamePattern'
@@ -91,6 +89,22 @@ export interface ControlProps {
   ctx: ControlContext
 }
 
+/** A rule's text, or '' when it is not set. */
+const textOf = (rules: Rules, key: string): string =>
+  typeof rules[key] === 'string' ? (rules[key] as string) : ''
+
+/** Say why a rule can't be saved yet, until it can or its control goes. */
+function useProblem(
+  problem: ControlProps['problem'],
+  key: string,
+  message: string | null,
+) {
+  useEffect(() => {
+    problem(key, message)
+    return () => problem(key, null)
+  }, [problem, key, message])
+}
+
 /** Label, optional help and error around a control made of several inputs. */
 function Shell({
   label,
@@ -110,12 +124,40 @@ function Shell({
         {help && <InfoTip>{help}</InfoTip>}
       </legend>
       {children}
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="text-xs" />
     </fieldset>
+  )
+}
+
+/** One of a few: `unset` is the option for no rule, and `fallback` the one a
+ * field without the rule already has. */
+function PickOne({
+  desc,
+  rules,
+  set,
+  unset,
+  fallback = '',
+  className,
+  children,
+}: Pick<ControlProps, 'desc' | 'rules' | 'set'> & {
+  unset?: string
+  fallback?: string
+  className: string
+  children: ReactNode
+}) {
+  return (
+    <Shell label={desc.label} help={desc.help}>
+      <Select
+        size="sm"
+        value={textOf(rules, desc.key) || fallback}
+        aria-label={desc.label}
+        onValue={(v) => set(desc.key, v === fallback ? undefined : v)}
+        className={className}
+      >
+        {unset && <option value="">{unset}</option>}
+        {children}
+      </Select>
+    </Shell>
   )
 }
 
@@ -133,15 +175,10 @@ export function NumberControl({ desc, rules, set }: ControlProps) {
         value={text}
         placeholder="none"
         aria-label={desc.label}
-        onChange={(e) => {
-          setText(e.target.value)
-          const n = whole
-            ? parseInt(e.target.value, 10)
-            : parseFloat(e.target.value)
-          set(
-            desc.key,
-            e.target.value === '' || Number.isNaN(n) ? undefined : n,
-          )
+        onValue={(v) => {
+          setText(v)
+          const n = whole ? parseInt(v, 10) : parseFloat(v)
+          set(desc.key, v === '' || Number.isNaN(n) ? undefined : n)
         }}
         className="w-40"
       />
@@ -189,9 +226,9 @@ export function BytesControl({ desc, rules, set }: ControlProps) {
           value={text}
           placeholder="no limit"
           aria-label={desc.label}
-          onChange={(e) => {
-            setText(e.target.value)
-            emit(e.target.value, unit)
+          onValue={(v) => {
+            setText(v)
+            emit(v, unit)
           }}
           className="w-32"
         />
@@ -199,15 +236,13 @@ export function BytesControl({ desc, rules, set }: ControlProps) {
           size="sm"
           value={unit}
           aria-label={`${desc.label} unit`}
-          onChange={(e) => {
-            setUnit(e.target.value)
-            emit(text, e.target.value)
+          onValue={(v) => {
+            setUnit(v)
+            emit(text, v)
           }}
           className="w-20"
         >
-          {BYTE_UNITS.map((u) => (
-            <option key={u.label}>{u.label}</option>
-          ))}
+          <Options of={BYTE_UNITS} by={(u) => [u.label, u.label]} />
         </Select>
       </div>
     </Shell>
@@ -252,7 +287,7 @@ export function ChoicesControl({ desc, rules, set }: ControlProps) {
           value={text}
           placeholder="Add a value, then press Enter"
           aria-label="New allowed value"
-          onChange={(e) => setText(e.target.value)}
+          onValue={setText}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault()
@@ -270,8 +305,7 @@ export function ChoicesControl({ desc, rules, set }: ControlProps) {
 }
 
 export function AcceptControl({ desc, rules, set }: ControlProps) {
-  const accept =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const accept = textOf(rules, desc.key)
   const parsed = parseAccept(accept)
   const [custom, setCustom] = useState(parsed.custom)
   const apply = (presets: string[], extra: string) =>
@@ -305,9 +339,9 @@ export function AcceptControl({ desc, rules, set }: ControlProps) {
         value={custom}
         placeholder="Other extensions, e.g. .nc, .h5"
         aria-label="Other file extensions"
-        onChange={(e) => {
-          setCustom(e.target.value)
-          apply(parsed.presets, e.target.value)
+        onValue={(v) => {
+          setCustom(v)
+          apply(parsed.presets, v)
         }}
         className="max-w-xs"
       />
@@ -321,8 +355,7 @@ export function FilenameTemplateControl({
   set,
   ctx,
 }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   return (
     <Shell label={desc.label} help={desc.help}>
       <TemplateBuilder
@@ -373,17 +406,15 @@ export function FromFilenameControl({
     incomplete ? null : (preview.data?.problems[i] ?? null),
   )
   const patternErr = rowErrors.find((e) => e) ?? null
-  useEffect(() => {
-    problem(
-      desc.key,
-      incomplete
-        ? `${desc.label}: give every pattern, or remove the empty row.`
-        : patternErr
-          ? `${desc.label}: ${patternErr}.`
-          : null,
-    )
-    return () => problem(desc.key, null)
-  }, [incomplete, patternErr, desc.key, desc.label, problem])
+  useProblem(
+    problem,
+    desc.key,
+    incomplete
+      ? `${desc.label}: give every pattern, or remove the empty row.`
+      : patternErr
+        ? `${desc.label}: ${patternErr}.`
+        : null,
+  )
   // Stored as the one string when there is one pattern (the simple form),
   // else the list, which is what the server reads either way.
   const update = (nextField: string, nextPatterns: string[]) =>
@@ -409,15 +440,17 @@ export function FromFilenameControl({
           size="sm"
           value={field}
           aria-label="File field"
-          onChange={(e) => update(e.target.value, patterns)}
+          onValue={(v) => update(v, patterns)}
           className="max-w-xs"
         >
           <option value="">— not filled from a file —</option>
-          {fileFields.map((f) => (
-            <option key={f.name} value={f.name}>
-              {f.source ? `${f.label} (${f.source})` : f.label}
-            </option>
-          ))}
+          <Options
+            of={fileFields}
+            by={(f) => [
+              f.name,
+              f.source ? `${f.label} (${f.source})` : f.label,
+            ]}
+          />
         </Select>
       )}
       {field && (
@@ -434,10 +467,10 @@ export function FromFilenameControl({
                     placeholder={
                       isDate ? 'YYYYMMDD[-_]HHmmSS' : 'site-([A-Z]+)_'
                     }
-                    onChange={(e) =>
+                    onValue={(v) =>
                       update(
                         field,
-                        patterns.map((p, j) => (j === i ? e.target.value : p)),
+                        patterns.map((p, j) => (j === i ? v : p)),
                       )
                     }
                     className="max-w-md font-mono"
@@ -462,11 +495,7 @@ export function FromFilenameControl({
                     />
                   )}
                 </div>
-                {rowErrors[i] && (
-                  <p role="alert" className="text-xs text-danger">
-                    {rowErrors[i]}
-                  </p>
-                )}
+                <Problem of={rowErrors[i]} className="text-xs" />
               </div>
             )
           })}
@@ -490,7 +519,7 @@ export function FromFilenameControl({
             value={sample}
             aria-label="Try a file name"
             placeholder="Try it on a file name, e.g. 20240315_093000.wav"
-            onChange={(e) => setSample(e.target.value)}
+            onValue={setSample}
             className="max-w-md"
           />
           {tried && (
@@ -542,37 +571,28 @@ export function SchemaControl({
   problem,
   ctx,
 }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
-  useEffect(() => {
-    problem(desc.key, value ? null : 'Pick the type of record this links to.')
-    return () => problem(desc.key, null)
-  }, [value, desc.key, problem])
+  const value = textOf(rules, desc.key)
+  useProblem(
+    problem,
+    desc.key,
+    value ? null : 'Pick the type of record this links to.',
+  )
   return (
-    <Shell label={desc.label} help={desc.help}>
-      <Select
-        size="sm"
-        value={value}
-        aria-label={desc.label}
-        onChange={(e) => set(desc.key, e.target.value || undefined)}
-        className="max-w-xs"
-      >
-        <option value="">— choose a schema —</option>
-        {ctx.schemas
-          .filter((s) => s.name !== ctx.schemaName)
-          .map((s) => (
-            <option key={s.id} value={s.name}>
-              {displayLabel(s.name, s.label)}
-            </option>
-          ))}
-      </Select>
-    </Shell>
+    <PickOne
+      {...{ desc, rules, set }}
+      unset="— choose a schema —"
+      className="max-w-xs"
+    >
+      <Options
+        of={ctx.schemas.filter((s) => s.name !== ctx.schemaName)}
+        by={(s) => [s.name, displayLabel(s.name, s.label)]}
+      />
+    </PickOne>
   )
 }
 
 export function TimezoneControl({ desc, rules, set }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   return (
     <Shell label={desc.label} help={desc.help}>
       <TimeZoneSelect
@@ -587,18 +607,15 @@ export function TimezoneControl({ desc, rules, set }: ControlProps) {
 }
 
 export function DateBoundControl({ desc, rules, set, problem }: ControlProps) {
-  const stored =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const stored = textOf(rules, desc.key)
   const bad = stored !== '' && !isValidPartialDate(stored)
-  useEffect(() => {
-    problem(
-      desc.key,
-      bad
-        ? `${desc.label}: use a year, a month or a day: ${datePlaceholder('year')}.`
-        : null,
-    )
-    return () => problem(desc.key, null)
-  }, [bad, desc.key, desc.label, problem])
+  useProblem(
+    problem,
+    desc.key,
+    bad
+      ? `${desc.label}: use a year, a month or a day: ${datePlaceholder('year')}.`
+      : null,
+  )
   return (
     <Shell
       label={desc.label}
@@ -628,8 +645,7 @@ export function DatetimeBoundControl({
 }: ControlProps) {
   const zoneName = typeof rules.timezone === 'string' ? rules.timezone : ''
   const zone = knownTimeZone(zoneName)
-  const stored =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const stored = textOf(rules, desc.key)
   const [local, setLocal] = useState(
     stored ? utcToZonedLocal(stored, zone) : '',
   )
@@ -649,17 +665,15 @@ export function DatetimeBoundControl({
       local ? (zonedLocalToUTC(local, zone) ?? undefined) : undefined,
     )
   }, [local, zone, desc.key, set])
-  useEffect(() => {
-    problem(
-      desc.key,
-      unreadable
-        ? `${desc.label}: not a date and time.`
-        : unresolved
-          ? `${desc.label}: that time doesn't exist or is ambiguous in ${zone ?? 'your timezone'} (a clock change). Pick another time.`
-          : null,
-    )
-    return () => problem(desc.key, null)
-  }, [unreadable, unresolved, zone, desc.key, desc.label, problem])
+  useProblem(
+    problem,
+    desc.key,
+    unreadable
+      ? `${desc.label}: not a date and time.`
+      : unresolved
+        ? `${desc.label}: that time doesn't exist or is ambiguous in ${zone ?? 'your timezone'} (a clock change). Pick another time.`
+        : null,
+  )
   return (
     <Shell
       label={desc.label}
@@ -684,8 +698,7 @@ export function DatetimeBoundControl({
 }
 
 export function UnitControl({ desc, rules, set }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   // The code a unit came with: dropped while the unit is another (it is not
   // that one's code), back when it is the same unit again, however spelled.
   const coded = useRef<{ unit: string; code: unknown } | null>(
@@ -701,8 +714,8 @@ export function UnitControl({ desc, rules, set }: ControlProps) {
         value={value}
         placeholder="none (plain number)"
         aria-label={desc.label}
-        onChange={(e) => {
-          const next = e.target.value
+        onValue={(v) => {
+          const next = v
           set(desc.key, next.trim() ? next : undefined)
           if (rules.unit_code !== undefined)
             coded.current = { unit: value, code: rules.unit_code }
@@ -734,8 +747,7 @@ export function UnitControl({ desc, rules, set }: ControlProps) {
 export function UnitCodeControl({ desc, rules, set }: ControlProps) {
   const unit = typeof rules.unit === 'string' ? rules.unit.trim() : ''
   if (!unit || dimensionOf(unit) !== null) return null
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   return (
     <Shell label={desc.label} help={desc.help}>
       <Input
@@ -743,9 +755,7 @@ export function UnitCodeControl({ desc, rules, set }: ControlProps) {
         value={value}
         placeholder="e.g. umol/kg"
         aria-label={desc.label}
-        onChange={(e) =>
-          set(desc.key, e.target.value.trim() ? e.target.value : undefined)
-        }
+        onValue={(v) => set(desc.key, v.trim() ? v : undefined)}
         className="w-48"
       />
     </Shell>
@@ -753,26 +763,11 @@ export function UnitCodeControl({ desc, rules, set }: ControlProps) {
 }
 
 export function PrecisionControl({ desc, rules, set }: ControlProps) {
-  const value = (rules[desc.key] as Precision | undefined) ?? 'day'
   return (
-    <Shell label={desc.label} help={desc.help}>
-      <Select
-        size="sm"
-        value={value}
-        aria-label={desc.label}
-        // 'day' is what a field without the key already means.
-        onChange={(e) =>
-          set(desc.key, e.target.value === 'day' ? undefined : e.target.value)
-        }
-        className="w-40"
-      >
-        {PRECISIONS.map((p) => (
-          <option key={p} value={p}>
-            {p}
-          </option>
-        ))}
-      </Select>
-    </Shell>
+    // 'day' is what a field without the key already means.
+    <PickOne {...{ desc, rules, set }} fallback="day" className="w-40">
+      <Options of={PRECISIONS} />
+    </PickOne>
   )
 }
 
@@ -832,10 +827,7 @@ export function BboxControl({ desc, rules, set, problem }: ControlProps) {
     else if (nums[1] < -90 || nums[3] > 90 || nums[1] > nums[3])
       error = 'Latitudes must be between -90 and 90, with south below north.'
   }
-  useEffect(() => {
-    problem(desc.key, error ? `${desc.label}: ${error}` : null)
-    return () => problem(desc.key, null)
-  }, [error, desc.key, desc.label, problem])
+  useProblem(problem, desc.key, error ? `${desc.label}: ${error}` : null)
   const valid = filled.length === 4 && !error
   return (
     <Shell label={desc.label} help={desc.help} error={error}>
@@ -853,10 +845,8 @@ export function BboxControl({ desc, rules, set, problem }: ControlProps) {
                 step="any"
                 value={edges[i]}
                 placeholder="any"
-                onChange={(e) => {
-                  const next = edges.map((v, j) =>
-                    j === i ? e.target.value : v,
-                  )
+                onValue={(text) => {
+                  const next = edges.map((v, j) => (j === i ? text : v))
                   setEdges(next)
                   const all = next.map((v) =>
                     v.trim() === '' ? NaN : Number(v),
@@ -885,8 +875,7 @@ export function FormulaControl({
   problem,
   ctx,
 }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   const box = useRef<HTMLTextAreaElement>(null)
   const pendingCursor = useRef<number | null>(null)
   const [recordId, setRecordId] = useState<string | undefined>()
@@ -951,7 +940,7 @@ export function FormulaControl({
         spellCheck={false}
         autoComplete="off"
         className="w-full font-mono"
-        onChange={(e) => set(desc.key, e.target.value || undefined)}
+        onValue={(v) => set(desc.key, v || undefined)}
       />
       <ValueInserter
         choices={choices}
@@ -963,19 +952,18 @@ export function FormulaControl({
         value=""
         aria-label="Insert a function"
         className="w-56"
-        onChange={(e) => {
-          const fn = FORMULA_FUNCTIONS.find((f) => f.name === e.target.value)
+        onValue={(v) => {
+          const fn = FORMULA_FUNCTIONS.find((f) => f.name === v)
           if (!fn) return
           // The cursor goes inside the brackets, where the first value goes.
           insert(fn.insert, fn.insert.length - fn.insert.indexOf('(') - 1)
         }}
       >
         <option value="">Insert a function…</option>
-        {FORMULA_FUNCTIONS.map((f) => (
-          <option key={f.name} value={f.name}>
-            {f.name}: {f.help}
-          </option>
-        ))}
+        <Options
+          of={FORMULA_FUNCTIONS}
+          by={(f) => [f.name, `${f.name}: ${f.help}`]}
+        />
       </Select>
       <div className="space-y-1.5 rounded-md bg-canvas-subtle px-3 py-2 text-sm">
         <div className="flex flex-wrap items-center gap-2">
@@ -1032,25 +1020,14 @@ export function FormulaControl({
 
 /** What a formula gives; empty = worked out from the formula on save. */
 export function FormulaResultControl({ desc, rules, set }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
   return (
-    <Shell label={desc.label} help={desc.help}>
-      <Select
-        size="sm"
-        value={value}
-        aria-label={desc.label}
-        onChange={(e) => set(desc.key, e.target.value || undefined)}
-        className="w-56"
-      >
-        <option value="">Worked out from the formula</option>
-        {FORMULA_RESULTS.map((r) => (
-          <option key={r.value} value={r.value}>
-            {r.label}
-          </option>
-        ))}
-      </Select>
-    </Shell>
+    <PickOne
+      {...{ desc, rules, set }}
+      unset="Worked out from the formula"
+      className="w-56"
+    >
+      <Options of={FORMULA_RESULTS} />
+    </PickOne>
   )
 }
 
@@ -1087,12 +1064,9 @@ export function DecimalsControl({ desc, rules, set }: ControlProps) {
         value={typeof stored === 'number' ? String(stored) : ''}
         placeholder="as worked out"
         aria-label={desc.label}
-        onChange={(e) => {
-          const n = parseInt(e.target.value, 10)
-          set(
-            desc.key,
-            e.target.value === '' || Number.isNaN(n) ? undefined : n,
-          )
+        onValue={(v) => {
+          const n = parseInt(v, 10)
+          set(desc.key, v === '' || Number.isNaN(n) ? undefined : n)
         }}
         className="w-40"
       />

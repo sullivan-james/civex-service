@@ -1,3 +1,4 @@
+import { countOf } from '../lib/utils'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -9,6 +10,7 @@ import {
   Page,
   ProgressBar,
   Spinner,
+  Problem,
 } from '../components/ui'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import RunSteps, { SetupDetail } from '../components/jobs/RunSteps'
@@ -60,7 +62,7 @@ function keptText(
   kept: boolean,
   finishedAt: string | null,
 ): string {
-  const after = `${hours.toLocaleString()} hour${hours === 1 ? '' : 's'} after the run`
+  const after = `${countOf(hours, 'hour')} after the run`
   if (!kept) return `Step details were removed ${after}.`
   if (!finishedAt) return `Step details are kept until ${after}.`
   const until = new Date(new Date(finishedAt).getTime() + hours * 3_600_000)
@@ -558,11 +560,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         ) : undefined
       }
     >
-      {actionError && (
-        <p role="alert" className="mb-3 text-sm text-danger">
-          {actionError.message}
-        </p>
-      )}
+      <Problem of={actionError} className="mb-3 text-sm" />
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
         <nav
           aria-label="Run"

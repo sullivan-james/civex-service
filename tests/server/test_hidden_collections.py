@@ -316,8 +316,10 @@ _NEEDS_STATE = ("{",)
 
 
 def test_no_get_route_gives_a_hidden_collection_away(
-    outsider: TestClient, world: World
+    outsider: TestClient, world: World, monkeypatch
 ):
+    # The stream of live updates ends at once, not after its ten minutes.
+    monkeypatch.setattr("civex.domain.live.LocalChannel.max_seconds", 0.0)
     app = outsider.app
     spec = app.openapi()  # type: ignore[attr-defined]
     seen = 0

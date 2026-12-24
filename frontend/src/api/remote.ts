@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 import type { RunRow } from './workflows'
 
 /** How this project stands with the authority it follows. */
@@ -387,10 +387,7 @@ export const remoteApi = {
   status: () => api.get<RemoteStatus>('/remote'),
   collectionFiles: () => api.get<CollectionFiles[]>('/remote/files'),
   setCollectionMode: (collection: string, mode: 'keep' | 'opened' | null) =>
-    api.patch<CollectionFiles[]>(
-      `/remote/files/${encodeURIComponent(collection)}`,
-      { mode },
-    ),
+    api.patch<CollectionFiles[]>(url`/remote/files/${collection}`, { mode }),
   freeUp: (collection: string, dryRun: boolean) =>
     api.post<FreeUp>(
       `/remote/files/${encodeURIComponent(collection)}/free-up?dry_run=${dryRun}`,
@@ -406,35 +403,24 @@ export const remoteApi = {
       name,
     }),
   cancelInvite: (name: string) =>
-    api.post<Authority>(
-      `/remote/authority/invites/${encodeURIComponent(name)}/cancel`,
-      {},
-    ),
+    api.post<Authority>(url`/remote/authority/invites/${name}/cancel`, {}),
   /** Let in a device that asked to join, as `name`. */
   approveLogin: ({ code, name }: { code: string; name: string }) =>
-    api.post<Authority>(
-      `/remote/authority/logins/${encodeURIComponent(code)}/approve`,
-      { name },
-    ),
+    api.post<Authority>(url`/remote/authority/logins/${code}/approve`, {
+      name,
+    }),
   denyLogin: (code: string) =>
-    api.post<Authority>(
-      `/remote/authority/logins/${encodeURIComponent(code)}/deny`,
-      {},
-    ),
+    api.post<Authority>(url`/remote/authority/logins/${code}/deny`, {}),
   revokeDevice: (name: string) =>
-    api.post<Authority>(
-      `/remote/authority/devices/${encodeURIComponent(name)}/revoke`,
-      {},
-    ),
+    api.post<Authority>(url`/remote/authority/devices/${name}/revoke`, {}),
   setLibrary: (library: LibraryMode) =>
     api.patch<Authority>('/remote/authority', { library }),
   setStoresFiles: (stores_files: string) =>
     api.patch<Authority>('/remote/authority', { stores_files }),
   allowPublish: ({ name, allowed }: { name: string; allowed: boolean }) =>
-    api.post<Authority>(
-      `/remote/authority/devices/${encodeURIComponent(name)}/publish`,
-      { allowed },
-    ),
+    api.post<Authority>(url`/remote/authority/devices/${name}/publish`, {
+      allowed,
+    }),
   /** The library: the same calls whether this project is the authority or
    * follows one. */
   library: () => api.get<LibraryItem[]>('/remote/library'),
@@ -484,17 +470,12 @@ export const remoteApi = {
       verify_url?: string | null
     }>('/remote/connect', { url, invite }),
   /** Whether this project's device is known there; null: could not check. */
-  known: (url: string) =>
-    api.get<{ joined: boolean | null }>(
-      `/remote/known?url=${encodeURIComponent(url)}`,
-    ),
+  known: (address: string) =>
+    api.get<{ joined: boolean | null }>(url`/remote/known?url=${address}`),
   /** Stops a connect under way; the remote it set is cleared. */
   cancelConnect: () => api.post<RemoteStatus>('/remote/connect/cancel', {}),
   disconnect: () => api.post<RemoteStatus>('/remote/disconnect', {}),
   syncNow: () => api.post<{ requested: boolean }>('/remote/sync', {}),
-  /** Stop warning about every missing file (the records keep citing them). */
-  ignoreMissingFiles: () =>
-    api.post<{ count: number }>('/remote/files/missing/ignore', {}),
   /** Upload the files the authority lacks now: files go apart from syncing. */
   /** A cancelled upload stays cancelled unless named (`sha256`) or
    * `cancelled` (every one) is asked for. */

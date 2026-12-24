@@ -1,12 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../ui/ToastProvider'
 import { fakeServer, json, plan } from '../files/testSupport'
 import { ExportBuilder } from './ExportDefinitionBuilder'
 import { definition, ENCOUNTER, SCHEMAS } from './exportsTestSupport'
+import { renderIn } from '../../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -30,19 +28,12 @@ function serve(extra: Record<string, unknown> = {}) {
 
 function renderIt(props: { editing?: ReturnType<typeof definition> } = {}) {
   const onDone = vi.fn()
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <ExportBuilder
-            schemas={SCHEMAS}
-            attach={{ schema: ENCOUNTER, editing: props.editing }}
-            onDone={onDone}
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <ExportBuilder
+      schemas={SCHEMAS}
+      attach={{ schema: ENCOUNTER, editing: props.editing }}
+      onDone={onDone}
+    />,
   )
   return onDone
 }

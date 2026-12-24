@@ -47,7 +47,6 @@ export interface BarBreakdownProps {
   layout?: 'horizontal' | 'vertical'
   height?: number
   formatValue?: (value: number) => string
-  seriesLabel?: string
   /** Several values per category: one bar each (side by side, or `stacked`),
    * coloured by series in order. Without it each datum's `value` is one bar
    * and the bars take the palette in turn. */
@@ -76,7 +75,6 @@ export function BarBreakdown({
   layout = 'horizontal',
   height = 240,
   formatValue,
-  seriesLabel = 'Count',
   series,
   stacked = false,
   contiguous = false,
@@ -176,7 +174,7 @@ export function BarBreakdown({
         ) : (
           <Bar
             dataKey="value"
-            name={seriesLabel}
+            name="Count"
             radius={end}
             cursor={onBarClick ? 'pointer' : undefined}
             onClick={click('value')}

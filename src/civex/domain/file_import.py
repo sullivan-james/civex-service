@@ -35,6 +35,8 @@ already with the file field empty has it filled (`FILL`).
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 import json
 import re
 from collections.abc import Iterable, Mapping
@@ -89,7 +91,7 @@ def path_key(values: Iterable[Any]) -> str:
 
 
 @dataclass(frozen=True)
-class Sort:
+class Sort(Plain):
     """One more sort of file an import takes (see `FileImportSpec`)."""
 
     kind: str
@@ -99,9 +101,6 @@ class Sort:
     kind_label: str | None = None
     create_file_field: bool = False
     pattern: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {**vars(self), "rules": [r.to_dict() for r in self.rules]}
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> Sort:
@@ -117,7 +116,7 @@ class Sort:
 
 
 @dataclass(frozen=True)
-class FileImportSpec:
+class FileImportSpec(Plain):
     name: str  # what the person calls it; its key is made from it
     collection: str
     kind: str  # the kind of record: its key
@@ -158,26 +157,6 @@ class FileImportSpec:
 
     def choice(self, case: str) -> str:
         return self.duplicates.get(case) or DEFAULTS[case]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "collection": self.collection,
-            "kind": self.kind,
-            "file_field": self.file_field,
-            "rules": [r.to_dict() for r in self.rules],
-            "extensions": list(self.extensions),
-            "folders": list(self.folders),
-            "duplicates": dict(self.duplicates),
-            "keep": self.keep,
-            "kind_label": self.kind_label,
-            "create_file_field": self.create_file_field,
-            "new_collection": self.new_collection,
-            "last_folder": self.last_folder,
-            "pattern": self.pattern,
-            "also": [s.to_dict() for s in self.also],
-            "given": self.given,
-        }
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> FileImportSpec:

@@ -35,41 +35,10 @@ export function FormGrid({ children, className = '' }: FormGridProps) {
   )
 }
 
-export interface FormSectionProps {
-  title: ReactNode
-  description?: ReactNode
-  children: ReactNode
-}
-
-/** Full-width grouped heading inside a `FormGrid`. Renders as a fragment so
- * its children remain direct grid items of the enclosing `FormGrid`. */
-export function FormSection({
-  title,
-  description,
-  children,
-}: FormSectionProps) {
-  return (
-    <>
-      <div className="col-span-1 md:col-span-6 lg:col-span-12 flex flex-col gap-0.5 border-t border-border-muted pt-3 first:border-t-0 first:pt-0">
-        <h3 className="text-sm font-semibold text-fg">{title}</h3>
-        {description && <p className="text-xs text-fg-subtle">{description}</p>}
-      </div>
-      {children}
-    </>
-  )
-}
-
-export interface FormFooterProps {
-  children: ReactNode
-  className?: string
-}
-
 /** Standard full-width footer row for form actions (save/cancel, etc). */
-export function FormFooter({ children, className = '' }: FormFooterProps) {
+export function FormFooter({ children }: { children: ReactNode }) {
   return (
-    <div
-      className={`col-span-1 md:col-span-6 lg:col-span-12 flex items-center justify-end gap-2 ${className}`}
-    >
+    <div className="col-span-1 md:col-span-6 lg:col-span-12 flex items-center justify-end gap-2">
       {children}
     </div>
   )

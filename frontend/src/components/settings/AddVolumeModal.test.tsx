@@ -1,14 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import { AddVolumeModal } from './AddVolumeModal'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const inspection = (path: string, over: Record<string, unknown> = {}) => ({
   path,
@@ -37,34 +33,30 @@ beforeEach(() => {
   inspections = {}
   calls = []
   addResponse = () => json({ name: 'x' }, 201)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/store/inspect') {
+      const path = url.searchParams.get('path') ?? ''
+      return json(inspections[path] ?? inspection(path))
+    }
+    if (url.pathname === '/api/store/volumes' && method === 'POST')
+      return addResponse()
+    if (url.pathname === '/api/store/browse')
+      return json({
+        path: '/media/usb',
+        parent: '/media',
+        entries: [{ name: 'civex', path: '/media/usb/civex' }],
+        truncated: false,
+        locations: [],
+        hint: null,
       })
-      if (url.pathname === '/api/store/inspect') {
-        const path = url.searchParams.get('path') ?? ''
-        return json(inspections[path] ?? inspection(path))
-      }
-      if (url.pathname === '/api/store/volumes' && method === 'POST')
-        return addResponse()
-      if (url.pathname === '/api/store/browse')
-        return json({
-          path: '/media/usb',
-          parent: '/media',
-          entries: [{ name: 'civex', path: '/media/usb/civex' }],
-          truncated: false,
-          locations: [],
-          hint: null,
-        })
-      return json({})
-    }),
-  )
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -73,11 +65,9 @@ function renderIt(existingNames: string[] = ['default']) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
-    <QueryClientProvider client={client}>
-      <AddVolumeModal existingNames={existingNames} onClose={onClose} />
-    </QueryClientProvider>,
-  )
+  renderIn(<AddVolumeModal existingNames={existingNames} onClose={onClose} />, {
+    client,
+  })
   return { onClose }
 }
 

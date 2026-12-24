@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import delete, func, select, true, update
 
+from civex.domain.chunks import chunks
 from civex.db.models import TrackedFile
 
 if TYPE_CHECKING:
@@ -55,7 +56,7 @@ def upsert(session: Session, volume: str, rows: Iterable[Tracked]) -> None:
     table = cast(Table, TrackedFile.__table__)
     now = datetime.now(timezone.utc)
     ordered = [by_path[p] for p in sorted(by_path)]
-    for i in range(0, len(ordered), CHUNK):
+    for part in chunks(ordered, CHUNK):
         stmt = insert(table).values(
             [
                 {
@@ -67,7 +68,7 @@ def upsert(session: Session, volume: str, rows: Iterable[Tracked]) -> None:
                     "state": r.state,
                     "checked_at": now,
                 }
-                for r in ordered[i : i + CHUNK]
+                for r in part
             ]
         )
         stmt = stmt.on_conflict_do_update(
@@ -89,12 +90,12 @@ def paths_of(
     """The ok files on the drive holding each of these contents."""
     wanted = list(dict.fromkeys(shas))
     out: dict[str, list[Tracked]] = {}
-    for i in range(0, len(wanted), CHUNK):
+    for part in chunks(wanted, CHUNK):
         for r in session.scalars(
             select(TrackedFile)
             .where(
                 TrackedFile.volume == volume,
-                TrackedFile.sha256.in_(wanted[i : i + CHUNK]),
+                TrackedFile.sha256.in_(part),
                 TrackedFile.state == OK,
             )
             .order_by(TrackedFile.path)
@@ -106,11 +107,11 @@ def paths_of(
 def get(session: Session, volume: str, paths: Iterable[str]) -> dict[str, Tracked]:
     wanted = list(dict.fromkeys(paths))
     out: dict[str, Tracked] = {}
-    for i in range(0, len(wanted), CHUNK):
+    for part in chunks(wanted, CHUNK):
         for r in session.scalars(
             select(TrackedFile).where(
                 TrackedFile.volume == volume,
-                TrackedFile.path.in_(wanted[i : i + CHUNK]),
+                TrackedFile.path.in_(part),
             )
         ):
             out[r.path] = _row(r)
@@ -120,12 +121,12 @@ def get(session: Session, volume: str, paths: Iterable[str]) -> dict[str, Tracke
 def set_state(session: Session, volume: str, paths: Iterable[str], state: str) -> None:
     wanted = sorted(set(paths))
     now = datetime.now(timezone.utc)
-    for i in range(0, len(wanted), CHUNK):
+    for part in chunks(wanted, CHUNK):
         session.execute(
             update(TrackedFile)
             .where(
                 TrackedFile.volume == volume,
-                TrackedFile.path.in_(wanted[i : i + CHUNK]),
+                TrackedFile.path.in_(part),
             )
             .values(state=state, checked_at=now)
         )
@@ -194,11 +195,11 @@ def copies_left(session: Session, volume: str, shas: Iterable[str]) -> set[str]:
 
 def forget(session: Session, volume: str, paths: Iterable[str]) -> None:
     wanted = sorted(set(paths))
-    for i in range(0, len(wanted), CHUNK):
+    for part in chunks(wanted, CHUNK):
         session.execute(
             delete(TrackedFile).where(
                 TrackedFile.volume == volume,
-                TrackedFile.path.in_(wanted[i : i + CHUNK]),
+                TrackedFile.path.in_(part),
             )
         )
 

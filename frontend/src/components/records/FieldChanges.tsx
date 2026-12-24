@@ -1,6 +1,13 @@
 import type { Field as SchemaField } from '../../api/schemas'
 import { displayLabel } from '../../utils/naming'
-import { Button, Field, IconButton, SegmentedControl, Select } from '../ui'
+import {
+  Button,
+  Field,
+  IconButton,
+  SegmentedControl,
+  Select,
+  Options,
+} from '../ui'
 import { Plus, X } from '../ui/icons'
 import { DynamicField } from './DynamicField'
 import { firstRows, type ChangeRow } from './fieldChangeRows'
@@ -37,16 +44,13 @@ export function FieldChanges({
               <Select
                 aria-label="Field"
                 value={row.field}
-                onChange={(e) =>
-                  update(i, { field: e.target.value, draft: '' })
-                }
+                onValue={(v) => update(i, { field: v, draft: '' })}
                 className="min-w-0 flex-1"
               >
-                {[field, ...unused].map((f) => (
-                  <option key={f.name} value={f.name}>
-                    {displayLabel(f.name, f.label)}
-                  </option>
-                ))}
+                <Options
+                  of={[field, ...unused]}
+                  by={(f) => [f.name, displayLabel(f.name, f.label)]}
+                />
               </Select>
               {clearable && (
                 <SegmentedControl<ChangeRow['mode']>

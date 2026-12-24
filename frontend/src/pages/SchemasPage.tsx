@@ -5,11 +5,11 @@ import {
   Badge,
   Button,
   CreateResourceModal,
-  Field,
   MonoId,
   Page,
-  Select,
   DataTable,
+  Options,
+  SelectField,
 } from '../components/ui'
 import { displayLabel } from '../utils/naming'
 import { pluralise } from '../lib/utils'
@@ -46,23 +46,19 @@ function CreateSchemaModal({
         navigate(`/schemas/${created.id}`)
       }}
       extraFields={
-        <Field
+        <SelectField
           label="Goes inside (optional)"
           info="Records of this type sit inside a record of the type you pick here (a Sample inside a Visit), and can use its fields."
+          value={parent}
+          onValue={setParent}
+          className="w-full"
         >
-          <Select
-            value={parent}
-            onChange={(e) => setParent(e.target.value)}
-            className="w-full"
-          >
-            <option value="">None</option>
-            {schemas?.map((s) => (
-              <option key={s.id} value={s.name}>
-                {displayLabel(s.name, s.label)}
-              </option>
-            ))}
-          </Select>
-        </Field>
+          <option value="">None</option>
+          <Options
+            of={schemas}
+            by={(s) => [s.name, displayLabel(s.name, s.label)]}
+          />
+        </SelectField>
       }
     />
   )

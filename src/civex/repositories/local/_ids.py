@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 
 def prefix_span(prefix: str) -> tuple[uuid.UUID, uuid.UUID] | None:
@@ -17,6 +18,20 @@ def prefix_span(prefix: str) -> tuple[uuid.UUID, uuid.UUID] | None:
         return None
     pad = 32 - len(digits)
     return uuid.UUID(digits + "0" * pad), uuid.UUID(digits + "f" * pad)
+
+
+def one_by_prefix(session, model, prefix: str) -> Any:
+    """The row of `model` whose id is `prefix` or starts with it (4 hex digits
+    at least), when exactly one does."""
+    try:
+        return session.get(model, uuid.UUID(prefix))
+    except ValueError:
+        pass
+    span = prefix_span(prefix)
+    if span is None or len(prefix.replace("-", "")) < 4:
+        return None
+    rows = session.query(model).filter(model.id.between(*span)).limit(2).all()
+    return rows[0] if len(rows) == 1 else None
 
 
 def id_if_free(session, model, wanted: uuid.UUID | None) -> uuid.UUID | None:

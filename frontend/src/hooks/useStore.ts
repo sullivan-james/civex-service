@@ -1,8 +1,6 @@
 import {
   keepPreviousData,
   useQuery,
-  useMutation,
-  useQueryClient,
   QueryClientContext,
   type QueryClient,
 } from '@tanstack/react-query'
@@ -10,6 +8,7 @@ import { useCallback, useContext } from 'react'
 import { storeApi, type PlacementPolicy, type VolumeStats } from '../api/store'
 import { volumeLabel } from '../utils/volumes'
 import { useHostedFiles } from './useFeatures'
+import { useAction } from './useAction'
 
 const KEY = ['store', 'volumes']
 const PLACEMENT_KEY = ['store', 'placement']
@@ -53,9 +52,6 @@ export function loadedVolumeLabel(qc: QueryClient, key: string): string {
   return volumeLabel(key, qc.getQueryData<VolumeStats[]>(KEY))
 }
 
-/** Where a collection's files are, by volume. Refreshed when a move is started
- * or controlled (see `useTransfers`) and whenever the page is revisited. */
-
 /** Where every collection's files are (those that have any), in one request. */
 export function useAllCollectionStorage() {
   return useQuery({
@@ -65,64 +61,30 @@ export function useAllCollectionStorage() {
   })
 }
 
-export function useAddVolume() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: storeApi.addVolume,
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useAddVolume = () =>
+  useAction(storeApi.addVolume, { reload: [KEY] })
 
-export function useUpdateVolume() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      name,
-      body,
-    }: {
-      name: string
-      body: Parameters<typeof storeApi.updateVolume>[1]
-    }) => storeApi.updateVolume(name, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useUpdateVolume = () =>
+  useAction(
+    (v: { name: string; body: Parameters<typeof storeApi.updateVolume>[1] }) =>
+      storeApi.updateVolume(v.name, v.body),
+    { reload: [KEY] },
+  )
 
-export function useAdoptVolume() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: storeApi.adoptVolume,
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useAdoptVolume = () =>
+  useAction(storeApi.adoptVolume, { reload: [KEY] })
 
-export function useRemoveVolume() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({ name, force }: { name: string; force?: boolean }) =>
-      storeApi.removeVolume(name, force),
-    // Removing a volume can also clear collections' homes.
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: KEY })
-      qc.invalidateQueries({ queryKey: PLACEMENT_KEY })
-    },
-  })
-}
+/** Removing a volume can also clear collections' homes. */
+export const useRemoveVolume = () =>
+  useAction(
+    (v: { name: string; force?: boolean }) =>
+      storeApi.removeVolume(v.name, v.force),
+    { stale: [KEY, PLACEMENT_KEY] },
+  )
 
-export function useSetQueue() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: storeApi.setQueue,
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useSetQueue = () => useAction(storeApi.setQueue, { reload: [KEY] })
 
-export function useRunGC() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: storeApi.runGC,
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useRunGC = () => useAction(storeApi.runGC, { reload: [KEY] })
 
 export function usePlacements() {
   return useQuery({
@@ -131,33 +93,22 @@ export function usePlacements() {
   })
 }
 
-export function useSetPlacement() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      collectionId,
-      volume,
-      onUnavailable,
-    }: {
+export const useSetPlacement = () =>
+  useAction(
+    (v: {
       collectionId: string
       volume: string
       onUnavailable: PlacementPolicy
     }) =>
-      storeApi.setPlacement(collectionId, {
-        volume,
-        on_unavailable: onUnavailable,
+      storeApi.setPlacement(v.collectionId, {
+        volume: v.volume,
+        on_unavailable: v.onUnavailable,
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: PLACEMENT_KEY }),
-  })
-}
+    { reload: [PLACEMENT_KEY] },
+  )
 
-export function useClearPlacement() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: storeApi.clearPlacement,
-    onSuccess: () => qc.invalidateQueries({ queryKey: PLACEMENT_KEY }),
-  })
-}
+export const useClearPlacement = () =>
+  useAction(storeApi.clearPlacement, { reload: [PLACEMENT_KEY] })
 
 /** The folders inside `path` (home when undefined), for the folder browser. */
 export function useBrowse(path: string | undefined, showHidden: boolean) {
@@ -171,14 +122,12 @@ export function useBrowse(path: string | undefined, showHidden: boolean) {
   })
 }
 
-export function useCreateFolder() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({ parent, name }: { parent: string; name: string }) =>
-      storeApi.createFolder(parent, name),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['store', 'browse'] }),
-  })
-}
+export const useCreateFolder = () =>
+  useAction(
+    (v: { parent: string; name: string }) =>
+      storeApi.createFolder(v.parent, v.name),
+    { reload: [['store', 'browse']] },
+  )
 
 /** What adding `path` as a volume would involve; idle until there is a path. */
 export function useInspectPath(path: string) {
@@ -194,10 +143,9 @@ export function useInspectPath(path: string) {
 
 /** Give several collections the same home (or clear it, with an empty
  * `volume`) in one go. */
-export function useBulkPlacement() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async ({
+export const useBulkPlacement = () =>
+  useAction(
+    async ({
       collectionIds,
       volume,
       onUnavailable = 'spill',
@@ -215,6 +163,5 @@ export function useBulkPlacement() {
           })
       }
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: PLACEMENT_KEY }),
-  })
-}
+    { reload: [PLACEMENT_KEY], always: true },
+  )

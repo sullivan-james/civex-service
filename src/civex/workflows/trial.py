@@ -16,6 +16,8 @@ next clean-up to remove.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -63,7 +65,7 @@ _IMAGE_FILES = {
 
 
 @dataclass
-class FieldChange:
+class FieldChange(Plain):
     field: str
     label: str
     dtype: str | None
@@ -72,19 +74,9 @@ class FieldChange:
     # A long value was cut to `MAX_VALUE_CHARS` / `MAX_VALUE_ITEMS`.
     clipped: bool = False
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "field": self.field,
-            "label": self.label,
-            "dtype": self.dtype,
-            "before": self.before,
-            "after": self.after,
-            "clipped": self.clipped,
-        }
-
 
 @dataclass
-class RecordChange:
+class RecordChange(Plain):
     """One record the trial touched: `action` is created, updated or deleted;
     `fields` only the values that differ (for a created record, those it set)."""
 
@@ -99,20 +91,9 @@ class RecordChange:
     # for the small ones (see `file_preview`); the page shows them inline.
     previews: dict[str, dict[str, Any]] = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "record_id": self.record_id,
-            "schema_name": self.schema_name,
-            "name": self.name,
-            "action": self.action,
-            "fields": [f.to_dict() for f in self.fields],
-            "more_fields": self.more_fields,
-            "previews": self.previews,
-        }
-
 
 @dataclass
-class TrialResult:
+class TrialResult(Plain):
     ok: bool
     steps: list[dict[str, Any]]
     changes: list[RecordChange]
@@ -128,19 +109,6 @@ class TrialResult:
     files_not_here: list[dict[str, Any]] = field(default_factory=list)
     # What a run would save, per kind and field (`Changes.save_stage`).
     save: dict[str, Any] | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "ok": self.ok,
-            "steps": self.steps,
-            "changes": [c.to_dict() for c in self.changes],
-            "more_changes": self.more_changes,
-            "would_start": self.would_start,
-            "error": self.error,
-            "log": self.log,
-            "files_not_here": self.files_not_here,
-            "save": self.save,
-        }
 
 
 def try_workflow(

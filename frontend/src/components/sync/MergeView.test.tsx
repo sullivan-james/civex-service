@@ -1,11 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SyncConflict } from '../../api/remote'
 import type { Field } from '../../api/schemas'
 import { MergeView } from './MergeView'
+import { renderIn } from '../../test/render'
 
 const FIELDS: Field[] = [
   {
@@ -90,19 +89,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function show(conflicts: SyncConflict[], onSave = vi.fn()) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <MergeView
-          recordId="r1"
-          fields={FIELDS}
-          data={{ site: 'south reef camp', depth: 9 }}
-          conflicts={conflicts}
-          onSave={onSave}
-          onClose={vi.fn()}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>,
+  renderIn(
+    <MergeView
+      recordId="r1"
+      fields={FIELDS}
+      data={{ site: 'south reef camp', depth: 9 }}
+      conflicts={conflicts}
+      onSave={onSave}
+      onClose={vi.fn()}
+    />,
   )
   return onSave
 }

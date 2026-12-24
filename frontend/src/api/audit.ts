@@ -1,5 +1,5 @@
 import type { SyncConflict } from './remote'
-import { api } from './client'
+import { api, query } from './client'
 import { progressHeaders } from './fileAccess'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { Blocker } from './restore'
@@ -90,13 +90,7 @@ export function auditUrl(
   limit: number,
   view?: AuditView,
 ): string {
-  const qs = new URLSearchParams({
-    offset: String(offset),
-    limit: String(limit),
-  })
-  if (view?.action) qs.set('action', view.action)
-  if (view?.sort) qs.set('sort', view.sort)
-  return `${base}/audit?${qs}`
+  return `${base}/audit${query({ offset, limit, ...view })}`
 }
 
 /** apply: still as the entry left it; conflict: edited since (put back only
@@ -170,12 +164,8 @@ export const auditApi = {
 
   /** History from before this project was copied, read from the server now
    * and not kept here. `before` is the previous page's `next_before`. */
-  earlier: (before: number | null, limit = 25, under?: string) => {
-    const qs = new URLSearchParams({ limit: String(limit) })
-    if (before != null) qs.set('before', String(before))
-    if (under) qs.set('under', under)
-    return api.get<EarlierAudit>(`/audit/earlier?${qs}`)
-  },
+  earlier: (before: number | null, limit = 25, under?: string) =>
+    api.get<EarlierAudit>(`/audit/earlier${query({ limit, before, under })}`),
 
   /** The changes in one batch. */
   batchEntries: (id: string, offset = 0, limit = 25) =>
@@ -184,16 +174,11 @@ export const auditApi = {
     ),
 
   /** What restoring every deleted thing the filter matches would do. */
-  restoreAllPlan: (query: AuditEventQuery, progressId?: string) => {
-    const qs = new URLSearchParams()
-    if (query.filter) qs.set('filter', JSON.stringify(query.filter))
-    if (query.search) qs.set('q', query.search)
-    if (query.batch) qs.set('batch', query.batch)
-    return api.get<RestoreAllPlan>(
-      `/audit/restore-all?${qs}`,
+  restoreAllPlan: (asked: AuditEventQuery, progressId?: string) =>
+    api.get<RestoreAllPlan>(
+      `/audit/restore-all${query({ ...events(asked), batch: asked.batch })}`,
       progressHeaders(progressId),
-    )
-  },
+    ),
 
   /** Restore every deleted thing the filter matches, as one event in history. */
   restoreAll: (
@@ -235,12 +220,10 @@ export const auditApi = {
 
   /** What rolling back to a point (undoing everything after an entry or
    * batch, by anyone, narrowed by the filter) would do. */
-  revertAfterPlan: (anchor: string, query: AuditEventQuery = {}) => {
-    const qs = new URLSearchParams({ anchor })
-    if (query.filter) qs.set('filter', JSON.stringify(query.filter))
-    if (query.search) qs.set('q', query.search)
-    return api.get<BatchRevert>(`/audit/revert-after?${qs}`)
-  },
+  revertAfterPlan: (anchor: string, asked: AuditEventQuery = {}) =>
+    api.get<BatchRevert>(
+      `/audit/revert-after${query({ anchor, ...events(asked) })}`,
+    ),
 
   /** Roll back to the point, as one new event in history. */
   revertAfter: (anchor: string, query: AuditEventQuery = {}) =>
@@ -371,17 +354,11 @@ export interface AuditEventQuery {
   batch?: string
 }
 
-export function eventsUrl(
-  query: AuditEventQuery,
+const events = ({ filter, search }: AuditEventQuery) => ({ filter, q: search })
+
+export const eventsUrl = (
+  asked: AuditEventQuery,
   offset: number,
   limit: number,
-) {
-  const qs = new URLSearchParams({
-    offset: String(offset),
-    limit: String(limit),
-  })
-  if (query.filter) qs.set('filter', JSON.stringify(query.filter))
-  if (query.search) qs.set('q', query.search)
-  if (query.sort) qs.set('sort', query.sort)
-  return `/audit/events?${qs}`
-}
+) =>
+  `/audit/events${query({ offset, limit, ...events(asked), sort: asked.sort })}`

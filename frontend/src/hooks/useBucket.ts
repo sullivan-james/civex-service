@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { bucketApi, type BucketSettings } from '../api/bucket'
+import { useQuery } from '@tanstack/react-query'
+import { bucketApi } from '../api/bucket'
+import { useAction } from './useAction'
 
 const KEY = ['store', 'bucket']
 
@@ -9,31 +10,13 @@ export function useBucket() {
 }
 
 /** Tries a bucket without using it. */
-export function useCheckBucket() {
-  return useMutation({
-    mutationFn: (body: BucketSettings) => bucketApi.check(body),
-  })
-}
+export const useCheckBucket = () => useAction(bucketApi.check)
 
 /** Switching between drives and a bucket changes what the server offers
  * (`features`) and where every file is, so everything is asked again. */
-function useRefreshEverything() {
-  const qc = useQueryClient()
-  return () => qc.invalidateQueries()
-}
+const EVERYTHING = { reload: [[]] }
 
-export function useUseBucket() {
-  const refresh = useRefreshEverything()
-  return useMutation({
-    mutationFn: (body: BucketSettings) => bucketApi.use(body),
-    onSuccess: refresh,
-  })
-}
+export const useUseBucket = () => useAction(bucketApi.use, EVERYTHING)
 
-export function useStopUsingBucket() {
-  const refresh = useRefreshEverything()
-  return useMutation({
-    mutationFn: () => bucketApi.stopUsing(),
-    onSuccess: refresh,
-  })
-}
+export const useStopUsingBucket = () =>
+  useAction(bucketApi.stopUsing, EVERYTHING)

@@ -1,32 +1,23 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useAsked } from './useAsked'
+import { useQuery } from '@tanstack/react-query'
 import {
   exportDefinitionsApi,
   type CreateExportDefinition,
   type UpdateExportDefinition,
 } from '../api/exportDefinitions'
+import { useAction } from './useAction'
 
 const DEFINITIONS = ['export-definitions']
 const AVAILABLE = ['file-access', 'definitions']
 
 /** The exports saved with one schema. */
-export function useExportDefinitions(schema: string | undefined) {
-  return useQuery({
-    queryKey: [...DEFINITIONS, schema],
-    queryFn: () => exportDefinitionsApi.list(schema!),
-    enabled: !!schema,
-  })
-}
+export const useExportDefinitions = (schema: string | undefined) =>
+  useAsked(DEFINITIONS, schema, exportDefinitionsApi.list)
 
 /** The exports to offer on a record of a schema, or on a collection. */
-export function useAvailableExports(
+export const useAvailableExports = (
   where: { schema: string } | { collection: string } | null,
-) {
-  return useQuery({
-    queryKey: [...AVAILABLE, where],
-    queryFn: () => exportDefinitionsApi.available(where!),
-    enabled: where !== null,
-  })
-}
+) => useAsked(AVAILABLE, where, exportDefinitionsApi.available)
 
 /** Every saved export, whatever schema it is saved with. */
 export function useAllExports() {
@@ -37,10 +28,9 @@ export function useAllExports() {
 }
 
 /** Create an export on a schema, or change one (`name` given). */
-export function useSaveExportDefinition(schema: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
+export const useSaveExportDefinition = (schema: string) =>
+  useAction(
+    ({
       name,
       body,
     }: {
@@ -55,23 +45,14 @@ export function useSaveExportDefinition(schema: string) {
             body as UpdateExportDefinition,
           )
         : exportDefinitionsApi.create(schema, body as CreateExportDefinition),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: DEFINITIONS })
-      void qc.invalidateQueries({ queryKey: AVAILABLE })
-    },
-  })
-}
+    { stale: [DEFINITIONS, AVAILABLE] },
+  )
 
 /** Delete an export, from the schema it is saved with (which may be one above
  * the schema whose tab it is shown on). */
-export function useDeleteExportDefinition() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({ schema, name }: { schema: string; name: string }) =>
-      exportDefinitionsApi.delete(schema, name),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: DEFINITIONS })
-      void qc.invalidateQueries({ queryKey: AVAILABLE })
-    },
-  })
-}
+export const useDeleteExportDefinition = () =>
+  useAction(
+    (v: { schema: string; name: string }) =>
+      exportDefinitionsApi.delete(v.schema, v.name),
+    { stale: [DEFINITIONS, AVAILABLE] },
+  )

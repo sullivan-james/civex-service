@@ -26,13 +26,14 @@ from civex.domain import release as rules
 from civex.domain import release_views
 from civex.domain.deposit import left_out_code
 from civex.domain.dtos import ReleaseDTO
-from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
+from civex.domain.exceptions import CivexError, ValidationError
 from civex.domain.file_access import (
     FilesUnavailableError,
     LinksNotPossibleError,
     safe_segment,
 )
 from civex.domain.features import OPEN_FOLDER, SERVER_PATH_EXPORT, VOLUMES
+from civex.server.errors import unprocessable
 from civex.server.deps import get_ctx, reads_whole_project, requires
 from civex.server.downloads import new_temp_dir, serve, temp_paths
 from civex.domain import citation as citing
@@ -891,10 +892,8 @@ def export_release_files(
         return JSONResponse(
             status_code=409, content={"detail": str(e), "code": "links_not_possible"}
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     opened = (
         body.open
         and OPEN_FOLDER in ctx.features
@@ -1070,10 +1069,8 @@ def save_release(
             ctx.release_svc.file_name_for(name),
             lambda path: ctx.release_svc.write_copy(name, path),
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     opened = (
         body.open
         and OPEN_FOLDER in ctx.features

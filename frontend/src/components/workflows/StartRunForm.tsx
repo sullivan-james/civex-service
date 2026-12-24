@@ -7,7 +7,7 @@ import type { FileRef } from '../../api/files'
 import { useFeatures, useHasFeature } from '../../hooks/useFeatures'
 import { triesOnHost } from '../../utils/features'
 import { FolderBrowser } from '../settings/FolderBrowser'
-import { Button, CheckRow, Field, FileDropZone, Input } from '../ui'
+import { Button, CheckRow, FileDropZone, TextField, Problem } from '../ui'
 import {
   storeForTest,
   type FolderChoice,
@@ -61,14 +61,23 @@ export function StartRunForm({
   const [storing, setStoring] = useState(false)
   const isPending = storing || runPlain.isPending || runFiles.isPending
 
-  function handleFiles(inputName: string, files: File[]) {
-    setFileInputs((prev) => ({ ...prev, [inputName]: files }))
-  }
+  const setFolder = (inputName: string, folder?: FolderChoice) =>
+    setFolders((prev) => {
+      const next = { ...prev }
+      if (folder) next[inputName] = folder
+      else delete next[inputName]
+      return next
+    })
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
     let result: unknown
+    const start = {
+      name: workflow.name,
+      recordId,
+      values: typedValues(asked, given),
+    }
     try {
       if (hasFileInputs && onHost) {
         setStoring(true)
@@ -79,26 +88,11 @@ export function StartRunForm({
         } finally {
           setStoring(false)
         }
-        result = await runPlain.mutateAsync({
-          name: workflow.name,
-          recordId: recordId,
-          values: typedValues(asked, given),
-          inputs,
-        })
+        result = await runPlain.mutateAsync({ ...start, inputs })
       } else if (hasFileInputs) {
-        result = await runFiles.mutateAsync({
-          name: workflow.name,
-          recordId: recordId,
-          fileInputs,
-          folders,
-          values: typedValues(asked, given),
-        })
+        result = await runFiles.mutateAsync({ ...start, fileInputs, folders })
       } else {
-        result = await runPlain.mutateAsync({
-          name: workflow.name,
-          recordId: recordId,
-          values: typedValues(asked, given),
-        })
+        result = await runPlain.mutateAsync(start)
       }
       onStarted(result)
     } catch (err) {
@@ -130,10 +124,7 @@ export function StartRunForm({
                 <FolderBrowser
                   initialPath={folder?.folder}
                   onSelect={(path) => {
-                    setFolders((prev) => ({
-                      ...prev,
-                      [inputName]: { folder: path, glob: '*' },
-                    }))
+                    setFolder(inputName, { folder: path, glob: '*' })
                     setBrowsing(null)
                   }}
                   onCancel={() => setBrowsing(null)}
@@ -150,27 +141,18 @@ export function StartRunForm({
                 <p className="font-mono text-xs text-fg break-all">
                   {folder.folder}
                 </p>
-                <Field label="Only files named like">
-                  <Input
-                    size="sm"
-                    value={folder.glob ?? '*'}
-                    onChange={(e) =>
-                      setFolders((prev) => ({
-                        ...prev,
-                        [inputName]: { ...folder, glob: e.target.value },
-                      }))
-                    }
-                  />
-                </Field>
+                <TextField
+                  label="Only files named like"
+                  size="sm"
+                  value={folder.glob ?? '*'}
+                  onValue={(v) => setFolder(inputName, { ...folder, glob: v })}
+                />
                 <CheckRow
                   compact
                   title="Include subfolders"
                   checked={!!folder.subfolders}
                   onChange={(on) =>
-                    setFolders((prev) => ({
-                      ...prev,
-                      [inputName]: { ...folder, subfolders: on },
-                    }))
+                    setFolder(inputName, { ...folder, subfolders: on })
                   }
                 />
                 <p className="text-xs text-fg-muted">
@@ -181,13 +163,7 @@ export function StartRunForm({
                   <Button
                     size="sm"
                     type="button"
-                    onClick={() =>
-                      setFolders((prev) => {
-                        const next = { ...prev }
-                        delete next[inputName]
-                        return next
-                      })
-                    }
+                    onClick={() => setFolder(inputName)}
                   >
                     Use files instead
                   </Button>
@@ -203,7 +179,9 @@ export function StartRunForm({
               <FileDropZone
                 multiple
                 inputLabel={`${dropzoneLabel}: choose files`}
-                onFiles={(files) => handleFiles(inputName, files)}
+                onFiles={(files) =>
+                  setFileInputs((prev) => ({ ...prev, [inputName]: files }))
+                }
               >
                 {chosen.length === 0 ? undefined : (
                   <span className="block text-left">
@@ -241,11 +219,7 @@ export function StartRunForm({
           )
         })}
 
-        {error && (
-          <p role="alert" className="text-sm text-danger">
-            {error}
-          </p>
-        )}
+        <Problem of={error} />
       </form>
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="default" onClick={onCancel} type="button">

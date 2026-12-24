@@ -1,9 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
 import { workflowsApi, type WorkflowRules as Rules } from '../../api/workflows'
-import { errorMessage } from '../../lib/errors'
 import { useHasFeature } from '../../hooks/useFeatures'
-import { Chip } from '../ui'
+import { Chip, Problem } from '../ui'
 
 /** The host's rules for a workflow (who may run it, whose runs wait for
  * approval), or undefined where the host keeps none. */
@@ -65,11 +64,7 @@ export function WorkflowRules({ stem, rules }: { stem: string; rules: Rules }) {
           )}
         </section>
       ))}
-      {save.error && (
-        <p role="alert" className="text-sm text-danger">
-          {errorMessage(save.error)}
-        </p>
-      )}
+      <Problem of={save.error} />
       {rules.manage_url && (
         <a
           href={rules.manage_url}

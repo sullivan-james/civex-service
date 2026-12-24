@@ -1,18 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { AuditEvent, AuditLogEntry } from '../../api/audit'
-import { ToastProvider } from '../ui/ToastProvider'
 import { underRecord } from '../../utils/auditFilter'
 import { ActivityFeed } from './ActivityFeed'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const FIELDS = [
   {
@@ -94,16 +87,9 @@ let calls: { method: string; path: string; params: URLSearchParams }[]
 let restoreSelectedBody: unknown
 
 function renderFeed(scope?: ReturnType<typeof underRecord>, initial = '/') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[initial]}>
-          <ActivityFeed scope={scope} emptyMessage="Nothing yet." />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<ActivityFeed scope={scope} emptyMessage="Nothing yet." />, {
+    at: initial,
+  })
 }
 
 const lastEventsCall = () =>
@@ -121,68 +107,62 @@ beforeEach(() => {
     blocked: 0,
   }
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push({
-        method: init?.method ?? 'GET',
-        path: url.pathname,
-        params: url.searchParams,
+  onFetch((url, init) => {
+    calls.push({
+      method: init?.method ?? 'GET',
+      path: url.pathname,
+      params: url.searchParams,
+    })
+    if (url.pathname === '/api/records/restore-selected') {
+      restoreSelectedBody = JSON.parse(String(init?.body))
+      return json({ restored: 1, came_back: 1, left: 0 })
+    }
+    if (url.pathname === '/api/audit/restore-all')
+      return init?.method === 'POST'
+        ? json({ restored: 3, records: 1206, blocked: 1 })
+        : json(restoreAll)
+    if (url.pathname === '/api/audit/batches/e1/revert')
+      return json({
+        batch_id: 'e1',
+        entries: 40,
+        applied: init?.method === 'POST' ? 39 : 38,
+        conflicts: 1,
+        same: 0,
+        left: 1,
+        reasons: [{ record_id: 'r9', reason: 'This record no longer exists.' }],
       })
-      if (url.pathname === '/api/records/restore-selected') {
-        restoreSelectedBody = JSON.parse(String(init?.body))
-        return json({ restored: 1, came_back: 1, left: 0 })
-      }
-      if (url.pathname === '/api/audit/restore-all')
-        return init?.method === 'POST'
-          ? json({ restored: 3, records: 1206, blocked: 1 })
-          : json(restoreAll)
-      if (url.pathname === '/api/audit/batches/e1/revert')
-        return json({
-          batch_id: 'e1',
-          entries: 40,
-          applied: init?.method === 'POST' ? 39 : 38,
-          conflicts: 1,
-          same: 0,
-          left: 1,
-          reasons: [
-            { record_id: 'r9', reason: 'This record no longer exists.' },
-          ],
-        })
-      if (url.pathname === '/api/audit/revert-after')
-        return json({
-          batch_id: 'e1',
-          entries: 12,
-          applied: 11,
-          conflicts: 3,
-          same: 0,
-          left: 0,
-          reasons: [],
-          records: 7,
-          fields: 9,
-          not_undone: [{ kind: 'field', action: 'create', count: 2 }],
-        })
-      if (url.pathname === '/api/audit/filter-fields') return json(FIELDS)
-      if (url.pathname === '/api/collections') return json([])
-      if (url.pathname === '/api/schemas') return json([])
-      if (url.pathname === '/api/audit/events')
-        return json({
-          items: events,
-          total: events.length,
-          offset: 0,
-          limit: 25,
-        })
-      if (url.pathname === '/api/audit/batches/b1/entries')
-        return json({
-          items: [entry({ id: 'm1' })],
-          total: 1,
-          offset: 0,
-          limit: 25,
-        })
-      return json({})
-    }),
-  )
+    if (url.pathname === '/api/audit/revert-after')
+      return json({
+        batch_id: 'e1',
+        entries: 12,
+        applied: 11,
+        conflicts: 3,
+        same: 0,
+        left: 0,
+        reasons: [],
+        records: 7,
+        fields: 9,
+        not_undone: [{ kind: 'field', action: 'create', count: 2 }],
+      })
+    if (url.pathname === '/api/audit/filter-fields') return json(FIELDS)
+    if (url.pathname === '/api/collections') return json([])
+    if (url.pathname === '/api/schemas') return json([])
+    if (url.pathname === '/api/audit/events')
+      return json({
+        items: events,
+        total: events.length,
+        offset: 0,
+        limit: 25,
+      })
+    if (url.pathname === '/api/audit/batches/b1/entries')
+      return json({
+        items: [entry({ id: 'm1' })],
+        total: 1,
+        offset: 0,
+        limit: 25,
+      })
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

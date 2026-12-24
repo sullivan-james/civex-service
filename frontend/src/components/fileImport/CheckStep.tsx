@@ -3,12 +3,12 @@ import type { Schema } from '../../api/schemas'
 import { formatSize } from '../../utils/storage'
 import {
   Button,
-  Field,
   FormError,
-  Input,
-  Select,
   Spinner,
   Subheading,
+  Options,
+  SelectField,
+  TextField,
 } from '../ui'
 import { LevelTable } from './LevelTable'
 import { ALL, aboutTime, stillNeeds, type Plan } from './plan'
@@ -138,37 +138,30 @@ export function CheckStep({
         <Subheading>Files already in the collection</Subheading>
         <div className="grid gap-4 sm:grid-cols-3">
           {DUPLICATE_CASES.map((c) => (
-            <Field key={c.id} label={c.label}>
-              <Select
-                value={plan.duplicates[c.id]}
-                onChange={(e) =>
-                  onPlan({
-                    ...plan,
-                    duplicates: { ...plan.duplicates, [c.id]: e.target.value },
-                  })
-                }
-              >
-                {c.choices.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <SelectField
+              key={c.id}
+              label={c.label}
+              value={plan.duplicates[c.id]}
+              onValue={(v) =>
+                onPlan({
+                  ...plan,
+                  duplicates: { ...plan.duplicates, [c.id]: v },
+                })
+              }
+            >
+              <Options of={c.choices} />
+            </SelectField>
           ))}
         </div>
       </section>
 
-      <Field
+      <TextField
         label="Save as"
         info="Run it again on another folder laid out the same way."
-      >
-        <Input
-          value={plan.name}
-          onChange={(e) => onPlan({ ...plan, name: e.target.value })}
-          className="max-w-md"
-        />
-      </Field>
+        value={plan.name}
+        onValue={(v) => onPlan({ ...plan, name: v })}
+        className="max-w-md"
+      />
 
       <FormError message={error ?? (check?.problems.join(' ') || null)} />
       <div className="flex flex-wrap gap-2">

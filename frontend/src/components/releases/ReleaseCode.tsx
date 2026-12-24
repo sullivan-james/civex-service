@@ -49,9 +49,9 @@ export function ReleaseCode({ release }: { release: Release }) {
                   aria-label={`What to do with ${f.name}`}
                   disabled={!allowed}
                   value={include.includes(f.name) ? 'include' : 'leave'}
-                  onChange={(e) =>
+                  onValue={(v) =>
                     setInclude((now) =>
-                      e.target.value === 'include'
+                      v === 'include'
                         ? [...now, f.name]
                         : now.filter((n) => n !== f.name),
                     )

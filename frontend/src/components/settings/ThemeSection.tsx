@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Field, SegmentedControl, Select } from '../ui'
+import { SegmentedControl, Options, SelectField } from '../ui'
 import { useTheme, type ThemePreference } from '../../hooks/useTheme'
 import {
   setUiSize,
@@ -60,22 +60,15 @@ export default function ThemeSection() {
         onChange={(next) => setUiSize(Number(next) as UiSize)}
       />
       <div className="space-y-1">
-        <Field
+        <SelectField
           label="Date format"
           info="How dates are shown and typed in this browser. Exports and files keep YYYY-MM-DD."
+          value={dateFormat}
+          onValue={(v) => setDateFormat(v as DateFormat)}
+          className="w-56"
         >
-          <Select
-            value={dateFormat}
-            onChange={(e) => setDateFormat(e.target.value as DateFormat)}
-            className="w-56"
-          >
-            {DATE_FORMATS.map((format) => (
-              <option key={format} value={format}>
-                {format}
-              </option>
-            ))}
-          </Select>
-        </Field>
+          <Options of={DATE_FORMATS} />
+        </SelectField>
         <p className="text-sm text-fg-muted">
           Today: {formatInstantDate(minute)} {formatTime(minute)}
         </p>

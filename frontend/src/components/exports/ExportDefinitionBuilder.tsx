@@ -23,18 +23,23 @@ import {
   type FlowContext,
 } from '../files/fileFlows'
 import { PROJECT } from '../../hooks/useDriveChoice'
-import { Button, ErrorState, Input, Select, Spinner, Stepper } from '../ui'
+import {
+  Button,
+  ErrorState,
+  Input,
+  Select,
+  Spinner,
+  Stepper,
+  Options,
+  Problem,
+} from '../ui'
 import { FilePreviewList } from './FilePreviewList'
 import { FilesStep, OneFolder, Row } from './ExportSteps'
 import { JustTheTable } from './JustTheTable'
 import { levelsFor, pluralize } from '../../utils/exportLevels'
 import { MethodStep, type Method } from './MethodStep'
 
-type StepId = 'what' | 'finish'
-const STEPS: { id: StepId; label: string }[] = [
-  { id: 'what', label: 'What' },
-  { id: 'finish', label: 'Finish' },
-]
+const STEPS = [{ label: 'What' }, { label: 'Finish' }]
 
 /** A saved export of this kind can be offered in the Files menu: one click to the
  * builder, already filled in. */
@@ -101,9 +106,7 @@ export function ExportBuilder({
       initial.tables.length === 1,
   )
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
-  const steps = STEPS
-  const [step, setStep] = useState(run?.preset ? steps.length - 1 : 0)
-  const stepId = steps[Math.min(step, steps.length - 1)].id
+  const [lastStep, setLastStep] = useState(!!run?.preset)
 
   // Saving: the kind of record it starts from, which is the one choice that
   // decides what the rest can be (the folders below are that kind and what is
@@ -138,7 +141,6 @@ export function ExportBuilder({
       ? run.preset!.selection
       : oneTimeSelection(run.context, draft, scopeKinds)
     : previewSelection(draft, attachedTo, schemas)
-  const lastStep = stepId === 'finish'
   // What it would make, worked out on the last step and kept up to date as the
   // choices change there.
   const preview = useExportPreview(selection, lastStep)
@@ -204,13 +206,10 @@ export function ExportBuilder({
 
   return (
     <div className="space-y-8 p-2">
-      <Stepper
-        steps={steps}
-        activeIndex={steps.findIndex((s) => s.id === stepId)}
-      />
+      <Stepper steps={STEPS} activeIndex={lastStep ? 1 : 0} />
 
       <div className="min-h-56 space-y-7 py-2">
-        {stepId === 'what' && (
+        {!lastStep && (
           <>
             {attach && (
               <Row label="Starts from">
@@ -224,20 +223,19 @@ export function ExportBuilder({
                     aria-label="Starts from"
                     size="lg"
                     className="w-full max-w-xl"
-                    onChange={(e) => {
-                      setAttachedTo(e.target.value)
+                    onValue={(v) => {
+                      setAttachedTo(v)
                       // What was ticked belonged to the other tree of folders.
                       setDraft((d) => ({ ...emptyDraft, name: d.name }))
                     }}
                   >
-                    {schemaLevels(schemas.filter((s) => !s.deleted_at)).map(
-                      (l) => (
-                        <option key={l.schema.name} value={l.schema.name}>
-                          {'\u00A0\u00A0'.repeat(l.depth)}
-                          {displayLabel(l.schema.name, l.schema.label)}
-                        </option>
-                      ),
-                    )}
+                    <Options
+                      of={schemaLevels(schemas.filter((s) => !s.deleted_at))}
+                      by={(l) => [
+                        l.schema.name,
+                        `${'\u00A0\u00A0'.repeat(l.depth)}${displayLabel(l.schema.name, l.schema.label)}`,
+                      ]}
+                    />
                   </Select>
                 )}
                 <p className="text-sm text-fg-muted">
@@ -279,7 +277,7 @@ export function ExportBuilder({
               <Row label="Name">
                 <Input
                   value={draft.name}
-                  onChange={(e) => set({ name: e.target.value })}
+                  onValue={(v) => set({ name: v })}
                   placeholder="Contour files, flat"
                   aria-label="Name"
                   size="lg"
@@ -321,11 +319,7 @@ export function ExportBuilder({
               )}
             </Row>
 
-            {save.error != null && (
-              <p role="alert" className="text-sm text-danger">
-                {errorMessage(save.error)}
-              </p>
-            )}
+            <Problem of={save.error} />
           </>
         )}
       </div>
@@ -334,10 +328,8 @@ export function ExportBuilder({
         <Button
           size="lg"
           variant="ghost"
-          onClick={() =>
-            setStep(Math.max(0, steps.findIndex((s) => s.id === stepId) - 1))
-          }
-          disabled={stepId === 'what'}
+          onClick={() => setLastStep(false)}
+          disabled={!lastStep}
         >
           Back
         </Button>
@@ -346,12 +338,9 @@ export function ExportBuilder({
             size="lg"
             variant="primary"
             disabled={noColumns}
-            onClick={() => setStep(steps.findIndex((s) => s.id === stepId) + 1)}
+            onClick={() => setLastStep(true)}
           >
-            Next:{' '}
-            {steps[
-              steps.findIndex((s) => s.id === stepId) + 1
-            ].label.toLowerCase()}
+            Next: finish
           </Button>
         ) : (
           <Button

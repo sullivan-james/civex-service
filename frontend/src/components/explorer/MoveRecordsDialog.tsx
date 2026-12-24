@@ -10,15 +10,12 @@ import { useMovePlan, useMoveRecords } from '../../hooks/useRecords'
 import { errorMessage } from '../../lib/errors'
 import { pluralise } from '../../lib/utils'
 import {
-  Button,
+  FormDialog,
   Field,
   FormError,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  Select,
   Spinner,
+  Options,
+  SelectField,
 } from '../ui'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
 
@@ -95,72 +92,65 @@ export function MoveRecordsDialog({
   }
 
   return (
-    <Modal onClose={onClose} size="md" dismissible={!move.isPending}>
-      <ModalHeader onClose={move.isPending ? undefined : onClose}>
-        Move {pluralise(count, kind.toLowerCase())}
-      </ModalHeader>
-      <ModalBody>
-        <div className="space-y-4">
-          <Field
-            label="To collection"
-            info="Each record goes with everything inside it and keeps its id, values and history. Its files stay where they are stored."
-          >
-            <Select
-              aria-label="To collection"
-              value={target ?? ''}
-              onChange={(e) => {
-                setTo(e.target.value)
-                setParent(undefined)
-              }}
-            >
-              {live.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.name}
-                  {c.name === from ? ' (here)' : ''}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          {holder && (
-            <Field
-              label={`Inside which ${holder.label ?? holder.name}`}
-              required
-              info={`A ${kind} sits inside a ${holder.label ?? holder.name}: choose the one in ${target} it goes in.`}
-            >
-              <RecordSearchPicker
-                key={target}
-                schemaName={holder.name}
-                collection={target ?? undefined}
-                value={parent ?? undefined}
-                onChange={setParent}
-                required
-                aria-label={`Inside which ${holder.label ?? holder.name}`}
-                placeholder={`Search ${holder.label ?? holder.name} records in ${target}…`}
-              />
-            </Field>
-          )}
-          <PlanText
-            loading={plan.isLoading || (plan.isFetching && !plan.data)}
-            error={plan.error}
-            waiting={!body}
-            plan={plan.data}
+    <FormDialog
+      title={<>Move {pluralise(count, kind.toLowerCase())}</>}
+      size="md"
+      onClose={onClose}
+      busy={move.isPending}
+      closable={!move.isPending}
+      className="space-y-4"
+      action={{
+        label: move.isPending
+          ? 'Moving…'
+          : plan.data?.records
+            ? `Move ${plan.data.records.toLocaleString()}`
+            : 'Move',
+        variant: 'default',
+        disabled: !canMove,
+        onClick: confirm,
+      }}
+    >
+      <SelectField
+        label="To collection"
+        info="Each record goes with everything inside it and keeps its id, values and history. Its files stay where they are stored."
+        aria-label="To collection"
+        value={target ?? ''}
+        onValue={(v) => {
+          setTo(v)
+          setParent(undefined)
+        }}
+      >
+        <Options
+          of={live}
+          by={(c) => [c.name, `${c.name}${c.name === from ? ' (here)' : ''}`]}
+        />
+      </SelectField>
+      {holder && (
+        <Field
+          label={`Inside which ${holder.label ?? holder.name}`}
+          required
+          info={`A ${kind} sits inside a ${holder.label ?? holder.name}: choose the one in ${target} it goes in.`}
+        >
+          <RecordSearchPicker
+            key={target}
+            schemaName={holder.name}
+            collection={target ?? undefined}
+            value={parent ?? undefined}
+            onChange={setParent}
+            required
+            aria-label={`Inside which ${holder.label ?? holder.name}`}
+            placeholder={`Search ${holder.label ?? holder.name} records in ${target}…`}
           />
-          <FormError message={move.error ? errorMessage(move.error) : null} />
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose} disabled={move.isPending}>
-          Cancel
-        </Button>
-        <Button onClick={confirm} disabled={!canMove}>
-          {move.isPending
-            ? 'Moving…'
-            : plan.data?.records
-              ? `Move ${plan.data.records.toLocaleString()}`
-              : 'Move'}
-        </Button>
-      </ModalFooter>
-    </Modal>
+        </Field>
+      )}
+      <PlanText
+        loading={plan.isLoading || (plan.isFetching && !plan.data)}
+        error={plan.error}
+        waiting={!body}
+        plan={plan.data}
+      />
+      <FormError message={move.error ? errorMessage(move.error) : null} />
+    </FormDialog>
   )
 }
 

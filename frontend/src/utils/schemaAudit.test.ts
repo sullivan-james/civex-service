@@ -43,7 +43,7 @@ describe('describeAuditEntry — schema', () => {
       makeEntry({ action: 'delete', old_data: { name: 'trial' } }),
     )
     expect(summary.title).toBe('Schema "trial" deleted')
-    expect(summary.detail).toContain('every schemad by it')
+    expect(summary.detail).toContain('every record of it')
   })
 })
 
@@ -99,4 +99,38 @@ describe('describeAuditEntry — field', () => {
     )
     expect(summary.title).toBe('Field "age" removed')
   })
+
+  it('describes a restore', () => {
+    const summary = describeAuditEntry(
+      makeEntry({
+        entity_type: 'field',
+        action: 'restore',
+        new_data: { name: 'age' },
+      }),
+    )
+    expect(summary).toEqual({ title: 'Field "age" restored', detail: null })
+  })
+})
+
+it('describes a collection', () => {
+  const edited = describeAuditEntry(
+    makeEntry({
+      entity_type: 'dataset',
+      action: 'update',
+      old_data: { name: 'north', description: null },
+      new_data: { name: 'north', description: 'Cold' },
+    }),
+  )
+  expect(edited).toEqual({
+    title: 'Collection "north" updated',
+    detail: 'description (none) → "Cold"',
+  })
+  const deleted = describeAuditEntry(
+    makeEntry({
+      entity_type: 'dataset',
+      action: 'delete',
+      old_data: { name: 'north' },
+    }),
+  )
+  expect(deleted.detail).toContain('every record in it')
 })

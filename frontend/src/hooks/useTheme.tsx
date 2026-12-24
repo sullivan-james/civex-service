@@ -5,6 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { keep, kept } from '../utils/kept'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 type ResolvedTheme = 'light' | 'dark'
@@ -18,7 +19,7 @@ function systemTheme(): ResolvedTheme {
 }
 
 function readStoredPreference(): ThemePreference {
-  const stored = localStorage.getItem(STORAGE_KEY)
+  const stored = kept(STORAGE_KEY)
   return stored === 'light' || stored === 'dark' ? stored : 'system'
 }
 
@@ -74,10 +75,7 @@ export function ThemeProvider({
     preference === 'system' ? (systemIsDark ? 'dark' : 'light') : preference
 
   function setPreference(next: ThemePreference) {
-    if (!target) {
-      if (next === 'system') localStorage.removeItem(STORAGE_KEY)
-      else localStorage.setItem(STORAGE_KEY, next)
-    }
+    if (!target) keep(STORAGE_KEY, next === 'system' ? null : next)
     setPreferenceState(next)
   }
 

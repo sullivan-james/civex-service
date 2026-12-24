@@ -1,10 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui'
-import { ThemeProvider } from '../hooks/useTheme'
+import { Route, Routes } from 'react-router'
 import { fakeServer } from '../components/files/testSupport'
 import {
   emptyDraft,
@@ -13,6 +10,8 @@ import {
   type WorkflowDraft,
 } from '../utils/workflowModel'
 import WorkflowPage from './WorkflowPage'
+import { renderIn } from '../test/render'
+import { json } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 beforeAll(() => {
@@ -51,14 +50,11 @@ function open(content: string, url = '/workflows/tidy') {
     // Before '/api/workflows', which would otherwise answer its sub-paths.
     '/api/workflows/secrets': (_b: Record<string, unknown>, method: string) =>
       method === 'GET'
-        ? new Response(
-            JSON.stringify({
-              secrets: [
-                { name: 'OLD_KEY', updated_at: new Date().toISOString() },
-              ],
-            }),
-            { headers: { 'Content-Type': 'application/json' } },
-          )
+        ? json({
+            secrets: [
+              { name: 'OLD_KEY', updated_at: new Date().toISOString() },
+            ],
+          })
         : new Response(null, { status: 204 }),
     '/api/workflows': [
       {
@@ -75,10 +71,7 @@ function open(content: string, url = '/workflows/tidy') {
     ],
     '/api/workflows/tidy': (body: Record<string, unknown>, method: string) => {
       if (method === 'PUT' && body.base_version !== version)
-        return new Response(JSON.stringify({ detail: 'Changed meanwhile.' }), {
-          status: 409,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        return json({ detail: 'Changed meanwhile.' }, 409)
       if (method === 'PATCH' || method === 'PUT') version += 1
       if (method === 'PATCH') {
         const r = readDraft(saved)
@@ -89,28 +82,18 @@ function open(content: string, url = '/workflows/tidy') {
           })
       }
       if (method === 'PUT') saved = body.content as string
-      return new Response(JSON.stringify(detail()), {
-        headers: { 'Content-Type': 'application/json' },
-      })
+      return json(detail())
     },
     '/api/steps': [],
     '/api/schemas': [],
     '/api/collections': [],
     '/api/remote': { serving: false, remote: null },
   })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ThemeProvider>
-        <ToastProvider>
-          <MemoryRouter initialEntries={[url]}>
-            <Routes>
-              <Route path="/workflows/:stem/*" element={<WorkflowPage />} />
-            </Routes>
-          </MemoryRouter>
-        </ToastProvider>
-      </ThemeProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <Routes>
+      <Route path="/workflows/:stem/*" element={<WorkflowPage />} />
+    </Routes>,
+    { at: url, theme: true },
   )
   return {
     calls,

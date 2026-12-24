@@ -387,7 +387,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     from civex.services.index_jobs import index_jobs
     from civex.services.sync_jobs import sync_jobs
 
-    jobs.ensure_worker()  # picks up anything a restart left waiting
+    jobs.ensure_running()  # picks up anything a restart left waiting
     sync_jobs.ensure_worker()  # idles unless the project follows an authority
     history_jobs.ensure_running()  # converts history from before deltas, if any
     thinning_jobs.ensure_running()  # drops old changes' values, daily
@@ -504,7 +504,8 @@ def api_routers(
         (store.router, features_.VOLUMES),
         (bucket.router, features_.STORE_ADMIN),
         (sync_peer.router, None),
-        (remote.router, None),
+        (remote.following, None),
+        (remote.devices, None),
         (transfers.router, features_.VOLUMES),
         (db.router, features_.DB_ADMIN),
         (health.router, None),

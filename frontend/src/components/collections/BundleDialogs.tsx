@@ -4,17 +4,7 @@ import { bundleApi, type BundleImportResult } from '../../api/bundle'
 import { errorMessage } from '../../lib/errors'
 import { pluralise } from '../../lib/utils'
 import { formatBytes } from '../../utils/restrictions'
-import {
-  Button,
-  CheckRow,
-  FormError,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  Spinner,
-  useToast,
-} from '../ui'
+import { FormDialog, CheckRow, FormError, Spinner, useToast } from '../ui'
 import { useSaveChoice } from '../files/SaveToDrive'
 import { saveCopy } from '../files/fileFlows'
 
@@ -48,50 +38,49 @@ export function ExportBundleDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal onClose={onClose} size="sm">
-      <ModalHeader onClose={onClose}>Copy to another project</ModalHeader>
-      <ModalBody>
-        <div className="space-y-3 text-sm">
-          {plan.error ? (
-            <FormError message={errorMessage(plan.error)} />
-          ) : !p ? (
-            <p className="flex items-center gap-2 text-fg-muted">
-              <Spinner /> Counting…
-            </p>
-          ) : (
-            <dl className="space-y-1" data-testid="bundle-plan">
-              <Row label="Schemas" value={p.schemas} />
-              <Row label="Collections" value={p.collections.length} />
-              <Row label="Records" value={p.records} />
-              <Row label="Workflows" value={p.workflows} />
-            </dl>
-          )}
-          <CheckRow
-            checked={files}
-            onChange={setFiles}
-            title="Include the files"
-            description={
-              p
-                ? `${pluralise(p.files, 'stored file')}, ${formatBytes(p.file_bytes)}. Without them the records still name their files, and the files can be sent later.`
-                : 'The stored files the records cite.'
-            }
-          />
-          {p && files && p.files_unreachable > 0 && (
-            <p className="text-attention" role="alert">
-              {pluralise(p.files_unreachable, 'file')} on a drive that
-              can&apos;t be reached now will be left out.
-            </p>
-          )}
-          {save.picker}
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={!p || save.blocked} onClick={go}>
-          {save.how === 'folder' ? 'Save' : 'Download'}
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title="Copy to another project"
+      size="sm"
+      onClose={onClose}
+      className="space-y-3 text-sm"
+      action={{
+        label: save.how === 'folder' ? 'Save' : 'Download',
+        disabled: !p || save.blocked,
+        onClick: go,
+      }}
+    >
+      {plan.error ? (
+        <FormError message={errorMessage(plan.error)} />
+      ) : !p ? (
+        <p className="flex items-center gap-2 text-fg-muted">
+          <Spinner /> Counting…
+        </p>
+      ) : (
+        <dl className="space-y-1" data-testid="bundle-plan">
+          <Row label="Schemas" value={p.schemas} />
+          <Row label="Collections" value={p.collections.length} />
+          <Row label="Records" value={p.records} />
+          <Row label="Workflows" value={p.workflows} />
+        </dl>
+      )}
+      <CheckRow
+        checked={files}
+        onChange={setFiles}
+        title="Include the files"
+        description={
+          p
+            ? `${pluralise(p.files, 'stored file')}, ${formatBytes(p.file_bytes)}. Without them the records still name their files, and the files can be sent later.`
+            : 'The stored files the records cite.'
+        }
+      />
+      {p && files && p.files_unreachable > 0 && (
+        <p className="text-attention" role="alert">
+          {pluralise(p.files_unreachable, 'file')} on a drive that can&apos;t be
+          reached now will be left out.
+        </p>
+      )}
+      {save.picker}
+    </FormDialog>
   )
 }
 
@@ -114,55 +103,53 @@ export function BundleImportResultModal({
 }) {
   const and = (n: number, what: string) => (n ? `, ${n} ${what}` : '')
   return (
-    <Modal onClose={onClose} size="sm">
-      <ModalHeader onClose={onClose}>Brought in</ModalHeader>
-      <ModalBody>
-        <dl className="text-sm space-y-1">
-          <Row
-            label="Schemas"
-            value={`${result.schemas_new} new${and(result.schemas_existing.length, 'already here')}`}
-          />
-          <Row
-            label="Collections"
-            value={`${result.collections_new} new${and(result.collections_existing.length, 'already here')}`}
-          />
-          <Row
-            label="Records"
-            value={`${result.records_added} added${and(result.records_existing, 'already here')}${and(result.records_skipped, 'skipped')}`}
-          />
-          <Row
-            label="Files"
-            value={`${result.files_added} added${and(result.files_missing, 'not in the copy or here')}${and(result.files_refused, 'refused')}`}
-          />
-          <Row label="Workflows" value={result.workflows} />
-        </dl>
-        {result.skipped.length > 0 && (
-          <ul className="mt-3 text-sm text-attention space-y-1" role="alert">
-            {result.skipped.slice(0, 10).map((s) => (
-              <li key={s.id}>
-                Record {s.id.slice(0, 8)}: {s.reason}
-              </li>
-            ))}
-            {result.records_skipped > 10 && (
-              <li>…and {result.records_skipped - 10} more.</li>
-            )}
-          </ul>
-        )}
-        {result.members_skipped.length > 0 && (
-          <ul className="mt-3 text-sm text-attention space-y-1">
-            {result.members_skipped.map((s) => (
-              <li key={s.id}>
-                {s.id}: {s.reason}
-              </li>
-            ))}
-          </ul>
-        )}
-      </ModalBody>
-      <ModalFooter>
-        <Button variant="primary" onClick={onClose}>
-          Done
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title="Brought in"
+      size="sm"
+      onClose={onClose}
+      cancel="Done"
+      cancelVariant="primary"
+    >
+      <dl className="text-sm space-y-1">
+        <Row
+          label="Schemas"
+          value={`${result.schemas_new} new${and(result.schemas_existing.length, 'already here')}`}
+        />
+        <Row
+          label="Collections"
+          value={`${result.collections_new} new${and(result.collections_existing.length, 'already here')}`}
+        />
+        <Row
+          label="Records"
+          value={`${result.records_added} added${and(result.records_existing, 'already here')}${and(result.records_skipped, 'skipped')}`}
+        />
+        <Row
+          label="Files"
+          value={`${result.files_added} added${and(result.files_missing, 'not in the copy or here')}${and(result.files_refused, 'refused')}`}
+        />
+        <Row label="Workflows" value={result.workflows} />
+      </dl>
+      {result.skipped.length > 0 && (
+        <ul className="mt-3 text-sm text-attention space-y-1" role="alert">
+          {result.skipped.slice(0, 10).map((s) => (
+            <li key={s.id}>
+              Record {s.id.slice(0, 8)}: {s.reason}
+            </li>
+          ))}
+          {result.records_skipped > 10 && (
+            <li>…and {result.records_skipped - 10} more.</li>
+          )}
+        </ul>
+      )}
+      {result.members_skipped.length > 0 && (
+        <ul className="mt-3 text-sm text-attention space-y-1">
+          {result.members_skipped.map((s) => (
+            <li key={s.id}>
+              {s.id}: {s.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+    </FormDialog>
   )
 }

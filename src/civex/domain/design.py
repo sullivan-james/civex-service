@@ -40,6 +40,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from civex.domain import units
+from civex.domain.dtos import SchemaDTO
 from civex.domain.field_descriptors import FIELD_TYPES, restriction_keys
 
 Design = dict[str, Any]
@@ -81,17 +82,8 @@ RESTRICTION_RULES: dict[str, RestrictionRule] = {
     "decimals": "neutral",
 }
 
-_FIELD_ATTRS = (
-    "label",
-    "description",
-    "term",
-    "default_value",
-    "required",
-    "restrictions",
-)
 _SCHEMA_DISPLAY = ("label", "description", "term", "display_template", "charts")
 _COLLECTION_SAFE = ("description",)
-_COLLECTION_HARMFUL = ("scope", "timezone")
 
 
 @dataclass
@@ -646,3 +638,36 @@ def unclassified_restrictions() -> set[str]:
     for keys in restriction_keys().values():
         every |= keys
     return every - set(RESTRICTION_RULES)
+
+
+def schemas_written(schemas: list[SchemaDTO]) -> list[dict[str, Any]]:
+    """Kinds as a design and a bundle hold them, with ids."""
+    names = {s.id: s.name for s in schemas}
+    return [
+        {
+            "id": str(s.id),
+            "name": s.name,
+            "label": s.label,
+            "description": s.description,
+            "term": s.term,
+            "parent": names.get(s.parent_id) if s.parent_id else None,
+            "display_template": s.display_template,
+            "unique_keys": s.unique_key_names,
+            "charts": s.charts,
+            "fields": [
+                {
+                    "id": str(f.id),
+                    "name": f.name,
+                    "label": f.label,
+                    "description": f.description,
+                    "term": f.term,
+                    "type": f.dtype,
+                    "required": f.required,
+                    "restrictions": f.restrictions,
+                    "default_value": f.default_value,
+                }
+                for f in s.fields
+            ],
+        }
+        for s in schemas
+    ]

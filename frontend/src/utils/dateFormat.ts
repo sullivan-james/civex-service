@@ -12,6 +12,7 @@
  * month (`2019-06`) or a day (`2019-06-14`), and are written at the
  * precision they have.
  */
+import { keep, kept } from './kept'
 import { isValidPartialDate, precisionOf, type Precision } from './partialDates'
 
 export const DATE_FORMATS = [
@@ -24,7 +25,6 @@ export type DateFormat = (typeof DATE_FORMATS)[number]
 export const DEFAULT_DATE_FORMAT: DateFormat = 'DD/MM/YYYY'
 
 const STORAGE_KEY = 'civex-date-format'
-const CHANGE_EVENT = 'civex-date-format'
 
 function isDateFormat(value: unknown): value is DateFormat {
   return (DATE_FORMATS as readonly unknown[]).includes(value)
@@ -33,33 +33,14 @@ function isDateFormat(value: unknown): value is DateFormat {
 /** The chosen pattern (the default when none is chosen or storage is
  * blocked). */
 export function getDateFormat(): DateFormat {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    return isDateFormat(stored) ? stored : DEFAULT_DATE_FORMAT
-  } catch {
-    return DEFAULT_DATE_FORMAT
-  }
+  const stored = kept(STORAGE_KEY)
+  return isDateFormat(stored) ? stored : DEFAULT_DATE_FORMAT
 }
 
 /** Choose a pattern; every date on screen follows at once
  * (`hooks/useDateFormat` re-renders the app). */
 export function setDateFormat(format: DateFormat) {
-  try {
-    if (format === DEFAULT_DATE_FORMAT) localStorage.removeItem(STORAGE_KEY)
-    else localStorage.setItem(STORAGE_KEY, format)
-  } catch {
-    // Storage blocked: the choice lasts this page only.
-  }
-  window.dispatchEvent(new Event(CHANGE_EVENT))
-}
-
-export function subscribeDateFormat(onChange: () => void) {
-  window.addEventListener(CHANGE_EVENT, onChange)
-  window.addEventListener('storage', onChange)
-  return () => {
-    window.removeEventListener(CHANGE_EVENT, onChange)
-    window.removeEventListener('storage', onChange)
-  }
+  keep(STORAGE_KEY, format === DEFAULT_DATE_FORMAT ? null : format)
 }
 
 const MONTHS = [

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Link, MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui/ToastProvider'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { Link, Route, Routes } from 'react-router'
 import { fakeServer } from '../components/files/testSupport'
 import type { Citation } from '../api/citation'
 import ReleaseCitationPage from './ReleaseCitationPage'
+import { renderIn } from '../test/render'
+import { json } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -45,30 +45,21 @@ function renderAt(url: string) {
       licences: {},
     },
     '/api/releases/v1': (_b: Record<string, unknown>, m: string) =>
-      new Response(
-        JSON.stringify(release('v1', m === 'PATCH' ? 'Saved' : 'One')),
-        {
-          headers: { 'content-type': 'application/json' },
-        },
-      ),
+      json(release('v1', m === 'PATCH' ? 'Saved' : 'One')),
     '/api/releases/v2': release('v2', 'Two'),
   })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <Link to="/releases/v1/citation">to v1</Link>
-          <Link to="/releases/v2/citation">to v2</Link>
-          <Routes>
-            <Route
-              path="/releases/:name/citation"
-              element={<ReleaseCitationPage />}
-            />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <>
+      <Link to="/releases/v1/citation">to v1</Link>
+      <Link to="/releases/v2/citation">to v2</Link>
+      <Routes>
+        <Route
+          path="/releases/:name/citation"
+          element={<ReleaseCitationPage />}
+        />
+      </Routes>
+    </>,
+    { at: url },
   )
   return calls
 }

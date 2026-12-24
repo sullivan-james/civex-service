@@ -1,3 +1,4 @@
+import { KEEP, useAsked } from './useAsked'
 import {
   keepPreviousData,
   useQuery,
@@ -29,8 +30,9 @@ import { offeredNow } from './useFeatures'
 import { withProgress } from '../components/files/fileFlows'
 import { useToast } from '../components/ui/ToastProvider'
 import { errorMessage } from '../lib/errors'
-import { invalidateRecordNames } from './useRecordName'
 import { livePoll } from './useLiveUpdates'
+import { refreshKeys, useToldAction, useUndo } from './useAction'
+import { countOf } from '../lib/utils'
 
 /**
  * Applies `updater` to every cached record matching `recordId` — the single
@@ -84,22 +86,6 @@ export function useRecords(
   })
 }
 
-/** Whether *any* record of this schema exists, anywhere — not scoped to a
- * collection (schemas aren't dataset-scoped; the same schema's records can
- * live in different collections). Used for "is there a parent to pick from
- * yet" checks that need an answer before a collection is necessarily known
- * (e.g. the import wizard entered from a schema page). Mirrors
- * `RecordSearchPicker`'s own global `searchBySchema` call, just without a
- * search term and capped to 1 result. */
-export function useHasSchemaRecords(schemaName: string | null | undefined) {
-  const { data } = useQuery({
-    queryKey: ['records-exist', schemaName],
-    queryFn: () => recordsApi.searchBySchema(schemaName!, undefined, 1),
-    enabled: !!schemaName,
-  })
-  return (data?.length ?? 0) > 0
-}
-
 /** One page of records -- of a collection, or (no `datasetName`, a
  * `schemaName`) of a schema across every collection, or (`allKinds`, no
  * `schemaName`) of every kind. The same query either way, so the explorer
@@ -132,9 +118,8 @@ export function useRecordPage(
   })
 }
 
-/** Matching records per schema (optionally scoped to one record's
- * descendants via `params.within`). */
-/** Records per schema in a collection; `null` counts every collection, and
+/** Records per schema in a collection (or beneath one record, `params.within`),
+ * of those that match; `null` counts every collection, and
  * '' waits (the collection isn't known yet). */
 export function useRecordCounts(
   datasetName: string | null,
@@ -147,55 +132,33 @@ export function useRecordCounts(
   })
 }
 
+/** The listed records' locations, for the explorer's map. */
+export const useRecordPoints = (body: PointsRequest | null) =>
+  useAsked(['records', 'points'], body, recordsApi.points, KEEP)
+
 /** A summary of the records a query lists (`null` waits). Keyed under
  * `records`, so any record edit refreshes it. */
-/** The listed records' locations, for the explorer's map. */
-export function useRecordPoints(body: PointsRequest | null) {
-  return useQuery({
-    queryKey: ['records', 'points', body],
-    queryFn: () => recordsApi.points(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
-
-export function useRecordSummary(body: SummaryRequest | null) {
-  return useQuery({
-    queryKey: ['records', 'summary', body],
-    queryFn: () => recordsApi.summary(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useRecordSummary = (body: SummaryRequest | null) =>
+  useAsked(['records', 'summary'], body, recordsApi.summary, KEEP)
 
 /** What needs a look in the records a query lists (`null`: not asked). */
-export function useRecordQuality(body: RecordSelectionBody | null) {
-  return useQuery({
-    queryKey: ['records', 'quality', body],
-    queryFn: () => recordsApi.quality(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useRecordQuality = (body: RecordSelectionBody | null) =>
+  useAsked(['records', 'quality'], body, recordsApi.quality, KEEP)
 
 /** The records with one issue, a page at a time (`null`: none chosen). */
-export function useQualityRecords(body: QualityRecordsRequest | null) {
-  return useQuery({
-    queryKey: ['records', 'quality', 'records', body],
-    queryFn: () => recordsApi.qualityRecords(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useQualityRecords = (body: QualityRecordsRequest | null) =>
+  useAsked(
+    ['records', 'quality', 'records'],
+    body,
+    recordsApi.qualityRecords,
+    KEEP,
+  )
 
-export function useRecord(
+export const useRecord = (
   id: string | null | undefined,
   refetchInterval?: number | false,
-) {
-  return useQuery({
-    queryKey: ['record', id],
-    queryFn: () => recordsApi.get(id!),
-    enabled: !!id,
+) =>
+  useAsked(['record'], id, recordsApi.get, {
     refetchInterval: (query) => {
       const error = query.state.error
       // Confirmed gone -- polling on a schedule won't make it reappear,
@@ -204,7 +167,6 @@ export function useRecord(
       return refetchInterval ? livePoll(refetchInterval) : false
     },
   })
-}
 
 /** Under `records` so any record edit refreshes the counts. */
 export function useReferrers(id: string) {
@@ -214,30 +176,35 @@ export function useReferrers(id: string) {
   })
 }
 
+/** What the drives hold. */
+const STORED = [
+  ['store', 'volumes'],
+  ['store', 'collection'],
+]
+
 type CreateBody = Parameters<typeof recordsApi.create>[1]
 
 /** Creates a record; with `files` (chosen before it existed), the record and
  * its files go as one request, kept together or not at all. */
-export function useCreateRecord(datasetName: string) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: ({ files, ...body }: CreateBody & { files?: FileUpload[] }) =>
+export const useCreateRecord = (datasetName: string) =>
+  useToldAction(
+    ({ files, ...body }: CreateBody & { files?: FileUpload[] }) =>
       files?.length
         ? recordsApi.createWithFiles(datasetName, body, files)
         : recordsApi.create(datasetName, body),
-    onSuccess: (created) => {
-      qc.invalidateQueries({ queryKey: ['records', datasetName] })
-      qc.invalidateQueries({ queryKey: ['record-counts', datasetName] })
-      qc.invalidateQueries({ queryKey: ['collections'] })
-      qc.invalidateQueries({ queryKey: ['jobs'] })
-      // A file attached changes what the drives hold.
-      qc.invalidateQueries({ queryKey: ['store', 'volumes'] })
-      qc.invalidateQueries({ queryKey: ['store', 'collection'] })
-      toast.success(`Record "${created.natural_name ?? created.id}" created`)
+    {
+      stale: [
+        ['records', datasetName],
+        ['record-counts', datasetName],
+        'collections',
+        'jobs',
+        // A file attached changes what the drives hold.
+        ...STORED,
+      ],
+      said: (created) =>
+        `Record "${created.natural_name ?? created.id}" created`,
     },
-  })
-}
+  )
 
 /** A record edit: only the fields changed (`null` clears one), and what each
  * held when the edit began, so a change someone else made since to one of
@@ -293,13 +260,13 @@ export function useUpdateRecord({ quiet = false }: { quiet?: boolean } = {}) {
  * lists (its natural name, reference labels in rows), its history, what the
  * drives hold, and the runs it may have started. */
 function settleRecordCaches(qc: QueryClient, id: string) {
-  qc.invalidateQueries({ queryKey: ['record', id] })
-  qc.invalidateQueries({ queryKey: ['records'] })
-  qc.invalidateQueries({ queryKey: ['record-audit', id] })
-  qc.invalidateQueries({ queryKey: ['store', 'volumes'] })
-  qc.invalidateQueries({ queryKey: ['store', 'collection'] })
-  qc.invalidateQueries({ queryKey: ['jobs'] })
-  invalidateRecordNames(qc)
+  void refreshKeys(qc, [
+    ['record', id],
+    'records',
+    ...STORED,
+    'jobs',
+    'record-name',
+  ])
 }
 
 /** The record page's `FileSaver`: a file chosen in a field is stored and the
@@ -342,224 +309,134 @@ export function useRecordFileSaver(recordId: string): FileSaver {
 
 /** After a failure part way: what was done stays done, so every list may have
  * changed. */
-function refreshAfterFailure(qc: QueryClient) {
-  for (const key of [
+const PART_DONE = {
+  staleOnError: [
     'records',
     'record',
     'record-counts',
     'collections',
-    'records-deleted',
-    'trash',
-  ])
-    qc.invalidateQueries({ queryKey: [key] })
-  invalidateRecordNames(qc)
+    'record-name',
+  ],
+  toastErrors: true,
 }
 
-const records = (n: number) =>
-  `${n.toLocaleString()} record${n === 1 ? '' : 's'}`
+/** What changes when records of a collection go or come back. */
+const recordsOf = (datasetName: string) => [
+  ['records', datasetName],
+  ['record-counts', datasetName],
+  'collections',
+]
 
 /** What a delete of many records did, or how far it got before it was stopped
  * (what is deleted stays deleted). */
 function deletedMessage(result: DeleteManyResult): string {
-  const n = records(result.records)
+  const n = countOf(result.records, 'record')
   if (result.problem) return `Stopped. ${n} deleted. ${result.problem}`
   return result.stopped ? `Stopped. ${n} deleted.` : `${n} deleted`
 }
 
 export function useDeleteRecord(datasetName: string) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (vars: { id: string; undo?: () => Promise<unknown> }) =>
-      withProgress('Deleting records…', (pid) =>
-        recordsApi.delete(vars.id, pid),
-      ),
-    onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ['records', datasetName] })
-      qc.invalidateQueries({ queryKey: ['record-counts', datasetName] })
-      qc.invalidateQueries({ queryKey: ['collections'] })
-      qc.invalidateQueries({ queryKey: ['records-deleted'] })
-      qc.invalidateQueries({ queryKey: ['trash'] })
-      invalidateRecordNames(qc)
-      qc.invalidateQueries({ queryKey: ['record-audit', vars.id] })
-      toast.success('Record moved to Recently Deleted', {
-        action: vars.undo
-          ? {
-              label: 'Undo',
-              onClick: () => {
-                vars.undo!().then(
-                  () => {
-                    qc.invalidateQueries({ queryKey: ['records', datasetName] })
-                    qc.invalidateQueries({
-                      queryKey: ['record-counts', datasetName],
-                    })
-                    qc.invalidateQueries({ queryKey: ['collections'] })
-                    qc.invalidateQueries({ queryKey: ['records-deleted'] })
-                    qc.invalidateQueries({ queryKey: ['trash'] })
-                    invalidateRecordNames(qc)
-                    toast.success('Record restored')
-                  },
-                  (err) => toast.error(errorMessage(err)),
-                )
-              },
-            }
-          : undefined,
-      })
+  const stale = [...recordsOf(datasetName), 'record-name']
+  const undone = useUndo(stale)
+  return useToldAction(
+    (v: { id: string; undo?: () => Promise<unknown> }) =>
+      withProgress('Deleting records…', (pid) => recordsApi.delete(v.id, pid)),
+    {
+      stale,
+      said: (_, { undo }) => [
+        'Record moved to Recently Deleted',
+        undone(undo, 'Record restored'),
+      ],
+      ...PART_DONE,
     },
-    onError: (err) => {
-      refreshAfterFailure(qc)
-      toast.error(errorMessage(err))
-    },
-  })
+  )
 }
 
-export function useDeletedRecords(datasetName?: string) {
-  return useQuery({
-    queryKey: ['records-deleted', datasetName],
-    queryFn: () => recordsApi.listDeleted(datasetName),
-  })
-}
-
-export function usePurgeRecord() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (id: string) =>
+export const usePurgeRecord = () =>
+  useToldAction(
+    (id: string) =>
       withProgress(
         'Deleting records for good…',
         (pid) => recordsApi.purge(id, pid),
         true,
       ),
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ['records-deleted'] })
-      qc.invalidateQueries({ queryKey: ['trash'] })
-      invalidateRecordNames(qc)
-      if (result?.stopped)
-        toast.success(
-          `Stopped. ${records(result.purged)} deleted.${result.problem ? ` ${result.problem}` : ''}`,
-        )
-      else toast.success('Record permanently deleted')
+    {
+      stale: ['record-name'],
+      said: (result) =>
+        result?.stopped
+          ? `Stopped. ${countOf(result.purged, 'record')} deleted.${result.problem ? ` ${result.problem}` : ''}`
+          : 'Record permanently deleted',
+      ...PART_DONE,
     },
-    onError: (err) => {
-      refreshAfterFailure(qc)
-      toast.error(errorMessage(err))
-    },
-  })
-}
+  )
 
-export function useDeleteManyRecords(datasetName: string) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (ids: string[]) =>
+export const useDeleteManyRecords = (datasetName: string) =>
+  useToldAction(
+    (ids: string[]) =>
       withProgress(
         'Deleting records…',
         (pid) => recordsApi.deleteMany(ids, pid),
         true,
       ),
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ['records', datasetName] })
-      qc.invalidateQueries({ queryKey: ['record-counts', datasetName] })
-      qc.invalidateQueries({ queryKey: ['collections'] })
-      qc.invalidateQueries({ queryKey: ['records-deleted'] })
-      toast.success(deletedMessage(result))
-    },
-    onError: (err) => {
-      refreshAfterFailure(qc)
-      toast.error(errorMessage(err))
-    },
-  })
-}
+    { stale: recordsOf(datasetName), said: deletedMessage, ...PART_DONE },
+  )
 
 /** Deletes everything `params` matches -- "select all N matching". */
-export function useDeleteMatchingRecords(datasetName: string) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (params: RecordQueryParams) =>
+export const useDeleteMatchingRecords = (datasetName: string) =>
+  useToldAction(
+    (params: RecordQueryParams) =>
       withProgress(
         'Deleting records…',
         (pid) => recordsApi.deleteMatching(datasetName, params, pid),
         true,
       ),
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ['records', datasetName] })
-      qc.invalidateQueries({ queryKey: ['record-counts', datasetName] })
-      qc.invalidateQueries({ queryKey: ['collections'] })
-      qc.invalidateQueries({ queryKey: ['records-deleted'] })
-      toast.success(deletedMessage(result))
-    },
-    onError: (err) => {
-      refreshAfterFailure(qc)
-      toast.error(errorMessage(err))
-    },
-  })
-}
+    { stale: recordsOf(datasetName), said: deletedMessage, ...PART_DONE },
+  )
 
 /** What a move would do, worked out by the server as the choices change;
  * nothing is asked while `body` is null (the choices are incomplete). */
-export function useMovePlan(body: MoveRecordsRequest | null) {
-  return useQuery({
-    queryKey: ['record-move-plan', body],
-    queryFn: () => recordsApi.movePlan(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useMovePlan = (body: MoveRecordsRequest | null) =>
+  useAsked(['record-move-plan'], body, recordsApi.movePlan, KEEP)
 
 /** What deleting a selection would take and how to confirm it (null waits). */
-export function useDeletePreview(
+export const useDeletePreview = (
   body: RecordSelectionBody | null,
   progressId?: string,
-) {
-  return useQuery({
-    queryKey: ['record-delete-preview', body],
-    queryFn: () => recordsApi.deletePreview(body!, progressId),
-    enabled: body !== null,
-  })
-}
+) =>
+  useAsked(['record-delete-preview'], body, (body) =>
+    recordsApi.deletePreview(body, progressId),
+  )
 
 /** What a bulk edit would do, asked again as the choices change (null waits). */
-export function useBulkEditPlan(body: BulkEditRequest | null) {
-  return useQuery({
-    queryKey: ['record-bulk-edit-plan', body],
-    queryFn: () => recordsApi.bulkEditPlan(body!),
-    enabled: body !== null,
-    placeholderData: keepPreviousData,
-  })
-}
+export const useBulkEditPlan = (body: BulkEditRequest | null) =>
+  useAsked(['record-bulk-edit-plan'], body, recordsApi.bulkEditPlan, KEEP)
 
 /** Moves records to another collection (or inside another record). Every
  * list of records may have changed: the ones they left, the ones they
  * joined, and the counts of both. */
-export function useMoveRecords() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (body: MoveRecordsRequest) =>
+export const useMoveRecords = () =>
+  useToldAction(
+    (body: MoveRecordsRequest) =>
       withProgress(
         'Moving records…',
         (pid) => recordsApi.move(body, pid),
         true,
       ),
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ['records'] })
-      qc.invalidateQueries({ queryKey: ['record'] })
-      qc.invalidateQueries({ queryKey: ['record-counts'] })
-      qc.invalidateQueries({ queryKey: ['collections'] })
-      qc.invalidateQueries({ queryKey: ['record-move-plan'] })
-      toast.success(
+    {
+      stale: [
+        'records',
+        'record',
+        'record-counts',
+        'collections',
+        'record-move-plan',
+      ],
+      said: (result) =>
         result.stopped
-          ? `Stopped. ${records(result.records)} moved.${result.problem ? ` ${result.problem}` : ''}`
-          : `${records(result.records)} moved to ${result.collection}`,
-      )
+          ? `Stopped. ${countOf(result.records, 'record')} moved.${result.problem ? ` ${result.problem}` : ''}`
+          : `${countOf(result.records, 'record')} moved to ${result.collection}`,
+      ...PART_DONE,
     },
-    onError: (err) => {
-      refreshAfterFailure(qc)
-      toast.error(errorMessage(err))
-    },
-  })
-}
+  )
 
 /** The fields a refused record edit clashed on, with what each holds now
  * (someone else changed them since the edit began); null for any other

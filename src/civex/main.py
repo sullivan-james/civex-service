@@ -32,9 +32,11 @@ from civex.cli.init import init
 from civex.cli.license import license_cmd
 from civex.cli.resolve import resolve
 from civex.cli.update import update
+from civex.cli.utils import CivexGroup
 
 app = typer.Typer(
     name="civex",
+    cls=CivexGroup,
     help="Research data management system",
     no_args_is_help=True,
     rich_markup_mode="rich",

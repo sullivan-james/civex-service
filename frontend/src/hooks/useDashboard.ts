@@ -1,13 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   dashboardApi,
   type CardRecords,
   type DashboardCard,
 } from '../api/dashboard'
 import type { Chart } from '../api/schemas'
-import { useToast } from '../components/ui/ToastProvider'
-import { errorMessage } from '../lib/errors'
 import { newChartId, storedChart } from '../utils/charts'
+import { useAction, useToldAction } from './useAction'
 
 /** The Analytics page's cards, shared by everyone in the project. */
 export function useDashboard() {
@@ -15,13 +14,8 @@ export function useDashboard() {
 }
 
 /** Save the page's cards (the whole list, in order). */
-export function useSaveDashboard() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (cards: DashboardCard[]) => dashboardApi.save(cards),
-    onSuccess: (page) => qc.setQueryData(['dashboard'], page),
-  })
-}
+export const useSaveDashboard = () =>
+  useAction(dashboardApi.save, { answers: ['dashboard'] })
 
 /** A card as it is saved: what the page keeps, without what it shows. */
 export function storedCard(card: DashboardCard): DashboardCard {
@@ -42,32 +36,18 @@ export function storedCard(card: DashboardCard): DashboardCard {
 
 /** **Add to Analytics page**: put a chart, with the records it counts now,
  * at the end of the page (read fresh, so nobody else's edit is lost). */
-export function useAddToAnalytics() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: async (card: {
-      chart: Chart
-      title: string
-      records: CardRecords
-    }) => {
+export const useAddToAnalytics = () =>
+  useToldAction(
+    async (card: { chart: Chart; title: string; records: CardRecords }) => {
       const page = await dashboardApi.get()
       return dashboardApi.save([
         ...page.cards.map(storedCard),
-        storedCard({
-          id: newChartId(),
-          kind: 'chart',
-          size: 'small',
-          title: card.title,
-          chart: card.chart,
-          records: card.records,
-        }),
+        storedCard({ id: newChartId(), kind: 'chart', size: 'small', ...card }),
       ])
     },
-    onSuccess: (page) => {
-      qc.setQueryData(['dashboard'], page)
-      toast.success('Added to Analytics')
+    {
+      answers: ['dashboard'],
+      said: 'Added to Analytics',
+      toastErrors: true,
     },
-    onError: (e) => toast.error(errorMessage(e)),
-  })
-}
+  )

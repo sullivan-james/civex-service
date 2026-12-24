@@ -1,16 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastProvider } from '../../ui/ToastProvider'
-import { MemoryRouter } from 'react-router'
 import StorageSettings from './StorageSettings'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../../test/render'
+import { json, onFetch } from '../../../test/server'
 
 const GB = 1024 ** 3
 const volume = (name: string, over: Record<string, unknown> = {}) => ({
@@ -47,50 +40,35 @@ beforeEach(() => {
   volumes = [volume('default'), volume('archive')]
   transfers = []
   spreads = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const p = new URL(String(input), 'http://x').pathname
-      // The Tasks tab also lists exports and the saved filters they start from.
-      if (p === '/api/file-access/exports' || p === '/api/views')
-        return json([])
-      const method = init?.method ?? 'GET'
-      if (p === '/api/store/volumes') return json(volumes)
-      if (p === '/api/store/placement') return json([])
-      if (p === '/api/store/transfers' && method === 'GET')
-        return json(transfers)
-      if (p === '/api/store/collections') return json(spreads)
-      if (p === '/api/collections')
-        return json([
-          {
-            id: 'c1',
-            name: 'study',
-            description: null,
-            timezone: null,
-            record_count: 5,
-            deleted_at: null,
-            scope: 'local',
-            schemas: [],
-          },
-        ])
-      if (p === '/api/settings/ui') return json({ show_advanced: false })
-      return json({})
-    }),
-  )
+  onFetch(({ pathname: p }, init) => {
+    // The Tasks tab also lists exports and the saved filters they start from.
+    if (p === '/api/file-access/exports' || p === '/api/views') return json([])
+    const method = init?.method ?? 'GET'
+    if (p === '/api/store/volumes') return json(volumes)
+    if (p === '/api/store/placement') return json([])
+    if (p === '/api/store/transfers' && method === 'GET') return json(transfers)
+    if (p === '/api/store/collections') return json(spreads)
+    if (p === '/api/collections')
+      return json([
+        {
+          id: 'c1',
+          name: 'study',
+          description: null,
+          timezone: null,
+          record_count: 5,
+          deleted_at: null,
+          scope: 'local',
+          schemas: [],
+        },
+      ])
+    if (p === '/api/settings/ui') return json({ show_advanced: false })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
 function renderAt(url = '/settings/storage') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <StorageSettings />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<StorageSettings />, { at: url })
 }
 
 const running = {

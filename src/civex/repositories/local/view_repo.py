@@ -61,30 +61,15 @@ class LocalViewRepository:
         self._s.flush()
         return _to_dto(row)
 
-    _SENTINEL = object()
-
-    def update(
-        self,
-        id: uuid.UUID,
-        name: str | None,
-        columns=_SENTINEL,
-        filter_tree=_SENTINEL,
-        sort=_SENTINEL,
-        files_layout=_SENTINEL,
-    ) -> ViewDTO:
+    def update(self, id: uuid.UUID, name: str | None = None, **values: Any) -> ViewDTO:
+        """Set what is given (`columns`, `filter_tree`, `sort`, `files_layout`)."""
         row = self._s.query(View).filter_by(id=id).first()
         if row is None:
             raise NotFoundError(f"View '{id}' not found")
         if name is not None:
             row.name = name
-        if columns is not self._SENTINEL:
-            row.columns = columns
-        if filter_tree is not self._SENTINEL:
-            row.filter_tree = filter_tree
-        if sort is not self._SENTINEL:
-            row.sort = sort
-        if files_layout is not self._SENTINEL:
-            row.files_layout = files_layout
+        for column, value in values.items():
+            setattr(row, column, value)
         self._s.flush()
         return _to_dto(row)
 

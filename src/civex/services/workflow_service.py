@@ -28,6 +28,7 @@ from civex.workflows.definition import (
     WorkflowDef,
     first_problem,
     load_workflow,
+    workflow_files,
     parse_workflow,
     set_enabled_text,
 )
@@ -68,10 +69,8 @@ class WorkflowService:
         """Every parseable workflow file as (path, parsed def). Files that
         fail to parse are silently skipped -- matches the pre-existing
         behavior of the router's workflow list/run lookups."""
-        if not self._dir.exists():
-            return []
         results = []
-        for path in sorted(self._dir.glob("*.yaml")) + sorted(self._dir.glob("*.yml")):
+        for path in workflow_files(self._dir):
             try:
                 results.append((path, load_workflow(path)))
             except (NeedsNewerCivex, OldWorkflowFormat) as e:
@@ -136,10 +135,8 @@ class WorkflowService:
         """Every workflow file this civex can't read, as (path, first problem):
         listed so it can be opened and fixed, never run (`list_defs` leaves it
         out, and so does everything that runs or triggers)."""
-        if not self._dir.exists():
-            return []
         out = []
-        for path in sorted(self._dir.glob("*.yaml")) + sorted(self._dir.glob("*.yml")):
+        for path in workflow_files(self._dir):
             try:
                 load_workflow(path)
             except Exception as e:

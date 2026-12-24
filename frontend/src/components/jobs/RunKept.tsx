@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { runsApi, type RunKept as Kept } from '../../api/workflows'
 import { saveBlob } from '../files/fileFlows'
-import { Button } from '../ui'
+import { Button, Problem } from '../ui'
 import { formatBytes } from '../../utils/format'
 
 /** What a run keeps to download ("Keep to download" on a step). */
@@ -44,11 +44,7 @@ export default function RunKept({
           </li>
         ))}
       </ul>
-      {get.error && (
-        <p role="alert" className="mt-2 text-sm text-danger">
-          {get.error.message}
-        </p>
-      )}
+      <Problem of={get.error} className="mt-2 text-sm" />
     </section>
   )
 }

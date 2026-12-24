@@ -1,20 +1,18 @@
-import { useIsDesktop } from '../../hooks/useIsDesktop'
+import { FolderField, SpaceLimit } from './VolumeFields'
 import { useState, type ReactNode } from 'react'
 import { useAddVolume, useInspectPath } from '../../hooks/useStore'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import {
   Button,
   Checkbox,
-  Field,
   InfoTip,
-  Input,
   Modal,
   ModalBody,
   ModalFooter,
   ModalHeader,
+  TextField,
+  Problem,
 } from '../ui'
-import { errorMessage } from '../../lib/errors'
-import { browseFolderDesktop } from '../../utils/nativeFolder'
 import { formatSize } from '../../utils/storage'
 import { FolderBrowser } from './FolderBrowser'
 import { PathCheck } from './PathCheck'
@@ -60,7 +58,6 @@ export function AddVolumeModal({
   existingNames: string[]
   onClose: () => void
 }) {
-  const isDesktop = useIsDesktop()
   const addVolume = useAddVolume()
   const [view, setView] = useState<'form' | 'browse'>('form')
   const [name, setName] = useState('')
@@ -146,19 +143,16 @@ export function AddVolumeModal({
           title="Name"
           info="How you refer to it in commands and settings."
         >
-          <Field
+          <TextField
             label="Drive name"
             info="Letters, digits, hyphens and underscores."
             error={nameError}
             required
-          >
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. archive"
-              autoFocus
-            />
-          </Field>
+            value={name}
+            onValue={setName}
+            placeholder="e.g. archive"
+            autoFocus
+          />
         </Step>
 
         <Step
@@ -166,27 +160,13 @@ export function AddVolumeModal({
           title="Location"
           info="A drive that is plugged in, or a network share already mounted on this computer (Civex doesn't mount shares itself)."
         >
-          <div className="flex items-end gap-2">
-            <Field label="Folder" className="flex-1" required>
-              <Input
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-                placeholder="/media/archive-drive/civex"
-                className="font-mono"
-              />
-            </Field>
-            <Button onClick={() => setView('browse')}>Browse…</Button>
-            {isDesktop && (
-              <Button
-                onClick={async () => {
-                  const chosen = await browseFolderDesktop()
-                  if (chosen) setPath(chosen)
-                }}
-              >
-                System dialog…
-              </Button>
-            )}
-          </div>
+          <FolderField
+            path={path}
+            onPath={setPath}
+            onBrowse={() => setView('browse')}
+            required
+            placeholder="/media/archive-drive/civex"
+          />
           <PathCheck
             inspection={inspection}
             checking={checking}
@@ -199,34 +179,18 @@ export function AddVolumeModal({
         </Step>
 
         <Step n={3} title="How it is used">
-          <div className="space-y-1">
-            <label className="flex items-center gap-2 text-sm text-fg cursor-pointer">
-              <Checkbox
-                checked={limitOn}
-                onChange={(e) => setLimitOn(e.target.checked)}
-              />
-              Limit how much space Civex may use
-            </label>
-            {limitOn && (
-              <div className="ml-6 flex items-center gap-2">
-                <Input
-                  type="number"
-                  min="0.1"
-                  step="0.1"
-                  aria-label="Space limit in GB"
-                  value={limitGb}
-                  onChange={(e) => setLimitGb(e.target.value)}
-                  className="w-32"
-                />
-                <span className="text-sm text-fg-muted">GB</span>
-                {inspection?.free_bytes != null && (
-                  <span className="text-xs text-fg-muted">
-                    ({formatSize(inspection.free_bytes)} free on this drive)
-                  </span>
-                )}
-              </div>
+          <SpaceLimit
+            on={limitOn}
+            onOn={setLimitOn}
+            gb={limitGb}
+            onGb={setLimitGb}
+          >
+            {inspection?.free_bytes != null && (
+              <span className="text-xs text-fg-muted">
+                ({formatSize(inspection.free_bytes)} free on this drive)
+              </span>
             )}
-          </div>
+          </SpaceLimit>
 
           <div className="space-y-1">
             <label className="flex items-center gap-2 text-sm text-fg cursor-pointer">
@@ -243,14 +207,10 @@ export function AddVolumeModal({
           </div>
         </Step>
 
-        {addVolume.isError && (
-          <p
-            role="alert"
-            className="mt-4 rounded-md border border-danger-muted bg-danger-subtle px-3 py-2 text-xs text-danger"
-          >
-            {errorMessage(addVolume.error)}
-          </p>
-        )}
+        <Problem
+          of={addVolume.error}
+          className="mt-4 rounded-md border border-danger-muted bg-danger-subtle px-3 py-2 text-xs"
+        />
       </ModalBody>
       <ModalFooter>
         <p className="mr-auto self-center text-xs text-fg-muted truncate">
