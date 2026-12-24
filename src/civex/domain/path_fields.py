@@ -24,6 +24,8 @@ the folders they are in.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -62,7 +64,7 @@ class Token:
 
 
 @dataclass(frozen=True)
-class FieldRule:
+class FieldRule(Plain):
     """How one field is filled from a path: the patterns `filename_extract`
     applies (first match wins), read as `dtype`. `create`: the field is made
     when the import first runs (labelled `label`)."""
@@ -73,16 +75,6 @@ class FieldRule:
     label: str | None = None
     create: bool = False
     where: str = ""  # said to the person: "Folder 1", "Name, part 2"
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "field": self.field,
-            "dtype": self.dtype,
-            "patterns": list(self.patterns),
-            "label": self.label,
-            "create": self.create,
-            "where": self.where,
-        }
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> FieldRule:

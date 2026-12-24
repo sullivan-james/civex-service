@@ -6,11 +6,12 @@ No SQLAlchemy, no Pydantic — just data.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, ClassVar, NamedTuple
+from typing import Any, NamedTuple
 
 from civex.domain.citation import Citation
+from civex.domain.plain import Plain
 from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
 from civex.domain.file_refs import media_type_of
 from civex.domain.naming import display_label
@@ -22,30 +23,6 @@ def _parse_dt(s: str | None) -> datetime | None:
         return None
     dt = datetime.fromisoformat(s)
     return dt
-
-
-class Plain:
-    """A dataclass that can be written as JSON: `to_dict` is its fields, ids and
-    times as text, and the properties in `WORKED_OUT`, less those `OMITTED`."""
-
-    OMITTED: ClassVar[tuple[str, ...]] = ()
-    WORKED_OUT: ClassVar[tuple[str, ...]] = ()
-
-    def to_dict(self) -> dict[str, Any]:
-        names = [f.name for f in fields(self) if f.name not in self.OMITTED]  # type: ignore[arg-type]
-        return {n: _written(getattr(self, n)) for n in (*names, *self.WORKED_OUT)}
-
-
-def _written(value: Any) -> Any:
-    if isinstance(value, uuid.UUID):
-        return str(value)
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, Plain):
-        return value.to_dict()
-    if isinstance(value, list):
-        return [v.to_dict() if isinstance(v, Plain) else v for v in value]
-    return value
 
 
 @dataclass

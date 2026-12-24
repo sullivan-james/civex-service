@@ -12,6 +12,8 @@ the store's answer, attached to each `FileItem` by `FileAccessService`.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 import dataclasses
 import re
 import uuid
@@ -121,7 +123,7 @@ class FileSelection:
 
 
 @dataclass
-class FileItem:
+class FileItem(Plain):
     path: str  # relative, "/"-separated; unique within a plan
     sha256: str
     filename: str  # the name the file carries (resolved from the field's template)
@@ -139,24 +141,6 @@ class FileItem:
     source: str | None = None
     # Whether the server holds it (None: this project follows no server).
     sent: bool | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "sent": self.sent,
-            "path": self.path,
-            "sha256": self.sha256,
-            "filename": self.filename,
-            "size": self.size,
-            "record_id": self.record_id,
-            "record_name": self.record_name,
-            "field": self.field,
-            "volume": self.volume,
-            "state": self.state,
-            "available": self.available,
-            "reason": self.reason,
-            "fix": self.fix,
-            "source": self.source,
-        }
 
 
 # Where a file is, as one word a person can filter by: the name of the drive
@@ -370,10 +354,13 @@ class VolumeShare:
 
 
 @dataclass
-class PlannedTable:
+class PlannedTable(Plain):
     """One table an export will make: its file name and the folder it is written
     in ("" = the top), the kind of record its rows are, how many rows, and its
     columns."""
+
+    OMITTED = ("holder_id", "members")
+    WORKED_OUT = ("path",)
 
     name: str
     kind: str
@@ -391,18 +378,6 @@ class PlannedTable:
     def path(self) -> str:
         """Where it is in the export, "/"-separated."""
         return f"{self.folder}/{self.name}" if self.folder else self.name
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "folder": self.folder,
-            "path": self.path,
-            "kind": self.kind,
-            "rows": self.rows,
-            "columns": self.columns,
-            "format": self.format,
-            "shape": self.shape,
-        }
 
 
 @dataclass
@@ -543,7 +518,9 @@ class FilePlan:
 
 
 @dataclass
-class ExportResult:
+class ExportResult(Plain):
+    WORKED_OUT = ("complete",)
+
     dest: str
     # Where it was made: a volume name, or "project". None for a folder chosen
     # by path.
@@ -560,18 +537,9 @@ class ExportResult:
     def written(self) -> int:
         return self.linked + self.copied
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "dest": self.dest,
-            "location": self.location,
-            "linked": self.linked,
-            "copied": self.copied,
-            "unchanged": self.unchanged,
-            "removed": self.removed,
-            "tables": self.tables,
-            "missing": [i.to_dict() for i in self.missing],
-            "complete": not self.missing,
-        }
+    @property
+    def complete(self) -> bool:
+        return not self.missing
 
 
 @dataclass

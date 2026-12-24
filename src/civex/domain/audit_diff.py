@@ -13,6 +13,8 @@ out.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,7 +25,7 @@ _IGNORED_ATTRIBUTES = frozenset({"id", "created_at", "deleted_at", "schema_id"})
 
 
 @dataclass
-class Change:
+class Change(Plain):
     """One field (or attribute) whose value differs between two snapshots.
 
     `before` / `after` are None when the value was absent on that side, so a
@@ -39,16 +41,6 @@ class Change:
     # schema_name, deleted_at}. `deleted` fields can be restored; `gone` ones
     # (permanently deleted) can't.
     deleted: dict[str, Any] | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "field": self.field,
-            "label": self.label,
-            "dtype": self.dtype,
-            "before": self.before,
-            "after": self.after,
-            "deleted": self.deleted,
-        }
 
 
 def diff_entry(

@@ -9,6 +9,8 @@ entry's id, which is what makes sending it twice harmless.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 import dataclasses
 import json
 import uuid
@@ -853,7 +855,7 @@ FORGETTING = "forgetting"  # connecting: clearing what the old server said
 
 
 @dataclass
-class SyncProgress:
+class SyncProgress(Plain):
     """How far a long sync step has got: `done` of `total` (None when unknown),
     and the kind of thing it is on."""
 
@@ -869,18 +871,6 @@ class SyncProgress:
     # Sending files: how many couldn't be read here (a drive not plugged in).
     # Not counted in `done`, nor their bytes in `bytes_done`.
     owed: int = 0
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "phase": self.phase,
-            "done": self.done,
-            "total": self.total,
-            "kind": self.kind,
-            "bytes_done": self.bytes_done,
-            "bytes_total": self.bytes_total,
-            "rate": self.rate,
-            "owed": self.owed,
-        }
 
 
 @dataclass(frozen=True)
@@ -1120,7 +1110,7 @@ class DeviceCredentials:
 
 
 @dataclass(frozen=True)
-class LoginStarted:
+class LoginStarted(Plain):
     """The authority's answer to a device asking to join without an invite:
     the short `user_code` a person reads off the device and approves on the
     authority (or at `verify_url`, when the host has a page for it), and the
@@ -1131,15 +1121,6 @@ class LoginStarted:
     expires_at: int  # unix seconds
     interval: int  # seconds between polls
     verify_url: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "user_code": self.user_code,
-            "device_code": self.device_code,
-            "expires_at": self.expires_at,
-            "interval": self.interval,
-            "verify_url": self.verify_url,
-        }
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> LoginStarted:
@@ -1168,19 +1149,12 @@ class LoginRequestDTO:
 
 
 @dataclass(frozen=True)
-class Joined:
+class Joined(Plain):
     """The authority's answer to a device joining with an invite."""
 
     project_id: uuid.UUID
     authority_key: str
     device_name: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "project_id": str(self.project_id),
-            "authority_key": self.authority_key,
-            "device_name": self.device_name,
-        }
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Joined:
@@ -1190,20 +1164,13 @@ class Joined:
 
 
 @dataclass(frozen=True)
-class SessionGrant:
+class SessionGrant(Plain):
     """A signed-in device's token, until when (unix seconds), and the
     authority's signature over the request it answers."""
 
     token: str
     expires_at: int
     signature: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "token": self.token,
-            "expires_at": self.expires_at,
-            "signature": self.signature,
-        }
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> SessionGrant:
@@ -1260,7 +1227,9 @@ class SyncPolicy(Protocol):
 
 
 @dataclass
-class SyncConflictDTO:
+class SyncConflictDTO(Plain):
+    OMITTED = ("code", "retries", "retried_at")
+
     id: uuid.UUID
     kind: str  # conflict | rejected | edit_vs_delete | not_taken | unfit | waiting
     entity_type: str
@@ -1313,41 +1282,6 @@ class SyncConflictDTO:
     # ({id, schema_name, name}, topmost first), which `restore_above` brings
     # back before sending it again.
     sits_under: list[dict[str, Any]] = dataclasses.field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": str(self.id),
-            "kind": self.kind,
-            "entity_type": self.entity_type,
-            "entity_id": str(self.entity_id),
-            "field": self.field,
-            "yours": self.yours,
-            "theirs": self.theirs,
-            "op_id": str(self.op_id) if self.op_id else None,
-            "device_name": self.device_name,
-            "message": self.message,
-            "status": self.status,
-            "created_at": self.created_at,
-            "resolved_at": self.resolved_at,
-            "resolution": self.resolution,
-            "base": self.base,
-            "theirs_actor": self.theirs_actor,
-            "theirs_device": self.theirs_device,
-            "theirs_at": self.theirs_at,
-            "record_name": self.record_name,
-            "dataset_name": self.dataset_name,
-            "schema_name": self.schema_name,
-            "field_label": self.field_label,
-            "dtype": self.dtype,
-            "current": self.current,
-            "stale": self.stale,
-            "record_deleted": self.record_deleted,
-            "takes": self.takes,
-            "also_saved": self.also_saved,
-            "attempted": self.attempted,
-            "changes": self.changes,
-            "sits_under": self.sits_under,
-        }
 
 
 class UploadSource(Protocol):

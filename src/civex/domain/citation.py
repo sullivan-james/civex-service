@@ -16,6 +16,8 @@ but its exceptions.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -525,20 +527,13 @@ def check_funding(raw: Any) -> Funding | None:
 
 
 @dataclass
-class RelatedIdentifier:
+class RelatedIdentifier(Plain):
     """Another work this one stands in a relation to: `relation` is a
     DataCite relationType, `scheme` a relatedIdentifierType."""
 
     relation: str
     identifier: str
     scheme: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "relation": self.relation,
-            "identifier": self.identifier,
-            "scheme": self.scheme,
-        }
 
 
 def check_related(raw: Any) -> RelatedIdentifier | None:
