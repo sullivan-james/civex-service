@@ -16,9 +16,9 @@ import os
 import threading
 import time
 import tomllib
-from dataclasses import dataclass, field, replace
+from dataclasses import MISSING, dataclass, field, fields, replace
 from pathlib import Path
-from typing import Mapping, Protocol
+from typing import Any, Mapping, Protocol
 
 from civex.domain.exceptions import ConfigError, NotFoundError, ValidationError
 from civex.domain.file_types import normalise_rule
@@ -46,6 +46,7 @@ class LoggingConfig:
 class TelemetryConfig:
     dsn: str | None = None  # opt-in Sentry DSN; None = disabled (default)
     environment: str = "local"
+    from_env: bool = False  # the DSN came from CIVEX_SENTRY_DSN; not written
 
 
 @dataclass
@@ -602,10 +603,6 @@ class Config:
         return self.project_root / "_civex"
 
     @property
-    def objects_dir(self) -> Path:
-        return self.civex_dir / "objects"
-
-    @property
     def store_config(self) -> StoreConfig:
         if self.store is None:
             self.store = _default_store(self.project_root)
@@ -784,6 +781,7 @@ def parse_config(data: dict, root: Path) -> Config:
     telemetry_cfg = TelemetryConfig(
         dsn=tel_data.get("dsn") or os.environ.get("CIVEX_SENTRY_DSN"),
         environment=str(tel_data.get("environment", "local")),
+        from_env=not tel_data.get("dsn") and bool(os.environ.get("CIVEX_SENTRY_DSN")),
     )
 
     workflows_data = data.get("workflows", {})
@@ -923,184 +921,81 @@ def read_sync_flag(civex_dir: Path, key: str) -> bool:
     return read_flag(civex_dir, "sync", key)
 
 
+def _toml(value: object) -> str:
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_toml, value)) + "]"
+    return _tv(value) if isinstance(value, str) else str(value)
+
+
+def _table(
+    key: str,
+    settings: Any,
+    *,
+    always: tuple[str, ...] = (),
+    skip: tuple[str, ...] = (),
+) -> list[str]:
+    """`[key]` with the settings that differ from their defaults, those with
+    none, and those named in `always`; nothing if that leaves none."""
+    lines = []
+    for f in fields(settings):
+        default = f.default if f.default_factory is MISSING else f.default_factory()
+        value = getattr(settings, f.name)
+        if f.name not in skip and (f.name in always or value != default):
+            lines.append(f"{f.name} = {_toml(value)}\n")
+    return [f"\n[{key}]\n", *lines] if lines else []
+
+
 def render_config(config: Config) -> str:
     """A `Config` as config.toml text: only what differs from the defaults is
     written. Pure, and the inverse of `parse_config`."""
-    lines: list[str] = [
-        "[db]\n",
-        f'url = "{_ts(config.db.url)}"\n',
-    ]
-    if config.db.docker_managed:
-        lines.append("docker_managed = true\n")
-    if config.db.records_partitions is not None:
-        lines.append(f"records_partitions = {int(config.db.records_partitions)}\n")
-    for name, _, _ in _LIMIT_FIELDS:
-        if getattr(config.db, name) is not None:
-            lines.append(f"{name} = {int(getattr(config.db, name))}\n")
-    if config.db.indexed_fields:
-        listed = ", ".join(_tv(f) for f in config.db.indexed_fields)
-        lines.append(f"indexed_fields = [{listed}]\n")
-
+    lines = _table("db", replace(config.db, url=_ts(config.db.url)))
     if config.ai and not config.ai.from_env:
-        lines += ["\n[ai]\n", f'api_key = "{_ts(config.ai.api_key)}"\n']
-        lines.append(f'model = "{config.ai.model}"\n')
-        if config.ai.provider != "anthropic":
-            lines.append(f'provider = "{config.ai.provider}"\n')
-        if config.ai.base_url:
-            lines.append(f'base_url = "{_ts(config.ai.base_url)}"\n')
+        lines += _table("ai", config.ai, always=("model",))
+    lines += _table("logging", config.logging)
+    telemetry = config.telemetry
+    if telemetry.from_env:
+        telemetry = replace(telemetry, dsn=None)
+    lines += _table("telemetry", telemetry, skip=("from_env",))
 
     sc = config.store
-    if sc is not None:
-        is_default = (
-            list(sc.volumes.keys()) == ["default"]
-            and sc.volumes["default"].path == "_civex/objects"
-            and sc.volumes["default"].allocated_gb is None
-            and sc.volumes["default"].id is None
-            and sc.volumes["default"].state == "active"
-            and sc.volumes["default"].label is None
-            and sc.volume_queue == ["default"]
-            and sc.warn_below_pct == 10.0
-            and sc.full_below_gb == 1.0
-            and not sc.placement
-            and not sc.removed_volumes
-            and sc.s3 is None
+    if sc is not None and sc != _default_store(config.project_root):
+        lines += _table(
+            "store",
+            sc,
+            always=("volume_queue", "warn_below_pct", "full_below_gb"),
+            skip=("volumes", "s3", "placement"),
         )
-        if not is_default:
-            queue_str = ", ".join(f'"{_ts(n)}"' for n in sc.volume_queue)
-            lines += [
-                "\n[store]\n",
-                f"volume_queue = [{queue_str}]\n",
-                f"warn_below_pct = {sc.warn_below_pct}\n",
-                f"full_below_gb = {sc.full_below_gb}\n",
-            ]
-            if sc.removed_volumes:
-                removed = ", ".join(_tv(k) for k in sc.removed_volumes)
-                lines.append(f"removed_volumes = [{removed}]\n")
-            for vol in sc.volumes.values():
-                key = f"store.volumes.{_tk(vol.name)}"
-                lines.append(f"\n[{key}]\n")
-                lines.append(f'path = "{_ts(vol.path)}"\n')
-                if vol.allocated_gb is not None:
-                    lines.append(f"allocated_gb = {vol.allocated_gb}\n")
-                if vol.id:
-                    lines.append(f'id = "{_ts(vol.id)}"\n')
-                if vol.state != "active":
-                    lines.append(f'state = "{_ts(vol.state)}"\n')
-                if vol.label is not None and vol.label != vol.name:
-                    lines.append(f"label = {_tv(vol.label)}\n")
-                if vol.tracked:
-                    lines.append(f'kind = "{VOLUME_KIND_TRACKED}"\n')
-                    folders = ", ".join(_tv(f) for f in vol.folders)
-                    lines.append(f"folders = [{folders}]\n")
-                    if not vol.marker:
-                        lines.append("marker = false\n")
-            for cid, place in sc.placement.items():
-                lines.append(f"\n[store.placement.{_tk(cid)}]\n")
-                lines.append(f'volume = "{_ts(place.volume)}"\n')
-                if place.on_unavailable != "spill":
-                    lines.append(f'on_unavailable = "{_ts(place.on_unavailable)}"\n')
-            if sc.s3 is not None:
-                lines.append("\n[store.s3]\n")
-                lines.append(f"bucket = {_tv(sc.s3.bucket)}\n")
-                if sc.s3.prefix:
-                    lines.append(f"prefix = {_tv(sc.s3.prefix)}\n")
-                if sc.s3.region:
-                    lines.append(f"region = {_tv(sc.s3.region)}\n")
-                if sc.s3.endpoint:
-                    lines.append(f"endpoint = {_tv(sc.s3.endpoint)}\n")
-                if sc.s3.profile:
-                    lines.append(f"profile = {_tv(sc.s3.profile)}\n")
-                for _k in ("access_key_env", "secret_key_env", "session_token_env"):
-                    if getattr(sc.s3, _k):
-                        lines.append(f"{_k} = {_tv(getattr(sc.s3, _k))}\n")
-                if not sc.s3.direct:
-                    lines.append("direct = false\n")
+        for vol in sc.volumes.values():
+            label = None if vol.label == vol.name else vol.label
+            lines += _table(
+                f"store.volumes.{_tk(vol.name)}",
+                replace(vol, path=_ts(vol.path), label=label),
+                skip=("name",),
+            )
+        for cid, place in sc.placement.items():
+            lines += _table(f"store.placement.{_tk(cid)}", place)
+        if sc.s3 is not None:
+            lines += _table("store.s3", sc.s3)
 
-    if config.workflows.step_timeout != 60.0:
-        lines += [
-            "\n[workflows]\n",
-            f"step_timeout = {config.workflows.step_timeout}\n",
-        ]
-
-    if config.ui.show_advanced:
-        lines += ["\n[ui]\n", "show_advanced = true\n"]
-
-    if config.map.tile_url or config.map.attribution:
-        lines.append("\n[map]\n")
-        if config.map.tile_url:
-            lines.append(f"tile_url = {_tv(config.map.tile_url)}\n")
-        if config.map.attribution:
-            lines.append(f"attribution = {_tv(config.map.attribution)}\n")
-
-    if config.automation.paused:
-        lines += ["\n[automation]\n", "paused = true\n"]
-
-    if config.identity.name:
-        lines += ["\n[identity]\n", f"name = {_tv(config.identity.name)}\n"]
-
-    if config.project.read_only:
-        lines += ["\n[project]\n", "read_only = true\n"]
-
-    sync = config.sync
-    if (
-        sync.remote
-        or sync.serve
-        or sync.paused
-        or sync.interval_seconds != 60
-        or sync.arriving_hours != 24
-        or sync.download_files != "all"
-        or sync.library != "workflows"
-        or sync.stores_files
-        or sync.upload_limit != "auto"
-    ):
-        lines.append("\n[sync]\n")
-        if sync.remote:
-            lines.append(f"remote = {_tv(sync.remote)}\n")
-        if sync.serve:
-            lines.append("serve = true\n")
-        if sync.paused:
-            lines.append("paused = true\n")
-        if sync.interval_seconds != 60:
-            lines.append(f"interval_seconds = {sync.interval_seconds}\n")
-        if sync.arriving_hours != 24:
-            lines.append(f"arriving_hours = {sync.arriving_hours}\n")
-        if sync.download_files != "all":
-            lines.append(f"download_files = {_tv(sync.download_files)}\n")
-        if sync.library != "workflows":
-            lines.append(f"library = {_tv(sync.library)}\n")
-        if sync.stores_files:
-            lines.append(f"stores_files = {_tv(sync.stores_files)}\n")
-        if sync.upload_limit != "auto":
-            lines.append(f"upload_limit = {_tv(sync.upload_limit)}\n")
-    if sync.collection_files:
+    lines += _table("workflows", config.workflows)
+    lines += _table("ui", config.ui)
+    lines += _table("map", config.map)
+    lines += _table("automation", config.automation)
+    lines += _table("identity", config.identity)
+    lines += _table("project", config.project)
+    lines += _table("sync", config.sync, skip=("collection_files",))
+    if config.sync.collection_files:
         lines.append("\n[sync.collection_files]\n")
-        for cid, mode in sorted(sync.collection_files.items()):
+        for cid, mode in sorted(config.sync.collection_files.items()):
             lines.append(f"{_tv(cid)} = {_tv(mode)}\n")
-
-    import_lines = [
-        f"{name} = {getattr(config.import_, name)}\n"
-        for name in ImportConfig.__dataclass_fields__
-        if getattr(config.import_, name) != getattr(ImportConfig(), name)
-    ]
-    if import_lines:
-        lines += ["\n[import]\n", *import_lines]
-
+    lines += _table("import", config.import_)
     retention = config.retention
-    retention_lines = []
-    if retention.purge_after_days != 30:
-        retention_lines.append(f"purge_after_days = {retention.purge_after_days}\n")
-    if retention.auto_purge_deleted:
-        retention_lines.append("auto_purge_deleted = true\n")
-    if retention.audit_days is not None:
-        retention_lines.append(f"audit_days = {retention.audit_days}\n")
-    if retention.run_days is not None:
-        retention_lines.append(f"run_days = {retention.run_days}\n")
-    if retention.values_days != DEFAULT_VALUES_DAYS:
-        retention_lines.append(f"values_days = {retention.values_days or 0}\n")
-    if retention_lines:
-        lines += ["\n[retention]\n", *retention_lines]
-
-    content = "".join(lines)
+    lines += _table(
+        "retention", replace(retention, values_days=retention.values_days or 0)
+    )
+    content = "".join(lines).lstrip()
 
     # Validate the generated TOML before anyone keeps it.
     try:
