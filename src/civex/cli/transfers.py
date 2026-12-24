@@ -8,7 +8,6 @@ import typer
 
 from civex.cli.utils import format_bytes, get_ctx
 from civex.console import console
-from civex.domain.exceptions import CivexError
 from civex.domain.transfers import (
     KIND_CONSOLIDATE,
     KIND_DRAIN,
@@ -129,12 +128,9 @@ def _run_queue(highlight: str | None = None) -> None:
             if isinstance(control, TransferControl) and isinstance(transfer_id, str):
                 control.pause()
                 ctx = get_ctx()
-                try:
-                    paused = ctx.transfer_svc.execute(
-                        transfer_id, control, lambda p: show(transfer_id, p)
-                    )
-                finally:
-                    ctx.close()
+                paused = ctx.transfer_svc.execute(
+                    transfer_id, control, lambda p: show(transfer_id, p)
+                )
                 _summary(paused)
             return
     for record in result.ran:
@@ -154,22 +150,16 @@ def _run_queue(highlight: str | None = None) -> None:
 
 def _start(spec: TransferSpec, dry_run: bool) -> None:
     ctx = get_ctx()
-    try:
-        ok = _print_plan(spec, ctx)
-        if dry_run:
-            return
-        if not ok:
-            raise typer.Exit(1)
-        record = ctx.transfer_svc.create(spec)
-        console.print(
-            f"Queued {record.id[:8]}. Ctrl+C pauses; resume with "
-            f"`civex store transfers resume {record.id[:8]}`."
-        )
-    except CivexError as exc:
-        console.print(f"[red]{exc}[/red]")
+    ok = _print_plan(spec, ctx)
+    if dry_run:
+        return
+    if not ok:
         raise typer.Exit(1)
-    finally:
-        ctx.close()
+    record = ctx.transfer_svc.create(spec)
+    console.print(
+        f"Queued {record.id[:8]}. Ctrl+C pauses; resume with "
+        f"`civex store transfers resume {record.id[:8]}`."
+    )
     _run_queue(record.id)
 
 
@@ -209,13 +199,7 @@ def move(
     ids: list[str] = []
     if collection:
         ctx = get_ctx()
-        try:
-            ids = [str(ctx.collection_svc.get(n).id) for n in collection]
-        except CivexError as exc:
-            console.print(f"[red]{exc}[/red]")
-            raise typer.Exit(1)
-        finally:
-            ctx.close()
+        ids = [str(ctx.collection_svc.get(n).id) for n in collection]
     spec = TransferSpec(
         kind=KIND_DRAIN if off else KIND_CONSOLIDATE,
         targets=list(to),
@@ -241,14 +225,11 @@ def _find(ctx, prefix: str) -> TransferRecord:
 def transfers_list() -> None:
     """List recent transfers, newest first."""
     ctx = get_ctx()
-    try:
-        records = ctx.transfer_svc.recent()
-        if not records:
-            console.print("[dim]No transfers yet.[/dim]")
-        for r in records:
-            _summary(r)
-    finally:
-        ctx.close()
+    records = ctx.transfer_svc.recent()
+    if not records:
+        console.print("[dim]No transfers yet.[/dim]")
+    for r in records:
+        _summary(r)
 
 
 @transfers_app.command("show")
@@ -259,19 +240,16 @@ def transfers_show(
 ) -> None:
     """Show a transfer's progress, speed and any files that could not be moved."""
     ctx = get_ctx()
-    try:
-        record = ctx.transfer_svc.get(_find(ctx, transfer).id)
-        _summary(record)
-        p = record.progress
-        if record.status == STATUS_RUNNING:
-            console.print(
-                f"  {format_bytes(p.rate_bytes_per_second)}/s, about {_eta(p.eta_seconds)} left"
-            )
-        for f in record.failures:
-            on = ctx.config.store_config.label_of(f.volume)
-            console.print(f"  [red]{f.sha256[:12]} on {on}: {f.reason}[/red]")
-    finally:
-        ctx.close()
+    record = ctx.transfer_svc.get(_find(ctx, transfer).id)
+    _summary(record)
+    p = record.progress
+    if record.status == STATUS_RUNNING:
+        console.print(
+            f"  {format_bytes(p.rate_bytes_per_second)}/s, about {_eta(p.eta_seconds)} left"
+        )
+    for f in record.failures:
+        on = ctx.config.store_config.label_of(f.volume)
+        console.print(f"  [red]{f.sha256[:12]} on {on}: {f.reason}[/red]")
 
 
 @transfers_app.command("pause")
@@ -279,34 +257,22 @@ def transfers_pause(transfer: str = typer.Argument(..., help="Transfer id.")) ->
     """Ask a transfer to pause (it keeps what it has moved); a waiting one is
     taken out of the queue."""
     ctx = get_ctx()
-    try:
-        ctx.transfer_svc.request_control(_find(ctx, transfer).id, "pause")
-        console.print("Pause requested.")
-    except CivexError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.transfer_svc.request_control(_find(ctx, transfer).id, "pause")
+    console.print("Pause requested.")
 
 
 @transfers_app.command("cancel")
 def transfers_cancel(transfer: str = typer.Argument(..., help="Transfer id.")) -> None:
     """Stop a transfer for good. Nothing already moved is moved back."""
     ctx = get_ctx()
-    try:
-        record = _find(ctx, transfer)
-        if record.status == STATUS_RUNNING:
-            ctx.transfer_svc.request_control(record.id, "cancel")
-            console.print("Cancel requested.")
-        elif record.status == STATUS_QUEUED:
-            _summary(ctx.transfer_svc.request_control(record.id, "cancel"))
-        else:
-            _summary(ctx.transfer_svc.cancel_idle(record.id))
-    except CivexError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    record = _find(ctx, transfer)
+    if record.status == STATUS_RUNNING:
+        ctx.transfer_svc.request_control(record.id, "cancel")
+        console.print("Cancel requested.")
+    elif record.status == STATUS_QUEUED:
+        _summary(ctx.transfer_svc.request_control(record.id, "cancel"))
+    else:
+        _summary(ctx.transfer_svc.cancel_idle(record.id))
 
 
 @transfers_app.command("resume")
@@ -314,17 +280,11 @@ def transfers_resume(transfer: str = typer.Argument(..., help="Transfer id.")) -
     """Queue a paused, failed or interrupted transfer again and run the queue in
     this terminal."""
     ctx = get_ctx()
-    try:
-        record = _find(ctx, transfer)
-        if record.status not in RESUMABLE:
-            console.print(f"[red]It is {record.status}; nothing to resume.[/red]")
-            raise typer.Exit(1)
-        ctx.transfer_svc.begin_resume(record.id)
-    except CivexError as exc:
-        console.print(f"[red]{exc}[/red]")
+    record = _find(ctx, transfer)
+    if record.status not in RESUMABLE:
+        console.print(f"[red]It is {record.status}; nothing to resume.[/red]")
         raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.transfer_svc.begin_resume(record.id)
     _run_queue(record.id)
 
 

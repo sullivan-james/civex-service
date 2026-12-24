@@ -167,11 +167,7 @@ def setup_docker() -> None:
     config = _load_or_new_config(root, is_new)
 
     console.print("\nSetting up PostgreSQL via Docker...")
-    try:
-        status = db_service.setup_docker(config, project_name)
-    except ValidationError as exc:
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+    status = db_service.setup_docker(config, project_name)
     console.print("[success]OK[/success]")
 
     console.print("\n[success]Docker PostgreSQL setup complete.[/success]")
@@ -581,11 +577,7 @@ def move(
         password=password,
     )
 
-    try:
-        check = moves.preflight(config, spec)
-    except ValidationError as exc:
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+    check = moves.preflight(config, spec)
 
     if not as_json:
         console.print(f"\nFrom  {_describe(check.source.label, check.source)}")
@@ -715,11 +707,7 @@ def revert(
             "only which database this project uses is switched back.[/warning]"
         )
         typer.confirm("Switch back?", abort=True)
-    try:
-        record = moves.revert(load_config(), move_id)
-    except ValidationError as exc:
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+    record = moves.revert(load_config(), move_id)
     console.print(
         f"[success]Switched back to {record.source_label}:[/success] {record.source_location}"
     )
@@ -751,12 +739,9 @@ def indexes(
     from civex.cli.utils import get_ctx
 
     ctx = get_ctx()
-    try:
-        if reconcile or background:
-            _reconcile_indexes(ctx, quietly=background)
-        report = ctx.index_svc.status()
-    finally:
-        ctx.close()
+    if reconcile or background:
+        _reconcile_indexes(ctx, quietly=background)
+    report = ctx.index_svc.status()
     if background:
         return
     if not report.fields and not report.stale:
@@ -842,7 +827,4 @@ def _queue_indexes_after_switch() -> None:
     from civex.cli.utils import get_ctx, queue_indexes
 
     ctx = get_ctx()
-    try:
-        queue_indexes(ctx)
-    finally:
-        ctx.close()
+    queue_indexes(ctx)

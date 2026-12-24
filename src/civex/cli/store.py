@@ -7,11 +7,7 @@ import typer
 from civex.cli.utils import format_bytes, get_ctx
 from civex.console import console
 from civex.domain.exceptions import (
-    AlreadyExistsError,
     CivexError,
-    NotFoundError,
-    ValidationError,
-    VolumeUnavailableError,
 )
 
 app = typer.Typer(help="Manage file storage volumes", no_args_is_help=True)
@@ -38,10 +34,7 @@ app.add_typer(tracked_app, name="tracked")
 def store_list() -> None:
     """List configured volumes and their current usage."""
     ctx = get_ctx()
-    try:
-        stats = ctx.store_svc.volume_stats()
-    finally:
-        ctx.close()
+    stats = ctx.store_svc.volume_stats()
 
     if not stats:
         console.print("[dim]No volumes configured.[/dim]")
@@ -135,17 +128,11 @@ def store_rename(
     from rich.markup import escape
 
     ctx = get_ctx()
-    try:
-        key = ctx.store_svc.rename_volume(volume, new_name)
-        label = ctx.config.store_config.label_of(key)
-        console.print(
-            f"[green]Volume '{escape(key)}' is now called '{escape(label)}'.[/green]"
-        )
-    except (NotFoundError, ValidationError, AlreadyExistsError) as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    key = ctx.store_svc.rename_volume(volume, new_name)
+    label = ctx.config.store_config.label_of(key)
+    console.print(
+        f"[green]Volume '{escape(key)}' is now called '{escape(label)}'.[/green]"
+    )
 
 
 @app.command("add")
@@ -170,24 +157,18 @@ def store_add(
     it first, then give the mounted folder.
     """
     ctx = get_ctx()
-    try:
-        ctx.store_svc.add_volume(name, path, allocated_gb, add_to_queue=queue)
-        console.print(f"[green]Added volume '{name}' at {path}.[/green]")
-        if allocated_gb:
-            console.print(f"  Allocation: {allocated_gb:.1f} GB")
-        if queue:
-            console.print("  Added to the write queue.")
-        else:
-            console.print(
-                "  Add it to the write queue with: [bold]civex store queue[/bold], "
-                "or give a collection this volume as its home with "
-                "[bold]civex store place set[/bold]."
-            )
-    except (AlreadyExistsError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.store_svc.add_volume(name, path, allocated_gb, add_to_queue=queue)
+    console.print(f"[green]Added volume '{name}' at {path}.[/green]")
+    if allocated_gb:
+        console.print(f"  Allocation: {allocated_gb:.1f} GB")
+    if queue:
+        console.print("  Added to the write queue.")
+    else:
+        console.print(
+            "  Add it to the write queue with: [bold]civex store queue[/bold], "
+            "or give a collection this volume as its home with "
+            "[bold]civex store place set[/bold]."
+        )
 
 
 @app.command("adopt")
@@ -204,24 +185,18 @@ def store_adopt(
     marker. Nothing else on the drive is changed.
     """
     ctx = get_ctx()
-    try:
-        name = ctx.config.store_config.resolve_volume(name)
-        if not yes:
-            status = ctx.store_svc.volume_stats()
-            current = next((v for v in status if v["name"] == name), None)
-            if current is not None and current["reason"]:
-                console.print(f"[warning]{current['reason']}[/warning]")
-            shown = ctx.config.store_config.label_of(name)
-            if not typer.confirm(f"Treat the drive at this path as volume '{shown}'?"):
-                raise typer.Exit(1)
-        result = ctx.store_svc.adopt_volume(name)
+    name = ctx.config.store_config.resolve_volume(name)
+    if not yes:
+        status = ctx.store_svc.volume_stats()
+        current = next((v for v in status if v["name"] == name), None)
+        if current is not None and current["reason"]:
+            console.print(f"[warning]{current['reason']}[/warning]")
         shown = ctx.config.store_config.label_of(name)
-        console.print(f"[green]Volume '{shown}' is now {result.state}.[/green]")
-    except (NotFoundError, VolumeUnavailableError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+        if not typer.confirm(f"Treat the drive at this path as volume '{shown}'?"):
+            raise typer.Exit(1)
+    result = ctx.store_svc.adopt_volume(name)
+    shown = ctx.config.store_config.label_of(name)
+    console.print(f"[green]Volume '{shown}' is now {result.state}.[/green]")
 
 
 @app.command("update")
@@ -244,16 +219,10 @@ def store_update(
         alloc = allocated_gb
     elif clear_allocation:
         alloc = None
-    try:
-        name = ctx.config.store_config.resolve_volume(name)
-        ctx.store_svc.update_volume(name, path=path, allocated_gb=alloc)
-        shown = ctx.config.store_config.label_of(name)
-        console.print(f"[green]Updated volume '{shown}'.[/green]")
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    name = ctx.config.store_config.resolve_volume(name)
+    ctx.store_svc.update_volume(name, path=path, allocated_gb=alloc)
+    shown = ctx.config.store_config.label_of(name)
+    console.print(f"[green]Updated volume '{shown}'.[/green]")
 
 
 @app.command("remove")
@@ -267,16 +236,10 @@ def store_remove(
 ) -> None:
     """Remove a volume from the configuration (does not delete files)."""
     ctx = get_ctx()
-    try:
-        name = ctx.config.store_config.resolve_volume(name)
-        shown = ctx.config.store_config.label_of(name)
-        ctx.store_svc.remove_volume(name, force=force)
-        console.print(f"[green]Removed volume '{shown}'.[/green]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    name = ctx.config.store_config.resolve_volume(name)
+    shown = ctx.config.store_config.label_of(name)
+    ctx.store_svc.remove_volume(name, force=force)
+    console.print(f"[green]Removed volume '{shown}'.[/green]")
 
 
 @app.command("queue")
@@ -285,14 +248,8 @@ def store_queue(
 ) -> None:
     """Set the write queue (ordered list of volumes for new file writes)."""
     ctx = get_ctx()
-    try:
-        ctx.store_svc.set_queue(names)
-        console.print(f"[green]Write queue set to: {' → '.join(names)}[/green]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.store_svc.set_queue(names)
+    console.print(f"[green]Write queue set to: {' → '.join(names)}[/green]")
 
 
 @app.command("gc")
@@ -417,19 +374,13 @@ def place_set(
     exists on any volume is reused where it lives, never copied again.
     """
     ctx = get_ctx()
-    try:
-        dataset = ctx.collection_svc.get(collection)
-        place = ctx.store_svc.set_placement(str(dataset.id), volume, on_unavailable)
-        shown = ctx.config.store_config.label_of(place.volume)
-        console.print(
-            f"[green]New files for '{collection}' now go to '{shown}'"
-            f" ({on_unavailable} when it is unavailable).[/green]"
-        )
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    dataset = ctx.collection_svc.get(collection)
+    place = ctx.store_svc.set_placement(str(dataset.id), volume, on_unavailable)
+    shown = ctx.config.store_config.label_of(place.volume)
+    console.print(
+        f"[green]New files for '{collection}' now go to '{shown}'"
+        f" ({on_unavailable} when it is unavailable).[/green]"
+    )
 
 
 @place_app.command("clear")
@@ -438,31 +389,20 @@ def place_clear(
 ) -> None:
     """Send a collection's new files back to the general write queue."""
     ctx = get_ctx()
-    try:
-        dataset = ctx.collection_svc.get(collection)
-        if ctx.store_svc.clear_placement(str(dataset.id)):
-            console.print(f"[green]'{collection}' uses the write queue again.[/green]")
-        else:
-            console.print(f"[dim]'{collection}' has no placement.[/dim]")
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    dataset = ctx.collection_svc.get(collection)
+    if ctx.store_svc.clear_placement(str(dataset.id)):
+        console.print(f"[green]'{collection}' uses the write queue again.[/green]")
+    else:
+        console.print(f"[dim]'{collection}' has no placement.[/dim]")
 
 
 @place_app.command("list")
 def place_list() -> None:
     """List collections that have a home volume."""
     ctx = get_ctx()
-    try:
-        places = ctx.store_svc.placements()
-        names = {
-            str(d.id): d.name for d in ctx.collection_svc.list_all(with_count=False)
-        }
-        label = ctx.config.store_config.label_of
-    finally:
-        ctx.close()
+    places = ctx.store_svc.placements()
+    names = {str(d.id): d.name for d in ctx.collection_svc.list_all(with_count=False)}
+    label = ctx.config.store_config.label_of
 
     if not places:
         console.print("[dim]No collection has a home volume.[/dim]")
@@ -502,25 +442,19 @@ def store_where(
     from rich.table import Table
 
     ctx = get_ctx()
-    try:
-        record = ctx.record_svc.get(record_id)
-        label = ctx.config.store_config.label_of
-        files = [
-            (field, ref)
-            for field, value in record.data.items()
-            for ref in (value if isinstance(value, list) else [value])
-            if isinstance(ref, dict) and "sha256" in ref
-        ]
-        infos = (
-            {ref["sha256"]: ctx.file_info_svc.info(ref["sha256"]) for _, ref in files}
-            if details
-            else {}
-        )
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    record = ctx.record_svc.get(record_id)
+    label = ctx.config.store_config.label_of
+    files = [
+        (field, ref)
+        for field, value in record.data.items()
+        for ref in (value if isinstance(value, list) else [value])
+        if isinstance(ref, dict) and "sha256" in ref
+    ]
+    infos = (
+        {ref["sha256"]: ctx.file_info_svc.info(ref["sha256"]) for _, ref in files}
+        if details
+        else {}
+    )
 
     if not files:
         console.print("[dim]This record has no files.[/dim]")
@@ -582,14 +516,8 @@ def store_set_state(
 ) -> None:
     """Change what a volume may be used for."""
     ctx = get_ctx()
-    try:
-        ctx.store_svc.set_volume_state(name, state)
-        console.print(f"[green]{name} is now {state}.[/green]")
-    except CivexError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.store_svc.set_volume_state(name, state)
+    console.print(f"[green]{name} is now {state}.[/green]")
 
 
 @app.command("collections")
@@ -613,53 +541,45 @@ def store_collections(
     `civex store move --collection`.
     """
     ctx = get_ctx()
-    try:
-        names = {
-            str(d.id): d.name for d in ctx.collection_svc.list_all(with_count=False)
-        }
-        if name is not None:
-            ids = [str(ctx.collection_svc.get(name).id)]
-        else:
-            ids = None
-        reports = ctx.file_info_svc.all_collection_storage(ids)
-        label = ctx.config.store_config.label_of
-        shown = [r for r in reports.values() if r.files]
-        if volume is not None:
-            volume = ctx.config.store_config.find_volume(volume) or volume
-            shown = [r for r in shown if any(v.volume == volume for v in r.volumes)]
-        if not shown:
-            console.print(
-                f"[dim]No collection has files on {label(volume)}.[/dim]"
-                if volume
-                else "[dim]No collection has files yet.[/dim]"
+    names = {str(d.id): d.name for d in ctx.collection_svc.list_all(with_count=False)}
+    if name is not None:
+        ids = [str(ctx.collection_svc.get(name).id)]
+    else:
+        ids = None
+    reports = ctx.file_info_svc.all_collection_storage(ids)
+    label = ctx.config.store_config.label_of
+    shown = [r for r in reports.values() if r.files]
+    if volume is not None:
+        volume = ctx.config.store_config.find_volume(volume) or volume
+        shown = [r for r in shown if any(v.volume == volume for v in r.volumes)]
+    if not shown:
+        console.print(
+            f"[dim]No collection has files on {label(volume)}.[/dim]"
+            if volume
+            else "[dim]No collection has files yet.[/dim]"
+        )
+        return
+    for r in sorted(shown, key=lambda r: names.get(r.collection_id, "")):
+        console.print(
+            f"[bold]{names.get(r.collection_id, r.collection_id)}[/bold]  "
+            f"{r.files} files, {format_bytes(r.bytes)}"
+        )
+        for v in r.volumes:
+            extra = (
+                f"  ({v.shared_files} also used by other collections)"
+                if v.shared_files
+                else ""
             )
-            return
-        for r in sorted(shown, key=lambda r: names.get(r.collection_id, "")):
-            console.print(
-                f"[bold]{names.get(r.collection_id, r.collection_id)}[/bold]  "
-                f"{r.files} files, {format_bytes(r.bytes)}"
+            flag = (
+                ""
+                if v.available
+                else f"  [yellow]{v.state}: can't be opened now[/yellow]"
             )
-            for v in r.volumes:
-                extra = (
-                    f"  ({v.shared_files} also used by other collections)"
-                    if v.shared_files
-                    else ""
-                )
-                flag = (
-                    ""
-                    if v.available
-                    else f"  [yellow]{v.state}: can't be opened now[/yellow]"
-                )
-                console.print(
-                    f"  {label(v.volume)}: {v.files} files, {format_bytes(v.bytes)}{extra}{flag}"
-                )
-            if r.unlocated_files and volume is None:
-                console.print(
-                    f"  [yellow]{r.unlocated_files} files aren't in the catalog; "
-                    "a storage scan will find them.[/yellow]"
-                )
-    except CivexError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+            console.print(
+                f"  {label(v.volume)}: {v.files} files, {format_bytes(v.bytes)}{extra}{flag}"
+            )
+        if r.unlocated_files and volume is None:
+            console.print(
+                f"  [yellow]{r.unlocated_files} files aren't in the catalog; "
+                "a storage scan will find them.[/yellow]"
+            )

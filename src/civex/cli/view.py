@@ -83,23 +83,15 @@ def view_show(
     import json
 
     ctx = _ctx()
-    try:
-        view = ctx.view_svc.get(schema_name, view_name)
-        console.print(f"[bold]{view.name}[/bold] ({view.schema_name})")
+    view = ctx.view_svc.get(schema_name, view_name)
+    console.print(f"[bold]{view.name}[/bold] ({view.schema_name})")
+    console.print(
+        "Filter: " + (json.dumps(view.filter_tree) if view.filter_tree else "none")
+    )
+    if view.columns:
+        console.print("Columns: " + ", ".join(view.columns))
+    if view.sort:
         console.print(
-            "Filter: " + (json.dumps(view.filter_tree) if view.filter_tree else "none")
+            "Sort: "
+            + ", ".join(f"{s['field']} {s.get('direction', 'asc')}" for s in view.sort)
         )
-        if view.columns:
-            console.print("Columns: " + ", ".join(view.columns))
-        if view.sort:
-            console.print(
-                "Sort: "
-                + ", ".join(
-                    f"{s['field']} {s.get('direction', 'asc')}" for s in view.sort
-                )
-            )
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()

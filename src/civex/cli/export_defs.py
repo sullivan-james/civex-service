@@ -192,14 +192,8 @@ def exports_list(
     collection or a record: `civex files export --export <schema>/<name>`.
     """
     ctx = get_ctx()
-    try:
-        svc = ctx.export_def_svc
-        found = svc.available_on(schema) if available_on else svc.list_for(schema)
-    except CivexError as e:
-        _fail(e)
-        return
-    finally:
-        ctx.close()
+    svc = ctx.export_def_svc
+    found = svc.available_on(schema) if available_on else svc.list_for(schema)
     if not found:
         console.print("[dim]No exports.[/dim]")
         return
@@ -218,13 +212,7 @@ def exports_show(
 ) -> None:
     """Show one export in full."""
     ctx = get_ctx()
-    try:
-        d = ctx.export_def_svc.get(schema, name)
-    except CivexError as e:
-        _fail(e)
-        return
-    finally:
-        ctx.close()
+    d = ctx.export_def_svc.get(schema, name)
     console.print(f"[bold]{escape(d.schema_name)}/{escape(d.name)}[/bold]")
     console.print(f"  kind of record: {escape(d.holder or 'any kind beneath')}")
     console.print(
@@ -316,25 +304,19 @@ def exports_add(
         tables_json,
     )
     ctx = get_ctx()
-    try:
-        d = ctx.export_def_svc.create(
-            schema,
-            name,
-            holder=kind,
-            fields=list(field or []),
-            filter_tree=_filter(filter_),
-            files_layout=layout,
-            include_files=not no_files,
-            tables=tables,
-            method=method,
-            volume=to,
-        )
-        ctx.commit()
-    except CivexError as e:
-        _fail(e)
-        return
-    finally:
-        ctx.close()
+    d = ctx.export_def_svc.create(
+        schema,
+        name,
+        holder=kind,
+        fields=list(field or []),
+        filter_tree=_filter(filter_),
+        files_layout=layout,
+        include_files=not no_files,
+        tables=tables,
+        method=method,
+        volume=to,
+    )
+    ctx.commit()
     console.print(
         f"[success]Saved {escape(d.schema_name)}/{escape(d.name)}[/success]: "
         f"{escape(_describe(d))}"
@@ -440,14 +422,8 @@ def exports_set(
         console.print("[error]Nothing to change.[/error]")
         raise typer.Exit(1)
     ctx = get_ctx()
-    try:
-        d = ctx.export_def_svc.update(schema, name, new_name=rename, **changes)
-        ctx.commit()
-    except CivexError as e:
-        _fail(e)
-        return
-    finally:
-        ctx.close()
+    d = ctx.export_def_svc.update(schema, name, new_name=rename, **changes)
+    ctx.commit()
     console.print(
         f"[success]Updated {escape(d.schema_name)}/{escape(d.name)}[/success]: "
         f"{escape(_describe(d))}"
@@ -467,12 +443,6 @@ def exports_remove(
     if not yes and not typer.confirm(f"Delete the export {schema}/{name}?"):
         raise typer.Exit(1)
     ctx = get_ctx()
-    try:
-        ctx.export_def_svc.delete(schema, name)
-        ctx.commit()
-    except CivexError as e:
-        _fail(e)
-        return
-    finally:
-        ctx.close()
+    ctx.export_def_svc.delete(schema, name)
+    ctx.commit()
     console.print(f"[success]Deleted {escape(schema)}/{escape(name)}.[/success]")

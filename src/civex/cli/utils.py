@@ -4,16 +4,35 @@ import sys
 import time
 from typing import TYPE_CHECKING, Callable
 
+import click
 import typer
 from rich.markup import escape
+from typer.core import TyperGroup
 
 from civex.config import Config, load_config
 from civex.console import console
 from civex.domain.dtos import WorkflowJobDTO
-from civex.domain.exceptions import ConfigError
+from civex.domain.exceptions import CivexError
 
 if TYPE_CHECKING:
     from civex.context import AppContext
+
+
+class CivexGroup(TyperGroup):
+    """The root command: what any command below it refuses is said once, here,
+    so a command only handles an error it does something else about."""
+
+    def invoke(self, ctx: click.Context) -> object:
+        from civex.domain.bundle import BundleError
+        from civex.domain.sync import SyncError
+
+        try:
+            return super().invoke(ctx)
+        except (CivexError, SyncError, BundleError) as e:
+            console.print(f"[error]{escape(str(e))}[/error]")
+            if detail := getattr(e, "detail", ""):
+                console.print(f"[dim]{escape(str(detail))}[/dim]")
+            raise typer.Exit(1) from e
 
 
 def _ensure_container_ready(project_name: str) -> None:
@@ -105,11 +124,7 @@ def print_database_too_new(error) -> None:
 
 
 def cli_load_config() -> Config:
-    try:
-        config = load_config()
-    except ConfigError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    config = load_config()
 
     if config.db.docker_managed:
         _ensure_container_ready(config.project_root.name)
@@ -137,6 +152,7 @@ def stderr_migration_progress() -> Callable[[int, int, str], None]:
 
 
 def get_ctx() -> AppContext:
+    """This folder's project, open until the command ends."""
     from civex.context import build_local_context
     from civex.db.migrate import reporting_progress
     from civex.domain.exceptions import DatabaseTooNewError
@@ -144,10 +160,13 @@ def get_ctx() -> AppContext:
     config = cli_load_config()
     try:
         with reporting_progress(stderr_migration_progress()):
-            return build_local_context(config)
+            ctx = build_local_context(config)
     except DatabaseTooNewError as e:
         print_database_too_new(e)
         raise typer.Exit(1)
+    if command := click.get_current_context(silent=True):
+        command.call_on_close(ctx.close)
+    return ctx
 
 
 def work_job(ctx: AppContext, job: WorkflowJobDTO) -> bool:

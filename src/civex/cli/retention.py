@@ -9,7 +9,6 @@ from rich.table import Table
 from civex.cli.utils import cli_load_config, get_ctx as _ctx
 from civex.console import console
 from civex.domain.dtos import RetentionReportDTO
-from civex.domain.exceptions import CivexError
 
 app = typer.Typer(
     help="Clean up by age: deleted items, change history and workflow runs. "
@@ -65,10 +64,7 @@ def retention_show() -> None:
     )
     console.print(table)
     ctx = _ctx()
-    try:
-        report = ctx.retention_svc.run(ctx.retention_svc.settings_cutoffs())
-    finally:
-        ctx.close()
+    report = ctx.retention_svc.run(ctx.retention_svc.settings_cutoffs())
     _print_report(report)
     console.print(
         "[dim]Change it in Settings → Retention, or `[retention]` in "
@@ -166,21 +162,15 @@ def retention_run(
         )
         raise typer.Exit(1)
     ctx = _ctx()
-    try:
-        cutoffs = ctx.retention_svc.cutoffs(from_settings, *dates)
-        preview = ctx.retention_svc.run(cutoffs, dry_run=True)
-        _print_report(preview)
-        if dry_run or not preview.anything:
-            return
-        if not yes:
-            typer.confirm("Remove these for good? This cannot be undone.", abort=True)
-        report = ctx.retention_svc.run(cutoffs, dry_run=False)
-        ctx.commit()
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    cutoffs = ctx.retention_svc.cutoffs(from_settings, *dates)
+    preview = ctx.retention_svc.run(cutoffs, dry_run=True)
+    _print_report(preview)
+    if dry_run or not preview.anything:
+        return
+    if not yes:
+        typer.confirm("Remove these for good? This cannot be undone.", abort=True)
+    report = ctx.retention_svc.run(cutoffs, dry_run=False)
+    ctx.commit()
     _print_report(report)
 
 
@@ -196,20 +186,17 @@ def retention_forget_purged(
     It cannot be undone.
     """
     ctx = _ctx()
-    try:
-        found = ctx.retention_svc.forget_purged(dry_run=True)
-        if found == 0:
-            console.print("[info]Nothing to delete.[/info]")
-            return
-        console.print(
-            f"{found} history entr(ies) are about records that were permanently deleted."
-        )
-        if dry_run:
-            return
-        if not yes:
-            typer.confirm("Delete them? This cannot be undone.", abort=True)
-        removed = ctx.retention_svc.forget_purged(dry_run=False)
-        ctx.commit()
-    finally:
-        ctx.close()
+    found = ctx.retention_svc.forget_purged(dry_run=True)
+    if found == 0:
+        console.print("[info]Nothing to delete.[/info]")
+        return
+    console.print(
+        f"{found} history entr(ies) are about records that were permanently deleted."
+    )
+    if dry_run:
+        return
+    if not yes:
+        typer.confirm("Delete them? This cannot be undone.", abort=True)
+    removed = ctx.retention_svc.forget_purged(dry_run=False)
+    ctx.commit()
     console.print(f"[success]Deleted {removed} history entr(ies).[/success]")

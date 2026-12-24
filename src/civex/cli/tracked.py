@@ -66,19 +66,14 @@ def _say(d: TrackedDrive) -> None:
 def list_drives() -> None:
     """Every tracked drive and its folders."""
     ctx = get_ctx()
-    try:
-        drives = ctx.tracking_svc.drives()
-        if not drives:
-            console.print(
-                "[dim]No tracked drives. Track a folder: "
-                "civex import-files run <import> <folder> --track[/dim]"
-            )
-        for d in drives:
-            _say(d)
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    drives = ctx.tracking_svc.drives()
+    if not drives:
+        console.print(
+            "[dim]No tracked drives. Track a folder: "
+            "civex import-files run <import> <folder> --track[/dim]"
+        )
+    for d in drives:
+        _say(d)
 
 
 @tracked_app.command("files")
@@ -95,20 +90,15 @@ def files(
 ) -> None:
     """The drive's tracked files, in path order."""
     ctx = get_ctx()
-    try:
-        rows = ctx.tracking_svc.files(drive, state or None, folder, after, limit)
-        table = Table(box=None, pad_edge=False, header_style="bold")
-        for c in ("Path", "Size", "State"):
-            table.add_column(c)
-        for r in rows:
-            table.add_row(escape(r.path), format_bytes(r.size), r.state)
-        console.print(table)
-        if len(rows) == limit:
-            console.print(f"[dim]More: --after {escape(rows[-1].path)}[/dim]")
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    rows = ctx.tracking_svc.files(drive, state or None, folder, after, limit)
+    table = Table(box=None, pad_edge=False, header_style="bold")
+    for c in ("Path", "Size", "State"):
+        table.add_column(c)
+    for r in rows:
+        table.add_row(escape(r.path), format_bytes(r.size), r.state)
+    console.print(table)
+    if len(rows) == limit:
+        console.print(f"[dim]More: --after {escape(rows[-1].path)}[/dim]")
 
 
 @tracked_app.command("check")
@@ -148,24 +138,19 @@ def pick(
     by its marker (deleted, or a share mounted again). Some of its tracked
     files must be there as they were; a sample is read again first."""
     ctx = get_ctx()
-    try:
-        if path is None:
-            found = ctx.tracking_svc.candidates(drive)
-            if not found:
-                _fail("No drive connected now holds its folders. Connect it first.")
-            for c in found:
-                console.print(
-                    f"{escape(c.path)}  {escape(c.label)}: "
-                    f"{c.folders_found} of its folders there"
-                )
-            console.print(f"Pick one: civex store tracked pick {escape(drive)} <path>")
-            return
-        d = ctx.tracking_svc.pick(drive, path)
-        _say(d)
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    if path is None:
+        found = ctx.tracking_svc.candidates(drive)
+        if not found:
+            _fail("No drive connected now holds its folders. Connect it first.")
+        for c in found:
+            console.print(
+                f"{escape(c.path)}  {escape(c.label)}: "
+                f"{c.folders_found} of its folders there"
+            )
+        console.print(f"Pick one: civex store tracked pick {escape(drive)} <path>")
+        return
+    d = ctx.tracking_svc.pick(drive, path)
+    _say(d)
 
 
 @tracked_app.command("accept")
@@ -176,20 +161,15 @@ def accept(
     """Use changed files as they are now: fingerprinted again, and the records
     that used their old content follow them."""
     ctx = get_ctx()
-    try:
-        r = ctx.tracking_svc.accept(drive, paths)
+    r = ctx.tracking_svc.accept(drive, paths)
+    console.print(
+        f"Accepted {r.accepted:,} files; {r.records_moved:,} records now use them."
+    )
+    if r.records_kept:
         console.print(
-            f"Accepted {r.accepted:,} files; {r.records_moved:,} records now use them."
+            f"{r.records_kept:,} records kept the old content: it is held "
+            "elsewhere too."
         )
-        if r.records_kept:
-            console.print(
-                f"{r.records_kept:,} records kept the old content: it is held "
-                "elsewhere too."
-            )
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
 
 
 @tracked_app.command("untrack")
@@ -207,29 +187,24 @@ def untrack(
     """Stop tracking a folder. Civex forgets its files; the files stay where they
     are, untouched."""
     ctx = get_ctx()
-    try:
-        plan = ctx.tracking_svc.untrack(drive, folder, dry_run=True)
+    plan = ctx.tracking_svc.untrack(drive, folder, dry_run=True)
+    console.print(
+        f"Civex forgets {plan.files:,} files ({format_bytes(plan.bytes)}); "
+        "they stay on the drive."
+    )
+    if plan.records_only_here:
+        what = "are removed" if remove_records else "keep missing files"
         console.print(
-            f"Civex forgets {plan.files:,} files ({format_bytes(plan.bytes)}); "
-            "they stay on the drive."
+            f"{plan.records_only_here:,} records have files only here: they {what}."
         )
-        if plan.records_only_here:
-            what = "are removed" if remove_records else "keep missing files"
-            console.print(
-                f"{plan.records_only_here:,} records have files only here: they {what}."
-            )
-        if not yes and not typer.confirm("Stop tracking it?"):
-            raise typer.Exit(1)
-        done = ctx.tracking_svc.untrack(drive, folder, remove_records=remove_records)
-        console.print(
-            "Stopped tracking it."
-            + (
-                f" {done.records_removed:,} records removed."
-                if done.records_removed
-                else ""
-            )
+    if not yes and not typer.confirm("Stop tracking it?"):
+        raise typer.Exit(1)
+    done = ctx.tracking_svc.untrack(drive, folder, remove_records=remove_records)
+    console.print(
+        "Stopped tracking it."
+        + (
+            f" {done.records_removed:,} records removed."
+            if done.records_removed
+            else ""
         )
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    )

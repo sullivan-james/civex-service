@@ -310,44 +310,39 @@ def send(
     from civex.cli.utils import format_bytes
 
     c = _ctx()
-    try:
-        if not c.sync_svc.fetches_files:
-            raise _fail(ValueError("This project doesn't follow an authority."))
-        _lifted(c.sync_svc.send_again(None if cancelled else list(shas or [])))
-        with Progress(
-            TextColumn("Sending files"),
-            BarColumn(),
-            MofNCompleteColumn(),
-            TextColumn("{task.fields[sent]}"),
-            console=console,
-            transient=True,
-        ) as bar:
-            task = bar.add_task("files", total=None, sent="")
+    if not c.sync_svc.fetches_files:
+        raise _fail(ValueError("This project doesn't follow an authority."))
+    _lifted(c.sync_svc.send_again(None if cancelled else list(shas or [])))
+    with Progress(
+        TextColumn("Sending files"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TextColumn("{task.fields[sent]}"),
+        console=console,
+        transient=True,
+    ) as bar:
+        task = bar.add_task("files", total=None, sent="")
 
-            def told(p) -> None:  # noqa: ANN001 — SyncProgress
-                rate = f", {format_bytes(int(p.rate))}/s" if p.rate else ""
-                of = f" of {format_bytes(p.bytes_total)}" if p.bytes_total else ""
-                unread = f", {p.owed} not readable here" if p.owed else ""
-                left = eta_seconds(p.rate, p.bytes_done, p.bytes_total)
-                time_left = f", about {link_state.span(left)} left" if left else ""
-                note = link_state.note(True, p.rate, p.bytes_done, p.bytes_total)
-                bar.update(
-                    task,
-                    total=p.total,
-                    completed=p.done,
-                    sent=f"{format_bytes(p.bytes_done or 0)}{of}{rate}"
-                    f"{time_left}{unread}" + (f"  {note}" if note else ""),
-                )
+        def told(p) -> None:  # noqa: ANN001 — SyncProgress
+            rate = f", {format_bytes(int(p.rate))}/s" if p.rate else ""
+            of = f" of {format_bytes(p.bytes_total)}" if p.bytes_total else ""
+            unread = f", {p.owed} not readable here" if p.owed else ""
+            left = eta_seconds(p.rate, p.bytes_done, p.bytes_total)
+            time_left = f", about {link_state.span(left)} left" if left else ""
+            note = link_state.note(True, p.rate, p.bytes_done, p.bytes_total)
+            bar.update(
+                task,
+                total=p.total,
+                completed=p.done,
+                sent=f"{format_bytes(p.bytes_done or 0)}{of}{rate}"
+                f"{time_left}{unread}" + (f"  {note}" if note else ""),
+            )
 
-            try:
-                report = c.sync_svc.send_files(everything=everything, progress=told)
-            except KeyboardInterrupt:
-                console.print("Stopped; what went up is kept.")
-                return
-    except (SyncError, CivexError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+        try:
+            report = c.sync_svc.send_files(everything=everything, progress=told)
+        except KeyboardInterrupt:
+            console.print("Stopped; what went up is kept.")
+            return
     console.print(f"[success]Sent {report.sent} file(s).[/success]")
     if report.owed:
         console.print(
@@ -388,12 +383,7 @@ def interval(
     except ValueError:
         raise _fail(ValueError("Give a number of seconds, or 'never'"))
     c = _ctx()
-    try:
-        c.sync_svc.set_interval(seconds)
-    except CivexError as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    c.sync_svc.set_interval(seconds)
     console.print(
         "Sync only when asked." if seconds == 0 else f"Every {seconds} seconds."
     )
@@ -412,15 +402,10 @@ def files(
     not on this computer, and whether it keeps a copy here. With a mode, set the
     default for collections that haven't their own (`civex sync keep`)."""
     c = _ctx()
-    try:
-        if mode is not None:
-            c.sync_svc.set_download_files(mode)
-        s = c.sync_svc.status()
-        rows = c.sync_svc.collection_files()
-    except CivexError as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    if mode is not None:
+        c.sync_svc.set_download_files(mode)
+    s = c.sync_svc.status()
+    rows = c.sync_svc.collection_files()
     console.print(
         "By default, keeps every file."
         if s.download_files == "all"
@@ -473,14 +458,9 @@ def keep(
     downloaded in the background while civex runs (or now, with `civex sync
     fetch`). With --opened, fetch them only when opened or exported."""
     c = _ctx()
-    try:
-        now = c.sync_svc.set_collection_mode(
-            collection, None if reset else ("opened" if opened else "keep")
-        )
-    except CivexError as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    now = c.sync_svc.set_collection_mode(
+        collection, None if reset else ("opened" if opened else "keep")
+    )
     console.print(
         f"{escape(collection)}: "
         + ("keeps every file." if now == "keep" else "fetches files when opened.")
@@ -497,30 +477,25 @@ def free(
     it holds are removed, never one another collection kept here uses, and the
     collection is set to fetch files when opened."""
     c = _ctx()
-    try:
-        counted = c.sync_svc.free_up(collection, dry_run=True)
-        kept = []
-        if counted.kept_shared:
-            kept.append(f"{counted.kept_shared} also used by a collection kept here")
-        if counted.not_on_server:
-            kept.append(f"{counted.not_on_server} the server hasn't got yet")
-        if not counted.files:
-            console.print(
-                "Nothing to remove" + (f" (kept: {'; '.join(kept)})." if kept else ".")
-            )
-            return
+    counted = c.sync_svc.free_up(collection, dry_run=True)
+    kept = []
+    if counted.kept_shared:
+        kept.append(f"{counted.kept_shared} also used by a collection kept here")
+    if counted.not_on_server:
+        kept.append(f"{counted.not_on_server} the server hasn't got yet")
+    if not counted.files:
         console.print(
-            f"Removes {counted.files} file(s), {_size(counted.bytes)}"
-            + (f"; keeps {'; '.join(kept)}" if kept else "")
-            + "."
+            "Nothing to remove" + (f" (kept: {'; '.join(kept)})." if kept else ".")
         )
-        if not yes and not typer.confirm("Remove them?"):
-            return
-        done = c.sync_svc.free_up(collection, dry_run=False)
-    except (CivexError, SyncError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+        return
+    console.print(
+        f"Removes {counted.files} file(s), {_size(counted.bytes)}"
+        + (f"; keeps {'; '.join(kept)}" if kept else "")
+        + "."
+    )
+    if not yes and not typer.confirm("Remove them?"):
+        return
+    done = c.sync_svc.free_up(collection, dry_run=False)
     console.print(
         f"[success]Freed {_size(done.bytes)} ({done.files} file(s)).[/success]"
     )
@@ -544,58 +519,53 @@ def fetch(
     from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
     c = _ctx()
-    try:
-        if not c.sync_svc.fetches_files:
-            raise _fail(ValueError("This project doesn't follow an authority."))
-        _lifted(c.sync_svc.fetch_again(None if cancelled else list(shas or [])))
-        total = c.sync_svc.files_to_try()
-        if not total:
-            missing = c.sync_svc.files_missing()
-            here = sum(r.files_here for r in c.sync_svc.collection_files())
-            elsewhere = c.sync_svc.files_not_here()
-            parts = []
-            if elsewhere:
-                parts.append(
-                    f"{here} file(s) are on this computer and {elsewhere} are "
-                    "not: this project fetches a file when it is opened. To keep "
-                    "them here, run `civex sync keep <collection>` (or "
-                    "`civex sync files all`), then `civex sync fetch`."
-                )
-            else:
-                parts.append(f"Every file the server has is here ({here}).")
-            if missing:
-                parts.append(
-                    f"{missing} more are missing everywhere (`civex files missing`)."
-                )
-            console.print(" ".join(parts))
+    if not c.sync_svc.fetches_files:
+        raise _fail(ValueError("This project doesn't follow an authority."))
+    _lifted(c.sync_svc.fetch_again(None if cancelled else list(shas or [])))
+    total = c.sync_svc.files_to_try()
+    if not total:
+        missing = c.sync_svc.files_missing()
+        here = sum(r.files_here for r in c.sync_svc.collection_files())
+        elsewhere = c.sync_svc.files_not_here()
+        parts = []
+        if elsewhere:
+            parts.append(
+                f"{here} file(s) are on this computer and {elsewhere} are "
+                "not: this project fetches a file when it is opened. To keep "
+                "them here, run `civex sync keep <collection>` (or "
+                "`civex sync files all`), then `civex sync fetch`."
+            )
+        else:
+            parts.append(f"Every file the server has is here ({here}).")
+        if missing:
+            parts.append(
+                f"{missing} more are missing everywhere (`civex files missing`)."
+            )
+        console.print(" ".join(parts))
+        return
+    with Progress(
+        TextColumn("{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        console=console,
+        transient=True,
+    ) as bar:
+        task = bar.add_task("Downloading files", total=total)
+        meter = Meter()
+
+        def count(done: int) -> None:
+            rate = f", {_size(int(r))}/s" if (r := meter.rate) else ""
+            bar.update(
+                task,
+                completed=done,
+                description=f"Downloading files  ({_size(meter.done)}{rate})",
+            )
+
+        try:
+            report = c.sync_svc.fetch_files(progress=count, meter=meter)
+        except KeyboardInterrupt:
+            console.print("Stopped; what arrived is kept.")
             return
-        with Progress(
-            TextColumn("{task.description}"),
-            BarColumn(),
-            MofNCompleteColumn(),
-            console=console,
-            transient=True,
-        ) as bar:
-            task = bar.add_task("Downloading files", total=total)
-            meter = Meter()
-
-            def count(done: int) -> None:
-                rate = f", {_size(int(r))}/s" if (r := meter.rate) else ""
-                bar.update(
-                    task,
-                    completed=done,
-                    description=f"Downloading files  ({_size(meter.done)}{rate})",
-                )
-
-            try:
-                report = c.sync_svc.fetch_files(progress=count, meter=meter)
-            except KeyboardInterrupt:
-                console.print("Stopped; what arrived is kept.")
-                return
-    except (SyncError, CivexError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
     console.print(f"[success]Downloaded {report.fetched} file(s).[/success]")
     if report.absent:
         console.print(
@@ -634,10 +604,7 @@ def watch() -> None:
 def status() -> None:
     """Show where this project stands with its authority."""
     c = _ctx()
-    try:
-        s = c.sync_svc.status()
-    finally:
-        c.close()
+    s = c.sync_svc.status()
     if not s.configured:
         console.print("Not following an authority.")
         return
@@ -708,12 +675,7 @@ def connect(
     hold data are refused. Without an invite, this computer asks to join and
     waits until it is approved with the code it shows."""
     c = _ctx()
-    try:
-        mode = _connect_showing_progress(c, url, invite, no_browser)
-    except (SyncError, CivexError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    mode = _connect_showing_progress(c, url, invite, no_browser)
     console.print(f"[success]Connected ({mode}).[/success]")
 
 
@@ -733,15 +695,12 @@ def ssh_serve(
 def disconnect() -> None:
     """Stop following the authority. The data here stays as it is."""
     c = _ctx()
-    try:
-        c.sync_svc.disconnect(
-            on_wait=lambda: console.print(
-                "Waiting for the sync already running to finish..."
-            )
+    c.sync_svc.disconnect(
+        on_wait=lambda: console.print(
+            "Waiting for the sync already running to finish..."
         )
-        c.commit()
-    finally:
-        c.close()
+    )
+    c.commit()
     console.print("Disconnected.")
 
 
@@ -749,10 +708,7 @@ def disconnect() -> None:
 def pause() -> None:
     """Stop syncing until resumed. Changes keep being recorded."""
     c = _ctx()
-    try:
-        c.sync_svc.set_paused(True)
-    finally:
-        c.close()
+    c.sync_svc.set_paused(True)
     console.print("Sync paused.")
 
 
@@ -760,10 +716,7 @@ def pause() -> None:
 def resume() -> None:
     """Start syncing again."""
     c = _ctx()
-    try:
-        c.sync_svc.set_paused(False)
-    finally:
-        c.close()
+    c.sync_svc.set_paused(False)
     console.print("Sync resumed.")
 
 
@@ -782,10 +735,7 @@ def conflicts(
         except ValueError:
             raise _fail(ValueError("That is not a record id"))
     c = _ctx()
-    try:
-        found = c.sync_svc.conflicts(None if all_ else "open", entity_id=entity)
-    finally:
-        c.close()
+    found = c.sync_svc.conflicts(None if all_ else "open", entity_id=entity)
     if not found:
         console.print("No conflicts.")
         return
@@ -863,12 +813,7 @@ def resolve(
         raise _fail(ValueError("One value can't settle every conflict: give an id"))
     if all_:
         c = _ctx()
-        try:
-            report = c.sync_svc.resolve_many(take, kind=kind, force=force)
-        except CivexError as e:
-            raise _fail(e)
-        finally:
-            c.close()
+        report = c.sync_svc.resolve_many(take, kind=kind, force=force)
         console.print(f"Settled {report.done}.")
         if report.not_offered:
             console.print(
@@ -884,27 +829,22 @@ def resolve(
     except ValueError:
         raise _fail(ValueError("That is not a conflict id"))
     c = _ctx()
-    try:
-        c.sync_svc.resolve_conflict(cid, take, value=_read_value(value), force=force)
-        if take in ("retry", "restore_above"):
-            # Settled by the authority's answer, so ask for it now (as the app
-            # does): it goes in, or it is refused again and says why.
-            try:
-                c.sync_svc.sync()
-            except SyncError as e:
-                console.print(f"Sent again; it goes with the next sync ({e}).")
-                return
-            left = [x for x in c.sync_svc.conflicts() if x.id == cid]
-            console.print(
-                f"Refused again: {escape(left[0].message or '')}"
-                if left
-                else "Sent again, and it went in."
-            )
+    c.sync_svc.resolve_conflict(cid, take, value=_read_value(value), force=force)
+    if take in ("retry", "restore_above"):
+        # Settled by the authority's answer, so ask for it now (as the app
+        # does): it goes in, or it is refused again and says why.
+        try:
+            c.sync_svc.sync()
+        except SyncError as e:
+            console.print(f"Sent again; it goes with the next sync ({e}).")
             return
-    except CivexError as e:
-        raise _fail(e)
-    finally:
-        c.close()
+        left = [x for x in c.sync_svc.conflicts() if x.id == cid]
+        console.print(
+            f"Refused again: {escape(left[0].message or '')}"
+            if left
+            else "Sent again, and it went in."
+        )
+        return
     console.print("Settled.")
 
 
@@ -922,10 +862,7 @@ def reopen(
     except ValueError:
         raise _fail(ValueError("That is not a conflict id"))
     c = _ctx()
-    try:
-        n = c.sync_svc.reopen_conflicts(ids)
-    finally:
-        c.close()
+    n = c.sync_svc.reopen_conflicts(ids)
     console.print(f"Opened {n} again.")
     if n < len(ids):
         console.print(
@@ -949,10 +886,7 @@ def authority_enable() -> None:
     """Let invited devices follow this project. Serve them with `civex serve
     --sync-only` behind HTTPS."""
     c = _ctx()
-    try:
-        c.sync_svc.set_serving(True)
-    finally:
-        c.close()
+    c.sync_svc.set_serving(True)
     console.print(
         "This project now accepts devices. Invite one with "
         "`civex sync device invite <name>`."
@@ -968,12 +902,7 @@ def authority_library(
 ) -> None:
     """Say what devices allowed to publish may share through the library."""
     c = _ctx()
-    try:
-        c.sync_svc.set_library(mode)
-    except CivexError as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    c.sync_svc.set_library(mode)
     console.print(f"The library takes: {escape(mode)}.")
 
 
@@ -981,10 +910,7 @@ def authority_library(
 def authority_disable() -> None:
     """Stop accepting devices. The devices stay on record."""
     c = _ctx()
-    try:
-        c.sync_svc.set_serving(False)
-    finally:
-        c.close()
+    c.sync_svc.set_serving(False)
     console.print("This project no longer accepts devices.")
 
 
@@ -996,14 +922,9 @@ def device_invite(
     """Invite a device. The invite works once; it is shown once and can't be
     read back. On the device: `civex sync connect <address> --invite <invite>`."""
     c = _ctx()
-    try:
-        invite, code = c.device_keys.invite(name, hours)
-        fingerprint = c.device_keys.fingerprint()
-        c.commit()
-    except CivexError as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    invite, code = c.device_keys.invite(name, hours)
+    fingerprint = c.device_keys.fingerprint()
+    c.commit()
     console.print(
         f"Invite for {escape(name)} (shown once, works until {invite.expires_at}):"
         f"\n\n  {code}\n\nThis authority's key: {fingerprint}"
@@ -1018,13 +939,8 @@ def device_approve(
     """Let in a device that asked to join (`civex sync connect` without an
     invite shows the code). It is a device from now on, as if invited."""
     c = _ctx()
-    try:
-        device = c.device_keys.approve_login(code, name)
-        c.commit()
-    except CivexError as e:
-        raise _fail(e)
-    finally:
-        c.close()
+    device = c.device_keys.approve_login(code, name)
+    c.commit()
     console.print(
         f"[success]{escape(device.name)} may follow this project[/success] "
         f"(key {keys.fingerprint(device.public_key)})."
@@ -1037,11 +953,8 @@ def device_deny(
 ) -> None:
     """Turn away a device that asked to join."""
     c = _ctx()
-    try:
-        ok = c.device_keys.deny_login(code)
-        c.commit()
-    finally:
-        c.close()
+    ok = c.device_keys.deny_login(code)
+    c.commit()
     if not ok:
         raise _fail(ValueError(f"No device is waiting with the code {code}"))
     console.print(f"Denied {escape(code)}.")
@@ -1052,12 +965,9 @@ def device_list() -> None:
     """List the devices that joined, the invites waiting, and the devices
     asking to join."""
     c = _ctx()
-    try:
-        devices = c.device_keys.list_devices()
-        invites = c.device_keys.pending_invites()
-        logins = c.device_keys.pending_logins()
-    finally:
-        c.close()
+    devices = c.device_keys.list_devices()
+    invites = c.device_keys.pending_invites()
+    logins = c.device_keys.pending_logins()
     table = Table()
     for col in ("Name", "Key", "Joined", "Last seen", "State", "Publishes"):
         table.add_column(col)
@@ -1088,11 +998,8 @@ def device_list() -> None:
 def device_cancel(name: str = typer.Argument(help="The device's name.")) -> None:
     """Cancel a device's invite before it is used."""
     c = _ctx()
-    try:
-        ok = c.device_keys.cancel_invite(name)
-        c.commit()
-    finally:
-        c.close()
+    ok = c.device_keys.cancel_invite(name)
+    c.commit()
     if not ok:
         raise _fail(ValueError(f"No invite waiting for {name}"))
     console.print(f"Cancelled the invite for {escape(name)}.")
@@ -1102,11 +1009,8 @@ def device_cancel(name: str = typer.Argument(help="The device's name.")) -> None
 def device_revoke(name: str = typer.Argument(help="The device's name.")) -> None:
     """Stop a device syncing, at once."""
     c = _ctx()
-    try:
-        ok = c.device_keys.revoke_device(name)
-        c.commit()
-    finally:
-        c.close()
+    ok = c.device_keys.revoke_device(name)
+    c.commit()
     if not ok:
         raise _fail(ValueError(f"No active device named {name}"))
     console.print(f"Revoked {escape(name)}.")
@@ -1127,11 +1031,8 @@ def device_deny_publish(name: str = typer.Argument(help="The device's name.")) -
 
 def _set_publish(name: str, allowed: bool) -> None:
     c = _ctx()
-    try:
-        ok = c.device_keys.allow_publish(name, allowed)
-        c.commit()
-    finally:
-        c.close()
+    ok = c.device_keys.allow_publish(name, allowed)
+    c.commit()
     if not ok:
         raise _fail(ValueError(f"No active device named {name}"))
     console.print(
@@ -1170,22 +1071,19 @@ def _clone_release(
         )
     with tempfile.TemporaryDirectory(prefix="civex-release-") as scratch:
         bundle = Path(scratch) / "release.civex.zip"
-        try:
-            with Progress(
-                TextColumn("Downloading"),
-                BarColumn(),
-                DownloadColumn(),
-                TransferSpeedColumn(),
-                console=console,
-            ) as bar:
-                task = bar.add_task("download", total=None)
+        with Progress(
+            TextColumn("Downloading"),
+            BarColumn(),
+            DownloadColumn(),
+            TransferSpeedColumn(),
+            console=console,
+        ) as bar:
+            task = bar.add_task("download", total=None)
 
-                def advance(done: int, total: int | None) -> None:
-                    bar.update(task, completed=done, total=total)
+            def advance(done: int, total: int | None) -> None:
+                bar.update(task, completed=done, total=total)
 
-                fetch_release_bundle(url, release, bundle, token, advance)
-        except SyncError as e:
-            raise _fail(e)
+            fetch_release_bundle(url, release, bundle, token, advance)
         made = not target.exists()
         origin = Path.cwd()
         try:
@@ -1193,15 +1091,10 @@ def _clone_release(
             _init_working(target, use_sqlite=True)
             os.chdir(target)
             c = _ctx()
-            try:
-                # Code from a stranger is not installed: the data is what a
-                # release is.
-                result = c.bundle_svc.import_bundle(
-                    bundle, install_code=False, copy=True
-                )
-                c.commit()
-            finally:
-                c.close()
+            # Code from a stranger is not installed: the data is what a
+            # release is.
+            result = c.bundle_svc.import_bundle(bundle, install_code=False, copy=True)
+            c.commit()
         except BaseException as e:
             os.chdir(origin)
             # Leave nothing half made (whatever stopped it, an interrupt
@@ -1281,24 +1174,19 @@ def clone(
         _init_working(target, use_sqlite=True)
     os.chdir(target)
     c = _ctx()
-    try:
-        if resuming:
-            # Only pick up a copy that holds nothing of its own and isn't
-            # following another authority: never connect live data to a stranger.
-            followed = c.sync_svc.status().remote
-            if (followed and followed.rstrip("/") != url.strip().rstrip("/")) or (
-                not followed and c.schema_svc.list_all()
-            ):
-                raise _fail(
-                    ValueError(
-                        f"{target} is already a civex project: clone into a new folder"
-                    )
+    if resuming:
+        # Only pick up a copy that holds nothing of its own and isn't
+        # following another authority: never connect live data to a stranger.
+        followed = c.sync_svc.status().remote
+        if (followed and followed.rstrip("/") != url.strip().rstrip("/")) or (
+            not followed and c.schema_svc.list_all()
+        ):
+            raise _fail(
+                ValueError(
+                    f"{target} is already a civex project: clone into a new folder"
                 )
-        _connect_showing_progress(c, url, invite, no_browser)
-    except (SyncError, CivexError) as e:
-        raise _fail(e)
-    finally:
-        c.close()
+            )
+    _connect_showing_progress(c, url, invite, no_browser)
     console.print(f"[success]Cloned into {target}.[/success]")
 
 
@@ -1310,10 +1198,7 @@ def auth_status() -> None:
     """Show the authority this project follows, this device's name and id,
     whether it has joined, and the last sync error."""
     c = _ctx()
-    try:
-        who = c.sync_svc.identity()
-    finally:
-        c.close()
+    who = c.sync_svc.identity()
     if not who.remote:
         console.print("Not following an authority.")
         return

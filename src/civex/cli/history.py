@@ -17,7 +17,6 @@ from civex.domain.dtos import (
     AuditLogDTO,
     RevertPlanDTO,
 )
-from civex.domain.exceptions import CivexError
 
 app = typer.Typer(
     help="See what changed, and when, and undo a change to a record. "
@@ -80,17 +79,9 @@ def _print_entries(entries: list[AuditLogDTO], total: int) -> None:
 
 def _list(kind: str, ref: str, action: str | None, limit: int, offset: int) -> None:
     ctx = _ctx()
-    try:
-        scope = ctx.history_svc.scope_of(kind, ref)
-        entries = ctx.history_svc.page(
-            offset=offset, limit=limit, action=action, **scope
-        )
-        total = ctx.history_svc.count(action=action, **scope)
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    scope = ctx.history_svc.scope_of(kind, ref)
+    entries = ctx.history_svc.page(offset=offset, limit=limit, action=action, **scope)
+    total = ctx.history_svc.count(action=action, **scope)
     _print_entries(entries, total)
 
 
@@ -140,13 +131,7 @@ def history_show(
 ) -> None:
     """Show one history entry with every change in full."""
     ctx = _ctx()
-    try:
-        entry = ctx.history_svc.get(entry_id)
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    entry = ctx.history_svc.get(entry_id)
     when = entry.timestamp.astimezone().strftime("%Y-%m-%d %H:%M:%S")
     console.print(f"[bold]{entry.action}[/bold] {entry.entity_type} {entry.entity_id}")
     console.print(f"[dim]{when}[/dim]")
@@ -200,26 +185,20 @@ def history_revert(
     record's history like any other edit, so it can be undone too.
     """
     ctx = _ctx()
-    try:
-        plan = ctx.history_svc.plan_revert(entry_id, field or None)
-        if plan.blocked:
-            console.print(f"[error]{plan.blocked}[/error]")
-            raise typer.Exit(1)
-        _print_plan(plan)
-        if plan.has_conflicts and not force:
-            console.print(
-                "[warning]Fields edited since are left alone. "
-                "Use --force to overwrite them.[/warning]"
-            )
-        if not yes:
-            typer.confirm("Revert this change?", abort=True)
-        result = ctx.history_svc.revert(entry_id, field or None, force=force)
-        ctx.commit()
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
+    plan = ctx.history_svc.plan_revert(entry_id, field or None)
+    if plan.blocked:
+        console.print(f"[error]{plan.blocked}[/error]")
         raise typer.Exit(1)
-    finally:
-        ctx.close()
+    _print_plan(plan)
+    if plan.has_conflicts and not force:
+        console.print(
+            "[warning]Fields edited since are left alone. "
+            "Use --force to overwrite them.[/warning]"
+        )
+    if not yes:
+        typer.confirm("Revert this change?", abort=True)
+    result = ctx.history_svc.revert(entry_id, field or None, force=force)
+    ctx.commit()
     if result.applied:
         console.print(f"[success]Put back: {', '.join(result.applied)}.[/success]")
     else:
@@ -251,40 +230,34 @@ def history_undo_edit(
         console.print("[error]Give the bulk edit's id, or --last.[/error]")
         raise typer.Exit(1)
     ctx = _ctx()
-    try:
-        if last:
-            found, _ = ctx.history_svc.events(
-                where={"field": "how", "op": "eq", "value": "edit"}, limit=1
-            )
-            if not found or found[0].batch is None:
-                console.print("[error]There is no bulk edit to undo.[/error]")
-                raise typer.Exit(1)
-            batch_id = str(found[0].batch.id)
-            label = found[0].batch.label
-            if label:
-                console.print(f"Last bulk edit: {escape(label)}")
-        assert batch_id is not None
-        plan = ctx.history_svc.revert_batch(batch_id, force=force)
-        _print_batch_revert(plan, "would be")
-        if not plan.applied:
-            console.print("[warning]Nothing to undo.[/warning]")
+    if last:
+        found, _ = ctx.history_svc.events(
+            where={"field": "how", "op": "eq", "value": "edit"}, limit=1
+        )
+        if not found or found[0].batch is None:
+            console.print("[error]There is no bulk edit to undo.[/error]")
             raise typer.Exit(1)
-        if not yes:
-            typer.confirm(f"Undo {plan.applied} changes?", abort=True)
-        # Saved a chunk at a time, so the database is never held for the
-        # whole undo; stopped half way, the same command finishes it.
-        result = plan
-        with ctx.chunked_writes() as turn:
-            for result in ctx.history_svc.revert_batch_chunks(
-                batch_id, force=force, dry_run=False
-            ):
-                turn()
-        ctx.commit()
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
+        batch_id = str(found[0].batch.id)
+        label = found[0].batch.label
+        if label:
+            console.print(f"Last bulk edit: {escape(label)}")
+    assert batch_id is not None
+    plan = ctx.history_svc.revert_batch(batch_id, force=force)
+    _print_batch_revert(plan, "would be")
+    if not plan.applied:
+        console.print("[warning]Nothing to undo.[/warning]")
         raise typer.Exit(1)
-    finally:
-        ctx.close()
+    if not yes:
+        typer.confirm(f"Undo {plan.applied} changes?", abort=True)
+    # Saved a chunk at a time, so the database is never held for the
+    # whole undo; stopped half way, the same command finishes it.
+    result = plan
+    with ctx.chunked_writes() as turn:
+        for result in ctx.history_svc.revert_batch_chunks(
+            batch_id, force=force, dry_run=False
+        ):
+            turn()
+    ctx.commit()
     _print_batch_revert(result, "were")
 
 
@@ -322,49 +295,43 @@ def compact(
     from civex.cli.utils import format_bytes
 
     c = _ctx()
-    try:
-        total = c.compaction_svc.remaining()
-        converted = kept = 0
-        if total:
-            with Progress(
-                TextColumn("Converting history"),
-                BarColumn(),
-                MofNCompleteColumn(),
-                console=console,
-                transient=True,
-            ) as bar:
-                task = bar.add_task("history", total=total)
-                while True:
-                    step = c.compaction_svc.step()
-                    c.commit()
-                    converted += step.converted
-                    kept += step.kept
-                    bar.update(task, completed=total - step.remaining)
-                    if step.remaining == 0 or step.converted + step.kept == 0:
-                        break
-        console.print(
-            f"Converted {converted} entr{'y' if converted == 1 else 'ies'}"
-            + (f"; {kept} kept whole (they would not read the same)" if kept else "")
-            + "."
-        )
-        space = c.compaction_svc.space()
-        if vacuum and space is not None:
-            console.print("Giving the free room back to the disk…")
-            c.commit()
-            c.compaction_svc.reclaim()
-            after = c.compaction_svc.space()
-            if after is not None:
-                console.print(
-                    f"[success]The database is now {format_bytes(after.size_bytes)} "
-                    f"(was {format_bytes(space.size_bytes)}).[/success]"
-                )
-        elif space is not None and space.free_bytes:
+    total = c.compaction_svc.remaining()
+    converted = kept = 0
+    if total:
+        with Progress(
+            TextColumn("Converting history"),
+            BarColumn(),
+            MofNCompleteColumn(),
+            console=console,
+            transient=True,
+        ) as bar:
+            task = bar.add_task("history", total=total)
+            while True:
+                step = c.compaction_svc.step()
+                c.commit()
+                converted += step.converted
+                kept += step.kept
+                bar.update(task, completed=total - step.remaining)
+                if step.remaining == 0 or step.converted + step.kept == 0:
+                    break
+    console.print(
+        f"Converted {converted} entr{'y' if converted == 1 else 'ies'}"
+        + (f"; {kept} kept whole (they would not read the same)" if kept else "")
+        + "."
+    )
+    space = c.compaction_svc.space()
+    if vacuum and space is not None:
+        console.print("Giving the free room back to the disk…")
+        c.commit()
+        c.compaction_svc.reclaim()
+        after = c.compaction_svc.space()
+        if after is not None:
             console.print(
-                f"{format_bytes(space.free_bytes)} of the database file is now unused; "
-                "`civex history compact --vacuum` gives it back to the disk."
+                f"[success]The database is now {format_bytes(after.size_bytes)} "
+                f"(was {format_bytes(space.size_bytes)}).[/success]"
             )
-    except CivexError as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    finally:
-        c.close()
+    elif space is not None and space.free_bytes:
+        console.print(
+            f"{format_bytes(space.free_bytes)} of the database file is now unused; "
+            "`civex history compact --vacuum` gives it back to the disk."
+        )

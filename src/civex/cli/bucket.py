@@ -11,7 +11,6 @@ import typer
 from civex.cli.utils import format_bytes, get_ctx
 from civex.console import console
 from civex.domain.dtos import BucketStatus
-from civex.domain.exceptions import CivexError
 from civex.services.bucket_service import settings_of
 
 bucket_app = typer.Typer(
@@ -79,25 +78,22 @@ def show(
 ) -> None:
     """Say where this project's files are kept: a bucket, or drives."""
     ctx = get_ctx()
-    try:
-        status = ctx.bucket_svc.status()
-        _show(status)
-        if check and status.bucket is not None:
-            found = ctx.bucket_svc.check(
-                settings_of(
-                    status.bucket,
-                    status.prefix,
-                    status.region,
-                    status.endpoint,
-                    status.profile,
-                    status.direct,
-                )
+    status = ctx.bucket_svc.status()
+    _show(status)
+    if check and status.bucket is not None:
+        found = ctx.bucket_svc.check(
+            settings_of(
+                status.bucket,
+                status.prefix,
+                status.region,
+                status.endpoint,
+                status.profile,
+                status.direct,
             )
-            _report(found.problems, found.warnings)
-            if not found.ok:
-                raise typer.Exit(1)
-    finally:
-        ctx.close()
+        )
+        _report(found.problems, found.warnings)
+        if not found.ok:
+            raise typer.Exit(1)
 
 
 def _report(problems: list[str], warnings: list[str]) -> None:
@@ -120,15 +116,7 @@ def check(
     """Try a bucket without using it: reach it, write, read back and remove a
     small object, and make sure no other files are kept under the prefix."""
     ctx = get_ctx()
-    try:
-        found = ctx.bucket_svc.check(
-            settings_of(bucket, prefix, region, endpoint, profile)
-        )
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1) from None
-    finally:
-        ctx.close()
+    found = ctx.bucket_svc.check(settings_of(bucket, prefix, region, endpoint, profile))
     _report(found.problems, found.warnings)
     if not found.ok:
         raise typer.Exit(1)
@@ -152,15 +140,9 @@ def set_bucket(
     and anything speaking its API, such as MinIO or Cloudflare R2.
     """
     ctx = get_ctx()
-    try:
-        status = ctx.bucket_svc.use(
-            settings_of(bucket, prefix, region, endpoint, profile, direct)
-        )
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1) from None
-    finally:
-        ctx.close()
+    status = ctx.bucket_svc.use(
+        settings_of(bucket, prefix, region, endpoint, profile, direct)
+    )
     _show(status)
 
 
@@ -169,11 +151,5 @@ def clear() -> None:
     """Keep this project's files on drives again. Refused while the bucket
     holds any of them."""
     ctx = get_ctx()
-    try:
-        status = ctx.bucket_svc.stop_using()
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1) from None
-    finally:
-        ctx.close()
+    status = ctx.bucket_svc.stop_using()
     _show(status)

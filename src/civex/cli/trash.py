@@ -67,13 +67,10 @@ def trash_list(
     if kind:
         conditions.append({"field": "kind", "op": "eq", "value": _KIND_FILTER[kind]})
     ctx = _ctx()
-    try:
-        events, total = ctx.history_svc.events(
-            where={"and": conditions}, search=search, offset=offset, limit=limit
-        )
-        retention = cli_load_config().retention.purge_after_days
-    finally:
-        ctx.close()
+    events, total = ctx.history_svc.events(
+        where={"and": conditions}, search=search, offset=offset, limit=limit
+    )
+    retention = cli_load_config().retention.purge_after_days
 
     if not events:
         console.print(

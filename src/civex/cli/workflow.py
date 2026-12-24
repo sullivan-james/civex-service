@@ -10,7 +10,7 @@ from rich.table import Table
 
 from civex.cli.utils import cli_load_config, drain_jobs, get_ctx
 from civex.console import console
-from civex.domain.exceptions import CivexError, NotFoundError, WorkflowValidationError
+from civex.domain.exceptions import CivexError, WorkflowValidationError
 from civex.workflows.definition import WorkflowDef, load_workflow
 
 log = logging.getLogger(__name__)
@@ -181,11 +181,7 @@ def workflow_run(
         _dry_run(app_ctx, wf_def, [record_id], input_args)
         return
 
-    try:
-        record = app_ctx.record_svc.get(record_id)
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    record = app_ctx.record_svc.get(record_id)
 
     initial_outputs = _resolve_inputs(wf_def, input_args, app_ctx)
 
@@ -236,11 +232,7 @@ def _dry_run(app_ctx, wf_def, record_ids: list[str], input_args: list[str]) -> N
 def _run_sample(app_ctx, wf_def, n: int, dry_run: bool, input_args: list[str]) -> None:
     from civex.workflows.authoring import sample_records
 
-    try:
-        records = sample_records(app_ctx, wf_def, n)
-    except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    records = sample_records(app_ctx, wf_def, n)
     if not records:
         console.print("[info]There are no records of that kind to sample.[/info]")
         return
