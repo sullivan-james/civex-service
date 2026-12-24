@@ -16,7 +16,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 from functools import wraps
 
 import time
@@ -46,7 +46,6 @@ from civex.domain.sync_page import budget as page_budget
 from civex.domain.sync import (
     values_set,
     APPLIED,
-    CAPABILITIES,
     SNAPSHOT_PAGE_BYTES,
     SNAPSHOT_PAGE_MAX,
     CONFLICT,
@@ -125,20 +124,20 @@ class SyncAuthorityService:
         records: RecordService,
         rules: ProjectRules,
         authenticator: Authenticator,
-        policy: SyncPolicy | None = None,
-        capabilities: tuple[str, ...] = CAPABILITIES,
-        notes: Any = None,
-        unscoped: Callable[[], AbstractContextManager[None]] | None = None,
-        readable: Callable[[str], bool] | None = None,
-        sees: Callable[[Any], bool] | None = None,
-        scope: Callable[[], ReadScope] | None = None,
-        uses: Callable[[list[str]], dict[str, tuple[bool, bool]]] | None = None,
-        stores: Callable[[], FileTypeRule] | None = None,
+        policy: SyncPolicy,
+        capabilities: tuple[str, ...],
+        notes: Any,
+        unscoped: Callable[[], AbstractContextManager[None]],
+        readable: Callable[[str], bool] | None,
+        sees: Callable[[Any], bool] | None,
+        scope: Callable[[], ReadScope],
+        uses: Callable[[list[str]], dict[str, tuple[bool, bool]]] | None,
+        stores: Callable[[], FileTypeRule],
     ) -> None:
         self._repo = repo
         # "Files this repo stores": which kinds of file it keeps (read when
         # asked, so a change applies at once).
-        self._stores = stores or FileTypeRule
+        self._stores = stores
         # Whether the device may see a collection, None when it may see all.
         self._sees = sees
         # Whether a file may be given to this device, None when it may have
@@ -152,9 +151,9 @@ class SyncAuthorityService:
         # Lifts the host's limit on which collections a query can see, for the
         # work that settles a push or serves a device: those see the whole
         # project and ask `policy` about each thing, never the query layer.
-        self._unscoped = unscoped or nullcontext
-        # Which collections the caller may read (everything when not given).
-        self._scope = scope or (lambda: ReadScope())
+        self._unscoped = unscoped
+        # Which collections the caller may read.
+        self._scope = scope
         # NoteService: where a pushed note's record is, and whether its text
         # is one a person's note could have.
         self._notes = notes
@@ -163,7 +162,7 @@ class SyncAuthorityService:
         # when its store hands out presigned URLs).
         self._capabilities = capabilities
         self._authenticator = authenticator
-        # What each caller may change; None: every change a rule allows.
+        # What each caller may change.
         self._policy = policy
         self._applier = applier
         self._files = files
@@ -480,14 +479,12 @@ class SyncAuthorityService:
                 group: list[_Fast] | None = None
                 if self._bulk and len(action) == 1:
                     fast = (
-                        self._fast_change(who, action[0], kind, run, cache)
+                        self._fast_change(who, action[0], kind, cache)
                         if kind in ("delete", "restore")
                         else self._fast(who, action[0], run, cache)
                     )
-                elif self._bulk and kind == "restore":
-                    group = self._fast_restores(who, action, run, cache)
-                elif self._bulk and kind == "delete":
-                    group = self._fast_deletes(who, action, run, cache)
+                elif self._bulk and kind in ("restore", "delete"):
+                    group = self._fast_group(who, action, kind, cache)
                 if group is not None:
                     run.extend(group)
                     if len(run) >= RUN_MAX:
@@ -717,10 +714,8 @@ class SyncAuthorityService:
         who: Principal,
         entry: SyncEntry,
         kind: str,
-        run: list[_Fast],
         cache: IncomingCache,
         whole: bool = False,
-        beneath_ok: bool = False,
     ) -> _Fast | None:
         """A record deleted or brought back, which goes in with the rest of its
         run in bulk (`_flush_run`): None unless it is certain to be taken as it
@@ -773,8 +768,8 @@ class SyncAuthorityService:
             if (
                 head.get("deleted_at")
                 or _changed_after(entry, cache.others.get(entry.entity_id))
-                # (beneath_ok: what is beneath is the action's own, checked)
-                or (entry.entity_id in cache.children and not beneath_ok)
+                # (whole: what is beneath is the action's own, checked)
+                or (entry.entity_id in cache.children and not whole)
             ):
                 return None
             self._in_run.update((entry.id, entry.entity_id))
@@ -814,59 +809,36 @@ class SyncAuthorityService:
         self._in_run.update((entry.id, entry.entity_id))
         return _Fast(entry, final, unfit=unfit, head=head, kind=kind)
 
-    def _fast_restores(
+    def _fast_group(
         self,
         who: Principal,
         action: list[SyncEntry],
-        run: list[_Fast],
+        kind: str,
         cache: IncomingCache,
     ) -> list[_Fast] | None:
-        """The records one action brought back (a record and what was deleted
-        with it, one `op`): all of them go in with the run, or none does and
-        `_settle_action` settles it whole. Each is judged as `_fast_change`
-        judges one, a parent first, so a record beneath it finds it back."""
+        """The records one action deleted (a record and everything beneath it),
+        or brought back (a record and what was deleted with it), one `op`: all
+        of them go in with the run, or none does and `_settle_action` settles it
+        whole. Each is judged as `_fast_change` judges one, a parent first, so a
+        record beneath a restored one finds it back. Deletes go in only when
+        every live record beneath any of them is deleted by the action too (one
+        query for the lot)."""
+        if kind == "delete":
+            ids = [e.entity_id for e in action]
+            if len(set(ids)) != len(ids) or any(
+                e.entity_type != "record" for e in action
+            ):
+                return None
+            if not self._beneath_is_within(ids):
+                return None  # something the device never saw is beneath
         group: list[_Fast] = []
         for entry in action:
-            fast = self._fast_change(who, entry, "restore", run, cache, whole=True)
+            fast = self._fast_change(who, entry, kind, cache, whole=True)
             if fast is None:
                 for taken in group:
                     self._in_run.discard(taken.entry.id)
                     self._in_run.discard(taken.entry.entity_id)
                 cache.clear_records()  # (what it noted as made is not)
-                return None
-            fast.group = action[0].op
-            group.append(fast)
-        return group
-
-    def _fast_deletes(
-        self,
-        who: Principal,
-        action: list[SyncEntry],
-        run: list[_Fast],
-        cache: IncomingCache,
-    ) -> list[_Fast] | None:
-        """The records one action deleted (a record and everything beneath it,
-        one `op`): all go in with the run, or none does and `_settle_action`
-        settles it whole. They go in only when every live record beneath any of
-        them is deleted by the action too (one query for the lot); each is then
-        judged as `_fast_change` judges one, so anything in doubt is settled
-        whole."""
-        ids = [e.entity_id for e in action]
-        inside = set(ids)
-        if len(inside) != len(ids) or any(e.entity_type != "record" for e in action):
-            return None
-        if not self._beneath_is_within(ids):
-            return None  # something the device never saw is beneath: settled whole
-        group: list[_Fast] = []
-        for entry in action:
-            fast = self._fast_change(
-                who, entry, "delete", run, cache, whole=True, beneath_ok=True
-            )
-            if fast is None:
-                for taken in group:
-                    self._in_run.discard(taken.entry.id)
-                    self._in_run.discard(taken.entry.entity_id)
-                cache.clear_records()
                 return None
             fast.group = action[0].op
             group.append(fast)
@@ -1021,10 +993,12 @@ class SyncAuthorityService:
             old_data=stored.old_data,
             new_data=stored.new_data,
             timestamp=entry.timestamp,
+            # Which device sent it is what the token says, never what was
+            # claimed; who made it is `_author`.
             actor=_author(who, entry),
             device=who.name,
             device_id=who.device_id,
-            hlc=entry.hlc,
+            hlc=self._believable(entry.hlc),
             batch=entry.batch,
             delta=stored.delta,
             op=entry.op,
@@ -1113,7 +1087,7 @@ class SyncAuthorityService:
             return NOT_SYNCED_MESSAGE, REFUSAL_NOT_SYNCED
         if shape := problem_with(entry):
             return shape, REFUSAL_INVALID
-        if self._policy and (denied := self._policy.refuses(who, entry)):
+        if denied := self._policy.refuses(who, entry):
             return denied, REFUSAL_PERMISSION
         if entry.entity_type == "record" and (moved := self._unit_moved(entry)):
             return moved, REFUSAL_INVALID
@@ -1135,8 +1109,7 @@ class SyncAuthorityService:
         if not as_absent and (refusal := self._referrer_problem(entry, held)):
             return refusal, REFUSAL_PERMISSION
         if (
-            self._policy
-            and entry.entity_type == "dataset"
+            entry.entity_type == "dataset"
             and entry.action == "create"
             and self._repo.existing_ids("dataset", {str(entry.entity_id)})
         ):
@@ -1146,7 +1119,7 @@ class SyncAuthorityService:
             as_change = dataclasses.replace(entry, action="update")
             if denied := self._policy.refuses(who, as_change):
                 return denied, REFUSAL_PERMISSION
-        if self._policy and entry.entity_type == "note":
+        if entry.entity_type == "note":
             # A note already held here is judged where it is, not where the
             # device says its record is (or it could move a hidden note onto a
             # record it may read).
@@ -1161,7 +1134,7 @@ class SyncAuthorityService:
                 )
                 if denied := self._policy.refuses(who, held_note):
                     return denied, REFUSAL_PERMISSION
-        if self._policy and entry.entity_type == "record":
+        if entry.entity_type == "record":
             # Where the record is *here* counts as much as where the device
             # says it is: it may not take over or overwrite a record of a
             # collection it is not allowed into by naming another.
@@ -1410,14 +1383,9 @@ class SyncAuthorityService:
             )
             head = self._applier.head(entry.entity_type, entry.entity_id)
             conflicts = [
-                self._clash(
+                self._kept(
                     entry.entity_type,
                     entry.entity_id,
-                    None,
-                    None,
-                    None,
-                    None,
-                    "edit_vs_delete",
                     message,
                 )
             ]
@@ -1504,8 +1472,6 @@ class SyncAuthorityService:
         """A record sits in its parent's collection, so where it is settled can
         differ from where the device said: that collection is judged as a write
         and a read, as the one the device named was."""
-        if not self._policy:
-            return
         settled = cast(Any, SimpleNamespace)(
             entity_type="record",
             action=entry.action,
@@ -1598,14 +1564,9 @@ class SyncAuthorityService:
                 ]
                 if head.get("deleted_at") and entry.action != "restore":
                     conflicts.append(
-                        self._clash(
+                        self._kept(
                             kind,
                             eid,
-                            None,
-                            None,
-                            None,
-                            None,
-                            "edit_vs_delete",
                             "It was deleted on the server, and edited here: it has been kept",
                         )
                     )
@@ -1619,7 +1580,7 @@ class SyncAuthorityService:
                     self._check_placement(who, entry, placed)
                 final = placed
                 unfit = self._records.check_incoming(final, head, self._cache)
-            elif kind == "note" and self._notes is not None:
+            elif kind == "note":
                 self._check_note(who, final)
             elif kind in ("schema", "field"):
                 # Judged against what this server holds, before it is written.
@@ -1648,14 +1609,9 @@ class SyncAuthorityService:
                     edited = _edited_since(entry.old_data, head)
                 if edited:
                     conflicts.append(
-                        self._clash(
+                        self._kept(
                             kind,
                             eid,
-                            None,
-                            None,
-                            None,
-                            None,
-                            "edit_vs_delete",
                             "It was edited on the server after you last saw it, so it was not deleted",
                         )
                     )
@@ -1666,14 +1622,9 @@ class SyncAuthorityService:
                     # kept, and so is the record (a child can't stay live
                     # under a deleted parent).
                     conflicts.append(
-                        self._clash(
+                        self._kept(
                             kind,
                             eid,
-                            None,
-                            None,
-                            None,
-                            None,
-                            "edit_vs_delete",
                             "Something was added beneath it on the server after "
                             "you last saw it, so it was not deleted",
                         )
@@ -1688,14 +1639,9 @@ class SyncAuthorityService:
             ):
                 final = head
                 conflicts.append(
-                    self._clash(
+                    self._kept(
                         kind,
                         eid,
-                        None,
-                        None,
-                        None,
-                        None,
-                        "edit_vs_delete",
                         "It, or something in it, was changed on the server after "
                         "you last saw it, so it was not deleted for good",
                     )
@@ -1861,14 +1807,18 @@ class SyncAuthorityService:
             step = dataclasses.replace(step, op=entry.op, device_id=who.device_id)
             self._repo.insert_entry(step, hub_seq=self._repo.next_hub_seq())
 
+    def _kept(self, kind: str, entity_id: uuid.UUID, message: str) -> dict[str, Any]:
+        """An edit that met a delete, or a delete that met an edit."""
+        return self._clash(kind, entity_id, what="edit_vs_delete", message=message)
+
     def _clash(
         self,
         kind: str,
         entity_id: uuid.UUID,
-        path: str | None,
-        yours: Any,
-        theirs: Any,
-        base: Any,
+        path: str | None = None,
+        yours: Any = None,
+        theirs: Any = None,
+        base: Any = None,
         what: str = "conflict",
         message: str | None = None,
     ) -> dict[str, Any]:
@@ -1928,26 +1878,7 @@ class SyncAuthorityService:
         # this change and every device would apply it last.
         self._repo.sequence_local_entries()
         seq = self._repo.next_hub_seq()
-        stored = _as_placed(entry, head, final)
-        sent = SyncEntry(
-            id=entry.id,
-            action=entry.action,
-            entity_type=entry.entity_type,
-            entity_id=entry.entity_id,
-            old_data=stored.old_data,
-            new_data=stored.new_data,
-            timestamp=entry.timestamp,
-            # Which device sent it is what the token says, never what was
-            # claimed; who made it is `_author`.
-            actor=_author(who, entry),
-            device=who.name,
-            device_id=who.device_id,
-            hlc=self._believable(entry.hlc),
-            batch=entry.batch,
-            delta=stored.delta,
-            op=entry.op,
-            base_seq=entry.base_seq,
-        )
+        sent = self._stored(who, entry, final, head)
         self._repo.insert_entry(sent, hub_seq=seq)
         if conflicts or _differs(entry, final, incoming):
             settled = [(entry.entity_type, self._applier.head(*_thing(entry)), head)]
