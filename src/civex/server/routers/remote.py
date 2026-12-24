@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from civex import __version__
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from civex import keys
 from civex.context import AppContext
@@ -21,7 +21,7 @@ from civex.domain.sync import INVITE_HOURS, SENDING, SyncError, SyncProgress
 from civex.domain.features import REMOTE_DIAL
 from civex.domain.permissions import MANAGE_DEVICES
 from civex.server.deps import allows, get_ctx, requires
-from civex.server.models import WorkflowRunResponse
+from civex.server.models import FromDTO, WorkflowRunResponse
 from civex.services import link_state
 from civex.services.sync_jobs import sync_jobs
 from civex.services.sync_service import HoldChange
@@ -206,9 +206,12 @@ class OfflineDriveFiles(BaseModel):
     reason: str = Field(description="Why the drive can't be read, in its own words.")
 
 
-class MissingFileGroupResponse(BaseModel):
+class MissingFileGroupResponse(FromDTO):
     collection: str | None
-    schema_name: str = Field(description="The kind of record.")
+    schema_name: str = Field(
+        validation_alias=AliasChoices("schema_name", "schema"),
+        description="The kind of record.",
+    )
     field: str
     records: int
     files: int
@@ -272,7 +275,7 @@ class FilesWaitingResponse(BaseModel):
     )
 
 
-class SyncResultResponse(BaseModel):
+class SyncResultResponse(FromDTO):
     pulled: int = Field(description="Changes from others brought in.")
     pushed: int = Field(description="Changes of this project's that were sent.")
     conflicts: int = Field(description="Values that did not go in as made.")
@@ -489,20 +492,6 @@ def _uuids(values: list[str]) -> list[uuid.UUID]:
         raise HTTPException(422, detail="Not a conflict id")
 
 
-def _last_result() -> SyncResultResponse | None:
-    r = sync_jobs.worker.last_report
-    if r is None:
-        return None
-    return SyncResultResponse(
-        pulled=r.pulled,
-        pushed=r.pushed,
-        conflicts=r.conflicts,
-        rejected=r.rejected,
-        server_version=r.server_version,
-        notice=r.notice,
-    )
-
-
 def _progress_out(p: SyncProgress) -> SyncProgressResponse:
     """A step's progress with the time left and, in a sentence, what is holding
     it up (`link_state`)."""
@@ -516,46 +505,23 @@ def _progress_out(p: SyncProgress) -> SyncProgressResponse:
 
 def _status(ctx: AppContext) -> RemoteStatusResponse:
     s = ctx.sync_svc.status()
+    last, waiting, login = sync_jobs.worker.last_report, None, None
+    if w := s.files_waiting:
+        offline = [
+            OfflineDriveFiles(volume=v, files=n, reason=r) for v, n, r in w.offline
+        ]
+        waiting = FilesWaitingResponse(**{**vars(w), "offline": offline})
+    if sync_jobs.connecting and (asked := sync_jobs.awaiting):
+        login = AwaitingApprovalResponse(
+            code=asked.user_code,
+            expires_at=asked.expires_at,
+            verify_url=asked.verify_url,
+            address=sync_jobs.connecting_to,
+        )
     return RemoteStatusResponse(
-        configured=s.configured,
-        remote=s.remote,
-        project_id=s.project_id,
-        paused=s.paused,
-        interval_seconds=s.interval_seconds,
+        **{**vars(s), "files_waiting": waiting},
         upload_limit=ctx.config.sync.upload_limit,
-        serving=s.serving,
-        pending=s.pending,
-        seeding=s.seeding,
-        open_conflicts=s.open_conflicts,
-        last_synced_at=s.last_synced_at,
-        last_error=s.last_error,
-        last_error_at=s.last_error_at,
-        running=s.running,
-        download_files=s.download_files,
-        files_to_fetch=s.files_to_fetch,
-        files_missing=s.files_missing,
-        files_damaged=s.files_damaged,
-        files_arriving=s.files_arriving,
-        files_kept=s.files_kept,
-        files_not_here=s.files_not_here,
-        earlier_history=s.earlier_history,
-        files_to_send=s.files_to_send,
-        files_cancelled_up=s.files_cancelled_up,
-        files_cancelled_down=s.files_cancelled_down,
-        files_waiting=(
-            FilesWaitingResponse(
-                ready=w.ready,
-                offline=[
-                    OfflineDriveFiles(volume=v, files=n, reason=r)
-                    for v, n, r in w.offline
-                ],
-                staying=w.staying,
-                staying_kinds=w.staying_kinds,
-            )
-            if (w := s.files_waiting)
-            else None
-        ),
-        last_result=_last_result(),
+        last_result=SyncResultResponse.from_dto(last) if last else None,
         progress=(_progress_out(p) if (p := sync_jobs.progress) else None),
         files_progress=(_progress_out(f) if (f := sync_jobs.files_progress) else None),
         connecting=sync_jobs.connecting,
@@ -563,16 +529,7 @@ def _status(ctx: AppContext) -> RemoteStatusResponse:
         connect_error_kind=sync_jobs.connect_error_kind,
         connect_error_detail=sync_jobs.connect_error_detail,
         version=__version__,
-        awaiting_approval=(
-            AwaitingApprovalResponse(
-                code=login.user_code,
-                expires_at=login.expires_at,
-                verify_url=login.verify_url,
-                address=sync_jobs.connecting_to,
-            )
-            if (login := sync_jobs.awaiting) and sync_jobs.connecting
-            else None
-        ),
+        awaiting_approval=login,
     )
 
 
@@ -826,16 +783,7 @@ def _missing_response(report) -> MissingFilesResponse:  # noqa: ANN001
     return MissingFilesResponse(
         shas=report.shas,
         ignored=report.ignored,
-        groups=[
-            MissingFileGroupResponse(
-                collection=g.collection,
-                schema_name=g.schema,
-                field=g.field,
-                records=g.records,
-                files=g.files,
-            )
-            for g in report.groups
-        ],
+        groups=[MissingFileGroupResponse.from_dto(g) for g in report.groups],
         server_checked=report.server_checked,
     )
 
@@ -897,16 +845,7 @@ def remove_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(ge
         raise _refuse(e)
     return MissingFilesRemoved(
         changed=result.changed,
-        groups=[
-            MissingFileGroupResponse(
-                collection=g.collection,
-                schema_name=g.schema,
-                field=g.field,
-                records=g.records,
-                files=g.files,
-            )
-            for g in result.groups
-        ],
+        groups=[MissingFileGroupResponse.from_dto(g) for g in result.groups],
         skipped=[
             SkippedRecord(record_id=str(s.record_id), name=s.name, reason=s.reason)
             for s in result.skipped
@@ -1041,7 +980,7 @@ class DeviceResponse(BaseModel):
     )
 
 
-class InviteResponse(BaseModel):
+class InviteResponse(FromDTO):
     name: str = Field(description="The device it is for.")
     created_at: str
     expires_at: str
@@ -1134,12 +1073,7 @@ def _authority(ctx: AppContext) -> AuthorityResponse:
             )
             for d in keys_svc.list_devices()
         ],
-        invites=[
-            InviteResponse(
-                name=i.name, created_at=i.created_at, expires_at=i.expires_at
-            )
-            for i in keys_svc.pending_invites()
-        ],
+        invites=[InviteResponse.from_dto(i) for i in keys_svc.pending_invites()],
         logins=[
             LoginResponse(
                 code=r.user_code,

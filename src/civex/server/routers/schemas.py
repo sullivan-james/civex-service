@@ -131,14 +131,7 @@ def preview_formula(
         raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         raise HTTPException(422, detail=str(e))
-    return PreviewFormulaResponse(
-        value=dto.value,
-        error=dto.error,
-        problem=dto.problem,
-        result=dto.result,
-        record_id=str(dto.record_id) if dto.record_id else None,
-        record_name=dto.record_name,
-    )
+    return PreviewFormulaResponse.from_dto(dto)
 
 
 @router.post("", response_model=SchemaResponse, status_code=201)

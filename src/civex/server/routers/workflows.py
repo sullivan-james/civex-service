@@ -172,10 +172,7 @@ def _triggers(wf: WorkflowDef) -> dict[str, WorkflowTriggerResponse] | None:
 
 def _inputs(wf: WorkflowDef) -> dict[str, WorkflowInputResponse] | None:
     return {
-        k: WorkflowInputResponse(
-            type=v.type, label=v.label, description=v.description, default=v.default
-        )
-        for k, v in (wf.inputs or {}).items()
+        k: WorkflowInputResponse.from_dto(v) for k, v in (wf.inputs or {}).items()
     } or None
 
 

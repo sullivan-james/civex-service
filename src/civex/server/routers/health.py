@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from civex.domain import features as features_
 from civex.project import Project
+from civex.server.models import FromDTO
 from civex.server.deps import current_project, reads_whole_project, requires
 from civex.services import health_service
 
@@ -21,14 +22,14 @@ router = APIRouter(
 )
 
 
-class CheckResponse(BaseModel):
+class CheckResponse(FromDTO):
     name: str
     status: str = Field(description="ok, warn or fail")
     detail: str
     fix: str
 
 
-class ProblemResponse(BaseModel):
+class ProblemResponse(FromDTO):
     kind: str
     severity: str = Field(description="warn or fail")
     message: str
@@ -63,22 +64,10 @@ def _to_response(
     offered = features_.enabled(project.features, features_.DB_ADMIN)
     return HealthResponse(
         ok=not problems,
-        problems=[
-            ProblemResponse(
-                kind=p.kind,
-                severity=p.severity,
-                message=p.message,
-                fix=p.fix,
-                items=list(p.items),
-            )
-            for p in problems
-        ],
+        problems=[ProblemResponse.from_dto(p) for p in problems],
         checks=None
         if report.install is None
-        else [
-            CheckResponse(name=c.name, status=c.status, detail=c.detail, fix=c.fix)
-            for c in report.install
-        ],
+        else [CheckResponse.from_dto(c) for c in report.install],
         data_checked=report.data_checked,
         can_repair=offered and report.repairable,
         repair_offered=offered,

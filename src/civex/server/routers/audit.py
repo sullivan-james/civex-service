@@ -116,17 +116,7 @@ def list_audit(
 @router.get("/audit/filter-fields", response_model=list[RunFieldResponse])
 def audit_filter_fields(ctx: AppContext = Depends(get_ctx)):
     """The fields a history filter may test, with their types and operators."""
-    return [
-        RunFieldResponse(
-            name=f.name,
-            label=f.label,
-            type=f.type,
-            description=f.description,
-            choices=f.choices,
-            operators=f.operators,
-        )
-        for f in AUDIT_FIELDS
-    ]
+    return [RunFieldResponse.from_dto(f) for f in AUDIT_FIELDS]
 
 
 @router.get("/audit/events", response_model=PaginatedAuditEventsResponse)

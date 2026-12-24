@@ -9,8 +9,6 @@ from civex.server.models import (
     ConnectionCheckResponse,
     DatabaseSummaryResponse,
     DbStatusResponse,
-    DockerStatusResponse,
-    MigrationStatusResponse,
     MoveJobResponse,
     MovePreflightResponse,
     MoveProgressResponse,
@@ -31,41 +29,17 @@ router = APIRouter(prefix="/db", tags=["db"], dependencies=[reads_whole_project(
 # take only the project's settings (`current_project`), which needs no database.
 
 
-def _to_response(status: db_service.DbStatus) -> DbStatusResponse:
-    return DbStatusResponse(
-        url=status.url,
-        dialect=status.dialect,
-        docker_managed=status.docker_managed,
-        migration=MigrationStatusResponse(
-            current_revision=status.migration.current_revision,
-            head_revision=status.migration.head_revision,
-            up_to_date=status.migration.up_to_date,
-            error=status.migration.error,
-        ),
-        docker=(
-            DockerStatusResponse(
-                name=status.docker.name,
-                exists=status.docker.exists,
-                running=status.docker.running,
-                volume_exists=status.docker.volume_exists,
-            )
-            if status.docker is not None
-            else None
-        ),
-    )
-
-
 @router.get("/status", response_model=DbStatusResponse)
 def get_status(project: Project = Depends(current_project)) -> DbStatusResponse:
     config = project.config
-    return _to_response(db_service.get_status(config))
+    return DbStatusResponse.from_dto(db_service.get_status(config))
 
 
 @router.post("/migrate", response_model=DbStatusResponse)
 def migrate(project: Project = Depends(current_project)) -> DbStatusResponse:
     config = project.config
     try:
-        return _to_response(db_service.migrate(config))
+        return DbStatusResponse.from_dto(db_service.migrate(config))
     except Exception as exc:
         raise HTTPException(422, detail=str(exc))
 
@@ -76,7 +50,7 @@ def set_url(
 ) -> DbStatusResponse:
     config = project.config
     try:
-        return _to_response(db_service.set_url(config, body.url))
+        return DbStatusResponse.from_dto(db_service.set_url(config, body.url))
     except ValidationError as exc:
         raise HTTPException(422, detail=str(exc))
 
@@ -85,7 +59,7 @@ def set_url(
 def docker_setup(project: Project = Depends(current_project)) -> DbStatusResponse:
     config = project.config
     try:
-        return _to_response(db_service.setup_docker(config))
+        return DbStatusResponse.from_dto(db_service.setup_docker(config))
     except ValidationError as exc:
         raise HTTPException(422, detail=str(exc))
 
@@ -102,7 +76,7 @@ def docker_teardown(project: Project = Depends(current_project)) -> DbStatusResp
         db_service.teardown_docker(config)
     except ValidationError as exc:
         raise HTTPException(422, detail=str(exc))
-    return _to_response(db_service.get_status(config))
+    return DbStatusResponse.from_dto(db_service.get_status(config))
 
 
 # --- Moving the project's data to another database ---------------------------
@@ -110,19 +84,6 @@ def docker_teardown(project: Project = Depends(current_project)) -> DbStatusResp
 
 def _spec(body: MoveTargetRequest) -> moves.TargetSpec:
     return moves.TargetSpec(**body.model_dump())
-
-
-def _summary(s: moves.DatabaseSummary) -> DatabaseSummaryResponse:
-    return DatabaseSummaryResponse(
-        label=s.label,
-        dialect=s.dialect,
-        location=s.location,
-        reachable=s.reachable,
-        error=s.error,
-        records=s.records,
-        rows=s.rows,
-        size_bytes=s.size_bytes,
-    )
 
 
 def _record(r: moves.MoveRecord) -> MoveRecordResponse:
@@ -133,7 +94,7 @@ def _job(job: MoveJob) -> MoveJobResponse:
     return MoveJobResponse(
         id=job.id,
         status=job.status,  # type: ignore[arg-type]
-        progress=MoveProgressResponse(**job.progress.__dict__),
+        progress=MoveProgressResponse.from_dto(job.progress),
         error=job.error,
         record=_record(job.record) if job.record else None,
     )
@@ -144,7 +105,9 @@ def get_summary(project: Project = Depends(current_project)) -> DatabaseSummaryR
     """What is in the database now in use: its kind, location, size and
     record count."""
     config = project.config
-    return _summary(moves.summarize(config.db.url, config.db.docker_managed))
+    return DatabaseSummaryResponse.from_dto(
+        moves.summarize(config.db.url, config.db.docker_managed)
+    )
 
 
 @router.post("/test-connection", response_model=ConnectionCheckResponse)
@@ -168,16 +131,7 @@ def move_preflight(
     """What moving to this destination would do, and whether it can -- with
     no side effects: nothing is created, started or written."""
     config = project.config
-    check = moves.preflight(config, _spec(body))
-    return MovePreflightResponse(
-        source=_summary(check.source),
-        target=_summary(check.target),
-        target_label=check.target_label,
-        can_proceed=check.can_proceed,
-        problems=check.problems,
-        warnings=check.warnings,
-        estimate_seconds=check.estimate_seconds,
-    )
+    return MovePreflightResponse.from_dto(moves.preflight(config, _spec(body)))
 
 
 @router.post("/move", response_model=MoveJobResponse, status_code=202)
@@ -234,4 +188,4 @@ def revert_move(
         moves.revert(config, move_id)
     except ValidationError as exc:
         raise HTTPException(422, detail=str(exc))
-    return _to_response(db_service.get_status(config))
+    return DbStatusResponse.from_dto(db_service.get_status(config))

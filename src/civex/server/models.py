@@ -338,7 +338,7 @@ class PreviewFormulaRequest(BaseModel):
     )
 
 
-class PreviewFormulaResponse(BaseModel):
+class PreviewFormulaResponse(FromDTO):
     value: Any = Field(
         default=None,
         description="What the formula gives, as a field of its result type holds "
@@ -355,7 +355,7 @@ class PreviewFormulaResponse(BaseModel):
         "that don't fit, a circle of formulas), if so.",
     )
     result: str | None = Field(default=None, description="The result type it gives.")
-    record_id: str | None = Field(
+    record_id: Id | None = Field(
         default=None, description="The record it was worked out for, if any."
     )
     record_name: str | None = Field(default=None, description="That record's name.")
@@ -963,10 +963,12 @@ class QualityReportResponse(BaseModel):
         )
 
 
-class QualityFindingResponse(BaseModel):
+class QualityFindingResponse(FromDTO):
     record_id: str = Field(description="The record.")
     record_name: str | None = Field(description="Its name, as lists show it.")
-    schema_name: str = Field(description="Its kind.")
+    schema_name: str = Field(
+        validation_alias=AliasChoices("schema_name", "schema"), description="Its kind."
+    )
     field: str = Field(description="The field (or key) the issue is in.")
     message: str = Field(description="What is wrong, in plain words.")
 
@@ -1962,7 +1964,7 @@ class GCReportResponse(BaseModel):
 # --- Workflows ---
 
 
-class WorkflowInputResponse(BaseModel):
+class WorkflowInputResponse(FromDTO):
     type: str
     label: str | None
     description: str | None
@@ -3716,7 +3718,7 @@ class BatchResponse(BaseModel):
     )
 
 
-class RunFieldResponse(BaseModel):
+class RunFieldResponse(FromDTO):
     name: str
     label: str
     type: str = Field(description="string, enum, integer or datetime.")
@@ -4255,21 +4257,21 @@ class DBStatusResponse(BaseModel):
 # --- Database management ---
 
 
-class MigrationStatusResponse(BaseModel):
+class MigrationStatusResponse(FromDTO):
     current_revision: str | None
     head_revision: str | None
     up_to_date: bool
     error: str | None = None
 
 
-class DockerStatusResponse(BaseModel):
+class DockerStatusResponse(FromDTO):
     name: str
     exists: bool
     running: bool
     volume_exists: bool
 
 
-class DbStatusResponse(BaseModel):
+class DbStatusResponse(FromDTO):
     url: str
     dialect: str
     docker_managed: bool
@@ -4319,7 +4321,7 @@ class ConnectionCheckResponse(BaseModel):
     )
 
 
-class DatabaseSummaryResponse(BaseModel):
+class DatabaseSummaryResponse(FromDTO):
     label: str = Field(
         description="'SQLite file', 'Docker PostgreSQL' or 'PostgreSQL server'."
     )
@@ -4334,7 +4336,7 @@ class DatabaseSummaryResponse(BaseModel):
     )
 
 
-class MovePreflightResponse(BaseModel):
+class MovePreflightResponse(FromDTO):
     source: DatabaseSummaryResponse = Field(description="The database now in use.")
     target: DatabaseSummaryResponse = Field(description="The destination.")
     target_label: str = Field(description="Kind of destination, for display.")
@@ -4344,7 +4346,7 @@ class MovePreflightResponse(BaseModel):
     estimate_seconds: int = Field(description="Rough time the copy will take.")
 
 
-class MoveProgressResponse(BaseModel):
+class MoveProgressResponse(FromDTO):
     phase: str = Field(description="'copy', 'verify' or 'finalize'.")
     table: str | None = Field(default=None, description="Table being copied.")
     rows_done: int = Field(description="Rows copied so far.")
@@ -4423,7 +4425,7 @@ class UpdateUISettingsRequest(BaseModel):
     show_advanced: bool
 
 
-class MapSettingsResponse(BaseModel):
+class MapSettingsResponse(FromDTO):
     tile_url: str | None = Field(
         description=(
             "XYZ tile URL for the location editor's street-level map, with "
@@ -4445,7 +4447,7 @@ class UpdateMapSettingsRequest(BaseModel):
     )
 
 
-class RetentionSettingsResponse(BaseModel):
+class RetentionSettingsResponse(FromDTO):
     purge_after_days: int = Field(
         description="Deleted items can be restored for this many days. A "
         "clean-up only deletes them permanently after that when "

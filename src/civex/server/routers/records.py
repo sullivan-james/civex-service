@@ -886,16 +886,7 @@ def records_with_issue(body: QualityRecordsRequest, ctx: AppContext = Depends(ge
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     return QualityRecordsResponse(
-        items=[
-            QualityFindingResponse(
-                record_id=f.record_id,
-                record_name=f.record_name,
-                schema_name=f.schema,
-                field=f.field,
-                message=f.message,
-            )
-            for f in found
-        ],
+        items=[QualityFindingResponse.from_dto(f) for f in found],
         total=total,
         offset=body.offset,
         limit=body.limit,
