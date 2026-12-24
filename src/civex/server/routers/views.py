@@ -3,7 +3,6 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from civex.context import AppContext
-from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
 from civex.server.deps import get_ctx, get_read_ctx
 from civex.server.downloads import new_temp_dir, serve, temp_paths
 from civex.server.models import (
@@ -30,10 +29,7 @@ def list_all_views(ctx: AppContext = Depends(get_ctx)):
 @router.get("", response_model=list[ViewResponse])
 def list_views(schema_name: str, ctx: AppContext = Depends(get_ctx)):
     """Saved views for a single schema."""
-    try:
-        return [ViewResponse.from_dto(v) for v in ctx.view_svc.list_all(schema_name)]
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    return [ViewResponse.from_dto(v) for v in ctx.view_svc.list_all(schema_name)]
 
 
 @router.post("", response_model=ViewResponse, status_code=201)
@@ -44,22 +40,15 @@ def create_view(
     with columns optionally joining one hop through a reference field.
     `files_layout` says how its files are arranged when it is exported as a
     folder or zip."""
-    try:
-        dto = ctx.view_svc.create(
-            schema_name,
-            body.name,
-            columns=body.columns,
-            filter_tree=body.filter_tree,
-            sort=body.sort,
-            files_layout=body.files_layout,
-        )
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except AlreadyExistsError as e:
-        raise HTTPException(409, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    dto = ctx.view_svc.create(
+        schema_name,
+        body.name,
+        columns=body.columns,
+        filter_tree=body.filter_tree,
+        sort=body.sort,
+        files_layout=body.files_layout,
+    )
+    ctx.commit()
     return ViewResponse.from_dto(dto)
 
 
@@ -69,29 +58,21 @@ def preview_view(
 ):
     """Rows + total count for a column/filter/sort selection without saving
     it as a view -- backs the view builder's live preview."""
-    try:
-        rows, total = ctx.view_svc.preview(
-            schema_name,
-            columns=body.columns,
-            filter_tree=body.filter_tree,
-            sort=body.sort,
-            limit=body.limit,
-            offset=body.offset,
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    rows, total = ctx.view_svc.preview(
+        schema_name,
+        columns=body.columns,
+        filter_tree=body.filter_tree,
+        sort=body.sort,
+        limit=body.limit,
+        offset=body.offset,
+    )
     return PreviewViewResponse(rows=rows, total=total)
 
 
 @router.get("/{view_name}", response_model=ViewResponse)
 def get_view(schema_name: str, view_name: str, ctx: AppContext = Depends(get_ctx)):
     """A single saved view by name."""
-    try:
-        return ViewResponse.from_dto(ctx.view_svc.get(schema_name, view_name))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    return ViewResponse.from_dto(ctx.view_svc.get(schema_name, view_name))
 
 
 @router.patch("/{view_name}", response_model=ViewResponse)
@@ -108,34 +89,24 @@ def update_view(
     columns = body.columns if "columns" in body.model_fields_set else ...
     filter_tree = body.filter_tree if "filter_tree" in body.model_fields_set else ...
     sort = body.sort if "sort" in body.model_fields_set else ...
-    try:
-        dto = ctx.view_svc.update(
-            schema_name,
-            view_name,
-            new_name=body.rename,
-            columns=columns,
-            filter_tree=filter_tree,
-            sort=sort,
-            files_layout=(body.files_layout if body.files_layout is not None else ...),
-        )
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except AlreadyExistsError as e:
-        raise HTTPException(409, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    dto = ctx.view_svc.update(
+        schema_name,
+        view_name,
+        new_name=body.rename,
+        columns=columns,
+        filter_tree=filter_tree,
+        sort=sort,
+        files_layout=(body.files_layout if body.files_layout is not None else ...),
+    )
+    ctx.commit()
     return ViewResponse.from_dto(dto)
 
 
 @router.delete("/{view_name}", status_code=204)
 def delete_view(schema_name: str, view_name: str, ctx: AppContext = Depends(get_ctx)):
     """Delete a saved view. Does not affect the underlying records."""
-    try:
-        ctx.view_svc.delete(schema_name, view_name)
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    ctx.view_svc.delete(schema_name, view_name)
+    ctx.commit()
 
 
 @router.get("/{view_name}/export")
@@ -155,13 +126,8 @@ def export_view(
     POST /file-access/zip with `view`, which also takes a collection or record to
     run it in."""
     svc = ctx.file_access_svc
-    try:
-        selection = ctx.view_svc.table_selection(schema_name, view_name, format)
-        plan = svc.plan(selection)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    selection = ctx.view_svc.table_selection(schema_name, view_name, format)
+    plan = svc.plan(selection)
 
     with temp_paths() as tmp:
         scratch = new_temp_dir()

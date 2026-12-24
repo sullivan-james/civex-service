@@ -3,11 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
 from civex.context import AppContext
 from civex.domain.dtos import AnalyticsFilters
-from civex.domain.exceptions import NotFoundError
 from civex.server.deps import get_ctx, get_read_ctx, reads_whole_project
 from civex.server.models import (
     AiTokenUsageResponse,
@@ -98,10 +97,7 @@ def record_counts(
     """Current record totals by dataset and schema -- a snapshot, not a time
     series. Applies the `dataset` and `schema` filters; the rest of the
     shared filter contract is ignored here."""
-    try:
-        items = ctx.analytics_svc.record_counts(filters)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    items = ctx.analytics_svc.record_counts(filters)
     return RecordCountsResponse(items=[RecordCountResponse.from_dto(i) for i in items])
 
 
@@ -112,10 +108,7 @@ def record_growth(
 ):
     """Record creation counts over time, broken out by dataset and schema.
     Applies `start`, `end`, `bucket`, `dataset`, `schema`."""
-    try:
-        items = ctx.analytics_svc.record_growth(filters)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    items = ctx.analytics_svc.record_growth(filters)
     return RecordGrowthResponse(
         bucket=filters.bucket,
         items=[RecordGrowthPointResponse.from_dto(i) for i in items],

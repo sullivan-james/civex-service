@@ -140,11 +140,8 @@ async def attach_file(
     `PATCH /records/{id}` gives it) stores nothing: the content is removed
     again unless it was already in the store, and the record is unchanged.
     The file is placed as a file of the record's collection."""
-    try:
-        record = ctx.record_svc.get(record_id)
-        dtype = _file_field(ctx, record.schema_name, field)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    record = ctx.record_svc.get(record_id)
+    dtype = _file_field(ctx, record.schema_name, field)
     if size is None:
         try:
             size = int(request.headers.get("content-length", ""))
@@ -184,11 +181,8 @@ def attach_stored_file(
     /files/uploads/complete`) to a record's file field and save the record, as
     `PUT /records/{id}/files/{field}` does with the bytes. 404 when the file
     isn't stored (or isn't the caller's to have)."""
-    try:
-        record = ctx.record_svc.get(record_id)
-        dtype = _file_field(ctx, record.schema_name, field)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    record = ctx.record_svc.get(record_id)
+    dtype = _file_field(ctx, record.schema_name, field)
     ref = ctx.file_svc.held_ref(body.sha256, body.filename or "upload")
     if ref is None:
         raise HTTPException(404, detail="That file is not stored here")
@@ -225,10 +219,7 @@ async def create_record_with_files(
         body = CreateRecordRequest.model_validate_json(raw)
     except (ValueError, PydanticValidationError) as e:
         raise HTTPException(422, detail=f"The record part can't be read: {e}")
-    try:
-        dataset = ctx.collection_svc.get(dataset_name)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    dataset = ctx.collection_svc.get(dataset_name)
     stored: list[tuple[FileRef, bool]] = []
     data = dict(body.data)
     try:

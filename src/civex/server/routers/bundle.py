@@ -118,10 +118,7 @@ def plan_bundle(
 ):
     """What a bundle with these choices would hold, without writing it: the
     counts the download will have, and how big the files are."""
-    try:
-        plan = ctx.bundle_svc.plan_export(_options(collections, files, data, workflows))
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    plan = ctx.bundle_svc.plan_export(_options(collections, files, data, workflows))
     return BundlePlanResponse(**plan.to_dict())
 
 
@@ -141,12 +138,9 @@ def export_bundle(
     with temp_paths() as tmp:
         path = new_temp_path(".zip")
         tmp.append(path)
-        try:
-            ctx.bundle_svc.export(
-                path, _options(collections, files, data, workflows), progress
-            )
-        except NotFoundError as e:
-            raise HTTPException(status_code=404, detail=str(e))
+        ctx.bundle_svc.export(
+            path, _options(collections, files, data, workflows), progress
+        )
         tmp.remove(path)
         return serve(path, "application/zip", "civex-bundle" + EXTENSION)
 

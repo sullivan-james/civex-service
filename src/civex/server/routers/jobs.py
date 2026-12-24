@@ -195,8 +195,6 @@ def cancel_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
         job = ctx.job_svc.cancel_job(uuid.UUID(job_id))
     except ValueError:
         raise HTTPException(400, detail="Invalid job ID")
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     ctx.commit()
     return WorkflowJobResponse.from_dto(job)
 
@@ -312,10 +310,7 @@ def rerun_job(
 
     if original.record_id is None:
         raise HTTPException(422, detail="That run wasn't about a record.")
-    try:
-        record = ctx.record_svc.get(str(original.record_id))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    record = ctx.record_svc.get(str(original.record_id))
 
     job = ctx.job_svc.enqueue_manual(
         original.workflow_name, record, input_data=original.input_data

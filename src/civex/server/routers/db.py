@@ -49,19 +49,13 @@ def set_url(
     body: SetDbUrlRequest, project: Project = Depends(current_project)
 ) -> DbStatusResponse:
     config = project.config
-    try:
-        return DbStatusResponse.from_dto(db_service.set_url(config, body.url))
-    except ValidationError as exc:
-        raise HTTPException(422, detail=str(exc))
+    return DbStatusResponse.from_dto(db_service.set_url(config, body.url))
 
 
 @router.post("/docker/setup", response_model=DbStatusResponse)
 def docker_setup(project: Project = Depends(current_project)) -> DbStatusResponse:
     config = project.config
-    try:
-        return DbStatusResponse.from_dto(db_service.setup_docker(config))
-    except ValidationError as exc:
-        raise HTTPException(422, detail=str(exc))
+    return DbStatusResponse.from_dto(db_service.setup_docker(config))
 
 
 @router.post("/docker/teardown", response_model=DbStatusResponse)
@@ -72,10 +66,7 @@ def docker_teardown(project: Project = Depends(current_project)) -> DbStatusResp
     project. Returns the (now-broken) status so the UI can show what
     happened rather than a bare 204."""
     config = project.config
-    try:
-        db_service.teardown_docker(config)
-    except ValidationError as exc:
-        raise HTTPException(422, detail=str(exc))
+    db_service.teardown_docker(config)
     return DbStatusResponse.from_dto(db_service.get_status(config))
 
 
@@ -184,8 +175,5 @@ def revert_move(
     """Point the project back at the database a move came from. Nothing is
     copied: anything written to the new database since stays there."""
     config = project.config
-    try:
-        moves.revert(config, move_id)
-    except ValidationError as exc:
-        raise HTTPException(422, detail=str(exc))
+    moves.revert(config, move_id)
     return DbStatusResponse.from_dto(db_service.get_status(config))

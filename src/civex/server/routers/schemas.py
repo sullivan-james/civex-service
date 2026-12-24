@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from civex.context import AppContext
 from civex.domain import filename_extract
-from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
+from civex.domain.exceptions import AlreadyExistsError, ValidationError
 from civex.server.routers.file_access import report_progress
 from civex.services.progress import Progress
 from civex.server.deps import get_ctx
@@ -100,8 +100,6 @@ def preview_name(
         rendered = ctx.schema_svc.preview_name(
             name, body.template, body.values, body.kind
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except ValidationError as e:
         return PreviewNameResponse(name=None, error=str(e))
     return PreviewNameResponse(name=rendered)
@@ -117,20 +115,15 @@ def preview_formula(
     is answered with `problem`, and one that can't be worked out for that
     record with `error`, not an HTTP error, so the field editor can show
     either as the person types."""
-    try:
-        dto = ctx.record_svc.preview_formula(
-            name,
-            body.expression,
-            result=body.result,
-            decimals=body.decimals,
-            field=body.field,
-            record_id=body.record_id,
-            values=body.values,
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    dto = ctx.record_svc.preview_formula(
+        name,
+        body.expression,
+        result=body.result,
+        decimals=body.decimals,
+        field=body.field,
+        record_id=body.record_id,
+        values=body.values,
+    )
     return PreviewFormulaResponse.from_dto(dto)
 
 
@@ -146,12 +139,6 @@ def create_schema(body: CreateSchemaRequest, ctx: AppContext = Depends(get_ctx))
             label=body.label,
             term=body.term,
         )
-    except AlreadyExistsError as e:
-        raise HTTPException(409, detail=str(e))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     except ValueError as e:
         raise HTTPException(422, detail=str(e))
     return SchemaResponse.from_dto(dto)
@@ -159,10 +146,7 @@ def create_schema(body: CreateSchemaRequest, ctx: AppContext = Depends(get_ctx))
 
 @router.get("/{name_or_id}", response_model=SchemaResponse)
 def get_schema(name_or_id: str, ctx: AppContext = Depends(get_ctx)):
-    try:
-        return SchemaResponse.from_dto(ctx.schema_svc.lookup(name_or_id))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    return SchemaResponse.from_dto(ctx.schema_svc.lookup(name_or_id))
 
 
 @router.patch("/{name}", response_model=SchemaResponse)
@@ -174,22 +158,15 @@ def update_schema(
     )
     label = body.label if "label" in body.model_fields_set else ...
     term = body.term if "term" in body.model_fields_set else ...
-    try:
-        dto = ctx.schema_svc.update(
-            name,
-            new_name=body.rename,
-            description=body.description,
-            display_template=display_template,
-            label=label,
-            term=term,
-        )
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except AlreadyExistsError as e:
-        raise HTTPException(409, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    dto = ctx.schema_svc.update(
+        name,
+        new_name=body.rename,
+        description=body.description,
+        display_template=display_template,
+        label=label,
+        term=term,
+    )
+    ctx.commit()
     return SchemaResponse.from_dto(dto)
 
 
@@ -197,10 +174,7 @@ def update_schema(
 def get_schema_delete_impact(name: str, ctx: AppContext = Depends(get_ctx)):
     """What deleting this schema would take with it, so the caller can warn
     before the delete happens rather than after it fails or silently loses data."""
-    try:
-        impact = ctx.schema_svc.get_delete_impact(name)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    impact = ctx.schema_svc.get_delete_impact(name)
     return SchemaDeleteImpactResponse.from_dto(impact)
 
 
@@ -210,11 +184,8 @@ def delete_schema(
     ctx: AppContext = Depends(get_ctx),
     progress: Progress | None = Depends(report_progress),
 ):
-    try:
-        with ctx.unlimited():
-            ctx.schema_svc.delete(name, progress=progress)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    with ctx.unlimited():
+        ctx.schema_svc.delete(name, progress=progress)
     ctx.commit()
 
 
@@ -222,12 +193,7 @@ def delete_schema(
 def restore_schema_plan(name: str, ctx: AppContext = Depends(get_ctx)):
     """What restoring a deleted schema would bring back: it and the records
     deleted with it, not records deleted on their own earlier."""
-    try:
-        return RestorePlanResponse.from_dto(ctx.schema_svc.restore_plan(name))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return RestorePlanResponse.from_dto(ctx.schema_svc.restore_plan(name))
 
 
 @router.post("/{name}/restore", response_model=SchemaResponse)
@@ -236,14 +202,9 @@ def restore_schema(
     ctx: AppContext = Depends(get_ctx),
     progress: Progress | None = Depends(report_progress),
 ):
-    try:
-        with ctx.unlimited():
-            dto = ctx.schema_svc.restore(name, progress=progress)
-            ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    with ctx.unlimited():
+        dto = ctx.schema_svc.restore(name, progress=progress)
+        ctx.commit()
     return SchemaResponse.from_dto(dto)
 
 
@@ -253,16 +214,11 @@ def purge_schema(
     ctx: AppContext = Depends(get_ctx),
     progress: Progress | None = Depends(report_progress),
 ):
-    try:
-        if progress:
-            progress.phase("Deleting for good")
-        with ctx.unlimited():
-            ctx.schema_svc.purge(name)
-            ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    if progress:
+        progress.phase("Deleting for good")
+    with ctx.unlimited():
+        ctx.schema_svc.purge(name)
+        ctx.commit()
 
 
 @router.post("/{name}/fields", response_model=FieldResponse, status_code=201)
@@ -280,8 +236,6 @@ def add_field(name: str, body: AddFieldRequest, ctx: AppContext = Depends(get_ct
             term=body.term,
         )
         ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (AlreadyExistsError, ValidationError, ValueError) as e:
         raise HTTPException(422, detail=str(e))
     return FieldResponse.from_dto(field)
@@ -289,11 +243,8 @@ def add_field(name: str, body: AddFieldRequest, ctx: AppContext = Depends(get_ct
 
 @router.delete("/{name}/fields/{field_name}", status_code=204)
 def delete_field(name: str, field_name: str, ctx: AppContext = Depends(get_ctx)):
-    try:
-        ctx.schema_svc.delete_field(name, field_name)
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    ctx.schema_svc.delete_field(name, field_name)
+    ctx.commit()
 
 
 @router.get(
@@ -305,26 +256,16 @@ def restore_field_plan(
     """What restoring a deleted field would do: it returns to the schema with
     the values records still hold for it. Blocked while the schema is deleted,
     or when a live field has since taken its name."""
-    try:
-        return RestorePlanResponse.from_dto(
-            ctx.schema_svc.restore_field_plan(name, field_id)
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return RestorePlanResponse.from_dto(
+        ctx.schema_svc.restore_field_plan(name, field_id)
+    )
 
 
 @router.post("/{name}/fields/{field_id}/restore", response_model=FieldResponse)
 def restore_field(name: str, field_id: uuid.UUID, ctx: AppContext = Depends(get_ctx)):
     """Bring a deleted field back, with every value records still hold for it."""
-    try:
-        dto = ctx.schema_svc.restore_field(name, field_id)
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    dto = ctx.schema_svc.restore_field(name, field_id)
+    ctx.commit()
     return FieldResponse.from_dto(dto)
 
 
@@ -340,18 +281,13 @@ def check_field(
     rules refuse, how many leave it empty if it were required, and a few of
     them named. Changing a rule never re-checks stored values, so the field
     editor asks this before saving. Every collection; nothing is changed."""
-    try:
-        check = ctx.quality_svc.check_field(
-            name,
-            field_name,
-            restrictions=body.restrictions,
-            required=body.required,
-            deleting=body.deleting,
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    check = ctx.quality_svc.check_field(
+        name,
+        field_name,
+        restrictions=body.restrictions,
+        required=body.required,
+        deleting=body.deleting,
+    )
     return FieldCheckResponse.from_dto(check)
 
 
@@ -384,22 +320,15 @@ def update_field(
     for key in ("label", "description", "term"):
         if key in body.model_fields_set:
             optional_kwargs[key] = getattr(body, key)
-    try:
-        field = ctx.schema_svc.update_field(
-            name,
-            field_name,
-            new_name=body.rename,
-            required=body.required,
-            restrictions=body.restrictions,
-            **optional_kwargs,
-        )
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except AlreadyExistsError as e:
-        raise HTTPException(409, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    field = ctx.schema_svc.update_field(
+        name,
+        field_name,
+        new_name=body.rename,
+        required=body.required,
+        restrictions=body.restrictions,
+        **optional_kwargs,
+    )
+    ctx.commit()
     return FieldResponse.from_dto(field)
 
 
@@ -415,13 +344,8 @@ def set_unique_keys(
     break a key being added. Records with a blank in a key's fields are not
     constrained by it.
     """
-    try:
-        dto = ctx.schema_svc.set_unique_keys(name, body.keys)
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    dto = ctx.schema_svc.set_unique_keys(name, body.keys)
+    ctx.commit()
     # A key's fields are indexed (each save looks the key up): in the background.
     from civex.services.index_jobs import index_jobs
 
@@ -436,13 +360,8 @@ def set_charts(name: str, body: SetChartsRequest, ctx: AppContext = Depends(get_
     above) or a map of a location field. An empty list leaves it with none.
     Needs the right to write records somewhere, like a saved filter; the change is
     in the schema's history and syncs with it."""
-    try:
-        dto = ctx.schema_svc.set_charts(name, [c.to_dict() for c in body.charts])
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    dto = ctx.schema_svc.set_charts(name, [c.to_dict() for c in body.charts])
+    ctx.commit()
     return SchemaResponse.from_dto(dto)
 
 
@@ -450,12 +369,7 @@ def set_charts(name: str, body: SetChartsRequest, ctx: AppContext = Depends(get_
 def reorder_fields(
     name: str, body: ReorderFieldsRequest, ctx: AppContext = Depends(get_ctx)
 ):
-    try:
-        ctx.schema_svc.reorder_fields(name, [uuid.UUID(i) for i in body.order])
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    ctx.schema_svc.reorder_fields(name, [uuid.UUID(i) for i in body.order])
+    ctx.commit()
     schema = ctx.schema_svc.get(name)
     return SchemaResponse.from_dto(schema)

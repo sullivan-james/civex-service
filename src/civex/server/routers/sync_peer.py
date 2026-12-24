@@ -47,9 +47,6 @@ from civex.domain.dtos import UploadedPart
 from civex.domain.exceptions import (
     ConfigError,
     FeatureUnavailableError,
-    NotAllowedError,
-    NotFoundError,
-    ValidationError,
     VolumeUnavailableError,
 )
 from civex.domain.library import (
@@ -770,10 +767,7 @@ def _settle_push(call: Peer, body: SyncPushRequest) -> SyncPushResponse:
         entries = [SyncEntry.from_dict(e) for e in body.entries]
     except (KeyError, ValueError, TypeError) as e:
         raise HTTPException(422, detail=f"A change is malformed: {e}")
-    try:
-        result = call.ctx.authority_svc.push(call.who, entries)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    result = call.ctx.authority_svc.push(call.who, entries)
     _tell_the_host(call, entries, result)
     return SyncPushResponse(**result.to_dict())
 
@@ -833,10 +827,7 @@ def changes(
     and what is gone: how a device copies the project, or catches up when the
     feed is long or no longer goes back that far. Only what the caller may
     read."""
-    try:
-        page = call.ctx.authority_svc.changes(after, start, limit, collection)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    page = call.ctx.authority_svc.changes(after, start, limit, collection)
     return SyncChangesResponse(**page.to_dict())
 
 
@@ -1306,8 +1297,6 @@ async def upload_part(
     try:
         with call.ctx.outside_transaction():
             await call.ctx.file_svc.put_part(sha256, number, request.stream())
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     except VolumeUnavailableError as e:
         raise volume_unavailable(e)
 
@@ -1322,8 +1311,6 @@ def complete_parts(
     _parts_ready(call)
     try:
         call.ctx.file_svc.finish_parts(sha256, body.size, sha256)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     except VolumeUnavailableError as e:
         raise volume_unavailable(e)
     return Response(status_code=204)
@@ -1373,8 +1360,6 @@ def resume_upload(
         raise FeatureUnavailableError(DIRECT_FILES)
     try:
         resumed = call.ctx.file_svc.resume_upload(body.ticket, sha256)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     except VolumeUnavailableError as e:
         raise volume_unavailable(e)
     if resumed is None:
@@ -1402,8 +1387,6 @@ def complete_upload(
             body.filename or sha256,
             [UploadedPart(p.number, p.etag) for p in body.parts],
         )
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
     except VolumeUnavailableError as e:
         raise volume_unavailable(e)
     return Response(status_code=204)
@@ -1633,14 +1616,7 @@ class LibraryPublishResponse(LibraryListResponse):
 
 
 def _library_call(call):
-    try:
-        return call()
-    except NotAllowedError as e:
-        raise HTTPException(403, detail=str(e))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return call()
 
 
 # -- reviews: what waits for the person behind this device -----------------

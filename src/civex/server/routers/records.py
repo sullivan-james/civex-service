@@ -135,16 +135,13 @@ def search_records_global(
     ),
     ctx: AppContext = Depends(get_read_ctx),
 ):
-    try:
-        items = ctx.record_svc.find_by_schema(
-            schema,
-            search=search or None,
-            limit=limit,
-            reachable_from=reachable_from or None,
-            search_fields=search_field or None,
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    items = ctx.record_svc.find_by_schema(
+        schema,
+        search=search or None,
+        limit=limit,
+        reachable_from=reachable_from or None,
+        search_fields=search_field or None,
+    )
     return [RecordResponse.from_dto(r) for r in items]
 
 
@@ -167,10 +164,7 @@ def search_records(
     the web UI's jump-to box uses. Each result's `collection` says where it
     lives. Records that are deleted, or in a deleted collection or schema,
     are never returned."""
-    try:
-        items = ctx.record_svc.search(q, limit=limit, collection=collection or None)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    items = ctx.record_svc.search(q, limit=limit, collection=collection or None)
     return [RecordResponse.from_dto(r) for r in items]
 
 
@@ -296,8 +290,6 @@ def _count(ctx: AppContext, query: RecordQuery, estimate: bool) -> RecordsCountR
             count, estimated = ctx.record_svc.estimate_records(query)
         else:
             count, estimated = ctx.record_svc.count_records(query), False
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     return RecordsCountResponse(count=count, estimated=estimated)
@@ -342,12 +334,7 @@ def record_counts_everywhere(
     query.collection = None
     query.schema = None
     query.sort = None
-    try:
-        return ctx.record_svc.schema_counts(query)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return ctx.record_svc.schema_counts(query)
 
 
 @router.get("/schemas/{schema_name}/records", response_model=PaginatedRecordResponse)
@@ -380,17 +367,12 @@ def create_record(
     background_tasks: BackgroundTasks,
     ctx: AppContext = Depends(get_ctx),
 ):
-    try:
-        dto = ctx.record_svc.add(
-            dataset_name,
-            body.schema_name,
-            body.data,
-            parent_record_id=body.parent_record_id,
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    dto = ctx.record_svc.add(
+        dataset_name,
+        body.schema_name,
+        body.data,
+        parent_record_id=body.parent_record_id,
+    )
     ctx.commit()
     background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))
     return RecordResponse.from_dto(dto)
@@ -407,12 +389,9 @@ def list_deleted_records(
 ):
     """Records currently in Recently Deleted, most recently deleted first.
     Paginated: `limit` defaults to 200 and is capped at 1000."""
-    try:
-        items = ctx.record_svc.list_deleted(
-            collection_name=dataset or None, offset=offset, limit=limit
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    items = ctx.record_svc.list_deleted(
+        collection_name=dataset or None, offset=offset, limit=limit
+    )
     return [RecordResponse.from_dto(r) for r in items]
 
 
@@ -469,12 +448,9 @@ def list_orphans(
 
 @router.get("/records/{record_id}", response_model=RecordResponse)
 def get_record(record_id: str, ctx: AppContext = Depends(get_read_ctx)):
-    try:
-        record = ctx.record_svc.get(record_id)
-        ancestors = ctx.record_svc.ancestors(record)
-        above = ctx.record_svc.deleted_above(str(record.id))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    record = ctx.record_svc.get(record_id)
+    ancestors = ctx.record_svc.ancestors(record)
+    above = ctx.record_svc.deleted_above(str(record.id))
     response = RecordResponse.from_dto(record)
     response.ancestors = [_ref(a) for a in ancestors]
     response.deleted_above = [_ref(a) for a in above]
@@ -484,10 +460,7 @@ def get_record(record_id: str, ctx: AppContext = Depends(get_read_ctx)):
 @router.get("/records/{record_id}/sync", response_model=RecordSyncResponse)
 def get_record_sync(record_id: str, ctx: AppContext = Depends(get_read_ctx)):
     """Where this record stands with the authority this project follows."""
-    try:
-        record = ctx.record_svc.get(record_id)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    record = ctx.record_svc.get(record_id)
     return RecordSyncResponse(**asdict(ctx.sync_svc.record_sync(record.id)))
 
 
@@ -501,20 +474,15 @@ def restore_above(
     record directly above it, by itself, so their other children stay deleted.
     Refused (422) while the collection or schema of the topmost is deleted, or
     when one would clash with a live record's unique key."""
-    try:
-        above = [a.id for a in ctx.record_svc.deleted_above(record_id)]
-        _in_chunks(
-            ctx,
-            ctx.record_svc.restore_above_chunks(record_id, progress=progress),
-            None,
-            0,
-        )
-        ctx.commit()
-        restored = [ctx.record_svc.get(str(i)) for i in above]
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    above = [a.id for a in ctx.record_svc.deleted_above(record_id)]
+    _in_chunks(
+        ctx,
+        ctx.record_svc.restore_above_chunks(record_id, progress=progress),
+        None,
+        0,
+    )
+    ctx.commit()
+    restored = [ctx.record_svc.get(str(i)) for i in above]
     return [RecordResponse.from_dto(r) for r in restored]
 
 
@@ -525,10 +493,7 @@ def get_record_referrers(record_id: str, ctx: AppContext = Depends(get_ctx)):
     """What points at this record: live records referencing it through a
     `reference` or `reference_list` field, counted per (collection, schema,
     field) -- the reverse of the record's own reference values."""
-    try:
-        groups = ctx.record_svc.referrer_counts(record_id)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    groups = ctx.record_svc.referrer_counts(record_id)
     return [ReferrerGroupResponse.from_dto(g) for g in groups]
 
 
@@ -545,12 +510,7 @@ def export_record_files_zip(
     same `resolved_filename` used for single-file download. Entries that
     would collide (e.g. two files resolving to the same template output) get
     a numeric suffix rather than overwriting each other in the archive."""
-    try:
-        entries = ctx.record_svc.files_for_zip(record_id, field_name=field or None)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    entries = ctx.record_svc.files_for_zip(record_id, field_name=field or None)
 
     zip_name = f"{record_id}-{field}.zip" if field else f"{record_id}-files.zip"
     with temp_paths() as tmp:
@@ -573,17 +533,12 @@ def update_record(
     background_tasks: BackgroundTasks,
     ctx: AppContext = Depends(get_ctx),
 ):
-    try:
-        if body.base is not None and not body.merge:
-            raise ValidationError("A base is only taken with merge")
-        if body.merge:
-            dto = ctx.record_svc.patch(record_id, body.data, base=body.base)
-        else:
-            dto = ctx.record_svc.update(record_id, body.data)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    if body.base is not None and not body.merge:
+        raise ValidationError("A base is only taken with merge")
+    if body.merge:
+        dto = ctx.record_svc.patch(record_id, body.data, base=body.base)
+    else:
+        dto = ctx.record_svc.update(record_id, body.data)
     ctx.commit()
     background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))
     return RecordResponse.from_dto(dto)
@@ -600,15 +555,12 @@ def delete_record(
     are one action, so the whole of it goes in one commit: tag the request
     with `X-Civex-Progress` to follow it (records of records), but it cannot
     be stopped part way."""
-    try:
-        _in_chunks(
-            ctx,
-            ctx.record_svc.delete_chunks(record_id, force=force, progress=progress),
-            None,
-            (0, 0),
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    _in_chunks(
+        ctx,
+        ctx.record_svc.delete_chunks(record_id, force=force, progress=progress),
+        None,
+        (0, 0),
+    )
     ctx.commit()
 
 
@@ -618,12 +570,7 @@ def restore_record_plan(record_id: str, ctx: AppContext = Depends(get_ctx)):
     records come back with it (those deleted together with it), the collection
     it will be in, and `blocked_by` when its collection, schema or a parent
     record is still deleted and must be restored first."""
-    try:
-        return RestorePlanResponse.from_dto(ctx.record_svc.restore_plan(record_id))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return RestorePlanResponse.from_dto(ctx.record_svc.restore_plan(record_id))
 
 
 @router.post("/records/{record_id}/restore", response_model=RecordResponse)
@@ -646,24 +593,19 @@ def restore_record(
     """Restore a deleted record with what was deleted alongside it. Refused while
     its collection or schema is deleted, or a record above it is (unless
     `with_parents`)."""
-    try:
-        _in_chunks(
-            ctx,
-            ctx.record_svc.restore_chunks(
-                record_id,
-                only_this=only_this,
-                with_parents=with_parents,
-                progress=progress,
-            ),
-            None,
-            0,
-        )
-        ctx.commit()
-        dto = ctx.record_svc.get(record_id)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    _in_chunks(
+        ctx,
+        ctx.record_svc.restore_chunks(
+            record_id,
+            only_this=only_this,
+            with_parents=with_parents,
+            progress=progress,
+        ),
+        None,
+        0,
+    )
+    ctx.commit()
+    dto = ctx.record_svc.get(record_id)
     return RecordResponse.from_dto(dto)
 
 
@@ -706,10 +648,7 @@ def purge_plan(record_id: str, ctx: AppContext = Depends(get_ctx)):
     everything beneath it), and, of the files they cite, how many each release
     keeps (`kept_by_releases`, by release name): those stay on the drives
     until the release is yanked."""
-    try:
-        ids = ctx.record_svc.subtree_ids(record_id)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    ids = ctx.record_svc.subtree_ids(record_id)
     return {"records": len(ids), "kept_by_releases": ctx.release_svc.kept_for(ids)}
 
 
@@ -724,18 +663,13 @@ def purge_record(
     the rest in Recently Deleted whole. Tag the request with `X-Civex-Progress`
     to follow it and to stop it; a stopped purge answers 200 with
     `{"stopped": true, "purged": n}` instead of 204."""
-    try:
-        done, stopped, problem = _in_chunks(
-            ctx,
-            ctx.record_svc.purge_chunks(record_id, progress=progress),
-            progress,
-            0,
-        )
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    done, stopped, problem = _in_chunks(
+        ctx,
+        ctx.record_svc.purge_chunks(record_id, progress=progress),
+        progress,
+        0,
+    )
+    ctx.commit()
     if stopped or problem:
         return JSONResponse({"stopped": True, "purged": done, "problem": problem})
 
@@ -781,8 +715,6 @@ def preview_delete_records(
         chosen, total = ctx.record_svc.delete_preview(
             progress=progress, **_selection(body, "delete")
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     return RecordDeletePreviewResponse(
@@ -829,16 +761,11 @@ def summarise_records(
             limit=body.limit,
         )
         result = ctx.record_svc.summarise(body.to_query(), request)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     if format is None:
         return RecordSummaryResponse.from_dto(result)
-    try:
-        check_format(format)
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    check_format(format)
     columns, rows = table_of(result)
     with temp_paths() as tmp:
         path = new_temp_path(extension(format))
@@ -860,8 +787,6 @@ def check_records(body: RecordQueryRequest, ctx: AppContext = Depends(get_ctx)):
     every field's empty count is given too. Nothing is changed."""
     try:
         report = ctx.quality_svc.check(body.to_query())
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     return QualityReportResponse.from_dto(report)
@@ -881,8 +806,6 @@ def records_with_issue(body: QualityRecordsRequest, ctx: AppContext = Depends(ge
             limit=body.limit,
             offset=body.offset,
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     return QualityRecordsResponse(
@@ -901,14 +824,9 @@ def record_points(body: RecordPointsRequest, ctx: AppContext = Depends(get_read_
     the one listed (`field_schema`): each record is then placed where the
     record above it is. Oldest first, at most `limit`; `total` counts them
     all. A fixed number of statements, however many records."""
-    try:
-        result = ctx.record_svc.points(
-            body.to_query(), body.field, body.field_schema, body.limit
-        )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    result = ctx.record_svc.points(
+        body.to_query(), body.field, body.field_schema, body.limit
+    )
     return RecordPointsResponse.from_dto(result)
 
 
@@ -922,8 +840,6 @@ def plan_move_records(body: MoveRecordsRequest, ctx: AppContext = Depends(get_ct
         plan = ctx.record_svc.plan_move(
             body.to, body.parent, **_selection(body, "move")
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     return RecordMovePlanResponse.from_dto(plan)
@@ -954,8 +870,6 @@ def move_records(
             progress,
             RecordMoveResultDTO(roots=0, records=0, collection=""),
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     ctx.commit()
@@ -983,8 +897,6 @@ def plan_bulk_edit(
         plan = ctx.record_svc.plan_bulk_edit(
             body.changes, progress=progress, **_selection(body, "edit")
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     return BulkEditPlanResponse.from_dto(plan)
@@ -1024,8 +936,6 @@ def bulk_edit_records(
                     stopped = True
                     chunks.close()
                     break
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     ctx.commit()
@@ -1057,8 +967,6 @@ def delete_all_records(
             progress,
             (0, 0),
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
     ctx.commit()
@@ -1099,8 +1007,6 @@ def export_records_csv(
                         field_names.append(k)
                     if is_geometry(v):
                         points.add(k)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except (ValueError, ValidationError) as e:
         raise HTTPException(422, detail=str(e))
 
