@@ -22,6 +22,7 @@ from collections.abc import Callable, Generator
 from typing import Any
 
 from civex.domain.chunks import chunks
+from civex.domain.ids import uuids
 from civex.domain.audit_filter import AuditFilter
 from civex.domain.audit_filters import parse_audit_filter
 from civex.domain.filters import FilterCondition, FilterGroup, FilterNode
@@ -110,11 +111,10 @@ class AuditService:
         record_svc: RecordService,
         collection_svc: CollectionService,
         files: ObjectStore,
-        sync_conflicts: Callable[[list[uuid.UUID]], dict[uuid.UUID, list[Any]]]
-        | None = None,
+        sync_conflicts: Callable[[list[uuid.UUID]], dict[uuid.UUID, list[Any]]],
     ) -> None:
-        # What became of each change sent to an authority (None: no sync, so
-        # nothing to say). A callable, so history reads it without knowing sync.
+        # What became of each change sent to an authority. A callable, so
+        # history reads it without knowing sync.
         self._sync_conflicts = sync_conflicts
         self._audit = audit
         self._schema_svc = schema_svc
@@ -425,12 +425,7 @@ class AuditService:
         records) changed on each of these records (a page of them): by (run
         id, record id), its first `per_record` changes and how many more.
         Bounded: one read per run that wrote."""
-        wanted: list[uuid.UUID] = []
-        for r in record_ids:
-            try:
-                wanted.append(uuid.UUID(str(r)))
-            except ValueError:
-                continue
+        wanted = uuids(record_ids)
         if not wanted:
             return {}
         entries: list[tuple[str, AuditLogDTO]] = []
@@ -537,11 +532,7 @@ class AuditService:
     def _with_changes(self, entries: list[AuditLogDTO]) -> list[AuditLogDTO]:
         shapes = self._schema_svc.resolver()
         now = self._where_now(entries)
-        sync = (
-            self._sync_conflicts([e.id for e in entries])
-            if self._sync_conflicts and entries
-            else {}
-        )
+        sync = self._sync_conflicts([e.id for e in entries]) if entries else {}
         return [
             dataclasses.replace(
                 e,
@@ -1043,7 +1034,6 @@ class AuditService:
         batch_id: uuid.UUID | str,
         force: bool = False,
         dry_run: bool = True,
-        undoes: dict[str, Any] | None = None,
     ) -> Generator[BatchRevertDTO, None, None]:
         """`revert_batch` a chunk of `_BATCH_PAGE` changes at a time: after each
         chunk it yields what has been done so far (the same, growing, result),
@@ -1076,7 +1066,8 @@ class AuditService:
             )
         result = BatchRevertDTO(batch_id=batch.id)
         label = f"Undo {batch.label}" if batch.label else f"Undo a bulk {batch.kind}"
-        if undoes is None and batch.kind == "workflow" and batch.label:
+        undoes: dict[str, Any] | None = None
+        if batch.kind == "workflow" and batch.label:
             # A run's batch is labelled with its workflow and refers to the run.
             undoes = {"job_id": batch.ref, "workflow": batch.label}
         yield from self._revert_entries(

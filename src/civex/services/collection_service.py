@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 import uuid
 from typing import TYPE_CHECKING, Callable
 
 
-from civex.services.cascades import log_cascade, one_event, record_states
+from civex.services.cascades import delete_with_records, restore_with_records
 from civex.services.progress import Progress
 from civex.domain.dtos import DatasetDTO, RestorePlanDTO
 from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
@@ -26,7 +24,7 @@ class CollectionService:
         dataset_repo: DatasetRepository,
         audit_repo: AuditRepository,
         record_svc: RecordService,
-        on_purge: Callable[[uuid.UUID], object] | None = None,
+        on_purge: Callable[[uuid.UUID], object],
         permissions: Permissions = EVERYTHING,
     ) -> None:
         self._permissions = permissions
@@ -192,28 +190,14 @@ class CollectionService:
         self._permissions.require(permissions.DELETE)
         dataset = self.get(name)
         self._check_not_referenced(dataset, "delete")
-        stamp = datetime.now(
-            timezone.utc
-        )  # the entry's time and the stamp: one instant
-        before = record_states(self._record_svc.records_repo, dataset_id=dataset.id)
-        with one_event(self._audit, "delete", before):
-            self._audit.log_change(
-                "delete",
-                "dataset",
-                dataset.id,
-                dataset.to_dict(),
-                None,
-                timestamp=stamp,
-            )
-            self._datasets.delete(dataset.id, stamp)
-            log_cascade(
-                self._record_svc.records_repo,
-                self._audit,
-                before,
-                dataset_id=dataset.id,
-                progress=progress,
-                label="Deleting records",
-            )
+        delete_with_records(
+            self._datasets,
+            self._record_svc.records_repo,
+            self._audit,
+            "dataset",
+            dataset,
+            progress,
+        )
 
     def list_deleted(self) -> list[DatasetDTO]:
         return self._datasets.list_deleted()
@@ -242,30 +226,14 @@ class CollectionService:
         """Undo delete(): the collection and the records cascade-deleted
         with it become live again (see DatasetRepository.restore)."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
-        dataset = self._datasets.get_by_name(name, include_deleted=True)
-        if dataset is None:
-            raise NotFoundError(f"Dataset '{name}' not found")
-        if dataset.deleted_at is None:
-            raise ValidationError(f"Dataset '{name}' is not deleted")
-        before = record_states(self._record_svc.records_repo, dataset_id=dataset.id)
-        with one_event(self._audit, "restore", before, dataset.deleted_at):
-            restored = self._datasets.restore(dataset.id)
-            self._audit.log_change(
-                "restore",
-                "dataset",
-                restored.id,
-                dataset.to_dict(),
-                restored.to_dict(),
-            )
-            log_cascade(
-                self._record_svc.records_repo,
-                self._audit,
-                before,
-                dataset_id=dataset.id,
-                progress=progress,
-                label="Restoring records",
-            )
-        return restored
+        return restore_with_records(
+            self._datasets,
+            self._record_svc.records_repo,
+            self._audit,
+            "dataset",
+            self._deleted(name),
+            progress,
+        )
 
     def purge(self, name: str) -> None:
         """Permanently remove a collection that's already in Recently
@@ -282,5 +250,4 @@ class CollectionService:
         self._audit.forget_records_in(dataset_id=dataset.id)
         self._audit.log_change("purge", "dataset", dataset.id, dataset.to_dict(), None)
         self._datasets.purge(dataset.id)
-        if self._on_purge:
-            self._on_purge(dataset.id)
+        self._on_purge(dataset.id)

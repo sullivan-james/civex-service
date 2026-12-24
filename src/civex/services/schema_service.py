@@ -45,7 +45,7 @@ from civex.domain.naming import (
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.domain.timezones import validate_timezone
 from civex.domain.uniqueness import UNIQUE_DTYPES, normalise_keys
-from civex.services.cascades import log_cascade, one_event, record_states
+from civex.services.cascades import delete_with_records, restore_with_records
 from civex.services.progress import Progress
 from civex.repositories.protocols import (
     AuditRepository,
@@ -1472,28 +1472,9 @@ class SchemaService:
         self._permissions.require(permissions.DELETE)
         self._whole_project()
         schema = self.get(name)
-        stamp = datetime.now(
-            timezone.utc
-        )  # the entry's time and the stamp: one instant
-        before = record_states(self._records, schema_id=schema.id)
-        with one_event(self._audit, "delete", before):
-            self._audit.log_change(
-                "delete",
-                "schema",
-                schema.id,
-                schema.to_dict(),
-                None,
-                timestamp=stamp,
-            )
-            self._repo.delete(schema.id, stamp)
-            log_cascade(
-                self._records,
-                self._audit,
-                before,
-                schema_id=schema.id,
-                progress=progress,
-                label="Deleting records",
-            )
+        delete_with_records(
+            self._repo, self._records, self._audit, "schema", schema, progress
+        )
 
     def list_deleted(self) -> list[SchemaDTO]:
         return self._repo.list_deleted()
@@ -1525,14 +1506,18 @@ class SchemaService:
                 pass
         return schema
 
-    def restore_plan(self, name: str) -> RestorePlanDTO:
-        """What restoring this deleted schema would bring back: it and the
-        records deleted with it, not those deleted on their own earlier."""
+    def _deleted(self, name: str) -> SchemaDTO:
         schema = self._by_name_or_id(name)
         if schema is None:
             raise NotFoundError(f"Schema '{name}' not found")
         if schema.deleted_at is None:
             raise ValidationError(f"Schema '{name}' is not deleted")
+        return schema
+
+    def restore_plan(self, name: str) -> RestorePlanDTO:
+        """What restoring this deleted schema would bring back: it and the
+        records deleted with it, not those deleted on their own earlier."""
+        schema = self._deleted(name)
         return RestorePlanDTO(
             kind="schema",
             id=schema.id,
@@ -1546,30 +1531,14 @@ class SchemaService:
         become live again (see SchemaRepository.restore)."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         self._whole_project()
-        schema = self._by_name_or_id(name)
-        if schema is None:
-            raise NotFoundError(f"Schema '{name}' not found")
-        if schema.deleted_at is None:
-            raise ValidationError(f"Schema '{name}' is not deleted")
-        before = record_states(self._records, schema_id=schema.id)
-        with one_event(self._audit, "restore", before, schema.deleted_at):
-            restored = self._repo.restore(schema.id)
-            self._audit.log_change(
-                "restore",
-                "schema",
-                restored.id,
-                schema.to_dict(),
-                restored.to_dict(),
-            )
-            log_cascade(
-                self._records,
-                self._audit,
-                before,
-                schema_id=schema.id,
-                progress=progress,
-                label="Restoring records",
-            )
-        return restored
+        return restore_with_records(
+            self._repo,
+            self._records,
+            self._audit,
+            "schema",
+            self._deleted(name),
+            progress,
+        )
 
     def purge(self, name: str) -> None:
         """Permanently remove a schema that's already in Recently Deleted —
