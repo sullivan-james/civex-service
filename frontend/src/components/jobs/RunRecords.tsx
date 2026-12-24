@@ -12,7 +12,7 @@ import {
   type DataTableColumn,
 } from '../ui'
 import { stepStatusLabel } from '../../utils/glossary'
-import { formatElapsed } from '../../pages/hostedRuns'
+import { formatElapsed, STATUS_VARIANT } from '../../pages/hostedRuns'
 import { livePoll } from '../../hooks/useLiveUpdates'
 
 /** Rows a page. */
@@ -21,13 +21,6 @@ export const RECORDS_PAGE = 50
 const SHOWN_FIELDS = 3
 /** The filter for records the run changed or that failed. */
 const CHANGED = 'changed'
-
-const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
-  completed: 'success',
-  success: 'success',
-  failed: 'danger',
-  running: 'accent',
-}
 
 const show = (v: unknown): string => {
   if (v === null || v === undefined || v === '') return '—'
@@ -193,7 +186,7 @@ export default function RunRecords({
       key: 'status',
       header: 'Status',
       render: (r) => (
-        <Badge variant={VARIANT[r.status] ?? 'default'}>
+        <Badge variant={STATUS_VARIANT[r.status] ?? 'default'}>
           {stepStatusLabel(r.status)}
         </Badge>
       ),

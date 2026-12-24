@@ -17,18 +17,11 @@ import { SaveRows } from './SaveRows'
 import { stepName } from '../../utils/workflowFlow'
 import { GLOSSARY, stepStatusLabel } from '../../utils/glossary'
 import { gaveLine, gaveOf, type Gave } from '../../utils/stepGave'
-import { formatElapsed } from '../../pages/hostedRuns'
+import { formatElapsed, STATUS_VARIANT } from '../../pages/hostedRuns'
 import { RecordLink } from '../records/RecordLink'
 import StepBuilt from './StepBuilt'
 import LiveLog from './LiveLog'
 import { beforeText, preparedText } from '../../utils/stepBuilt'
-
-const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
-  completed: 'success',
-  success: 'success',
-  failed: 'danger',
-  running: 'accent',
-}
 
 /** Records or fields named before "+N more". */
 const SHOWN = 5
@@ -709,7 +702,7 @@ export default function RunSteps({
             >
               {badge}
               <span className="font-medium">{name}</span>
-              <Badge variant={VARIANT[st.status] ?? 'default'}>
+              <Badge variant={STATUS_VARIANT[st.status] ?? 'default'}>
                 {stepStatusLabel(st.status)}
               </Badge>
               {line && <span className="text-xs text-fg-muted">{line}</span>}

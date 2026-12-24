@@ -28,15 +28,6 @@ export function useVolumeActions(onRemoved?: () => void) {
 
   const queueNames = volumes.filter((v) => v.in_queue).map((v) => v.name)
 
-  function moveInQueue(name: string, delta: -1 | 1) {
-    const i = queueNames.indexOf(name)
-    const j = i + delta
-    if (i < 0 || j < 0 || j >= queueNames.length) return
-    const next = [...queueNames]
-    ;[next[i], next[j]] = [next[j], next[i]]
-    setQueue.mutate(next)
-  }
-
   function setQueueOrder(names: string[]) {
     setQueue.mutate(names)
   }
@@ -93,7 +84,6 @@ export function useVolumeActions(onRemoved?: () => void) {
 
   return {
     queueNames,
-    moveInQueue,
     setQueueOrder,
     toggleQueue,
     edit: setEditing,

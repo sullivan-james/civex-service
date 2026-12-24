@@ -1,3 +1,4 @@
+import { ACTION_VARIANT } from './actionVariant'
 import { counted } from '../../lib/utils'
 import { useMemo, useState } from 'react'
 import type { AuditEvent } from '../../api/audit'
@@ -38,16 +39,6 @@ import { EntrySubject } from './EntrySubject'
 import { SyncBadge } from './SyncOutcome'
 import { EarlierActivity } from './EarlierActivity'
 import { formatTimestamp } from '../../utils/dates'
-
-type Variant = 'default' | 'accent' | 'success' | 'danger' | 'attention'
-
-const ACTION_VARIANT: Record<string, Variant> = {
-  create: 'success',
-  update: 'accent',
-  delete: 'danger',
-  restore: 'accent',
-  purge: 'danger',
-}
 
 const BATCH_LABEL: Record<string, string> = {
   import: 'import',

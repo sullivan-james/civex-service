@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { schemasApi } from '../../api/schemas'
 import {
@@ -55,15 +56,6 @@ const BUILTINS = [
 
 /** Up to this many values are shown as chips; more get a searchable list. */
 const INLINE_LIMIT = 8
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return debounced
-}
 
 /** Every value `fields` offers, grouped by where it comes from: this type, each
  * type above it, and each reference (its own or one above) one hop on.
@@ -315,7 +307,7 @@ export function TemplateBuilder({
       ),
     [choices],
   )
-  const template = useDebounced(value, 300)
+  const template = useDebouncedValue(value, 300)
   const preview = useQuery({
     queryKey: ['name-preview', schemaName, kind, template],
     queryFn: () =>

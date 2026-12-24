@@ -91,6 +91,22 @@ export interface ControlProps {
   ctx: ControlContext
 }
 
+/** A rule's text, or '' when it is not set. */
+const textOf = (rules: Rules, key: string): string =>
+  typeof rules[key] === 'string' ? (rules[key] as string) : ''
+
+/** Say why a rule can't be saved yet, until it can or its control goes. */
+function useProblem(
+  problem: ControlProps['problem'],
+  key: string,
+  message: string | null,
+) {
+  useEffect(() => {
+    problem(key, message)
+    return () => problem(key, null)
+  }, [problem, key, message])
+}
+
 /** Label, optional help and error around a control made of several inputs. */
 function Shell({
   label,
@@ -270,8 +286,7 @@ export function ChoicesControl({ desc, rules, set }: ControlProps) {
 }
 
 export function AcceptControl({ desc, rules, set }: ControlProps) {
-  const accept =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const accept = textOf(rules, desc.key)
   const parsed = parseAccept(accept)
   const [custom, setCustom] = useState(parsed.custom)
   const apply = (presets: string[], extra: string) =>
@@ -321,8 +336,7 @@ export function FilenameTemplateControl({
   set,
   ctx,
 }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   return (
     <Shell label={desc.label} help={desc.help}>
       <TemplateBuilder
@@ -373,17 +387,15 @@ export function FromFilenameControl({
     incomplete ? null : (preview.data?.problems[i] ?? null),
   )
   const patternErr = rowErrors.find((e) => e) ?? null
-  useEffect(() => {
-    problem(
-      desc.key,
-      incomplete
-        ? `${desc.label}: give every pattern, or remove the empty row.`
-        : patternErr
-          ? `${desc.label}: ${patternErr}.`
-          : null,
-    )
-    return () => problem(desc.key, null)
-  }, [incomplete, patternErr, desc.key, desc.label, problem])
+  useProblem(
+    problem,
+    desc.key,
+    incomplete
+      ? `${desc.label}: give every pattern, or remove the empty row.`
+      : patternErr
+        ? `${desc.label}: ${patternErr}.`
+        : null,
+  )
   // Stored as the one string when there is one pattern (the simple form),
   // else the list, which is what the server reads either way.
   const update = (nextField: string, nextPatterns: string[]) =>
@@ -542,12 +554,12 @@ export function SchemaControl({
   problem,
   ctx,
 }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
-  useEffect(() => {
-    problem(desc.key, value ? null : 'Pick the type of record this links to.')
-    return () => problem(desc.key, null)
-  }, [value, desc.key, problem])
+  const value = textOf(rules, desc.key)
+  useProblem(
+    problem,
+    desc.key,
+    value ? null : 'Pick the type of record this links to.',
+  )
   return (
     <Shell label={desc.label} help={desc.help}>
       <Select
@@ -571,8 +583,7 @@ export function SchemaControl({
 }
 
 export function TimezoneControl({ desc, rules, set }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   return (
     <Shell label={desc.label} help={desc.help}>
       <TimeZoneSelect
@@ -587,18 +598,15 @@ export function TimezoneControl({ desc, rules, set }: ControlProps) {
 }
 
 export function DateBoundControl({ desc, rules, set, problem }: ControlProps) {
-  const stored =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const stored = textOf(rules, desc.key)
   const bad = stored !== '' && !isValidPartialDate(stored)
-  useEffect(() => {
-    problem(
-      desc.key,
-      bad
-        ? `${desc.label}: use a year, a month or a day: ${datePlaceholder('year')}.`
-        : null,
-    )
-    return () => problem(desc.key, null)
-  }, [bad, desc.key, desc.label, problem])
+  useProblem(
+    problem,
+    desc.key,
+    bad
+      ? `${desc.label}: use a year, a month or a day: ${datePlaceholder('year')}.`
+      : null,
+  )
   return (
     <Shell
       label={desc.label}
@@ -628,8 +636,7 @@ export function DatetimeBoundControl({
 }: ControlProps) {
   const zoneName = typeof rules.timezone === 'string' ? rules.timezone : ''
   const zone = knownTimeZone(zoneName)
-  const stored =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const stored = textOf(rules, desc.key)
   const [local, setLocal] = useState(
     stored ? utcToZonedLocal(stored, zone) : '',
   )
@@ -649,17 +656,15 @@ export function DatetimeBoundControl({
       local ? (zonedLocalToUTC(local, zone) ?? undefined) : undefined,
     )
   }, [local, zone, desc.key, set])
-  useEffect(() => {
-    problem(
-      desc.key,
-      unreadable
-        ? `${desc.label}: not a date and time.`
-        : unresolved
-          ? `${desc.label}: that time doesn't exist or is ambiguous in ${zone ?? 'your timezone'} (a clock change). Pick another time.`
-          : null,
-    )
-    return () => problem(desc.key, null)
-  }, [unreadable, unresolved, zone, desc.key, desc.label, problem])
+  useProblem(
+    problem,
+    desc.key,
+    unreadable
+      ? `${desc.label}: not a date and time.`
+      : unresolved
+        ? `${desc.label}: that time doesn't exist or is ambiguous in ${zone ?? 'your timezone'} (a clock change). Pick another time.`
+        : null,
+  )
   return (
     <Shell
       label={desc.label}
@@ -684,8 +689,7 @@ export function DatetimeBoundControl({
 }
 
 export function UnitControl({ desc, rules, set }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   // The code a unit came with: dropped while the unit is another (it is not
   // that one's code), back when it is the same unit again, however spelled.
   const coded = useRef<{ unit: string; code: unknown } | null>(
@@ -734,8 +738,7 @@ export function UnitControl({ desc, rules, set }: ControlProps) {
 export function UnitCodeControl({ desc, rules, set }: ControlProps) {
   const unit = typeof rules.unit === 'string' ? rules.unit.trim() : ''
   if (!unit || dimensionOf(unit) !== null) return null
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   return (
     <Shell label={desc.label} help={desc.help}>
       <Input
@@ -832,10 +835,7 @@ export function BboxControl({ desc, rules, set, problem }: ControlProps) {
     else if (nums[1] < -90 || nums[3] > 90 || nums[1] > nums[3])
       error = 'Latitudes must be between -90 and 90, with south below north.'
   }
-  useEffect(() => {
-    problem(desc.key, error ? `${desc.label}: ${error}` : null)
-    return () => problem(desc.key, null)
-  }, [error, desc.key, desc.label, problem])
+  useProblem(problem, desc.key, error ? `${desc.label}: ${error}` : null)
   const valid = filled.length === 4 && !error
   return (
     <Shell label={desc.label} help={desc.help} error={error}>
@@ -885,8 +885,7 @@ export function FormulaControl({
   problem,
   ctx,
 }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   const box = useRef<HTMLTextAreaElement>(null)
   const pendingCursor = useRef<number | null>(null)
   const [recordId, setRecordId] = useState<string | undefined>()
@@ -1032,8 +1031,7 @@ export function FormulaControl({
 
 /** What a formula gives; empty = worked out from the formula on save. */
 export function FormulaResultControl({ desc, rules, set }: ControlProps) {
-  const value =
-    typeof rules[desc.key] === 'string' ? (rules[desc.key] as string) : ''
+  const value = textOf(rules, desc.key)
   return (
     <Shell label={desc.label} help={desc.help}>
       <Select

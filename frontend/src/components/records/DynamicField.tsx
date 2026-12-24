@@ -290,21 +290,25 @@ export function DynamicField({
   placeholder,
 }: Props) {
   const timeZone = useFieldTimeZone(field)
+  const aria = {
+    id,
+    'aria-describedby': ariaDescribedby,
+    'aria-invalid': ariaInvalid,
+  }
+  const control = {
+    ...aria,
+    required: field.required,
+    'aria-required': field.required,
+    value: (value as string) ?? '',
+    onChange: (e: { target: { value: string } }) => onChange(e.target.value),
+  }
+  const hint = placeholder ?? (field.required ? 'Required' : 'Optional')
   switch (field.type) {
     case 'string': {
       const { choices, maxLength } = toInputProps(field)
       if (choices && choices.length) {
         return (
-          <Select
-            id={id}
-            aria-describedby={ariaDescribedby}
-            aria-invalid={ariaInvalid}
-            required={field.required}
-            aria-required={field.required}
-            value={(value as string) ?? ''}
-            onChange={(e) => onChange(e.target.value)}
-            className="w-full"
-          >
+          <Select {...control} className="w-full">
             {!field.required && <option value="">— optional —</option>}
             {choices.map((c) => (
               <option key={c} value={c}>
@@ -316,17 +320,9 @@ export function DynamicField({
       }
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           type="text"
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={
-            placeholder ?? (field.required ? 'Required' : 'Optional')
-          }
+          placeholder={hint}
           maxLength={maxLength}
           className="w-full"
         />
@@ -337,20 +333,12 @@ export function DynamicField({
       const { min: rMin, max: rMax } = toInputProps(field)
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           type="number"
           step="1"
           min={rMin}
           max={rMax}
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={
-            placeholder ?? (field.required ? 'Required' : 'Optional')
-          }
+          placeholder={hint}
           className="w-full"
         />
       )
@@ -361,9 +349,7 @@ export function DynamicField({
       if (unit)
         return (
           <UnitInput
-            id={id}
-            aria-describedby={ariaDescribedby}
-            aria-invalid={ariaInvalid}
+            {...aria}
             required={field.required}
             value={value}
             onChange={onChange}
@@ -374,20 +360,12 @@ export function DynamicField({
         )
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           type="number"
           step="any"
           min={rMin}
           max={rMax}
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={
-            placeholder ?? (field.required ? 'Required' : 'Optional')
-          }
+          placeholder={hint}
           className="w-full"
         />
       )
@@ -396,9 +374,7 @@ export function DynamicField({
     case 'geo':
       return (
         <GeoInput
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
           required={field.required}
           value={value}
           onChange={onChange}
@@ -411,9 +387,7 @@ export function DynamicField({
       const { minDate, maxDate, precision } = toInputProps(field)
       return (
         <DateInput
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
           required={field.required}
           value={(value as string) ?? ''}
           min={minDate}
@@ -442,9 +416,7 @@ export function DynamicField({
       return (
         <div>
           <DateTimeInput
-            id={id}
-            aria-describedby={ariaDescribedby}
-            aria-invalid={ariaInvalid}
+            {...aria}
             required={field.required}
             value={local}
             min={rMin}
@@ -468,9 +440,7 @@ export function DynamicField({
           className="flex items-center gap-2 text-sm text-fg cursor-pointer select-none"
         >
           <Checkbox
-            id={id}
-            aria-describedby={ariaDescribedby}
-            aria-invalid={ariaInvalid}
+            {...aria}
             checked={(value as boolean) ?? false}
             onChange={(e) => onChange(e.target.checked)}
           />
@@ -485,14 +455,8 @@ export function DynamicField({
     case 'longtext':
       return (
         <Textarea
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           rows={4}
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           className="w-full resize-y"
         />
@@ -501,14 +465,8 @@ export function DynamicField({
     case 'url':
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           type="url"
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
           placeholder={
             placeholder ??
             (field.required ? 'https://example.com' : 'Optional URL')
@@ -525,9 +483,7 @@ export function DynamicField({
           schemaName={targetSchema}
           value={listVal}
           onChange={onChange}
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
         />
       )
     }
@@ -538,9 +494,7 @@ export function DynamicField({
         : ((value as string) ?? '')
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
           required={field.required}
           aria-required={field.required}
           type="text"
@@ -569,9 +523,7 @@ export function DynamicField({
           schemaName={targetSchema}
           value={value as string | undefined}
           onChange={onChange}
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
           required={field.required}
           placeholder={
             targetSchema ? `Search ${targetSchema} records…` : 'Record ID'
@@ -581,18 +533,6 @@ export function DynamicField({
     }
 
     default:
-      return (
-        <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
-          type="text"
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full"
-        />
-      )
+      return <Input {...control} type="text" className="w-full" />
   }
 }

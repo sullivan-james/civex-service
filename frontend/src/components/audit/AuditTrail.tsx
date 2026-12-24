@@ -1,3 +1,4 @@
+import { ACTION_VARIANT } from './actionVariant'
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
@@ -11,17 +12,6 @@ import { DataTable, Badge, ListToolbar, Pagination } from '../ui'
 import { errorMessage } from '../../lib/errors'
 import { AuditEntryDialog } from './AuditEntryDialog'
 import { formatTimestamp } from '../../utils/dates'
-
-const ACTION_VARIANT: Record<
-  string,
-  'default' | 'accent' | 'success' | 'danger'
-> = {
-  create: 'success',
-  update: 'accent',
-  delete: 'danger',
-  restore: 'accent',
-  purge: 'danger',
-}
 
 /**
  * The audit trail for a single entity (record, schema or collection):

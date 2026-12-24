@@ -4,6 +4,17 @@ import type { RunRow } from '../api/workflows'
 export const ACTIVE = new Set(['pending', 'running'])
 export const isActive = (r: Pick<RunRow, 'status'>) => ACTIVE.has(r.status)
 
+/** The colour of a run's or a step's status. */
+export const STATUS_VARIANT: Record<
+  string,
+  'success' | 'danger' | 'accent' | 'default'
+> = {
+  completed: 'success',
+  success: 'success',
+  failed: 'danger',
+  running: 'accent',
+}
+
 /** Poll fast while something is going, slowly otherwise. */
 export const FAST_MS = 3000
 export const SLOW_MS = 20000
