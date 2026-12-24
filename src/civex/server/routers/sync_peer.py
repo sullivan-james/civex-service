@@ -145,6 +145,10 @@ class SyncHelloResponse(BaseModel):
         description="Optional features it has, by name. Adding one is not a "
         "protocol change.",
     )
+    protocol_retiring: int | None = Field(
+        default=None,
+        description="The protocol its next update will stop accepting, if any.",
+    )
     readable: list[dict[str, Any]] | None = Field(
         default=None,
         description="Protocol 5: the collections the caller may read, each "
@@ -185,6 +189,10 @@ class SyncOpResponse(BaseModel):
     )
     hub_seq: int | None = Field(
         default=None, description="Where the authority numbered it, once taken."
+    )
+    already_done: bool = Field(
+        default=False,
+        description="It deleted what another change had already deleted.",
     )
 
 
@@ -233,6 +241,9 @@ class SyncChangesResponse(BaseModel):
     head_seq: int
     next: str | None = None
     reset: str | None = None
+    mark: str | None = Field(
+        default=None, description="Which change `head_seq` is, as in the feed."
+    )
 
 
 class SyncFilesRequest(BaseModel):
