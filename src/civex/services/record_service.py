@@ -401,6 +401,11 @@ def _check_open_notes_leaf(leaf: FilterCondition) -> None:
         raise ValidationError(f"'{leaf.field}' is true or false")
 
 
+def _changed(before: dict[str, Any], after: dict[str, Any]) -> set[str]:
+    """The names of the values that differ."""
+    return {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+
+
 def _audit_batch(audit: AuditRepository, kind: str, many: bool):
     """One batch for an operation that touches several records, so history
     shows it as one event. A single record is just its own entry."""
@@ -2971,11 +2976,7 @@ class RecordService:
         # Which fields changed decides which triggers fire. A workflow that
         # watches a file field and saves other fields on the same record
         # would otherwise re-trigger itself forever.
-        changed = {
-            k
-            for k in set(old_data) | set(new_data)
-            if old_data.get(k) != new_data.get(k)
-        }
+        changed = _changed(old_data, new_data)
         runs = self._job_svc.trigger_for_record(
             named,
             "record_updated",
@@ -2985,7 +2986,6 @@ class RecordService:
             cause=_cause,
         )
         return named, len(runs)
-        return named, 0
 
     # ------------------------------------------------------------------
     # Queries -- every read path (collection list, a record's descendants,
@@ -5219,7 +5219,7 @@ class RecordService:
         if paused:
             return None, []
         after = self._ids_to_names(id_data, shape)
-        changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+        changed = _changed(before, after)
         return None, [
             wf.name
             for wf in self._job_svc.triggered_by(
@@ -5302,11 +5302,7 @@ class RecordService:
                 counts["changing"] += 1
                 if not paused:
                     after = self._ids_to_names(id_data, shape)
-                    changed = {
-                        k
-                        for k in set(before) | set(after)
-                        if before.get(k) != after.get(k)
-                    }
+                    changed = _changed(before, after)
                     for wf in self._job_svc.triggered_by(
                         shape.schema.name, "record_updated", changed
                     ):
@@ -5720,9 +5716,7 @@ class RecordService:
             if shape is None:
                 continue
             after = self._ids_to_names(id_data, shape)
-            changed = frozenset(
-                k for k in set(before) | set(after) if before.get(k) != after.get(k)
-            )
+            changed = frozenset(_changed(before, after))
             watched = (shape.schema.name, changed)
             if watched not in starts:
                 starts[watched] = bool(
