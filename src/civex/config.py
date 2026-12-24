@@ -918,13 +918,6 @@ def _tk(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def read_automation_paused(civex_dir: Path) -> bool:
-    """Whether automation is paused, read straight from `config.toml` (see
-    `read_flag`): every trigger, queue claim and workflow step asks, and a
-    worker in another process must see a Stop at once."""
-    return read_flag(civex_dir, "automation", "paused")
-
-
 def read_sync_flag(civex_dir: Path, key: str) -> bool:
     """A boolean from `[sync]` (`serve`, `paused`), read straight from
     `config.toml` (see `read_flag`)."""

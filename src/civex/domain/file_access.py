@@ -13,7 +13,6 @@ the store's answer, attached to each `FileItem` by `FileAccessService`.
 from __future__ import annotations
 
 import dataclasses
-import posixpath
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -729,7 +728,3 @@ def _owners_of(
     if len({o.casefold() for o in owner_of.values()}) != len(owner_of):
         return None
     return owner_of
-
-
-def join_path(*segments: str) -> str:
-    return posixpath.join(*segments) if segments else ""

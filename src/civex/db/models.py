@@ -379,7 +379,7 @@ class Record(Base):
         Index("ix_records_dataset_created", "dataset_id", "created_at"),
         Index("ix_records_dataset_parent", "dataset_id", "parent_record_id"),
         Index("ix_records_deleted_at", "deleted_at"),
-        # list_children / recursive delete-restore-purge look children up by
+        # recursive delete-restore-purge looks children up by
         # parent alone (no dataset_id), which the composite index above can't
         # serve because it leads with dataset_id.
         Index("ix_records_parent", "parent_record_id"),

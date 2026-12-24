@@ -454,10 +454,6 @@ class Network(BaseModel):
         sites = _sites(v)
         return sites or "none"
 
-    @property
-    def is_none(self) -> bool:
-        return not self.setup and self.steps == "none"
-
 
 class Permissions(BaseModel):
     """What a workflow's runs are allowed, in one place, shared by every place

@@ -427,16 +427,6 @@ class LocalRecordRepository:
                 stack.append(above)
         return [(r[0], r[2], r[3]) for r in rows if r[0] not in keep]
 
-    def list_by_dataset(self, dataset_id: uuid.UUID) -> list[RecordDTO]:
-        rows = (
-            self._s.query(Record)
-            .filter_by(dataset_id=dataset_id)
-            .filter(Record.deleted_at.is_(None))
-            .order_by(Record.created_at)
-            .all()
-        )
-        return [_to_dto(r) for r in rows]
-
     def list_by_ids(self, ids: list[uuid.UUID]) -> list[RecordDTO]:
         """Batch lookup by id, deleted or not -- a stale reference to a
         since-deleted target should still resolve a display label."""
@@ -836,14 +826,6 @@ class LocalRecordRepository:
             .scalar()
             or 0
         )
-
-    def list_children(
-        self, parent_id: uuid.UUID, include_deleted: bool = False
-    ) -> list[RecordDTO]:
-        q = self._s.query(Record).filter_by(parent_record_id=parent_id)
-        if not include_deleted:
-            q = q.filter(Record.deleted_at.is_(None))
-        return [_to_dto(r) for r in q.all()]
 
     def list_children_of(self, parent_ids: list[uuid.UUID]) -> list[RecordDTO]:
         """The live direct children of all of these records, in a query per chunk
@@ -1374,17 +1356,6 @@ class LocalRecordRepository:
         if dataset_id is not None:
             q = q.where(Record.dataset_id == dataset_id)
         return {rid: at for rid, at in self._s.execute(q)}
-
-    def live_schema_ids(self, dataset_id: uuid.UUID) -> set[uuid.UUID]:
-        """The schemas of the live records in a collection."""
-        return {
-            sid
-            for (sid,) in self._s.execute(
-                select(Record.schema_id)
-                .where(Record.dataset_id == dataset_id, Record.deleted_at.is_(None))
-                .distinct()
-            )
-        }
 
     def key_duplicates(
         self, schema_id: uuid.UUID, field_ids: list[str]

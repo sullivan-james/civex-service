@@ -414,9 +414,6 @@ class TransferService:
         record.control = action
         return record
 
-    def pending_control(self, transfer_id: str) -> str | None:
-        return self._transfers.control(transfer_id)
-
     def begin_resume(self, transfer_id: str) -> TransferRecord:
         """Put a paused, failed or interrupted transfer back in the queue, ready
         for whoever runs the queue to pick up."""

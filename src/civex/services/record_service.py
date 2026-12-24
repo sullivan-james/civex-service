@@ -2311,16 +2311,6 @@ class RecordService:
         as `check_incoming` finds it."""
         return cache.shapes(uuid.UUID(str(state["schema_id"])))
 
-    @staticmethod
-    def cites_records(state: dict[str, Any], shape: Any) -> bool:
-        """Whether a record state holds a value that refers to another record."""
-        data = state.get("data") or {}
-        return isinstance(data, dict) and any(
-            rf.field.dtype in ("reference", "reference_list")
-            and data.get(str(rf.field.id)) is not None
-            for rf in shape.fields
-        )
-
     def incoming_cache(self) -> IncomingCache:
         """For a run of `check_incoming` calls that change neither schemas nor
         collections: each schema and collection is read once for the run."""
@@ -5998,11 +5988,6 @@ class RecordService:
         levels = self._records.subtree_levels([record.id], deleted=None)
         return [rid for level in levels for rid in level]
 
-    def restore_group_ids(self, record_id: str) -> list[uuid.UUID]:
-        """The records that come back when this deleted one is restored: it, and
-        what was deleted with it."""
-        return self._restore_group(self._deleted_record(record_id))
-
     def restore_plan(self, record_id: str) -> RestorePlanDTO:
         """What restoring this deleted record would do, without doing it: what
         comes back with it, and what, if anything, is in the way. A record
@@ -6662,56 +6647,6 @@ class RecordService:
             came_back += len(got)
             restored += len(chosen & got)
             yield RestoreSetResultDTO(restored=restored, came_back=came_back, left=left)
-
-    def _restore_blockers(
-        self, records: list[RecordDTO]
-    ) -> dict[uuid.UUID, BlockerDTO | None]:
-        """`_restore_blocker` for many records at once. Collections and schemas
-        are looked up once each, and the records above them a level at a time.
-        A record blocker carries no name (it takes a rendering per record);
-        callers that need one use `restore_plan`."""
-        datasets = {
-            did: self._datasets.get_by_id(did, include_deleted=True, with_count=False)
-            for did in {r.dataset_id for r in records}
-        }
-        schemas = {
-            sid: self._schema_svc._repo.get_by_id(sid, include_deleted=True)
-            for sid in {r.schema_id for r in records}
-        }
-        known = {r.id: r for r in records}
-        frontier = {
-            r.parent_record_id
-            for r in records
-            if r.parent_record_id is not None and r.parent_record_id not in known
-        }
-        while frontier:
-            found = self._records.list_by_ids(list(frontier))
-            known.update({r.id: r for r in found})
-            frontier = {
-                r.parent_record_id
-                for r in found
-                if r.parent_record_id is not None and r.parent_record_id not in known
-            }
-        blockers: dict[uuid.UUID, BlockerDTO | None] = {}
-        for record in records:
-            dataset = datasets[record.dataset_id]
-            schema = schemas[record.schema_id]
-            if dataset is not None and dataset.deleted_at is not None:
-                blockers[record.id] = BlockerDTO("collection", dataset.id, dataset.name)
-            elif schema is not None and schema.deleted_at is not None:
-                blockers[record.id] = BlockerDTO("schema", schema.id, schema.name)
-            else:
-                top: RecordDTO | None = None
-                current = record
-                while current.parent_record_id is not None:
-                    parent = known.get(current.parent_record_id)
-                    if parent is None or parent.deleted_at is None:
-                        break
-                    top = current = parent
-                blockers[record.id] = (
-                    BlockerDTO("record", top.id, "") if top is not None else None
-                )
-        return blockers
 
     def restore(
         self,

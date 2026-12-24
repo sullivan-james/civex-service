@@ -220,36 +220,6 @@ class LocalReleaseRepository:
             )
         )
 
-    def owned_summary(self, release_id: uuid.UUID) -> dict[str, Any]:
-        """Where a release's files are, from the catalog: per drive (None: no
-        copy here) how many and their bytes, and how many have no copy here
-        whose bytes were checked (`unverified`). One grouped query."""
-        rows = self._s.execute(
-            select(
-                FileReference.volume,
-                func.count(),
-                func.coalesce(func.sum(StoredObject.size), 0),
-                func.count().filter(
-                    StoredObject.sha256.is_not(None)
-                    & StoredObject.verified_at.is_(None)
-                ),
-            )
-            .select_from(FileReference)
-            .outerjoin(
-                StoredObject,
-                (StoredObject.sha256 == FileReference.sha256)
-                & (StoredObject.volume == FileReference.volume),
-            )
-            .where(FileReference.release_id == release_id)
-            .group_by(FileReference.volume)
-        ).all()
-        return {
-            "by_volume": [
-                {"volume": v, "files": int(n), "bytes": int(b), "unverified": int(u)}
-                for v, n, b, u in rows
-            ],
-        }
-
     def cited_by_drive(
         self,
         collections: list[uuid.UUID] | None,

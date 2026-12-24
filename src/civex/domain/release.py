@@ -590,10 +590,6 @@ def _author_list(people: list[Party]) -> str:
     return ", ".join(names[:-1]) + ", & " + names[-1]
 
 
-def short_hash(content_hash: str) -> str:
-    return content_hash.removeprefix(HASH_PREFIX)[:12]
-
-
 def citation_text(c: CitationFacts) -> str:
     """One paragraph to paste into a reference list."""
     text = (

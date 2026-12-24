@@ -2441,10 +2441,6 @@ class VolumeAwareFileObjectStore:
         located = self._locate(sha256)
         return located[1] if located else None
 
-    def _volume_of(self, sha256: str) -> str | None:
-        located = self._locate(sha256)
-        return located[0] if located else None
-
     @staticmethod
     def _touch(path: Path) -> None:
         """Bump an object's mtime when a new upload dedupes onto it. GC's

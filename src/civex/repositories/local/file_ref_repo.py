@@ -484,14 +484,6 @@ class LocalFileReferenceRepository:
             out.setdefault((sha, volume), set()).add(record_id)
         return out
 
-    def collections_using(self, shas: Iterable[str]) -> dict[str, set[str]]:
-        """For each file, the ids of the collections whose records use it."""
-        out: dict[str, set[str]] = {}
-        for sha, _, dataset_id, _ in self._live_users(shas):
-            if dataset_id is not None:
-                out.setdefault(sha, set()).add(str(dataset_id))
-        return out
-
     def count_referenced(self) -> int:
         return self._s.execute(
             select(func.count(func.distinct(FileReference.sha256)))

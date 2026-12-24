@@ -25,7 +25,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -341,15 +341,6 @@ class RunRows:
                         " undo = NULL WHERE path = ?",
                         (state, reason or None, r.path),
                     )
-
-    def iter_state(self, state: str, case: str | None = None) -> Iterator[FileRow]:
-        after = ""
-        while True:
-            page = self.page([state], case, after)
-            yield from page
-            if len(page) < 100:
-                return
-            after = page[-1].path
 
     def counts(self) -> dict[str, dict[str, int]]:
         """How many files are in each state, and for left-out ones by case."""

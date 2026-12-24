@@ -32,7 +32,6 @@ from civex.docker_manager import (
     docker_available,
     docker_error_hint,
     volume_exists,
-    wait_for_container_postgres,
 )
 from civex.domain.exceptions import ValidationError
 
@@ -171,20 +170,6 @@ def newer_database_error(url: str):
     return too_new_error(where, [info.current_revision])
 
 
-def structure_problems(url: str) -> list[str]:
-    """What the database at `url` lacks of what this civex expects (tables
-    and columns, `migrate.missing_structure`), empty when nothing."""
-    from sqlalchemy import create_engine
-
-    from civex.db.migrate import missing_structure
-
-    engine = create_engine(url)
-    try:
-        return missing_structure(engine)
-    finally:
-        engine.dispose()
-
-
 def apply_migrations(
     url: str,
     layout: PartitionLayout | None = None,
@@ -306,13 +291,6 @@ def teardown_docker_container(name: str) -> tuple[bool, str]:
 
     subprocess.run(["docker", "volume", "rm", f"{name}-pgdata"], capture_output=True)
     return True, ""
-
-
-def wait_for_docker_container_postgres(name: str, timeout: int = 60) -> bool:
-    """Poll pg_isready inside the container — used by the setup wizard while the
-    published port may not be reachable yet. Thin re-export of the
-    docker_manager primitive so callers only need to import this module."""
-    return wait_for_container_postgres(name, timeout=timeout)
 
 
 # ---------------------------------------------------------------------------

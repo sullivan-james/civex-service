@@ -24,13 +24,11 @@ from sqlalchemy import (
     Uuid,
     and_,
     bindparam,
-    case,
     cast,
     delete,
     exists,
     func,
     insert,
-    literal_column,
     or_,
     select,
     text,
@@ -150,13 +148,6 @@ def _parse(value: str | None) -> datetime | None:
         return None
     parsed = datetime.fromisoformat(value)
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
-def _kept_owner():  # type: ignore[no-untyped-def]
-    """A file_references row whose owner keeps the file on the authority: a
-    live record (with `Record` outer-joined). A release owns files too, but it
-    is never synced, so what it keeps is not something to send or fetch."""
-    return FileReference.record_id.is_not(None) & Record.deleted_at.is_(None)
 
 
 LACK_RETRY_FIRST = timedelta(minutes=10)
@@ -335,18 +326,6 @@ class LocalSyncRepository:
                 select(StoredObject.sha256).where(StoredObject.sha256 == sha).exists(),
             )
         return query
-
-    def _referenced(self):  # type: ignore[no-untyped-def]
-        """The column of every file this project needs the authority to hold:
-        those its live records own."""
-        return (
-            select(FileReference.sha256.label("sha256"))
-            .outerjoin(Record, Record.id == FileReference.record_id)
-            .where(_kept_owner())
-            .distinct()
-            .subquery()
-            .c.sha256
-        )
 
     def count_unconfirmed(self) -> int:
         """How many files live records cite that the
@@ -790,24 +769,9 @@ class LocalSyncRepository:
             )
         )
 
-    def count_files_lacked(self, since: datetime | None) -> tuple[int, int]:
-        """(arriving, missing): the files live records here cite that no drive
-        here holds and the authority said it hasn't got (less those a person
-        ignored), split by whether a record citing one changed since `since`
-        (the device that added it may still be uploading: arriving) or not
-        (missing). `since` None: all are missing."""
-        q = self._not_here(None, "only")
-        new = (
-            func.coalesce(func.sum(case((q.c.latest >= since, 1), else_=0)), 0)
-            if since is not None
-            else literal_column("0")
-        )
-        total, fresh = self._s.execute(select(func.count(), new).select_from(q)).one()
-        return int(fresh), int(total) - int(fresh)
-
     def lacked_files(self) -> list[tuple[str, datetime | None]]:
-        """The files `count_files_lacked` counts, each with when a record citing
-        it last changed: those the authority lacks and no drive here holds."""
+        """The files the authority lacks and no drive here holds, each with when
+        a record citing it last changed."""
         q = self._not_here(None, "only")
         return [
             (sha, latest)
