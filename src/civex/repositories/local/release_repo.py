@@ -14,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, aliased
 
+from civex.domain.chunks import chunks
 from civex.db.models import (
     AuditLog,
     FileReference,
@@ -79,10 +80,8 @@ class LocalReleaseRepository:
         for records), each pointing at the copy its records point at. No
         record or file is read. Returns how many files it owns."""
         if record_ids is not None:
-            for i in range(0, len(record_ids), _CHUNK):
-                self._own_from(
-                    release_id, FileReference.record_id.in_(record_ids[i : i + _CHUNK])
-                )
+            for part in chunks(record_ids, _CHUNK):
+                self._own_from(release_id, FileReference.record_id.in_(part))
         else:
             cond: Any = Record.deleted_at.is_(None)
             if collections is not None:
@@ -145,8 +144,7 @@ class LocalReleaseRepository:
             )
         )
         wanted = sorted(set(shas) - have)
-        for i in range(0, len(wanted), _CHUNK):
-            chunk = wanted[i : i + _CHUNK]
+        for chunk in chunks(wanted, _CHUNK):
             newest: dict[str, str] = {}
             for sha, volume in self._s.execute(
                 select(StoredObject.sha256, StoredObject.volume)
@@ -185,11 +183,11 @@ class LocalReleaseRepository:
             }
         wanted = list(dict.fromkeys(shas))
         out: dict[str, str | None] = dict.fromkeys(wanted)
-        for at in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             for sha, volume in self._s.execute(
                 select(FileReference.sha256, FileReference.volume).where(
                     FileReference.release_id == release_id,
-                    FileReference.sha256.in_(wanted[at : at + 500]),
+                    FileReference.sha256.in_(part),
                 )
             ):
                 out[sha] = volume
@@ -250,8 +248,8 @@ class LocalReleaseRepository:
                 found.setdefault(volume, {})[sha] = int(size or 0)
 
         if record_ids is not None:
-            for i in range(0, len(record_ids), _CHUNK):
-                add(FileReference.record_id.in_(record_ids[i : i + _CHUNK]))
+            for part in chunks(record_ids, _CHUNK):
+                add(FileReference.record_id.in_(part))
         else:
             cond: Any = Record.deleted_at.is_(None)
             if collections is not None:
@@ -279,8 +277,8 @@ class LocalReleaseRepository:
                 out[cid] = out.get(cid, 0) + int(n)
 
         if record_ids is not None:
-            for i in range(0, len(record_ids), _CHUNK):
-                add(Record.id.in_(record_ids[i : i + _CHUNK]))
+            for part in chunks(record_ids, _CHUNK):
+                add(Record.id.in_(part))
         elif collections is not None:
             add(Record.dataset_id.in_(collections))
         else:
@@ -292,10 +290,10 @@ class LocalReleaseRepository:
         every copy here is unchecked (`verified_at` empty). Per 500 files."""
         recorded: set[str] = set()
         checked: set[str] = set()
-        for i in range(0, len(shas), _CHUNK):
+        for part in chunks(shas, _CHUNK):
             for sha, verified in self._s.execute(
                 select(StoredObject.sha256, StoredObject.verified_at).where(
-                    StoredObject.sha256.in_(shas[i : i + _CHUNK])
+                    StoredObject.sha256.in_(part)
                 )
             ):
                 recorded.add(sha)

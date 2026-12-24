@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import String, and_, cast, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from civex.domain.chunks import chunks
 from civex.db.live_notes import note_run
 from civex.db.models import (
     JobAffectedRecord,
@@ -371,11 +372,11 @@ class LocalWorkflowJobRepository:
     def savings_of(self, job_ids: list[uuid.UUID]) -> list[tuple[str, dict]]:
         """(status, saving) of those runs that have a `saving`, in chunks."""
         out: list[tuple[str, dict]] = []
-        for i in range(0, len(job_ids), 1000):
+        for part in chunks(job_ids, 1000):
             rows = (
                 self._s.query(WorkflowJob.status, WorkflowJob.saving)
                 .filter(
-                    WorkflowJob.id.in_(job_ids[i : i + 1000]),
+                    WorkflowJob.id.in_(part),
                     WorkflowJob.saving.isnot(None),
                 )
                 .all()
@@ -395,11 +396,11 @@ class LocalWorkflowJobRepository:
         """(the record it was about, what it keeps) of those runs that keep
         something, in chunks."""
         out: list[tuple[uuid.UUID | None, list[dict]]] = []
-        for i in range(0, len(job_ids), 1000):
+        for part in chunks(job_ids, 1000):
             rows = (
                 self._s.query(WorkflowJob.record_id, WorkflowJob.kept)
                 .filter(
-                    WorkflowJob.id.in_(job_ids[i : i + 1000]),
+                    WorkflowJob.id.in_(part),
                     WorkflowJob.kept.isnot(None),
                 )
                 .order_by(WorkflowJob.created_at, WorkflowJob.id)
@@ -546,8 +547,8 @@ class LocalWorkflowJobRepository:
             return 0
         runs = 0
         # In chunks: SQLite allows only so many parameters in one statement.
-        for start in range(0, len(ids), 500):
-            criteria = [WorkflowJob.id.in_(ids[start : start + 500])]
+        for part in chunks(ids, 500):
+            criteria = [WorkflowJob.id.in_(part)]
             runs += self._s.query(WorkflowJob).filter(*criteria).count()
             bulk_delete_jobs(self._s, *criteria)
         self._s.expire_all()
@@ -666,7 +667,7 @@ class LocalWorkflowJobRepository:
         step, how many runs it ended in each status, the seconds they took in
         all and the longest, and one error. A chunk of runs per query."""
         out: dict[str, dict[str, Any]] = {}
-        for i in range(0, len(job_ids), _STEP_CHUNK):
+        for part in chunks(job_ids, _STEP_CHUNK):
             rows = (
                 self._s.query(
                     StepExecution.step_id,
@@ -678,7 +679,7 @@ class LocalWorkflowJobRepository:
                     func.max(StepExecution.duration_seconds),
                     func.max(StepExecution.error),
                 )
-                .filter(StepExecution.job_id.in_(job_ids[i : i + _STEP_CHUNK]))
+                .filter(StepExecution.job_id.in_(part))
                 .group_by(
                     StepExecution.step_id, StepExecution.plugin, StepExecution.status
                 )
@@ -711,7 +712,7 @@ class LocalWorkflowJobRepository:
         many records (a batch), their ids (no log, no steps), in the order
         given. A chunk of runs per query."""
         rows: dict[uuid.UUID, dict[str, Any]] = {}
-        for i in range(0, len(job_ids), _STEP_CHUNK):
+        for part in chunks(job_ids, _STEP_CHUNK):
             for jid, rid, status, started, finished, detail in (
                 self._s.query(
                     WorkflowJob.id,
@@ -721,7 +722,7 @@ class LocalWorkflowJobRepository:
                     WorkflowJob.finished_at,
                     WorkflowJob.trigger_detail,
                 )
-                .filter(WorkflowJob.id.in_(job_ids[i : i + _STEP_CHUNK]))
+                .filter(WorkflowJob.id.in_(part))
                 .all()
             ):
                 many = [str(x) for x in (detail or {}).get("record_ids") or []]

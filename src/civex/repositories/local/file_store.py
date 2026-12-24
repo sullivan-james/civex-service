@@ -48,6 +48,7 @@ from typing import (
 )
 
 from civex import file_modes, fs_locations
+from civex.domain.chunks import chunks
 from civex.repositories.local import inventory, tracked_index
 from civex.repositories.streaming import pump, release_connection
 from civex.processes import (
@@ -1406,8 +1407,7 @@ class VolumeAwareFileObjectStore:
         bad: list[str] = []
         wanted = list(dict.fromkeys(shas))
         done = 0
-        for i in range(0, len(wanted), 100):
-            page = wanted[i : i + 100]
+        for page in chunks(wanted, 100):
             good: dict[str, list[str]] = {}
             for sha, rows in self.copies(page).items():
                 for volume, _ in rows:

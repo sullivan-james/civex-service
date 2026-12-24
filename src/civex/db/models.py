@@ -46,6 +46,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from civex.domain.chunks import chunks
 from civex.domain.ids import row_id
 from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
 
@@ -1243,10 +1244,10 @@ def _insert_file_refs(
     stored = cast(Table, StoredObject.__table__)
     every = sorted({sha for _, shas in files for sha in shas})
     newest: dict[str, str] = {}
-    for at in range(0, len(every), 5000):
+    for part in chunks(every, 5000):
         for sha, volume in connection.execute(
             select(stored.c.sha256, stored.c.volume)
-            .where(stored.c.sha256.in_(every[at : at + 5000]))
+            .where(stored.c.sha256.in_(part))
             .order_by(stored.c.created_at, stored.c.volume)
         ):
             newest[sha] = volume

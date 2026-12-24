@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, cast
 
 from civex import __version__, file_modes, fs_locations
+from civex.domain.chunks import chunks
 from civex.domain.dtos import FileRef, RecordDTO
 from civex.domain import features
 from civex.domain.field_descriptors import COMPUTED_DTYPES
@@ -905,10 +906,8 @@ class FileAccessService:
         out: dict[tuple[str, str], dict[str, Any]] = {}
         for kind, found in members.items():
             records = list(found.values())
-            for start in range(0, len(records), TABLE_PAGE):
-                for r in self._records.with_derived(
-                    kind, records[start : start + TABLE_PAGE], columns[kind]
-                ):
+            for part in chunks(records, TABLE_PAGE):
+                for r in self._records.with_derived(kind, part, columns[kind]):
                     out[(kind, str(r.id))] = r.derived or {}
         return out
 
@@ -1397,8 +1396,8 @@ class FileAccessService:
         if progress:
             progress.phase("Finding files", len(ids))
         found: list[RecordDTO] = []
-        for start in range(0, len(ids), HOLDERS_PAGE):
-            page = self._records.get_many(ids[start : start + HOLDERS_PAGE])
+        for part in chunks(ids, HOLDERS_PAGE):
+            page = self._records.get_many(part)
             found.extend(page)
             if progress:
                 progress.advance(len(found))
@@ -2503,8 +2502,8 @@ def _member_pages(members: Any, size: int) -> Iterator[list[RecordDTO]]:
     if hasattr(members, "pages"):
         yield from members.pages(size)
         return
-    for start in range(0, len(members), size):
-        yield members[start : start + size]
+    for part in chunks(members, size):
+        yield part
 
 
 def _memo(fn: Callable[..., Any]) -> Callable[..., Any]:

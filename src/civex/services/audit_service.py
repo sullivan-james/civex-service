@@ -21,6 +21,7 @@ import uuid
 from collections.abc import Callable, Generator
 from typing import Any
 
+from civex.domain.chunks import chunks
 from civex.domain.audit_filter import AuditFilter
 from civex.domain.audit_filters import parse_audit_filter
 from civex.domain.filters import FilterCondition, FilterGroup, FilterNode
@@ -1287,8 +1288,7 @@ class AuditService:
                 left_by(done)
                 queued.clear()
 
-            for start in range(0, len(update_ids), _BATCH_PAGE):
-                page = update_ids[start : start + _BATCH_PAGE]
+            for page in chunks(update_ids, _BATCH_PAGE):
                 read = {e.id: e for e in self._audit.get_audit_many(page)}
                 found = self._with_changes([read[i] for i in page if i in read])
                 now_records = {

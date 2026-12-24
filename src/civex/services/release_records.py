@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, Any, Callable, Iterator
 
+from civex.domain.chunks import chunks
 from civex.domain.file_types import FileTypeRule
 from civex.domain import bundle as spec
 from civex.domain import templating
@@ -167,8 +168,7 @@ class FrozenRecords:
     def _by_ids(self, ids: list[str]) -> dict[str, RecordDTO]:
         """The records of these ids (missing ones left out), in no order."""
         found: dict[str, RecordDTO] = {}
-        for at in range(0, len(ids), _BATCH):
-            chunk = ids[at : at + _BATCH]
+        for chunk in chunks(ids, _BATCH):
             marks = ",".join("?" * len(chunk))
             got = self._rows(
                 f"SELECT line FROM records WHERE id IN ({marks}) ORDER BY seq",

@@ -38,6 +38,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
+from civex.domain.chunks import chunks
 from civex.db import newest_stamp
 from civex.db.live_notes import note_change
 from civex.db.models import (
@@ -371,10 +372,10 @@ class LocalSyncRepository:
         computer), for saying why they haven't gone."""
         shas = list(self._s.scalars(self._referenced_page("", limit, True)))
         where: dict[str, list[str]] = {s: [] for s in shas}
-        for at in range(0, len(shas), 500):
+        for part in chunks(shas, 500):
             for s, volume in self._s.execute(
                 select(StoredObject.sha256, StoredObject.volume).where(
-                    StoredObject.sha256.in_(shas[at : at + 500])
+                    StoredObject.sha256.in_(part)
                 )
             ):
                 where[s].append(volume)
@@ -384,12 +385,10 @@ class LocalSyncRepository:
         """Of these files, those the authority hasn't said it holds."""
         confirmed: set[str] = set()
         listed = sorted(shas)
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             confirmed.update(
                 self._s.scalars(
-                    select(ServerFile.sha256).where(
-                        ServerFile.sha256.in_(listed[at : at + 500])
-                    )
+                    select(ServerFile.sha256).where(ServerFile.sha256.in_(part))
                 )
             )
         return shas - confirmed
@@ -411,8 +410,7 @@ class LocalSyncRepository:
         a file already noted keeps its schedule."""
         listed = sorted(set(shas))
         now = datetime.now(timezone.utc)
-        for at in range(0, len(listed), 500):
-            page = listed[at : at + 500]
+        for page in chunks(listed, 500):
             rows = {
                 r.sha256: r
                 for r in self._s.scalars(
@@ -445,8 +443,7 @@ class LocalSyncRepository:
         happens again), so the other files keep coming."""
         listed = sorted(set(shas))
         now = datetime.now(timezone.utc)
-        for at in range(0, len(listed), _ID_CHUNK):
-            page = listed[at : at + _ID_CHUNK]
+        for page in chunks(listed, _ID_CHUNK):
             rows = {
                 r.sha256: r
                 for r in self._s.scalars(
@@ -470,10 +467,10 @@ class LocalSyncRepository:
         next wait keeps growing if it hasn't got them."""
         listed = sorted(set(shas))
         now = datetime.now(timezone.utc)
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             self._s.execute(
                 update(ServerLack)
-                .where(ServerLack.sha256.in_(listed[at : at + 500]))
+                .where(ServerLack.sha256.in_(part))
                 .values(retry_at=now)
                 .execution_options(synchronize_session=False)
             )
@@ -500,10 +497,10 @@ class LocalSyncRepository:
     def unignore_missing(self, shas: Iterable[str]) -> int:
         listed = sorted(set(shas))
         n = 0
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             n += (
                 self._s.query(IgnoredMissingFile)
-                .filter(IgnoredMissingFile.sha256.in_(listed[at : at + 500]))
+                .filter(IgnoredMissingFile.sha256.in_(part))
                 .delete(synchronize_session=False)
             )
         return n
@@ -536,9 +533,9 @@ class LocalSyncRepository:
         ids = list(cited)
         uploaded: set[str] = set()
         refused: dict[str, str] = {}
-        for at in range(0, len(ids), 500):
+        for part in chunks(ids, 500):
             for rid, data in self._s.execute(
-                select(Record.id, Record.data).where(Record.id.in_(ids[at : at + 500]))
+                select(Record.id, Record.data).where(Record.id.in_(part))
             ):
                 mine = cited[rid]
                 for key, value in (data or {}).items():
@@ -559,12 +556,12 @@ class LocalSyncRepository:
         """The live records citing any of these files, each with which."""
         listed = sorted(set(shas))
         out: dict[uuid.UUID, set[str]] = {}
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             for record_id, sha in self._s.execute(
                 select(FileReference.record_id, FileReference.sha256)
                 .join(Record, Record.id == FileReference.record_id)
                 .where(
-                    FileReference.sha256.in_(listed[at : at + 500]),
+                    FileReference.sha256.in_(part),
                     Record.deleted_at.is_(None),
                 )
             ):
@@ -577,11 +574,11 @@ class LocalSyncRepository:
         drive: never stored here (as against stored once and since gone)."""
         listed = sorted(set(shas))
         had: set[str] = set()
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             had.update(
                 self._s.scalars(
                     select(StoredObject.sha256)
-                    .where(StoredObject.sha256.in_(listed[at : at + 500]))
+                    .where(StoredObject.sha256.in_(part))
                     .distinct()
                 )
             )
@@ -591,12 +588,12 @@ class LocalSyncRepository:
         """The live records citing any of these files, counted by collection."""
         listed = sorted(set(shas))
         ids: dict[uuid.UUID, uuid.UUID] = {}
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             for record_id, dataset_id in self._s.execute(
                 select(Record.id, Record.dataset_id)
                 .join(FileReference, FileReference.record_id == Record.id)
                 .where(
-                    FileReference.sha256.in_(listed[at : at + 500]),
+                    FileReference.sha256.in_(part),
                     Record.deleted_at.is_(None),
                 )
                 .distinct()
@@ -619,12 +616,12 @@ class LocalSyncRepository:
 
         listed = sorted(cited)
         out: set[tuple[uuid.UUID, str]] = set()
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             rows = self._s.execute(
                 select(AuditLog)
                 .join(SyncOp, AuditLog.hub_seq == SyncOp.hub_seq)
                 .where(
-                    SyncOp.entity_id.in_(listed[at : at + 500]),
+                    SyncOp.entity_id.in_(part),
                     SyncOp.received_at >= since,
                     SyncOp.status.in_((APPLIED, MERGED)),
                     SyncOp.device_id.is_not(None),
@@ -640,11 +637,11 @@ class LocalSyncRepository:
         """Of these files, those the authority said it hasn't got, when asked."""
         listed = sorted(shas)
         out: set[str] = set()
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             out.update(
                 self._s.scalars(
                     select(ServerLack.sha256).where(
-                        ServerLack.sha256.in_(listed[at : at + 500]),
+                        ServerLack.sha256.in_(part),
                         ServerLack.damaged.is_(False),
                     )
                 )
@@ -653,10 +650,10 @@ class LocalSyncRepository:
 
     def _clear_lacks(self, shas: set[str]) -> None:
         listed = sorted(shas)
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             self._s.execute(
                 delete(ServerLack)
-                .where(ServerLack.sha256.in_(listed[at : at + 500]))
+                .where(ServerLack.sha256.in_(part))
                 .execution_options(synchronize_session=False)
             )
 
@@ -735,10 +732,10 @@ class LocalSyncRepository:
         # takes only so many bound values in one), in hash order throughout.
         listed = sorted({s for s in shas if s > after})
         out: list[tuple[str, uuid.UUID | None]] = []
-        for at in range(0, len(listed), 500):
+        for part in chunks(listed, 500):
             if len(out) >= limit:
                 break
-            chunk = query.where(q.c.sha.in_(listed[at : at + 500]))
+            chunk = query.where(q.c.sha.in_(part))
             rows = self._s.execute(chunk.order_by(q.c.sha).limit(limit - len(out)))
             out += [(sha, collection) for sha, collection in rows]
         return out
@@ -863,14 +860,14 @@ class LocalSyncRepository:
         out: set[str] = set()
         if not shas or not collections:
             return out
-        for i in range(0, len(shas), 500):
+        for part in chunks(shas, 500):
             out |= {
                 sha
                 for (sha,) in self._s.execute(
                     select(FileReference.sha256)
                     .join(Record, Record.id == FileReference.record_id)
                     .where(
-                        FileReference.sha256.in_(shas[i : i + 500]),
+                        FileReference.sha256.in_(part),
                         Record.dataset_id.in_(collections),
                     )
                     .distinct()
@@ -893,13 +890,11 @@ class LocalSyncRepository:
         its kinds and actions."""
         found: dict[str, int] = {}
         wanted = sorted(ids)
-        for at in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             rows = (
                 self._s.query(AuditLog.entity_id, func.min(AuditLog.hub_seq))
                 .filter(
-                    AuditLog.entity_id.in_(
-                        [uuid.UUID(i) for i in wanted[at : at + 500]]
-                    ),
+                    AuditLog.entity_id.in_([uuid.UUID(i) for i in part]),
                     AuditLog.entity_type == "dataset",
                     AuditLog.action == "create",
                     AuditLog.hub_seq.isnot(None),
@@ -931,7 +926,7 @@ class LocalSyncRepository:
             uuid.UUID, list[tuple[int, uuid.UUID | None, uuid.UUID | None]]
         ] = {}
         wanted = sorted(record_ids)
-        for at in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             rows = (
                 self._s.query(
                     AuditLog.entity_id,
@@ -942,7 +937,7 @@ class LocalSyncRepository:
                     AuditLog.delta[("dataset_id", "after")].as_string(),
                 )
                 .filter(
-                    AuditLog.entity_id.in_(wanted[at : at + 500]),
+                    AuditLog.entity_id.in_(part),
                     AuditLog.entity_type == "record",
                     AuditLog.hub_seq.isnot(None),
                     AuditLog.apply_state != "superseded",
@@ -1308,10 +1303,8 @@ class LocalSyncRepository:
         batch = list(entries)
         wanted = list(dict.fromkeys(e.id for e in batch))
         known: dict[uuid.UUID, OpResult | None] = {i: None for i in wanted}
-        for at in range(0, len(wanted), 500):
-            for row in self._s.scalars(
-                select(SyncOp).where(SyncOp.op_id.in_(wanted[at : at + 500]))
-            ):
+        for part in chunks(wanted, 500):
+            for row in self._s.scalars(select(SyncOp).where(SyncOp.op_id.in_(part))):
                 known[row.op_id] = self._op_result(row)
         known.update(self._taken_before([i for i, r in known.items() if r is None]))
         pinned = self._meta_row()
@@ -1321,10 +1314,10 @@ class LocalSyncRepository:
         )  # in id order, so the locks are taken in one order
         held: list[Record] = []
         absent = set(record_ids)
-        for at in range(0, len(record_ids), 500):
+        for part in chunks(record_ids, 500):
             for record in self._s.scalars(
                 select(Record)
-                .where(Record.id.in_(record_ids[at : at + 500]))
+                .where(Record.id.in_(part))
                 .order_by(Record.id)  # one lock order, whoever else locks records
                 .with_for_update(of=Record)
             ):
@@ -1392,10 +1385,10 @@ class LocalSyncRepository:
         number (a merged or conflicting answer says more, so those are never
         pruned)."""
         found: dict[uuid.UUID, OpResult] = {}
-        for at in range(0, len(op_ids), 500):
+        for part in chunks(op_ids, 500):
             for id, seq in self._s.execute(
                 select(AuditLog.id, AuditLog.hub_seq).where(
-                    AuditLog.id.in_(op_ids[at : at + 500]),
+                    AuditLog.id.in_(part),
                     AuditLog.hub_seq.is_not(None),
                     AuditLog.apply_state.in_(("applied", "superseded")),
                 )
@@ -1455,13 +1448,13 @@ class LocalSyncRepository:
         such delete from each device."""
         found: dict[uuid.UUID, dict[uuid.UUID | None, int]] = {}
         ids = list(things)
-        for at in range(0, len(ids), 500):
+        for part in chunks(ids, 500):
             for thing, device, seq in self._s.execute(
                 select(
                     AuditLog.entity_id, AuditLog.device_id, func.max(AuditLog.hub_seq)
                 )
                 .where(
-                    AuditLog.entity_id.in_(ids[at : at + 500]),
+                    AuditLog.entity_id.in_(part),
                     AuditLog.action == "purge",
                     AuditLog.hub_seq.is_not(None),
                     AuditLog.apply_state != "superseded",
@@ -1492,13 +1485,9 @@ class LocalSyncRepository:
         if self._stale:
             self._stale = False
             present: set[uuid.UUID] = set()
-            for at in range(0, len(self._wanted), 500):
+            for part in chunks(self._wanted, 500):
                 present.update(
-                    self._s.scalars(
-                        select(Record.id).where(
-                            Record.id.in_(self._wanted[at : at + 500])
-                        )
-                    )
+                    self._s.scalars(select(Record.id).where(Record.id.in_(part)))
                 )
             self._absent = set(self._wanted) - present
         return id in self._absent
@@ -1553,13 +1542,13 @@ class LocalSyncRepository:
     def live_children(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
         """Which of these records have a live record directly beneath them."""
         found: set[uuid.UUID] = set()
-        for at in range(0, len(ids), _ID_CHUNK):
+        for part in chunks(ids, _ID_CHUNK):
             found.update(
                 p
                 for p in self._s.scalars(
                     select(Record.parent_record_id)
                     .where(
-                        Record.parent_record_id.in_(ids[at : at + _ID_CHUNK]),
+                        Record.parent_record_id.in_(part),
                         Record.deleted_at.is_(None),
                     )
                     .distinct()
@@ -1579,10 +1568,10 @@ class LocalSyncRepository:
             by_stamp.setdefault(stamp, []).append(rid)
         self._s.flush()
         for stamp, ids in by_stamp.items():
-            for at in range(0, len(ids), _ID_CHUNK):
+            for part in chunks(ids, _ID_CHUNK):
                 self._s.execute(
                     update(Record)
-                    .where(Record.id.in_(ids[at : at + _ID_CHUNK]))
+                    .where(Record.id.in_(part))
                     .values(deleted_at=stamp, updated_at=Record.updated_at)
                     .execution_options(synchronize_session=False)
                 )
@@ -1593,10 +1582,10 @@ class LocalSyncRepository:
         back): one UPDATE per chunk of ids, each keeping the date it was last
         changed."""
         self._s.flush()
-        for at in range(0, len(ids), _ID_CHUNK):
+        for part in chunks(ids, _ID_CHUNK):
             self._s.execute(
                 update(Record)
-                .where(Record.id.in_(ids[at : at + _ID_CHUNK]))
+                .where(Record.id.in_(part))
                 .values(deleted_at=None, updated_at=Record.updated_at)
                 .execution_options(synchronize_session=False)
             )
@@ -1682,11 +1671,9 @@ class LocalSyncRepository:
     def existing_entry_ids(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
         """Which of these history entries are here: `has_entry` for many."""
         found: set[uuid.UUID] = set()
-        for at in range(0, len(ids), 500):
+        for part in chunks(ids, 500):
             found.update(
-                self._s.scalars(
-                    select(AuditLog.id).where(AuditLog.id.in_(ids[at : at + 500]))
-                )
+                self._s.scalars(select(AuditLog.id).where(AuditLog.id.in_(part)))
             )
         return found
 
@@ -1701,13 +1688,13 @@ class LocalSyncRepository:
         low = min(wanted.values())
         ids = list(wanted)
         found: set[uuid.UUID] = set()
-        for at in range(0, len(ids), 500):
+        for part in chunks(ids, 500):
             rows = self._s.execute(
                 select(
                     AuditLog.entity_id, AuditLog.hub_seq, AuditLog.apply_state
                 ).where(
                     AuditLog.entity_type == "record",
-                    AuditLog.entity_id.in_(ids[at : at + 500]),
+                    AuditLog.entity_id.in_(part),
                     AuditLog.hub_seq.is_not(None),
                     or_(AuditLog.hub_seq >= low, AuditLog.apply_state == "held"),
                     AuditLog.apply_state.notin_(("superseded", "arriving", "arrhold")),
@@ -1724,14 +1711,9 @@ class LocalSyncRepository:
         """The records of these ids that are here (deleted ones too), and each
         as `snapshot` gives it, in one query."""
         rows: dict[uuid.UUID, Any] = {}
-        for at in range(0, len(ids), 500):
+        for part in chunks(ids, 500):
             rows.update(
-                {
-                    r.id: r
-                    for r in self._s.query(Record).filter(
-                        Record.id.in_(ids[at : at + 500])
-                    )
-                }
+                {r.id: r for r in self._s.query(Record).filter(Record.id.in_(part))}
             )
         listed = list(rows.values())
         return rows, {
@@ -1775,11 +1757,11 @@ class LocalSyncRepository:
     def forget_records_lacks(self, record_ids: list[uuid.UUID]) -> None:
         """`forget_record_lacks` for many records."""
         shas: set[str] = set()
-        for at in range(0, len(record_ids), 500):
+        for part in chunks(record_ids, 500):
             shas.update(
                 self._s.scalars(
                     select(FileReference.sha256).where(
-                        FileReference.record_id.in_(record_ids[at : at + 500])
+                        FileReference.record_id.in_(part)
                     )
                 )
             )
@@ -2014,14 +1996,14 @@ class LocalSyncRepository:
         """Which of these things have an open refusal, one query per chunk."""
         wanted = list(dict.fromkeys(entity_ids))
         found: set[uuid.UUID] = set()
-        for at in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             found.update(
                 self._s.scalars(
                     select(SyncConflict.entity_id)
                     .where(
                         SyncConflict.status == "open",
                         SyncConflict.kind == "rejected",
-                        SyncConflict.entity_id.in_(wanted[at : at + 500]),
+                        SyncConflict.entity_id.in_(part),
                     )
                     .distinct()
                 )
@@ -2031,11 +2013,11 @@ class LocalSyncRepository:
     def resolve_conflicts(self, ids: list[uuid.UUID], resolution: str) -> int:
         """Mark open conflicts settled, in one statement. Returns how many were."""
         n = 0
-        for at in range(0, len(ids), 500):  # (under a database's variable limit)
+        for part in chunks(ids, 500):  # (under a database's variable limit)
             n += (
                 self._s.query(SyncConflict)
                 .filter(
-                    SyncConflict.id.in_(ids[at : at + 500]),
+                    SyncConflict.id.in_(part),
                     SyncConflict.status == "open",
                 )
                 .update(
@@ -2176,12 +2158,8 @@ class LocalSyncRepository:
         """`snapshot` of each of these that is here (and may be read)."""
         model = _MODELS[kind]
         found: dict[uuid.UUID, Any] = {}
-        for at in range(0, len(ids), _ID_CHUNK):
-            rows = (
-                self._s.query(model)
-                .filter(model.id.in_(ids[at : at + _ID_CHUNK]))
-                .all()
-            )
+        for part in chunks(ids, _ID_CHUNK):
+            rows = self._s.query(model).filter(model.id.in_(part)).all()
             found.update(
                 zip((r.id for r in rows), self._dicts(kind, rows), strict=True)
             )
@@ -2632,11 +2610,9 @@ class LocalSyncRepository:
             return entries
         now: dict[str, list[str | None] | None] = {}
         ids = sorted(wanted, key=str)
-        for at in range(0, len(ids), 500):
+        for part in chunks(ids, 500):
             for fid, rules in self._s.execute(
-                select(Field.id, Field.restrictions).where(
-                    Field.id.in_(ids[at : at + 500])
-                )
+                select(Field.id, Field.restrictions).where(Field.id.in_(part))
             ):
                 now[wanted[fid]] = units.stamp_of(rules)
         frozen = unit_stamps.held(self._s)
@@ -2716,11 +2692,9 @@ class LocalSyncRepository:
 
     def _local_seqs(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
         out: dict[uuid.UUID, int] = {}
-        for at in range(0, len(ids), 500):
+        for part in chunks(ids, 500):
             for i, seq in self._s.execute(
-                select(AuditLog.id, AuditLog.local_seq).where(
-                    AuditLog.id.in_(ids[at : at + 500])
-                )
+                select(AuditLog.id, AuditLog.local_seq).where(AuditLog.id.in_(part))
             ):
                 out[i] = int(seq or 0)
         return out
@@ -3126,11 +3100,11 @@ class LocalSyncRepository:
         except ValueError:
             mine = None
         out: dict[uuid.UUID, int] = {}
-        for at in range(0, len(record_ids), 500):
+        for part in chunks(record_ids, 500):
             q = (
                 select(AuditLog.entity_id, func.max(AuditLog.hub_seq))
                 .where(
-                    AuditLog.entity_id.in_(record_ids[at : at + 500]),
+                    AuditLog.entity_id.in_(part),
                     AuditLog.entity_type == "record",
                     AuditLog.hub_seq.is_not(None),
                     AuditLog.action.in_(("create", "update", "restore")),
@@ -3202,12 +3176,9 @@ class LocalSyncRepository:
         model = _MODELS[kind]
         wanted = [uuid.UUID(i) for i in ids]
         found: set[str] = set()
-        for at in range(0, len(wanted), _ID_CHUNK):
+        for part in chunks(wanted, _ID_CHUNK):
             found.update(
-                str(i)
-                for (i,) in self._s.query(model.id).filter(
-                    model.id.in_(wanted[at : at + _ID_CHUNK])
-                )
+                str(i) for (i,) in self._s.query(model.id).filter(model.id.in_(part))
             )
         return found
 
@@ -3424,10 +3395,10 @@ class LocalSyncRepository:
 
     def mark(self, entry_ids: list[uuid.UUID], state: str) -> None:
         """What became of these entries here (`AuditLog.apply_state`)."""
-        for at in range(0, len(entry_ids), 500):
+        for part in chunks(entry_ids, 500):
             self._s.execute(
                 update(AuditLog)
-                .where(AuditLog.id.in_(entry_ids[at : at + 500]))
+                .where(AuditLog.id.in_(part))
                 .values(apply_state=state)
                 .execution_options(synchronize_session=False)
             )

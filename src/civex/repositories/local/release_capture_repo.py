@@ -30,6 +30,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, aliased
 
+from civex.domain.chunks import chunks
 from civex.db.models import (
     FileReference,
     Record,
@@ -168,10 +169,10 @@ class LocalReleaseCaptureRepository:
 
     def copy_ids(self, capture_id: uuid.UUID, ids: list[uuid.UUID]) -> None:
         """These live records (each id once), as they are."""
-        for at in range(0, len(ids), _CHUNK):
+        for part in chunks(ids, _CHUNK):
             self._insert(
                 select(*_row(capture_id, 0)).where(
-                    Record.id.in_(ids[at : at + _CHUNK]), Record.deleted_at.is_(None)
+                    Record.id.in_(part), Record.deleted_at.is_(None)
                 )
             )
 

@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Protocol
 
 from civex import __version__
+from civex.domain.chunks import chunks
 from civex.domain import bundle as spec
 from civex.domain import units
 from civex.domain.field_descriptors import COMPUTED_DTYPES
@@ -494,8 +495,8 @@ class BundleService:
         """The records to write, a page at a time: the chosen ones (the records
         above them first), else every record of each collection."""
         if chosen is not None:
-            for at in range(0, len(chosen), 500):
-                yield chosen[at : at + 500]
+            for part in chunks(chosen, 500):
+                yield part
             return
         for dataset in datasets:
             # As kept: the bundle holds the records, and asks no drive where

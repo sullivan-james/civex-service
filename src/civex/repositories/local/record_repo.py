@@ -34,6 +34,7 @@ from sqlalchemy.sql.expression import ClauseElement
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy import inspect as object_state
 
+from civex.domain.chunks import chunks
 from civex.db.field_values import field_json, field_value
 from civex.db import read_scope
 from civex.db.models import (
@@ -277,11 +278,6 @@ def _coerce_json_value(v: str) -> Any:
 _CHUNK = 500
 
 
-def _chunks(ids: list[uuid.UUID]):
-    for start in range(0, len(ids), _CHUNK):
-        yield ids[start : start + _CHUNK]
-
-
 _RESTORE_COLUMNS = (
     Record.id,
     Record.parent_record_id,
@@ -322,10 +318,10 @@ def _bulk_size(session: Session) -> int:
     return _BULK_CHUNK
 
 
-def _bulk_chunks(session: Session, ids: list[uuid.UUID]):
+def _bulkchunks(session: Session, ids: list[uuid.UUID], _CHUNK):
     size = _bulk_size(session)
-    for start in range(0, len(ids), size):
-        yield ids[start : start + size]
+    for part in chunks(ids, size):
+        yield part
 
 
 # The most a caller limited to some collections is counted to on PostgreSQL
@@ -434,7 +430,7 @@ class LocalRecordRepository:
             return []
         return [
             _to_dto(r)
-            for chunk in _chunks(ids)
+            for chunk in chunks(ids, _CHUNK)
             for r in self._s.query(Record).filter(Record.id.in_(chunk)).all()
         ]
 
@@ -456,7 +452,7 @@ class LocalRecordRepository:
         whether deleted), deleted ones too, in one query per chunk of ids and
         without loading the records. A record that is not there is left out."""
         found: dict[uuid.UUID, RecordPlace] = {}
-        for chunk in _chunks(list(ids)):
+        for chunk in chunks(list(ids), _CHUNK):
             for rid, did, sid, name, gone in (
                 self._s.query(
                     Record.id,
@@ -562,7 +558,7 @@ class LocalRecordRepository:
         """The collections these records are in: one query per chunk of ids,
         no rows hydrated (what a bulk change asks permission for up front)."""
         found: set[uuid.UUID] = set()
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             found.update(
                 did
                 for (did,) in self._s.query(Record.dataset_id)
@@ -832,7 +828,7 @@ class LocalRecordRepository:
         of ids (an index lookup on parent), not one per record."""
         return [
             _to_dto(r)
-            for chunk in _chunks(parent_ids)
+            for chunk in chunks(parent_ids, _CHUNK)
             for r in self._s.query(Record)
             .filter(Record.parent_record_id.in_(chunk), Record.deleted_at.is_(None))
             .all()
@@ -853,7 +849,7 @@ class LocalRecordRepository:
         # instead of starting from the indexed target.
         found = [
             (row[0], row[1], row[2])
-            for chunk in _chunks(list(target_ids))
+            for chunk in chunks(list(target_ids), _CHUNK)
             for row in self._s.execute(
                 select(rr.record_id, rr.field_id, rr.target_id).where(
                     rr.target_id.in_(chunk), rr.field_id.in_(field_ids)
@@ -861,7 +857,7 @@ class LocalRecordRepository:
             )
         ]
         live: set[uuid.UUID] = set()
-        for chunk in _chunks(list({row[0] for row in found})):
+        for chunk in chunks(list({row[0] for row in found}), _CHUNK):
             live.update(
                 self._s.scalars(
                     select(Record.id).where(
@@ -1189,7 +1185,7 @@ class LocalRecordRepository:
         )
         held = _held_for_edit(self._s)
         out: list[RecordDTO] = []
-        for chunk in _chunks(wanted):
+        for chunk in chunks(wanted, _CHUNK):
             for row in self._s.scalars(
                 select(Record)
                 .where(Record.id.in_(chunk))
@@ -1284,7 +1280,7 @@ class LocalRecordRepository:
         none are left out). One query per chunk, whatever the number of
         notes: the count and the latest come from one windowed pass."""
         out: dict[uuid.UUID, tuple[int, str]] = {}
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             ranked = (
                 select(
                     RecordNote.record_id.label("record_id"),
@@ -1481,7 +1477,7 @@ class LocalRecordRepository:
         levels: list[list[uuid.UUID]] = []
         frontier = [
             rid
-            for chunk in _chunks(list(dict.fromkeys(root_ids)))
+            for chunk in chunks(list(dict.fromkeys(root_ids)), _CHUNK)
             for rid in self._s.scalars(matching(Record.id.in_(chunk)))
         ]
         seen: set[uuid.UUID] = set()
@@ -1492,7 +1488,7 @@ class LocalRecordRepository:
                 on_level(len(seen))
             frontier = [
                 rid
-                for chunk in _chunks(frontier)
+                for chunk in chunks(frontier, _CHUNK)
                 for rid in self._s.scalars(matching(Record.parent_record_id.in_(chunk)))
                 if rid not in seen
             ]
@@ -1529,7 +1525,7 @@ class LocalRecordRepository:
         that really deleted a record puts a delete in history for it."""
         now = stamp or datetime.now(timezone.utc)
         won: set[uuid.UUID] = set()
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             won |= self._changed(
                 chunk, Record.deleted_at.is_(None), {"deleted_at": now}
             )
@@ -1544,7 +1540,7 @@ class LocalRecordRepository:
         rr = RecordReference
         return [
             (row[0], row[1], row[2])
-            for chunk in _chunks(list(record_ids))
+            for chunk in chunks(list(record_ids), _CHUNK)
             for row in self._s.execute(
                 select(rr.record_id, rr.field_id, rr.target_id).where(
                     rr.record_id.in_(chunk)
@@ -1557,7 +1553,7 @@ class LocalRecordRepository:
         are in a different collection from the record above them."""
         parent = aliased(Record)
         total = 0
-        for chunk in _chunks(list(record_ids)):
+        for chunk in chunks(list(record_ids), _CHUNK):
             total += (
                 self._s.scalar(
                     select(func.count(Record.id))
@@ -1581,7 +1577,7 @@ class LocalRecordRepository:
         same = {"updated_at": Record.updated_at}  # (or its on-update stamps it)
         changed = False
         look = list(record_ids)
-        for chunk in _chunks(look):
+        for chunk in chunks(look, _CHUNK):
             changed |= self._write_where(
                 and_(
                     Record.id.in_(chunk),
@@ -1594,7 +1590,7 @@ class LocalRecordRepository:
             )
         while look:
             found: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID]] = {}
-            for chunk in _chunks(look):
+            for chunk in chunks(look, _CHUNK):
                 for rid, above, dataset in self._s.execute(
                     select(Record.id, parent.id, parent.dataset_id)
                     .join(parent, parent.id == Record.parent_record_id)
@@ -1610,7 +1606,7 @@ class LocalRecordRepository:
                 if above not in found:
                     going.setdefault(dataset, []).append(rid)
             for dataset, ids in going.items():
-                for chunk in _chunks(ids):
+                for chunk in chunks(ids, _CHUNK):
                     changed |= self._write_where(
                         Record.id.in_(chunk), {"dataset_id": dataset, **same}
                     )
@@ -1638,14 +1634,14 @@ class LocalRecordRepository:
         """A bulk UPDATE per chunk. Between statements a child may sit in
         another collection than its parent: the key that forbids it is checked
         when the transaction commits (`fk_records_parent_same_dataset`)."""
-        for chunk in _chunks(list(ids)):
+        for chunk in chunks(list(ids), _CHUNK):
             self._s.execute(
                 update(Record)
                 .where(Record.id.in_(chunk))
                 .values(dataset_id=dataset_id, updated_at=stamp)
                 .execution_options(synchronize_session=False)
             )
-        for chunk in _chunks(list(root_ids)):
+        for chunk in chunks(list(root_ids), _CHUNK):
             self._s.execute(
                 update(Record)
                 .where(Record.id.in_(chunk))
@@ -1692,7 +1688,7 @@ class LocalRecordRepository:
         of the ids are done."""
         out: list[RestoreRow] = []
         done = 0
-        for chunk in _bulk_chunks(self._s, list(dict.fromkeys(ids))):
+        for chunk in _bulkchunks(self._s, list(dict.fromkeys(ids)), _CHUNK):
             q = select(*_RESTORE_COLUMNS).where(Record.id.in_(chunk))
             if deleted_only:
                 q = q.where(Record.deleted_at.is_not(None))
@@ -1707,7 +1703,7 @@ class LocalRecordRepository:
         columns, a statement per chunk."""
         return {
             rid: parent
-            for chunk in _bulk_chunks(self._s, list(dict.fromkeys(ids)))
+            for chunk in _bulkchunks(self._s, list(dict.fromkeys(ids)), _CHUNK)
             for rid, parent in self._s.execute(
                 select(Record.id, Record.parent_record_id).where(Record.id.in_(chunk))
             )
@@ -1718,7 +1714,7 @@ class LocalRecordRepository:
         one): two columns, a statement per chunk."""
         return {
             rid: at
-            for chunk in _bulk_chunks(self._s, list(dict.fromkeys(ids)))
+            for chunk in _bulkchunks(self._s, list(dict.fromkeys(ids)), _CHUNK)
             for rid, at in self._s.execute(
                 select(Record.id, Record.deleted_at).where(Record.id.in_(chunk))
             )
@@ -1734,7 +1730,7 @@ class LocalRecordRepository:
         hears how many of the parents are done."""
         above = aliased(Record)
         total = done = 0
-        for chunk in _bulk_chunks(self._s, parent_ids):
+        for chunk in _bulkchunks(self._s, parent_ids, _CHUNK):
             total += (
                 self._s.scalar(
                     select(func.count(Record.id))
@@ -1759,7 +1755,7 @@ class LocalRecordRepository:
         with them: deleted, with the very stamp the parent carries."""
         above = aliased(Record)
         out: list[tuple[uuid.UUID, uuid.UUID]] = []
-        for chunk in _bulk_chunks(self._s, parent_ids):
+        for chunk in _bulkchunks(self._s, parent_ids, _CHUNK):
             q = (
                 select(Record.id, Record.parent_record_id)
                 .join(above, above.id == Record.parent_record_id)
@@ -1777,7 +1773,7 @@ class LocalRecordRepository:
         statement restored (the mirror of `delete_many`: a record someone else
         restored first is not returned, so it is not put in history twice)."""
         won: set[uuid.UUID] = set()
-        for chunk in _bulk_chunks(self._s, ids):
+        for chunk in _bulkchunks(self._s, ids, _CHUNK):
             won |= self._changed(
                 chunk, Record.deleted_at.is_not(None), {"deleted_at": None}
             )
@@ -1788,7 +1784,7 @@ class LocalRecordRepository:
         """Permanently remove records and their workflow jobs. What sat under
         them and is not among `ids` stays, under nothing (a record only this
         copy has, say: a purge made elsewhere says nothing of it)."""
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             bulk_delete_jobs(self._s, WorkflowJob.record_id.in_(chunk))
             self._write_where(
                 Record.parent_record_id.in_(chunk),
@@ -1807,7 +1803,7 @@ class LocalRecordRepository:
         waits, so what this returns can be removed (`purge_deleted`) knowing
         it is still deleted."""
         locked: set[uuid.UUID] = set()
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             locked.update(
                 self._s.scalars(
                     select(Record.id)
@@ -1824,7 +1820,7 @@ class LocalRecordRepository:
         landed before (the record is live, and is left) or waits until this is
         done: a live record is never removed, nor its history."""
         gone: set[uuid.UUID] = set()
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             hit = list(
                 self._s.scalars(
                     select(Record.id)

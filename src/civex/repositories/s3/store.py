@@ -39,6 +39,7 @@ from typing import IO, TYPE_CHECKING, Any, BinaryIO, cast
 
 import anyio.to_thread
 
+from civex.domain.chunks import chunks
 from civex.config import S3_VOLUME, S3Config
 from civex.domain.exceptions import ConfigError
 from civex.domain.dtos import (
@@ -1222,8 +1223,8 @@ class S3ObjectStore:
     def _verify_pages(self, shas: Iterable[str] | None) -> Iterator[list[str]]:
         if shas is not None:
             wanted = list(dict.fromkeys(shas))
-            for i in range(0, len(wanted), 100):
-                yield wanted[i : i + 100]
+            for part in chunks(wanted, 100):
+                yield part
             return
         after = ""
         assert self._session is not None

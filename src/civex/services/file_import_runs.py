@@ -19,6 +19,7 @@ know a file again; tracking files where they are can keep the same rows.
 
 from __future__ import annotations
 
+from civex.domain.chunks import chunks
 import json
 import os
 import re
@@ -257,8 +258,7 @@ class RunRows:
         """For each content, the value keys of the files that brought it in."""
         out: dict[str, list[str | None]] = {}
         wanted = list(dict.fromkeys(shas))
-        for at in range(0, len(wanted), 500):
-            part = wanted[at : at + 500]
+        for part in chunks(wanted, 500):
             marks = ",".join("?" * len(part))
             for sha, vkey in self.db.execute(
                 f"SELECT sha256, vkey FROM files WHERE sha256 IN ({marks}) "
@@ -272,8 +272,7 @@ class RunRows:
         """For each value key, the contents brought in with it."""
         out: dict[str, list[str]] = {}
         wanted = list(dict.fromkeys(vkeys))
-        for at in range(0, len(wanted), 500):
-            part = wanted[at : at + 500]
+        for part in chunks(wanted, 500):
             marks = ",".join("?" * len(part))
             for vkey, sha in self.db.execute(
                 f"SELECT vkey, sha256 FROM files WHERE vkey IN ({marks}) "
@@ -306,8 +305,7 @@ class RunRows:
         """The rows of these paths that there are."""
         out: dict[str, FileRow] = {}
         wanted = list(paths)
-        for at in range(0, len(wanted), 500):
-            part = wanted[at : at + 500]
+        for part in chunks(wanted, 500):
             marks = ",".join("?" * len(part))
             for t in self.db.execute(
                 f"{_COLUMNS} FROM files WHERE path IN ({marks})", part

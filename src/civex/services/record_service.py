@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Generator, Iterable, Iterator, Mapping
 from zoneinfo import ZoneInfo
 
+from civex.domain.chunks import chunks
 from civex.domain.bundle import plain_data
 from civex.domain.charts import Chart
 from civex.domain.cursor import decode_cursor, encode_cursor
@@ -2388,8 +2389,7 @@ class RecordService:
             for rid in want:
                 cache.places[rid] = found.get(rid)
         for (where, schema_id), marks in keys.items():
-            for at in range(0, len(marks), 100):
-                chunk = marks[at : at + 100]
+            for chunk in chunks(marks, 100):
                 if not self._records.any_key_match(
                     where, schema_id, [places[m] for m in chunk]
                 ):
@@ -4706,10 +4706,10 @@ class RecordService:
         total = len(every)
         if progress:
             progress.phase("Deleting records", total)
-        chunks = list(_whole_trees(every, trees, _APPLY_CHUNK))
+        groups = list(_whole_trees(every, trees, _APPLY_CHUNK))
         del every
         with _audit_batch(self._audit, "delete", total > 1):
-            for number, chunk in enumerate(chunks):
+            for number, chunk in enumerate(groups):
                 # Another save may have gone in since the last commit: a record
                 # added under one of these is deleted with its parent, never
                 # left live under a deleted one.
@@ -4740,8 +4740,7 @@ class RecordService:
                     force,
                     exclude=doomed,
                 )
-                for start in range(0, len(chunk), _WRITE_SLICE):
-                    part = chunk[start : start + _WRITE_SLICE]
+                for part in chunks(chunk, _WRITE_SLICE):
                     held = {r.id: r for r in self._records.list_by_ids(part)}
                     # Written first, and history gets only what THIS statement
                     # deleted: a record another writer deleted meanwhile (a
@@ -4765,7 +4764,7 @@ class RecordService:
                     if progress:
                         progress.advance(written, total)
                 # Counted from what this write deleted, not from what was asked.
-                self.chunks_left = len(chunks) - number - 1
+                self.chunks_left = len(groups) - number - 1
                 yield gone_roots, gone
 
     def list_deleted(
@@ -4832,16 +4831,16 @@ class RecordService:
         tree = _tree_ops({r.id: r.parent_record_id for r in records})
         ordered = _by_tree([r.id for r in records], tree)
         del records, roots
-        chunks = list(_whole_trees(ordered, tree, _APPLY_CHUNK))
+        groups = list(_whole_trees(ordered, tree, _APPLY_CHUNK))
         total = len(ordered)
         del ordered, tree
         if progress:
             progress.phase("Moving records", total)
         moved = moved_roots = 0
         with _audit_batch(self._audit, "move", total > 1):
-            for number, chunk in enumerate(chunks):
+            for number, chunk in enumerate(groups):
                 # Planned again from what is there now: other saves go in
-                # between two chunks (a record added under one of these, the
+                # between two groups (a record added under one of these, the
                 # target or a key changed), and a plan made before them is not
                 # one to write from.
                 top = [str(r) for r in chunk if r in root_ids]
@@ -4867,8 +4866,7 @@ class RecordService:
                 # Written a slice at a time inside the chunk (it commits whole),
                 # so the bar moves as it goes.
                 in_order = _by_tree(list(by_id), ftree)
-                for start in range(0, len(in_order), _WRITE_SLICE):
-                    part = in_order[start : start + _WRITE_SLICE]
+                for part in chunks(in_order, _WRITE_SLICE):
                     self._move_part(
                         part,
                         by_id,
@@ -4882,7 +4880,7 @@ class RecordService:
                     if progress:
                         progress.advance(moved, total)
                 moved_roots += len(froot_ids)
-                self.chunks_left = len(chunks) - number - 1
+                self.chunks_left = len(groups) - number - 1
                 yield RecordMoveResultDTO(
                     roots=moved_roots, records=moved, collection=target.name
                 )
@@ -5267,8 +5265,7 @@ class RecordService:
         skips: list[BulkEditSkipDTO] = []
         counts = {"records": 0, "changing": 0, "unchanged": 0, "skipped": 0}
         runs = 0
-        for start in range(0, len(chosen), BULK_EDIT_PAGE):
-            page = chosen[start : start + BULK_EDIT_PAGE]
+        for page in chunks(chosen, BULK_EDIT_PAGE):
             by_id = {r.id: r for r in self._records.list_by_ids(page)}
             for rid in page:
                 raw = by_id.get(rid)
@@ -5473,8 +5470,7 @@ class RecordService:
             else nullcontext()
         )
         with batch:
-            for start in range(0, len(chosen), BULK_EDIT_PAGE):
-                page = chosen[start : start + BULK_EDIT_PAGE]
+            for page in chunks(chosen, BULK_EDIT_PAGE):
                 records_on_page = self._records.list_by_ids(page)
                 self._require_each(permissions.DELETE_FILES, records_on_page)
                 for raw in records_on_page:
@@ -6471,14 +6467,13 @@ class RecordService:
             progress.phase("Restoring records", len(ids))
         done = 0
         stamp = _dt.now(timezone.utc)  # one instant for every chunk's entries
-        chunks = list(_whole_trees(ids, ops, _APPLY_CHUNK))
+        groups = list(_whole_trees(ids, ops, _APPLY_CHUNK))
         with _audit_batch(self._audit, "restore", len(ids) > 1):
-            for number, chunk in enumerate(chunks):
+            for number, chunk in enumerate(groups):
                 got: set[uuid.UUID] = set()
                 # A slice per statement inside the chunk (it commits whole), so
                 # the bar moves as it goes.
-                for start in range(0, len(chunk), _WRITE_SLICE):
-                    part = chunk[start : start + _WRITE_SLICE]
+                for part in chunks(chunk, _WRITE_SLICE):
                     # Only what this write brought back is put in history: a
                     # record someone else restored first is theirs.
                     won = self._records.restore_many(part)
@@ -6502,7 +6497,7 @@ class RecordService:
                     done += len(part)
                     if progress:
                         progress.advance(done)
-                self.chunks_left = len(chunks) - number - 1
+                self.chunks_left = len(groups) - number - 1
                 yield got  # this chunk's only: nothing here grows with the lot
 
     def _require_restore(

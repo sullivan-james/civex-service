@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from civex.domain.chunks import chunks
 from civex.domain import bundle as spec
 from civex.domain import permissions
 from civex.domain import release as rules
@@ -236,8 +237,8 @@ def _read_rows(
         for sid, by_name in rules.stored_fields(structure).items()
     }
     by_id = {str(cid): n for cid, n in readable.items()}
-    for at in range(0, len(ids), _PAGE):
-        for _, cid, sid, _, data in repo.stored_rows(ids[at : at + _PAGE]):
+    for part in chunks(ids, _PAGE):
+        for _, cid, sid, _, data in repo.stored_rows(part):
             collection = by_id.get(cid)
             if collection is None:
                 continue  # a collection the caller cannot read

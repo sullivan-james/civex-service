@@ -62,6 +62,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from civex import __version__
+from civex.domain.chunks import chunks
 from civex.domain import permissions
 from civex.domain import citation as citing
 from civex.domain.citation import CITATION_ID, CITATION_KIND
@@ -1740,8 +1741,8 @@ class ReleaseService:
         if scope.get("query") is not None or scope.get("records") is not None:
             _, ids = self._owners(ReleaseScope.from_dict(scope), walk=True)
             ordered = sorted(str(i) for i in ids or [])
-            for at in range(0, len(ordered), COMPARE_PAGE):
-                rows = self._repo.stored_rows(ordered[at : at + COMPARE_PAGE])
+            for part in chunks(ordered, COMPARE_PAGE):
+                rows = self._repo.stored_rows(part)
                 yield sorted(rows)
             return
         collections = None

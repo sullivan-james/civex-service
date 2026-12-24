@@ -6,6 +6,7 @@ from typing import Any, Iterable
 from sqlalchemy import case, delete, func, insert, select, update
 from sqlalchemy.orm import Session
 
+from civex.domain.chunks import chunks
 from civex.db.models import (
     FileReference,
     Record,
@@ -54,8 +55,7 @@ class LocalFileReferenceRepository:
 
         wanted = list(dict.fromkeys(shas))
         out: dict[str, tuple[bool, bool]] = {}
-        for at in range(0, len(wanted), 500):
-            chunk = wanted[at : at + 500]
+        for chunk in chunks(wanted, 500):
             query = (
                 select(FileReference.sha256)
                 .where(FileReference.sha256.in_(chunk))
@@ -95,8 +95,7 @@ class LocalFileReferenceRepository:
         shas = list(dict.fromkeys(sha for sha, _ in wanted))
         pointed: dict[str, set[str]] = {}
         keep_all: set[str] = set()
-        for i in range(0, len(shas), 500):
-            chunk = shas[i : i + 500]
+        for chunk in chunks(shas, 500):
             for sha, volume, job_id in self._s.execute(
                 select(
                     FileReference.sha256, FileReference.volume, FileReference.job_id
@@ -137,11 +136,11 @@ class LocalFileReferenceRepository:
         a yanked release owns nothing)."""
         wanted = list(dict.fromkeys(shas))
         out: dict[str, list[str]] = {}
-        for i in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             for sha, name in self._s.execute(
                 select(FileReference.sha256, Release.name)
                 .join(Release, Release.id == FileReference.release_id)
-                .where(FileReference.sha256.in_(wanted[i : i + 500]))
+                .where(FileReference.sha256.in_(part))
                 .order_by(Release.created_at)
             ):
                 out.setdefault(sha, []).append(name)
@@ -155,12 +154,12 @@ class LocalFileReferenceRepository:
         theirs = aliased(FileReference)
         wanted = list(dict.fromkeys(record_ids))
         seen: dict[str, set[str]] = {}
-        for i in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             for name, sha in self._s.execute(
                 select(Release.name, FileReference.sha256)
                 .join(theirs, theirs.sha256 == FileReference.sha256)
                 .join(Release, Release.id == theirs.release_id)
-                .where(FileReference.record_id.in_(wanted[i : i + 500]))
+                .where(FileReference.record_id.in_(part))
                 .distinct()
             ):
                 seen.setdefault(name, set()).add(sha)
@@ -392,12 +391,12 @@ class LocalFileReferenceRepository:
         visited for each batch of files: seconds for a few thousand files."""
         wanted = list(dict.fromkeys(shas))
         uses: list[tuple[str, uuid.UUID, str | None]] = []
-        for i in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             for sha, record_id, volume in self._s.execute(
                 select(
                     FileReference.sha256, FileReference.record_id, FileReference.volume
                 ).where(
-                    FileReference.sha256.in_(wanted[i : i + 500]),
+                    FileReference.sha256.in_(part),
                     FileReference.record_id.is_not(None),
                 )
             ):
@@ -405,10 +404,10 @@ class LocalFileReferenceRepository:
                     uses.append((sha, record_id, volume))
         ids = list({record_id for _, record_id, _ in uses})
         live: dict[uuid.UUID, uuid.UUID | None] = {}
-        for i in range(0, len(ids), 500):
+        for part in chunks(ids, 500):
             for record_id, dataset_id in self._s.execute(
                 select(Record.id, Record.dataset_id).where(
-                    Record.id.in_(ids[i : i + 500]), Record.deleted_at.is_(None)
+                    Record.id.in_(part), Record.deleted_at.is_(None)
                 )
             ):
                 live[record_id] = dataset_id
@@ -420,7 +419,7 @@ class LocalFileReferenceRepository:
         files' side, a query per 500 files."""
         wanted = list(dict.fromkeys(shas))
         out: dict[str, list[Pointer]] = {}
-        for i in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             rows = self._s.execute(
                 select(
                     FileReference.id,
@@ -432,7 +431,7 @@ class LocalFileReferenceRepository:
                     FileReference.release_id,
                 )
                 .outerjoin(Record, Record.id == FileReference.record_id)
-                .where(FileReference.sha256.in_(wanted[i : i + 500]))
+                .where(FileReference.sha256.in_(part))
             )
             for ref_id, sha, volume, record_id, dataset_id, deleted_at, rel in rows:
                 out.setdefault(sha, []).append(
@@ -452,10 +451,10 @@ class LocalFileReferenceRepository:
         """Point these owners (file_references rows, by id) at the copy on
         `volume`."""
         wanted = list(dict.fromkeys(ids))
-        for i in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             self._s.execute(
                 update(FileReference)
-                .where(FileReference.id.in_(wanted[i : i + 500]))
+                .where(FileReference.id.in_(part))
                 .values(volume=volume)
             )
 

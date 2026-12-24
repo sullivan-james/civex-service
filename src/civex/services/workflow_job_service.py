@@ -8,6 +8,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from civex.domain.chunks import chunks
 from civex.config import ConfigStore
 from civex.domain.dtos import ErrorEnvelope, RecordDTO, WorkflowJobDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
@@ -264,8 +265,8 @@ class WorkflowJobService:
         if self._records is None:
             raise ValidationError("This service can't read records.")
         hit: set[str] = set()
-        for i in range(0, len(record_ids), _PASSING_CHUNK):
-            chunk = [str(r) for r in record_ids[i : i + _PASSING_CHUNK]]
+        for part in chunks(record_ids, _PASSING_CHUNK):
+            chunk = [str(r) for r in part]
             found = self._records(
                 RecordQuery(schema=kind, filter_tree=where, ids=chunk), len(chunk)
             )
@@ -381,8 +382,7 @@ class WorkflowJobService:
                 if not chosen:
                     continue
                 started[wf.name] = wf
-                for i in range(0, len(chosen), MAX_RUN_RECORDS):
-                    part = chosen[i : i + MAX_RUN_RECORDS]
+                for part in chunks(chosen, MAX_RUN_RECORDS):
                     self._repo.enqueue(
                         wf.name,
                         part[0].id,
