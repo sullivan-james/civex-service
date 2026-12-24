@@ -97,12 +97,10 @@ export function FolderBrowser({
   initialPath,
   onSelect,
   onCancel,
-  selectLabel = 'Choose this folder',
 }: {
   initialPath?: string
   onSelect: (path: string) => void
   onCancel: () => void
-  selectLabel?: string
 }) {
   const [path, setPath] = useState<string | undefined>(initialPath || undefined)
   const [showHidden, setShowHidden] = useState(false)
@@ -368,7 +366,7 @@ export function FolderBrowser({
           disabled={!here || (!!error && !listing)}
           onClick={() => here && onSelect(here)}
         >
-          {selectLabel}
+          Choose this folder
         </Button>
       </div>
     </div>

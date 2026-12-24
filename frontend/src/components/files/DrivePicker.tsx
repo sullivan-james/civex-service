@@ -10,7 +10,6 @@ export function DrivePicker({
   need,
   free,
   tooBig,
-  disabled,
   onChange,
 }: {
   label: string
@@ -20,18 +19,13 @@ export function DrivePicker({
   need: number
   free: number | null
   tooBig: boolean
-  disabled?: boolean
   onChange: (volume: string) => void
 }) {
   return (
     <>
       <label className="block">
         <span className="mb-1 block font-medium text-fg">{label}</span>
-        <Select
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-        >
+        <Select value={value} onChange={(e) => onChange(e.target.value)}>
           {allowProject && <option value={PROJECT}>The project folder</option>}
           {targets.map((v) => (
             <option key={v.name} value={v.name}>

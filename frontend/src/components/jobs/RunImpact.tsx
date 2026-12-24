@@ -1,11 +1,9 @@
+import { counted } from '../../lib/utils'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunChanges } from '../../api/workflows'
 import { Button, Checkbox, Spinner } from '../ui'
 import { ChangesSummary, type KindChanges } from '../workflows/ChangesSummary'
-
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 /** A run's changes as the editor says them: per kind, with a table's rows. */
 export function runKinds(data: RunChanges): KindChanges[] {
@@ -61,7 +59,7 @@ export function Undo({ runId }: { runId: string }) {
   if (undo.data)
     return (
       <p role="status" className="text-sm text-fg">
-        Undone: {plural(undo.data.applied, 'change')} put back
+        Undone: {counted(undo.data.applied, 'change')} put back
         {undo.data.left > 0 && `, ${undo.data.left.toLocaleString()} left`}.
       </p>
     )
@@ -83,7 +81,7 @@ export function Undo({ runId }: { runId: string }) {
           <p>
             {p.applied === 0
               ? 'Nothing this run did can be undone now.'
-              : `${plural(p.records, 'record')} get their old values back.`}
+              : `${counted(p.records, 'record')} get their old values back.`}
             {p.left > 0 && ` ${p.left.toLocaleString()} can't be undone.`}
           </p>
           {p.conflicts > 0 && (
@@ -92,7 +90,7 @@ export function Undo({ runId }: { runId: string }) {
                 checked={force}
                 onChange={(e) => setForce(e.target.checked)}
               />
-              {plural(p.conflicts, 'change')} met a later edit. Undo those too
+              {counted(p.conflicts, 'change')} met a later edit. Undo those too
             </label>
           )}
           {undo.error && (

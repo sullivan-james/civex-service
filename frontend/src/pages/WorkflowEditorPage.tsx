@@ -1,3 +1,4 @@
+import { pluralise } from '../lib/utils'
 import { useLeaveGuard } from '../hooks/useLeaveGuard'
 import {
   useCallback,
@@ -680,7 +681,7 @@ export default function WorkflowEditorPage({
             <div className="flex items-center gap-2">
               {showMissing && toFinish > 0 && (
                 <span className="text-sm text-danger">
-                  {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
+                  {pluralise(toFinish, 'thing')} to choose
                 </span>
               )}
               {pipeline && shell?.actions}

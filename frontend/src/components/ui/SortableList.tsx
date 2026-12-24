@@ -17,7 +17,6 @@ export interface SortableListProps<T> {
   disabled?: boolean
   /** Accessible name for the list. */
   label: string
-  className?: string
   /** Per-row class, e.g. to highlight the selected row. */
   rowClassName?: (item: T) => string
 }
@@ -33,7 +32,6 @@ export function SortableList<T>({
   moveButtons = 'never',
   disabled = false,
   label,
-  className = '',
   rowClassName,
 }: SortableListProps<T>) {
   const [dragFrom, setDragFrom] = useState<number | null>(null)
@@ -73,7 +71,7 @@ export function SortableList<T>({
 
   return (
     <>
-      <ul aria-label={label} className={`divide-y divide-border ${className}`}>
+      <ul aria-label={label} className="divide-y divide-border">
         {items.map((item, index) => (
           <li
             key={getKey(item)}

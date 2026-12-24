@@ -72,11 +72,9 @@ function CommandRows({
  * Empty is the default, shown greyed. */
 export function ResourcesFields({
   resources,
-  readOnly = false,
   onChange,
 }: {
   resources: DraftResources
-  readOnly?: boolean
   onChange: (r: DraftResources) => void
 }) {
   const set = (patch: Partial<DraftResources>) => {
@@ -87,10 +85,7 @@ export function ResourcesFields({
   }
   const num = (v: string) => (v.trim() === '' ? undefined : Number(v))
   return (
-    <fieldset
-      disabled={readOnly}
-      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-    >
+    <fieldset className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Field label="CPU cores">
         <Input
           size="sm"

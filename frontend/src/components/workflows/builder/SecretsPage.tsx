@@ -52,12 +52,10 @@ export function SecretsPage({
   names,
   steps,
   onChange,
-  readOnly = false,
 }: {
   names: string[]
   steps: DraftStep[]
   onChange: (names: string[]) => void
-  readOnly?: boolean
 }) {
   const qc = useQueryClient()
   const kept = useQuery({
@@ -85,7 +83,7 @@ export function SecretsPage({
         A step reads each one as an environment variable. Secrets are never
         given on a computer.
       </p>
-      {!readOnly && undeclared.length > 0 && (
+      {undeclared.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded border border-attention/40 bg-attention/10 px-3 py-2 text-sm">
           {undeclared.map((n) => (
             <span key={n} className="flex items-center gap-2">
@@ -112,7 +110,6 @@ export function SecretsPage({
               kept={values.get(n)}
               hosted={hosted && !kept.isLoading}
               usedBy={uses.get(n) ?? []}
-              readOnly={readOnly}
               busy={setValue.isPending && setValue.variables?.name === n}
               onSet={(value) => setValue.mutateAsync({ name: n, value })}
               onRemove={() => onChange(names.filter((x) => x !== n))}
@@ -123,16 +120,14 @@ export function SecretsPage({
       {setValue.error && (
         <p className="text-sm text-danger">{errorMessage(setValue.error)}</p>
       )}
-      {!readOnly && (
-        <AddSecret
-          names={names}
-          hosted={hosted}
-          onAdd={async (name, value) => {
-            if (value && hosted) await setValue.mutateAsync({ name, value })
-            declare(name)
-          }}
-        />
-      )}
+      <AddSecret
+        names={names}
+        hosted={hosted}
+        onAdd={async (name, value) => {
+          if (value && hosted) await setValue.mutateAsync({ name, value })
+          declare(name)
+        }}
+      />
     </div>
   )
 }
@@ -142,7 +137,6 @@ function SecretRow({
   kept,
   hosted,
   usedBy,
-  readOnly,
   busy,
   onSet,
   onRemove,
@@ -151,7 +145,6 @@ function SecretRow({
   kept: WorkflowSecret | undefined
   hosted: boolean
   usedBy: string[]
-  readOnly: boolean
   busy: boolean
   onSet: (value: string) => Promise<unknown>
   onRemove: () => void
@@ -174,39 +167,37 @@ function SecretRow({
           Used by {usedBy.join(', ')}
         </span>
       )}
-      {!readOnly && (
-        <span className="ml-auto flex items-center gap-2">
-          {hosted && (
-            <form
-              className="flex items-center gap-2"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (value) void onSet(value).then(() => setValue(''))
-              }}
-            >
-              <Input
-                size="sm"
-                type="password"
-                autoComplete="off"
-                aria-label={`Value of ${name}`}
-                placeholder={kept ? 'New value' : 'Value'}
-                className="w-48"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-              />
-              <Button size="sm" type="submit" disabled={!value || busy}>
-                {kept ? 'Replace' : 'Set'}
-              </Button>
-            </form>
-          )}
-          <IconButton
-            icon={X}
-            size="sm"
-            aria-label={`Remove ${name}`}
-            onClick={onRemove}
-          />
-        </span>
-      )}
+      <span className="ml-auto flex items-center gap-2">
+        {hosted && (
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (value) void onSet(value).then(() => setValue(''))
+            }}
+          >
+            <Input
+              size="sm"
+              type="password"
+              autoComplete="off"
+              aria-label={`Value of ${name}`}
+              placeholder={kept ? 'New value' : 'Value'}
+              className="w-48"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <Button size="sm" type="submit" disabled={!value || busy}>
+              {kept ? 'Replace' : 'Set'}
+            </Button>
+          </form>
+        )}
+        <IconButton
+          icon={X}
+          size="sm"
+          aria-label={`Remove ${name}`}
+          onClick={onRemove}
+        />
+      </span>
     </li>
   )
 }

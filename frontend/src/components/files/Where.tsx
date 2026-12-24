@@ -50,15 +50,13 @@ export function PlaceStatus({
  * files whose size isn't known still shows). */
 export function PlacesBar({
   places,
-  label = 'Where the files are',
 }: {
   places: { place: string; kind: PlaceKind; files: number; bytes: number }[]
-  label?: string
 }) {
   const name = useVolumeLabel()
   return (
     <SegmentBar
-      label={label}
+      label="Where the files are"
       parts={places.map((p) => ({
         key: `${p.kind}:${p.place}`,
         label: `${placeLabel(p, name)}: ${p.files.toLocaleString()}`,

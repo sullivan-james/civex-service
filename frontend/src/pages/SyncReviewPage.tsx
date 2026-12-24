@@ -32,7 +32,7 @@ import {
   useSyncConflicts,
 } from '../hooks/useRemote'
 import { errorMessage } from '../lib/errors'
-import { formatRecent } from '../lib/utils'
+import { formatRecent, pluralise } from '../lib/utils'
 
 /** What can be taken back: only "keep theirs" changed nothing, so only it. */
 interface Undo {
@@ -134,7 +134,7 @@ export default function SyncReviewPage() {
       take === 'theirs' && r.settled_ids.length > 0
         ? {
             ids: r.settled_ids,
-            text: `Kept theirs for ${r.done} change${r.done === 1 ? '' : 's'}.`,
+            text: `Kept theirs for ${pluralise(r.done, 'change')}.`,
           }
         : null,
     )

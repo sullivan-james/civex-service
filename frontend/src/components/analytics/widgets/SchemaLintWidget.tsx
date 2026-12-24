@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 import { useSchemaLint, useSchemas } from '../../../hooks/useSchemas'
-import { errorMessage } from '../../../lib/errors'
-import { ErrorState, EmptyState, DataTable } from '../../ui'
+import { DataTable } from '../../ui'
 import { StatTile } from '../StatTile'
 import { WidgetCard } from '../WidgetCard'
 
@@ -11,7 +10,8 @@ import { WidgetCard } from '../WidgetCard'
  * Each row links to its schema for remediation (fields are renamed from
  * the schema detail page; there's no separate per-field route). */
 export function SchemaLintWidget() {
-  const { data: issues, isLoading, error } = useSchemaLint()
+  const query = useSchemaLint()
+  const issues = query.data
   const { data: schemas } = useSchemas()
 
   const schemaIdByName = useMemo(() => {
@@ -26,25 +26,18 @@ export function SchemaLintWidget() {
       description="Schema and field names that predate slug validation"
       viewRunsTo="/schemas"
       viewRunsLabel="View schemas"
+      query={query}
+      loadingHeight="h-[80px]"
+      empty={
+        (!issues || issues.length === 0) && {
+          title: 'All names are valid slugs',
+          message: 'No legacy schema or field names to clean up.',
+        }
+      }
     >
-      {error ? (
-        <ErrorState message={errorMessage(error)} />
-      ) : isLoading ? (
-        <div className="flex h-[80px] items-center justify-center text-sm text-fg-muted">
-          Loading…
-        </div>
-      ) : !issues || issues.length === 0 ? (
-        <EmptyState
-          title="All names are valid slugs"
-          message="No legacy schema or field names to clean up."
-        />
-      ) : (
+      {issues && (
         <>
-          <StatTile
-            label="Legacy names"
-            value={issues.length}
-            goodDirection="down"
-          />
+          <StatTile label="Legacy names" value={issues.length} />
           <DataTable
             layout="auto"
             columns={[

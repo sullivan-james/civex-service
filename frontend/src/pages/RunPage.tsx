@@ -1,3 +1,4 @@
+import { counted } from '../lib/utils'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -60,7 +61,7 @@ function keptText(
   kept: boolean,
   finishedAt: string | null,
 ): string {
-  const after = `${hours.toLocaleString()} hour${hours === 1 ? '' : 's'} after the run`
+  const after = `${counted(hours, 'hour')} after the run`
   if (!kept) return `Step details were removed ${after}.`
   if (!finishedAt) return `Step details are kept until ${after}.`
   const until = new Date(new Date(finishedAt).getTime() + hours * 3_600_000)

@@ -12,11 +12,9 @@ import { recordHistoryHref } from '../../utils/auditFilter'
 export function RecordLink({
   id,
   fallback,
-  className = 'text-accent hover:underline',
 }: {
   id: string
   fallback?: string | null
-  className?: string
 }) {
   const { data } = useRecordName(id) // undefined while loading, null if gone
   const name = data?.natural_name ?? fallback ?? `${id.slice(0, 8)}…`
@@ -24,7 +22,11 @@ export function RecordLink({
     data === null ? 'permanently deleted' : data?.deleted ? 'deleted' : null
   if (!state)
     return (
-      <Link to={`/records/${id}`} className={className} title={id}>
+      <Link
+        to={`/records/${id}`}
+        className="text-accent hover:underline"
+        title={id}
+      >
         {name}
       </Link>
     )

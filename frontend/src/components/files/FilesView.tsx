@@ -1,3 +1,4 @@
+import { counted, pluralise } from '../../lib/utils'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type {
@@ -121,7 +122,7 @@ export function FilesView({
     ? pick
     : { ...pick, shas: [...picked.selected] }
   const count = picked.count(total)
-  const what = `${count.toLocaleString()} file${count === 1 ? '' : 's'}`
+  const what = counted(count, 'file')
 
   // A kind of file is a file field ("Selection table"): named as the field is.
   const kindLabel = (name: string) => {
@@ -160,7 +161,7 @@ export function FilesView({
               }
               options={sharing.map((u) => ({
                 value: String(u.records),
-                label: `${u.records} record${u.records === 1 ? '' : 's'}`,
+                label: pluralise(u.records, 'record'),
                 hint: u.files.toLocaleString(),
               }))}
             />
@@ -635,8 +636,8 @@ function Sending({ unsent }: { unsent: number }) {
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm">
       <span className="text-fg-muted">
-        {unsent.toLocaleString()} file{unsent === 1 ? '' : 's'} here{' '}
-        {unsent === 1 ? 'isn’t' : 'aren’t'} on the server yet
+        {counted(unsent, 'file')} here {unsent === 1 ? 'isn’t' : 'aren’t'} on
+        the server yet
         {canGo ? '.' : ': the drive holding them can’t be read.'}
       </span>
       {canGo && (

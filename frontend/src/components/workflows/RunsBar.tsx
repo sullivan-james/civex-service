@@ -1,3 +1,4 @@
+import { counted } from '../../lib/utils'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
@@ -307,7 +308,7 @@ export function RunsBar() {
               <span className="text-fg-muted">
                 {' · '}
                 {held.changes > 0
-                  ? `${held.changes.toLocaleString()} change${held.changes === 1 ? '' : 's'} wait for your approval`
+                  ? `${counted(held.changes, 'change')} wait for your approval`
                   : 'changes wait for your approval'}
                 {held.runs.length > 1 && ` (${held.runs.length} runs)`}
               </span>

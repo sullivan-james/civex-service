@@ -44,6 +44,7 @@ export {
   type CreateResourceModalProps,
 } from './CreateResourceModal'
 export { ConfirmDialog } from './ConfirmDialog'
+export { FormDialog } from './FormDialog'
 export { FormError } from './FormError'
 export { Input, type InputProps } from './Input'
 export { DateInput, DateTimeInput } from './DateInput'
@@ -69,8 +70,6 @@ export {
   spanClassName,
   type FieldSpan,
   type FormGridProps,
-  type FormSectionProps,
-  type FormFooterProps,
 } from './FormGrid'
 export { ToastProvider, useToast, type ToastOptions } from './ToastProvider'
 export { type ToastVariant, type ToastAction } from './Toast'

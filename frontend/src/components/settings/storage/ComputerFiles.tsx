@@ -1,3 +1,4 @@
+import { counted } from '../../../lib/utils'
 import { useEffect, useState } from 'react'
 import type { FreeUp } from '../../../api/remote'
 import {
@@ -40,7 +41,7 @@ export function ComputerFilesDefault() {
       <span className="text-fg-muted">
         {s.files_to_fetch === 0
           ? 'Every file this computer keeps is here.'
-          : `${s.files_to_fetch.toLocaleString()} file${s.files_to_fetch === 1 ? '' : 's'} this computer keeps ${s.files_to_fetch === 1 ? "isn't" : "aren't"} downloaded yet. They download in the background while Civex is running.`}
+          : `${counted(s.files_to_fetch, 'file')} this computer keeps ${s.files_to_fetch === 1 ? "isn't" : "aren't"} downloaded yet. They download in the background while Civex is running.`}
       </span>
       {missing > 0 && (
         <span className="text-fg-muted">

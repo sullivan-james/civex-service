@@ -1,5 +1,4 @@
 import { useContext, type ReactNode } from 'react'
-import { Link } from 'react-router'
 import { DataTable, Badge, type DataTableColumn } from '../ui'
 import { displayLabel } from '../../utils/naming'
 import { formatRecent } from '../../lib/utils'
@@ -53,10 +52,7 @@ export interface RecordsTableSelection {
 export interface RecordsTableProps {
   columns: RecordsTableColumn[]
   rows: RecordsTableRow[]
-  /** Resolves schema badges — only used when `showSchemaColumn` is true. */
   schemas?: Schema[]
-  showSchemaColumn?: boolean
-  showIdColumn?: boolean
   /** What the first column (the record's name, else its id) is headed. */
   idHeader?: string
   showAddedColumn?: boolean
@@ -165,16 +161,14 @@ function CellValue({
 
 /** The records table shared by the collection detail page and the view
  * builder's live preview — same conventions (`—` for null/undefined,
- * badge-linked schema column, checkbox selection) in both places, with
- * per-caller pieces (ID column, Added column, sorting) opted into
+ * checkbox selection) in both places, with
+ * per-caller pieces (Added column, sorting) opted into
  * individually since preview rows are column projections without a stable
  * record id. A row with a `recordLink` is clickable as a whole. */
 export function RecordsTable({
   columns,
   rows,
   schemas,
-  showSchemaColumn = false,
-  showIdColumn = true,
   idHeader = 'ID',
   showAddedColumn = true,
   recordLink,
@@ -185,34 +179,15 @@ export function RecordsTable({
   trailing,
   totals,
 }: RecordsTableProps) {
-  const cols: DataTableColumn<RecordsTableRow>[] = []
-  if (showIdColumn)
-    cols.push({
+  const cols: DataTableColumn<RecordsTableRow>[] = [
+    {
       key: '__id',
       header: idHeader,
       width: '8rem',
       render: (r) =>
         r.natural_name ?? <span className="font-mono">{r.id.slice(0, 8)}</span>,
-    })
-  if (showSchemaColumn)
-    cols.push({
-      key: '__schema',
-      header: 'Schema',
-      width: '9rem',
-      render: (r) => {
-        const rowSchema = schemas?.find((s) => s.name === r.schema_name)
-        const badge = (
-          <Badge variant="accent">
-            {displayLabel(r.schema_name ?? '', rowSchema?.label)}
-          </Badge>
-        )
-        return rowSchema ? (
-          <Link to={`/schemas/${rowSchema.id}`}>{badge}</Link>
-        ) : (
-          badge
-        )
-      },
-    })
+    },
+  ]
   for (const col of columns)
     cols.push({
       key: col.name,

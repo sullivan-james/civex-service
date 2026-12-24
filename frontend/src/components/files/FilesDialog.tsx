@@ -1,3 +1,4 @@
+import { counted } from '../../lib/utils'
 import { useState } from 'react'
 import { fileAccessApi, type FileSelection } from '../../api/fileAccess'
 import { PROJECT, useDriveChoice } from '../../hooks/useDriveChoice'
@@ -21,9 +22,6 @@ import {
   type Problem,
 } from './fileFlows'
 import { UnreachableList } from './UnreachableList'
-
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 /** The one place a person decides what to do when an export can't just be
  * made: what the selection holds, anything out of reach (with a way to check
@@ -98,7 +96,7 @@ export function FilesDialog({
   const label = zip
     ? `Download${some}`
     : onDrive
-      ? `Put${some || ` ${plural(plan.available, 'file')}`} on ${drive.target === PROJECT ? 'the project folder' : drive.target}`
+      ? `Put${some || ` ${counted(plan.available, 'file')}`} on ${drive.target === PROJECT ? 'the project folder' : drive.target}`
       : missing > 0
         ? `Save${some}`
         : 'Save to folder'
@@ -114,8 +112,8 @@ export function FilesDialog({
         <div className="space-y-4 text-sm">
           <ToDownloadNotice toFetch={plan.to_fetch} />
           <p className="text-fg-muted">
-            {plural(plan.total, 'file')} ({formatSize(plan.bytes)}). Nothing has
-            been {zip ? 'downloaded' : 'made'} yet.
+            {counted(plan.total, 'file')} ({formatSize(plan.bytes)}). Nothing
+            has been {zip ? 'downloaded' : 'made'} yet.
           </p>
 
           {problem.message && (
@@ -127,7 +125,7 @@ export function FilesDialog({
           {missing > 0 && (
             <section aria-label="Files that can’t be reached">
               <p className="mb-2 font-medium text-fg">
-                {plural(missing, 'file')} can’t be reached
+                {counted(missing, 'file')} can’t be reached
               </p>
               <UnreachableList groups={plan.unavailable} />
             </section>

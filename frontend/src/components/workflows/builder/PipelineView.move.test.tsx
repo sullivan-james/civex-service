@@ -43,7 +43,6 @@ describe('moving a step', () => {
               kind="Rec"
               plugins={[]}
               flows={flowOf(draft, [])}
-              loopOf={() => null}
               needs={() => false}
               startNeeds={false}
               focus={null}

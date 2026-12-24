@@ -30,7 +30,6 @@ const LAYOUT_HINT: Record<FilesLayout, string> = {
 /** Asks for a saved filter's name -- free text, in the user's own words. */
 function ViewNameDialog({
   title,
-  intro,
   confirmLabel,
   initialName = '',
   onSave,
@@ -39,7 +38,6 @@ function ViewNameDialog({
   error,
 }: {
   title: string
-  intro?: string
   confirmLabel: string
   initialName?: string
   onSave: (name: string) => void
@@ -53,7 +51,6 @@ function ViewNameDialog({
     <Modal onClose={onClose} size="sm" dismissible={!isPending}>
       <ModalHeader onClose={onClose}>{title}</ModalHeader>
       <ModalBody className="space-y-3">
-        {intro && <p className="text-sm text-fg-muted">{intro}</p>}
         <Field label="Name" error={name ? invalid : undefined}>
           <Input
             autoFocus

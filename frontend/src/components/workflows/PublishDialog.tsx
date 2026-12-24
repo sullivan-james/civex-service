@@ -2,14 +2,7 @@ import { useState } from 'react'
 import type { PublishResult } from '../../api/remote'
 import { useLibraryActions } from '../../hooks/useRemote'
 import { errorMessage } from '../../lib/errors'
-import {
-  Button,
-  CheckRow,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-} from '../ui'
+import { FormDialog } from '../ui'
 
 /** Publish a workflow from this project to the library, with the files of its
  * own folder. */
@@ -29,57 +22,51 @@ export function PublishDialog({
   const [sent, setSent] = useState<PublishResult | null>(null)
 
   return (
-    <Modal onClose={onClose} size="md">
-      <ModalHeader onClose={onClose}>Publish {name}</ModalHeader>
-      <ModalBody className="space-y-4 text-sm">
-        {!sent && (
-          <>
-            <p>
-              {sharedVersion
-                ? `The library has v${sharedVersion}. What is here becomes the next version; computers that installed an earlier one keep it until someone there updates.`
-                : 'Others can then install it from the library. It reaches no other computer by itself.'}
-            </p>
-          </>
-        )}
-        {publish.error && (
-          <p role="alert" className="text-danger">
-            {errorMessage(publish.error)}
+    <FormDialog
+      title={<>Publish {name}</>}
+      size="md"
+      onClose={onClose}
+      className="space-y-4 text-sm"
+      cancel={sent ? 'Close' : 'Cancel'}
+      action={
+        !sent && {
+          label: publish.isPending ? 'Publishing…' : 'Publish',
+          disabled: publish.isPending,
+          onClick: () =>
+            publish.mutate(
+              { kind: 'workflow', name: stem },
+              { onSuccess: setSent },
+            ),
+        }
+      }
+    >
+      {!sent && (
+        <>
+          <p>
+            {sharedVersion
+              ? `The library has v${sharedVersion}. What is here becomes the next version; computers that installed an earlier one keep it until someone there updates.`
+              : 'Others can then install it from the library. It reaches no other computer by itself.'}
           </p>
-        )}
-        {sent && (
-          <div role="status" className="space-y-2">
-            <p className="text-success">
-              Published{' '}
-              {sent.items
-                .map((i) => `${i.filename} (v${i.version})`)
-                .join(', ')}
-              .
+        </>
+      )}
+      {publish.error && (
+        <p role="alert" className="text-danger">
+          {errorMessage(publish.error)}
+        </p>
+      )}
+      {sent && (
+        <div role="status" className="space-y-2">
+          <p className="text-success">
+            Published{' '}
+            {sent.items.map((i) => `${i.filename} (v${i.version})`).join(', ')}.
+          </p>
+          {sent.warnings.map((w) => (
+            <p key={w} className="text-attention">
+              {w}
             </p>
-            {sent.warnings.map((w) => (
-              <p key={w} className="text-attention">
-                {w}
-              </p>
-            ))}
-          </div>
-        )}
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>{sent ? 'Close' : 'Cancel'}</Button>
-        {!sent && (
-          <Button
-            variant="primary"
-            disabled={publish.isPending}
-            onClick={() =>
-              publish.mutate(
-                { kind: 'workflow', name: stem },
-                { onSuccess: setSent },
-              )
-            }
-          >
-            {publish.isPending ? 'Publishing…' : 'Publish'}
-          </Button>
-        )}
-      </ModalFooter>
-    </Modal>
+          ))}
+        </div>
+      )}
+    </FormDialog>
   )
 }

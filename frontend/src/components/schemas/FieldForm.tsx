@@ -1,3 +1,4 @@
+import { counted } from '../../lib/utils'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import type {
@@ -401,7 +402,7 @@ function FieldCheckWarning({
 }) {
   const parts = [
     check.breaks_rule > 0 &&
-      `${check.breaks_rule.toLocaleString()} record${check.breaks_rule === 1 ? '' : 's'} no longer pass${check.breaks_rule === 1 ? 'es' : ''} these rules`,
+      `${counted(check.breaks_rule, 'record')} no longer pass${check.breaks_rule === 1 ? 'es' : ''} these rules`,
     check.blank > 0 &&
       `${check.blank.toLocaleString()} leave${check.blank === 1 ? 's' : ''} this field empty`,
   ].filter(Boolean)

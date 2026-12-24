@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Tooltip, type TooltipSide } from './Tooltip'
+import { Tooltip } from './Tooltip'
 
 type Variant = 'default' | 'danger' | 'subtle' | 'nav'
 type Size = 'xs' | 'sm' | 'md'
@@ -12,7 +12,6 @@ interface IconButtonProps extends Omit<
   'aria-label': string
   variant?: Variant
   size?: Size
-  tooltipSide?: TooltipSide
   iconProps?: Record<string, unknown>
 }
 
@@ -40,7 +39,6 @@ export function IconButton({
   'aria-label': ariaLabel,
   variant = 'default',
   size = 'sm',
-  tooltipSide = 'top',
   className = '',
   disabled,
   iconProps,
@@ -59,9 +57,5 @@ export function IconButton({
   )
 
   if (disabled) return <span className="inline-flex">{button}</span>
-  return (
-    <Tooltip content={ariaLabel} side={tooltipSide}>
-      {button}
-    </Tooltip>
-  )
+  return <Tooltip content={ariaLabel}>{button}</Tooltip>
 }

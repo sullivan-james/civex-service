@@ -43,7 +43,7 @@ import { fieldSaveErrors } from '../components/records/saveErrors'
 import { recordTrail } from '../utils/recordTrail'
 import { recordTarget } from '../utils/navTargets'
 import { recordRecent } from '../hooks/usePins'
-import { formatRecent } from '../lib/utils'
+import { formatRecent, counted } from '../lib/utils'
 import { errorMessage } from '../lib/errors'
 import { ApiError } from '../api/client'
 import { RecordMissing } from '../components/records/RecordMissing'
@@ -616,7 +616,7 @@ export default function RecordDetailPage() {
               <>
                 <p>
                   {descendantTotal > 0
-                    ? `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}? This also deletes its ${descendantTotal.toLocaleString()} child record${descendantTotal === 1 ? '' : 's'}.`
+                    ? `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}? This also deletes its ${counted(descendantTotal, 'child record')}.`
                     : `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}?`}
                 </p>
                 <p className="mt-2">
@@ -626,7 +626,7 @@ export default function RecordDetailPage() {
             }
             confirmLabel={
               descendantTotal > 0
-                ? `Delete record and ${descendantTotal.toLocaleString()} child record${descendantTotal === 1 ? '' : 's'}`
+                ? `Delete record and ${counted(descendantTotal, 'child record')}`
                 : 'Delete record'
             }
             variant="danger"

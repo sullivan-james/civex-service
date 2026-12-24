@@ -1,3 +1,4 @@
+import { pluralise } from '../../lib/utils'
 import { NotAvailable } from '../FeatureGate'
 import { useState } from 'react'
 import { Link } from 'react-router'
@@ -247,7 +248,7 @@ function Following({ s }: { s: RemoteStatus }) {
               <Badge variant="attention">Could not sync</Badge>
             ) : s.pending > 0 ? (
               <Badge variant="attention">
-                {s.pending} change{s.pending === 1 ? '' : 's'} waiting to send
+                {pluralise(s.pending, 'change')} waiting to send
               </Badge>
             ) : (
               <Badge variant="success">Up to date</Badge>

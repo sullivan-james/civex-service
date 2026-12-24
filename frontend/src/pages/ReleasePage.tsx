@@ -30,6 +30,7 @@ import {
   zipRelease,
 } from '../components/releases/releaseFlows'
 import {
+  FormDialog,
   Modal,
   ModalBody,
   ModalFooter,
@@ -576,24 +577,19 @@ function Files({ release }: { release: Release }) {
         </div>
       )}
       {exporting && (
-        <Modal onClose={() => setExporting(false)} size="md">
-          <ModalHeader onClose={() => setExporting(false)}>
-            Export {release.name}
-          </ModalHeader>
-          <ModalBody className="space-y-3">
-            <MethodStep
-              method={method}
-              setMethod={setMethod}
-              zip={!!p?.zip_allowed}
-            />
-          </ModalBody>
-          <ModalFooter>
-            <Button onClick={() => setExporting(false)}>Cancel</Button>
-            <Button variant="primary" onClick={go}>
-              Export
-            </Button>
-          </ModalFooter>
-        </Modal>
+        <FormDialog
+          title={<>Export {release.name}</>}
+          size="md"
+          onClose={() => setExporting(false)}
+          className="space-y-3"
+          action={{ label: 'Export', onClick: go }}
+        >
+          <MethodStep
+            method={method}
+            setMethod={setMethod}
+            zip={!!p?.zip_allowed}
+          />
+        </FormDialog>
       )}
     </Card>
   )
@@ -613,35 +609,28 @@ function StorageDriveDialog({
   const [chosen, setChosen] = useState<string | null>(null)
   const drive = useDriveChoice({ need: 0, allowProject: false, chosen })
   return (
-    <Modal onClose={onClose} size="sm">
-      <ModalHeader onClose={onClose}>
-        Storage drive for {release.name}
-      </ModalHeader>
-      <ModalBody>
-        <div className="space-y-3 text-sm">
-          <DrivePicker
-            label="Drive"
-            value={drive.target}
-            targets={drive.targets}
-            allowProject={false}
-            need={0}
-            free={drive.free}
-            tooBig={drive.tooBig}
-            onChange={setChosen}
-          />
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="primary"
-          disabled={!drive.target}
-          onClick={() => onChosen(drive.target)}
-        >
-          Move
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title={<>Storage drive for {release.name}</>}
+      size="sm"
+      onClose={onClose}
+      className="space-y-3 text-sm"
+      action={{
+        label: 'Move',
+        disabled: !drive.target,
+        onClick: () => onChosen(drive.target),
+      }}
+    >
+      <DrivePicker
+        label="Drive"
+        value={drive.target}
+        targets={drive.targets}
+        allowProject={false}
+        need={0}
+        free={drive.free}
+        tooBig={drive.tooBig}
+        onChange={setChosen}
+      />
+    </FormDialog>
   )
 }
 

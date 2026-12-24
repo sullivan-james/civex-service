@@ -35,23 +35,10 @@ export function FormGrid({ children, className = '' }: FormGridProps) {
   )
 }
 
-export interface FormSectionProps {
-  title: ReactNode
-  description?: ReactNode
-  children: ReactNode
-}
-
-export interface FormFooterProps {
-  children: ReactNode
-  className?: string
-}
-
 /** Standard full-width footer row for form actions (save/cancel, etc). */
-export function FormFooter({ children, className = '' }: FormFooterProps) {
+export function FormFooter({ children }: { children: ReactNode }) {
   return (
-    <div
-      className={`col-span-1 md:col-span-6 lg:col-span-12 flex items-center justify-end gap-2 ${className}`}
-    >
+    <div className="col-span-1 md:col-span-6 lg:col-span-12 flex items-center justify-end gap-2">
       {children}
     </div>
   )

@@ -39,7 +39,6 @@ export interface AnalyticsFilterBarProps {
   triggerOptions?: AnalyticsFilterOption[]
   entityTypeOptions?: AnalyticsFilterOption[]
   actionOptions?: AnalyticsFilterOption[]
-  className?: string
 }
 
 function DimensionSelect({
@@ -89,12 +88,9 @@ export function AnalyticsFilterBar({
   triggerOptions = [],
   entityTypeOptions = [],
   actionOptions = [],
-  className = '',
 }: AnalyticsFilterBarProps) {
   return (
-    <FormGrid
-      className={`p-4 border border-border rounded-md bg-canvas-subtle ${className}`}
-    >
+    <FormGrid className="p-4 border border-border rounded-md bg-canvas-subtle">
       <Field label="From" span={4}>
         <DateTimeInput
           value={utcToDatetimeLocal(filters.start)}

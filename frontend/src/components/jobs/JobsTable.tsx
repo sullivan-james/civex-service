@@ -1,3 +1,4 @@
+import { pluralise } from '../../lib/utils'
 import { useCallback, useMemo, useState } from 'react'
 import { useListParams } from '../../hooks/useListParams'
 import { useBulkSelection } from '../../hooks/useBulkSelection'
@@ -516,7 +517,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
           role="status"
           className="flex items-center gap-2 text-sm text-fg-muted"
         >
-          Deleted {deleted} run{deleted === 1 ? '' : 's'}.
+          Deleted {pluralise(deleted, 'run')}.
           <Button size="sm" variant="link" onClick={() => setDeleted(null)}>
             Dismiss
           </Button>

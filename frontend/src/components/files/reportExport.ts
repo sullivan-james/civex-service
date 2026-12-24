@@ -1,3 +1,4 @@
+import { counted } from '../../lib/utils'
 import type { FileExportResult } from '../../api/fileAccess'
 
 /** The one place that says what an export did, for any way of starting one:
@@ -11,18 +12,16 @@ export function reportExport(
   },
   result: FileExportResult,
 ) {
-  const plural = (n: number, word: string) =>
-    `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
   const fileCount = result.copied + result.linked + result.unchanged
   const made = [
-    fileCount > 0 || result.tables === 0 ? plural(fileCount, 'file') : null,
-    result.tables > 0 ? plural(result.tables, 'table') : null,
+    fileCount > 0 || result.tables === 0 ? counted(fileCount, 'file') : null,
+    result.tables > 0 ? counted(result.tables, 'table') : null,
   ]
     .filter(Boolean)
     .join(' and ')
   if (result.missing.length > 0)
     toast.error(
-      `${plural(result.missing.length, 'file')} left out; the folder's MISSING.txt lists them.`,
+      `${counted(result.missing.length, 'file')} left out; the folder's MISSING.txt lists them.`,
     )
   const where =
     result.location && result.location !== 'project'

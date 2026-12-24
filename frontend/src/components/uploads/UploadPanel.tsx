@@ -1,3 +1,4 @@
+import { pluralise } from '../../lib/utils'
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import {
@@ -11,8 +12,6 @@ import {
 import { formatEstimate } from '../../utils/dbFormat'
 import { formatSize } from '../../utils/storage'
 import { Button, IconButton, ProgressBar } from '../ui'
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function rowText(item: UploadItem): string {
   switch (item.status) {
@@ -58,10 +57,10 @@ export function UploadPanel() {
   const pct = up.size > 0 ? Math.min(1, up.loaded / up.size) : 0
   const total = up.items.length
   const title = going
-    ? `Adding ${plural(up.active, 'file')}`
+    ? `Adding ${pluralise(up.active, 'file')}`
     : up.failed > 0
-      ? `${plural(up.failed, 'file')} not added`
-      : `Added ${plural(up.done, 'file')}`
+      ? `${pluralise(up.failed, 'file')} not added`
+      : `Added ${pluralise(up.done, 'file')}`
   const batches = [
     ...new Set(up.items.filter((i) => canRetry(i)).map((i) => i.batch)),
   ]

@@ -1,5 +1,6 @@
+import { counted } from '../lib/utils'
 import { useEffect, useState } from 'react'
-import { useParams, Link, useNavigate, useSearchParams } from 'react-router'
+import { useParams, useNavigate, useSearchParams } from 'react-router'
 import {
   useCollection,
   useUpdateCollection,
@@ -29,7 +30,7 @@ import { collectionTarget } from '../utils/navTargets'
 import { RecordsExplorer } from '../components/explorer/RecordsExplorer'
 import { WithHierarchy } from '../components/explorer/HierarchySidebar'
 import { ActivityFeed } from '../components/audit/ActivityFeed'
-import { collectionsApi, type CollectionScope } from '../api/collections'
+import { type CollectionScope } from '../api/collections'
 import { CollectionScopeFields } from '../components/collections/CollectionScopeFields'
 import { inCollection } from '../utils/auditFilter'
 import { errorMessage } from '../lib/errors'
@@ -308,7 +309,7 @@ export default function CollectionDetailPage() {
                 <>
                   <p>
                     {recordCount > 0
-                      ? `Delete "${collection.name}" and its ${recordCount.toLocaleString()} record${recordCount === 1 ? '' : 's'}?`
+                      ? `Delete "${collection.name}" and its ${counted(recordCount, 'record')}?`
                       : `Delete "${collection.name}"? It has no records.`}
                   </p>
                   <p className="mt-2">
@@ -318,7 +319,7 @@ export default function CollectionDetailPage() {
               }
               confirmLabel={
                 recordCount > 0
-                  ? `Delete collection and ${recordCount.toLocaleString()} record${recordCount === 1 ? '' : 's'}`
+                  ? `Delete collection and ${counted(recordCount, 'record')}`
                   : 'Delete collection'
               }
               variant="danger"

@@ -1,8 +1,6 @@
 import { useMemo } from 'react'
 import { useJobDurationStats } from '../../../hooks/useAnalytics'
 import type { AnalyticsFiltersState } from '../../../utils/analyticsFilters'
-import { errorMessage } from '../../../lib/errors'
-import { ErrorState, EmptyState } from '../../ui'
 import {
   DurationHistogram,
   type DurationHistogramPercentile,
@@ -25,7 +23,8 @@ function stat(seconds: number | null): string {
 export function DurationDistributionWidget({
   filters,
 }: DurationDistributionWidgetProps) {
-  const { data, isLoading, error } = useJobDurationStats(filters)
+  const query = useJobDurationStats(filters)
+  const data = query.data
 
   const percentiles = useMemo<DurationHistogramPercentile[]>(
     () =>
@@ -41,19 +40,16 @@ export function DurationDistributionWidget({
       title="Step duration"
       description="Distribution of step execution times"
       viewRunsTo="/runs"
+      query={query}
+      empty={
+        (!data || data.count === 0) && {
+          title: 'No step executions',
+          message:
+            'Duration stats will chart here once workflow steps run in this range.',
+        }
+      }
     >
-      {error ? (
-        <ErrorState message={errorMessage(error)} />
-      ) : isLoading ? (
-        <div className="flex h-[240px] items-center justify-center text-sm text-fg-muted">
-          Loading…
-        </div>
-      ) : !data || data.count === 0 ? (
-        <EmptyState
-          title="No step executions"
-          message="Duration stats will chart here once workflow steps run in this range."
-        />
-      ) : (
+      {data && (
         <>
           <div className="flex gap-4">
             <StatTile label="p50" value={stat(data.p50_seconds)} />

@@ -11,15 +11,11 @@ import { errorMessage } from '../../lib/errors'
 import { pluralise } from '../../lib/utils'
 import { formatSize } from '../../utils/storage'
 import {
+  FormDialog,
   Spinner,
-  Button,
   Field,
   FormError,
   Input,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
   Textarea,
   useToast,
 } from '../ui'
@@ -58,50 +54,43 @@ export function EditReleaseDialog({
   }
 
   return (
-    <Modal onClose={onClose} size="lg">
-      <ModalHeader onClose={onClose}>
-        Edit details of {release.name}
-      </ModalHeader>
-      <ModalBody>
-        <div className="space-y-3 text-sm">
-          <Field label="Title" required>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} />
-          </Field>
-          <Field label="Description">
-            <Textarea
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </Field>
-          <Field label="DOI">
-            <Input value={doi} onChange={(e) => setDoi(e.target.value)} />
-          </Field>
-          <p className="text-fg-muted">
-            Authors, licence and funding were frozen from the project's citation
-            when this release was made: correct them on{' '}
-            <Link
-              className="text-accent underline"
-              to={`/releases/${encodeURIComponent(release.name)}/citation`}
-            >
-              its Citation page
-            </Link>
-            .
-          </p>
-          {correct.error && <FormError message={errorMessage(correct.error)} />}
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="primary"
-          disabled={!title.trim() || correct.isPending}
-          onClick={save}
+    <FormDialog
+      title={<>Edit details of {release.name}</>}
+      size="lg"
+      onClose={onClose}
+      className="space-y-3 text-sm"
+      action={{
+        label: 'Save',
+        disabled: !title.trim() || correct.isPending,
+        onClick: save,
+      }}
+    >
+      <Field label="Title" required>
+        <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+      </Field>
+      <Field label="Description">
+        <Textarea
+          rows={3}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </Field>
+      <Field label="DOI">
+        <Input value={doi} onChange={(e) => setDoi(e.target.value)} />
+      </Field>
+      <p className="text-fg-muted">
+        Authors, licence and funding were frozen from the project's citation
+        when this release was made: correct them on{' '}
+        <Link
+          className="text-accent underline"
+          to={`/releases/${encodeURIComponent(release.name)}/citation`}
         >
-          Save
-        </Button>
-      </ModalFooter>
-    </Modal>
+          its Citation page
+        </Link>
+        .
+      </p>
+      {correct.error && <FormError message={errorMessage(correct.error)} />}
+    </FormDialog>
   )
 }
 
@@ -117,45 +106,38 @@ export function WithdrawReleaseDialog({
   const withdraw = useWithdrawRelease(release.name)
   const [reason, setReason] = useState('')
   return (
-    <Modal onClose={onClose} size="sm">
-      <ModalHeader onClose={onClose}>Withdraw {release.name}?</ModalHeader>
-      <ModalBody>
-        <div className="space-y-3 text-sm">
-          <p className="text-fg-muted">
-            It keeps its records and files, so work that cited it can still be
-            checked; it says it was withdrawn, and why, wherever it is shown. To
-            give its data up, yank it instead.
-          </p>
-          <Field label="Why" required>
-            <Textarea
-              rows={3}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
-          </Field>
-          {withdraw.error && (
-            <FormError message={errorMessage(withdraw.error)} />
-          )}
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="danger"
-          disabled={!reason.trim() || withdraw.isPending}
-          onClick={() =>
-            withdraw.mutate(reason.trim(), {
-              onSuccess: () => {
-                toast.success(`Release ${release.name} withdrawn`)
-                onClose()
-              },
-            })
-          }
-        >
-          Withdraw
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title={<>Withdraw {release.name}?</>}
+      size="sm"
+      onClose={onClose}
+      className="space-y-3 text-sm"
+      action={{
+        label: 'Withdraw',
+        variant: 'danger',
+        disabled: !reason.trim() || withdraw.isPending,
+        onClick: () =>
+          withdraw.mutate(reason.trim(), {
+            onSuccess: () => {
+              toast.success(`Release ${release.name} withdrawn`)
+              onClose()
+            },
+          }),
+      }}
+    >
+      <p className="text-fg-muted">
+        It keeps its records and files, so work that cited it can still be
+        checked; it says it was withdrawn, and why, wherever it is shown. To
+        give its data up, yank it instead.
+      </p>
+      <Field label="Why" required>
+        <Textarea
+          rows={3}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </Field>
+      {withdraw.error && <FormError message={errorMessage(withdraw.error)} />}
+    </FormDialog>
   )
 }
 
@@ -177,68 +159,62 @@ export function YankReleaseDialog({
   const [typed, setTyped] = useState('')
   const p = plan.data
   return (
-    <Modal onClose={onClose} size="sm">
-      <ModalHeader onClose={onClose}>Yank {release.name}?</ModalHeader>
-      <ModalBody>
-        <div className="space-y-3 text-sm">
-          {plan.error ? (
-            <FormError message={errorMessage(plan.error)} />
-          ) : !p ? (
-            <p className="flex items-center gap-2 text-fg-muted">
-              <Spinner /> Counting what it keeps…
-            </p>
-          ) : (
-            <p data-testid="yank-plan">
-              It stops keeping its {pluralise(p.files, 'file')} (its records
-              included).{' '}
-              {p.unused_files > 0
-                ? `${pluralise(p.unused_files, 'file')} (${formatSize(p.unused_bytes)}) are used by nothing else, so the next clean-up removes them. `
-                : 'Nothing else would be removed. '}
-              {p.kept_files > 0
-                ? `${pluralise(p.kept_files, 'file')} stay for the records that use them.`
-                : ''}
-            </p>
-          )}
-          <p className="text-fg-muted">
-            What is left is a record of it (its name, content hash, citation,
-            and who yanked it, when and why), so a citation still finds it.
-          </p>
-          <Field label="Why" required>
-            <Textarea
-              rows={3}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
-          </Field>
-          <Field label={`It can't be undone: type ${release.name} to confirm`}>
-            <Input
-              value={typed}
-              autoComplete="off"
-              onChange={(e) => setTyped(e.target.value)}
-            />
-          </Field>
-          {yank.error && <FormError message={errorMessage(yank.error)} />}
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="danger"
-          disabled={
-            !p || !reason.trim() || typed !== release.name || yank.isPending
-          }
-          onClick={() =>
-            yank.mutate(reason.trim(), {
-              onSuccess: () => {
-                toast.success(`Release ${release.name} yanked`)
-                onClose()
-              },
-            })
-          }
-        >
-          Yank
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title={<>Yank {release.name}?</>}
+      size="sm"
+      onClose={onClose}
+      className="space-y-3 text-sm"
+      action={{
+        label: 'Yank',
+        variant: 'danger',
+        disabled:
+          !p || !reason.trim() || typed !== release.name || yank.isPending,
+        onClick: () =>
+          yank.mutate(reason.trim(), {
+            onSuccess: () => {
+              toast.success(`Release ${release.name} yanked`)
+              onClose()
+            },
+          }),
+      }}
+    >
+      {plan.error ? (
+        <FormError message={errorMessage(plan.error)} />
+      ) : !p ? (
+        <p className="flex items-center gap-2 text-fg-muted">
+          <Spinner /> Counting what it keeps…
+        </p>
+      ) : (
+        <p data-testid="yank-plan">
+          It stops keeping its {pluralise(p.files, 'file')} (its records
+          included).{' '}
+          {p.unused_files > 0
+            ? `${pluralise(p.unused_files, 'file')} (${formatSize(p.unused_bytes)}) are used by nothing else, so the next clean-up removes them. `
+            : 'Nothing else would be removed. '}
+          {p.kept_files > 0
+            ? `${pluralise(p.kept_files, 'file')} stay for the records that use them.`
+            : ''}
+        </p>
+      )}
+      <p className="text-fg-muted">
+        What is left is a record of it (its name, content hash, citation, and
+        who yanked it, when and why), so a citation still finds it.
+      </p>
+      <Field label="Why" required>
+        <Textarea
+          rows={3}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </Field>
+      <Field label={`It can't be undone: type ${release.name} to confirm`}>
+        <Input
+          value={typed}
+          autoComplete="off"
+          onChange={(e) => setTyped(e.target.value)}
+        />
+      </Field>
+      {yank.error && <FormError message={errorMessage(yank.error)} />}
+    </FormDialog>
   )
 }

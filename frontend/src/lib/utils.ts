@@ -8,6 +8,9 @@ export function pluralise(count: number, word: string): string {
 export function countOf(count: number, word: string): string {
   return `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`
 }
+/** "1 file", "1,200 files". */
+export const counted = (n: number, word: string, many = `${word}s`): string =>
+  `${n.toLocaleString()} ${n === 1 ? word : many}`
 
 /** When something happened, as recently as it reads best: "just now",
  * "5m ago", "3h ago", "2d ago", then the date in the chosen pattern

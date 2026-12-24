@@ -1,8 +1,6 @@
 import { useMemo } from 'react'
 import { useJobStatusCounts } from '../../../hooks/useAnalytics'
 import type { AnalyticsFiltersState } from '../../../utils/analyticsFilters'
-import { errorMessage } from '../../../lib/errors'
-import { ErrorState, EmptyState } from '../../ui'
 import { jobSuccessRateSeries } from '../aggregate'
 import { TimeSeriesChart } from '../TimeSeriesChart'
 import { StatTile } from '../StatTile'
@@ -21,7 +19,8 @@ export interface JobSuccessRateWidgetProps {
  * failed) runs per bucket, rather than raw counts, so the trend reads
  * independent of run volume. */
 export function JobSuccessRateWidget({ filters }: JobSuccessRateWidgetProps) {
-  const { data, isLoading, error } = useJobStatusCounts(filters)
+  const query = useJobStatusCounts(filters)
+  const data = query.data
 
   const { series, totalCompleted, totalFailed } = useMemo(
     () => jobSuccessRateSeries(data?.items ?? []),
@@ -37,35 +36,28 @@ export function JobSuccessRateWidget({ filters }: JobSuccessRateWidgetProps) {
       description="Share of completed runs, over time"
       viewRunsTo="/runs?status=failed"
       viewRunsLabel="View failed runs"
+      query={query}
+      empty={
+        settled === 0 && {
+          title: 'No runs yet',
+          message:
+            'Job outcomes will chart here once workflows run in this range.',
+        }
+      }
     >
-      {error ? (
-        <ErrorState message={errorMessage(error)} />
-      ) : isLoading ? (
-        <div className="flex h-[240px] items-center justify-center text-sm text-fg-muted">
-          Loading…
-        </div>
-      ) : settled === 0 ? (
-        <EmptyState
-          title="No runs yet"
-          message="Job outcomes will chart here once workflows run in this range."
+      <div className="flex gap-4">
+        <StatTile
+          label="Success rate"
+          value={overallRate == null ? '—' : formatPercent(overallRate)}
         />
-      ) : (
-        <>
-          <div className="flex gap-4">
-            <StatTile
-              label="Success rate"
-              value={overallRate == null ? '—' : formatPercent(overallRate)}
-            />
-            <StatTile label="Failed runs" value={totalFailed} />
-          </div>
-          <TimeSeriesChart
-            data={series}
-            series={[{ key: 'rate', label: 'Success rate' }]}
-            variant="area"
-            formatValue={formatPercent}
-          />
-        </>
-      )}
+        <StatTile label="Failed runs" value={totalFailed} />
+      </div>
+      <TimeSeriesChart
+        data={series}
+        series={[{ key: 'rate', label: 'Success rate' }]}
+        variant="area"
+        formatValue={formatPercent}
+      />
     </WidgetCard>
   )
 }

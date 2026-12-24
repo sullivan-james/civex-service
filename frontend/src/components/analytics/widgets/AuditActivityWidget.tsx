@@ -1,8 +1,6 @@
 import { useMemo } from 'react'
 import { useAuditEventCounts } from '../../../hooks/useAnalytics'
 import type { AnalyticsFiltersState } from '../../../utils/analyticsFilters'
-import { errorMessage } from '../../../lib/errors'
-import { ErrorState, EmptyState } from '../../ui'
 import { auditActivitySeries } from '../aggregate'
 import { TimeSeriesChart, type TimeSeriesSeries } from '../TimeSeriesChart'
 import { formatCompactNumber } from '../format'
@@ -26,7 +24,8 @@ export interface AuditActivityWidgetProps {
  * actor/user field, so per-user attribution isn't available here -- out of
  * scope until auth/multi-user tracking lands. */
 export function AuditActivityWidget({ filters }: AuditActivityWidgetProps) {
-  const { data, isLoading, error } = useAuditEventCounts(filters)
+  const query = useAuditEventCounts(filters)
+  const data = query.data
 
   const { series, actions, total } = useMemo(
     () => auditActivitySeries(data?.items ?? []),
@@ -42,26 +41,21 @@ export function AuditActivityWidget({ filters }: AuditActivityWidgetProps) {
     <WidgetCard
       title="Activity over time"
       description="Audit events by action, this range -- no per-user breakdown (AuditLog has no actor field)"
+      query={query}
+      empty={
+        total === 0 && {
+          title: 'No activity yet',
+          message:
+            'Audit events will chart here once records, schemas, or datasets change in this range.',
+        }
+      }
     >
-      {error ? (
-        <ErrorState message={errorMessage(error)} />
-      ) : isLoading ? (
-        <div className="flex h-[240px] items-center justify-center text-sm text-fg-muted">
-          Loading…
-        </div>
-      ) : total === 0 ? (
-        <EmptyState
-          title="No activity yet"
-          message="Audit events will chart here once records, schemas, or datasets change in this range."
-        />
-      ) : (
-        <TimeSeriesChart
-          data={series}
-          series={chartSeries}
-          variant="line"
-          formatValue={formatCompactNumber}
-        />
-      )}
+      <TimeSeriesChart
+        data={series}
+        series={chartSeries}
+        variant="line"
+        formatValue={formatCompactNumber}
+      />
     </WidgetCard>
   )
 }

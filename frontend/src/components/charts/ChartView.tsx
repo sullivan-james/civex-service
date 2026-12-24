@@ -97,9 +97,7 @@ export function ChartView({
           <SummaryResult
             data={data}
             isLoading={isLoading}
-            show="table"
             sort={chart.sort ?? null}
-            chartMeasure={null}
             onDrill={onDrill}
           />
         ) : (
@@ -128,9 +126,7 @@ export function ChartView({
             data={data}
             isLoading={isLoading}
             isFetching={isFetching}
-            show="table"
             sort={chart.sort ?? null}
-            chartMeasure={null}
             onDrill={onDrill}
           />
         </div>

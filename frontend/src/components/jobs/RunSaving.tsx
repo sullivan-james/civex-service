@@ -1,10 +1,8 @@
+import { counted } from '../../lib/utils'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
 import { Button, Disclosure } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
-
-const plural = (n: number, one: string) =>
-  `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`
 
 const useSaving = (run: RunRow, wanted: boolean) =>
   useQuery({
@@ -40,7 +38,7 @@ export function ReviewBar({ run }: { run: RunRow }) {
       className="flex flex-col gap-2 rounded-md border border-attention bg-attention-subtle p-3"
     >
       <p className="text-sm">
-        Holds {plural(n, 'change')}, saved only when approved
+        Holds {counted(n, 'change')}, saved only when approved
         {run.held_until && ` (until ${formatTimestamp(run.held_until)})`}.
       </p>
       {data?.held?.length ? (
@@ -102,7 +100,7 @@ export function NotAllowed({ run }: { run: RunRow }) {
   if (count === 0) return null
   const list = data?.not_allowed ?? []
   return (
-    <Disclosure summary={`Not saved: ${plural(count, 'change')}`}>
+    <Disclosure summary={`Not saved: ${counted(count, 'change')}`}>
       <ul className="flex flex-col gap-1 p-3 text-sm">
         {list.map((n, i) => (
           <li key={i}>

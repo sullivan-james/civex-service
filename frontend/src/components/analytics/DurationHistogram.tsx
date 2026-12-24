@@ -31,9 +31,6 @@ export interface DurationHistogramPercentile {
 export interface DurationHistogramProps {
   bins: DurationHistogramBin[]
   percentiles?: DurationHistogramPercentile[]
-  height?: number
-  formatCount?: (count: number) => string
-  barColor?: string
 }
 
 /** Distribution chart for job/step durations, bucketed by the caller into
@@ -43,12 +40,9 @@ export interface DurationHistogramProps {
 export function DurationHistogram({
   bins,
   percentiles = [],
-  height = 240,
-  formatCount,
-  barColor = 'var(--color-chart-1)',
 }: DurationHistogramProps) {
   return (
-    <ResponsiveContainer width="100%" height={height}>
+    <ResponsiveContainer width="100%" height={240}>
       <BarChart data={bins} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
         <CartesianGrid {...chartGridProps} />
         <XAxis
@@ -58,20 +52,19 @@ export function DurationHistogram({
           axisLine={chartAxisLineProps}
         />
         <YAxis
-          tickFormatter={formatCount}
           tick={chartAxisTickStyle}
           tickLine={false}
           axisLine={false}
           width={48}
         />
         <Tooltip
-          content={<ChartTooltip formatValue={formatCount} />}
+          content={<ChartTooltip />}
           cursor={{ fill: 'var(--color-canvas-inset)' }}
         />
         <Bar
           dataKey="count"
           name="Count"
-          fill={barColor}
+          fill="var(--color-chart-1)"
           radius={[4, 4, 0, 0]}
         />
         {percentiles.map((p) => (

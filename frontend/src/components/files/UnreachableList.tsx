@@ -1,10 +1,8 @@
+import { counted } from '../../lib/utils'
 import type { UnavailableGroup } from '../../api/fileAccess'
 import { useHostedFiles } from '../../hooks/useFeatures'
 import { missingOnHub, TEMPORARILY_UNAVAILABLE } from '../../utils/hostedFiles'
 import { useVolumeLabel } from '../../hooks/useStore'
-
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 /** What can't be reached, by drive, in the drive's own words, with what to do. */
 export function UnreachableList({ groups }: { groups: UnavailableGroup[] }) {
@@ -18,7 +16,7 @@ export function UnreachableList({ groups }: { groups: UnavailableGroup[] }) {
             // On a host there are no drives to name: not there yet, or out of
             // reach for now.
             <>
-              <p className="font-medium text-fg">{plural(g.files, 'file')}</p>
+              <p className="font-medium text-fg">{counted(g.files, 'file')}</p>
               <p className="text-fg-muted">
                 {g.volume ? TEMPORARILY_UNAVAILABLE : missingOnHub(g.reason)}
               </p>
@@ -26,7 +24,7 @@ export function UnreachableList({ groups }: { groups: UnavailableGroup[] }) {
           ) : (
             <>
               <p className="font-medium text-fg">
-                {plural(g.files, 'file')}{' '}
+                {counted(g.files, 'file')}{' '}
                 {g.volume
                   ? `on “${name(g.volume)}”`
                   : 'not stored on any known drive'}

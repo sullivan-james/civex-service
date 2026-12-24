@@ -1,7 +1,7 @@
-export function MonoId({ id, length = 8 }: { id: string; length?: number }) {
+export function MonoId({ id }: { id: string }) {
   return (
     <span className="font-mono text-xs text-fg-muted" title={id}>
-      {id.slice(0, length)}
+      {id.slice(0, 8)}
     </span>
   )
 }

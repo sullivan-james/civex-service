@@ -72,7 +72,6 @@ function show(
               kind="Recording"
               plugins={[]}
               flows={flowOf(draft, [])}
-              loopOf={() => null}
               needs={() => false}
               startNeeds={false}
               focus={null}

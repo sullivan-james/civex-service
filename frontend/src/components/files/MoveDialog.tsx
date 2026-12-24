@@ -1,3 +1,4 @@
+import { counted } from '../../lib/utils'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -10,14 +11,7 @@ import { useFileListing } from '../../hooks/useFileListing'
 import { useVolumeLabel, useVolumes } from '../../hooks/useStore'
 import { placeLabel } from '../../utils/places'
 import { formatSize } from '../../utils/storage'
-import {
-  Button,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  useToast,
-} from '../ui'
+import { FormDialog, Button, useToast } from '../ui'
 import { DrivePicker } from './DrivePicker'
 import { moveFiles } from './fileFlows'
 import { ToDownloadNotice } from './ToDownloadNotice'
@@ -29,18 +23,16 @@ export function MoveToDriveButton({
   what,
   pick,
   onStarted,
-  label = 'Change storage drive…',
 }: {
   what: string
   pick: FilePick
   onStarted?: () => void
-  label?: string
 }) {
   const [open, setOpen] = useState(false)
   return (
     <>
       <Button size="sm" onClick={() => setOpen(true)}>
-        {label}
+        Change storage drive…
       </Button>
       {open && (
         <MoveDialog
@@ -69,7 +61,7 @@ function moveSentence(plan: MovePlan, drive: string): string {
     plan.freed_bytes > 0
       ? `, and frees ${formatSize(plan.freed_bytes)} on other drives`
       : ''
-  return `Moves ${plural(moving, 'file')}${size} onto ${drive}${freed}.`
+  return `Moves ${counted(moving, 'file')}${size} onto ${drive}${freed}.`
 }
 
 /** Whether a move would change nothing: nothing to copy, download or point
@@ -77,9 +69,6 @@ function moveSentence(plan: MovePlan, drive: string): string {
 function nothingToDo(plan: MovePlan): boolean {
   return plan.files === 0 && plan.from_server === 0 && plan.repointed === 0
 }
-
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 export function MoveDialog({
   what,
@@ -130,58 +119,52 @@ export function MoveDialog({
     (p) => p.kind === 'unreachable' || p.kind === 'missing',
   )
   return (
-    <Modal onClose={onClose}>
-      <ModalHeader onClose={onClose}>Move {what} to a drive</ModalHeader>
-      <ModalBody className="space-y-3 text-sm">
-        <DrivePicker
-          label="Move them onto"
-          value={drive.target}
-          targets={drive.targets}
-          allowProject={false}
-          need={plan?.bytes ?? 0}
-          free={drive.free}
-          tooBig={drive.free != null && (plan?.bytes ?? 0) > drive.free}
-          onChange={setChosen}
-        />
-        {plan && <p>{moveSentence(plan, name(drive.target))}</p>}
-        {plan && plan.from_server > 0 && (
-          <ToDownloadNotice toFetch={{ files: plan.from_server, bytes: 0 }} />
-        )}
-        {stuck.length > 0 && (
-          <p className="text-attention">
-            Left where they are:{' '}
-            {stuck
-              .map((p) => `${p.files} ${placeLabel(p, name).toLowerCase()}`)
-              .join(', ')}
-            .
-          </p>
-        )}
-      </ModalBody>
-      <ModalFooter>
-        <Button variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button
-          variant="primary"
-          disabled={
-            !drive.target ||
-            drive.target === PROJECT ||
-            !plan ||
-            nothingToDo(plan)
-          }
-          onClick={() => {
-            void moveFiles(
-              { toast, qc, problem: () => undefined },
-              pick,
-              drive.target,
-            )
-            onStarted?.()
-            onClose()
-          }}
-        >
-          Move
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title={<>Move {what} to a drive</>}
+      onClose={onClose}
+      className="space-y-3 text-sm"
+      cancelVariant="ghost"
+      action={{
+        label: 'Move',
+        disabled:
+          !drive.target ||
+          drive.target === PROJECT ||
+          !plan ||
+          nothingToDo(plan),
+        onClick: () => {
+          void moveFiles(
+            { toast, qc, problem: () => undefined },
+            pick,
+            drive.target,
+          )
+          onStarted?.()
+          onClose()
+        },
+      }}
+    >
+      <DrivePicker
+        label="Move them onto"
+        value={drive.target}
+        targets={drive.targets}
+        allowProject={false}
+        need={plan?.bytes ?? 0}
+        free={drive.free}
+        tooBig={drive.free != null && (plan?.bytes ?? 0) > drive.free}
+        onChange={setChosen}
+      />
+      {plan && <p>{moveSentence(plan, name(drive.target))}</p>}
+      {plan && plan.from_server > 0 && (
+        <ToDownloadNotice toFetch={{ files: plan.from_server, bytes: 0 }} />
+      )}
+      {stuck.length > 0 && (
+        <p className="text-attention">
+          Left where they are:{' '}
+          {stuck
+            .map((p) => `${p.files} ${placeLabel(p, name).toLowerCase()}`)
+            .join(', ')}
+          .
+        </p>
+      )}
+    </FormDialog>
   )
 }

@@ -132,18 +132,12 @@ export function ModalHeader({
 export function ModalBody({
   children,
   className = '',
-  padded = true,
 }: {
   children: ReactNode
   className?: string
-  /** Set false for edge-to-edge content (e.g. a split-pane file editor)
-   * that needs its own internal padding instead of the standard inset. */
-  padded?: boolean
 }) {
   return (
-    <div
-      className={`flex-1 min-h-0 overflow-y-auto ${padded ? 'p-5' : ''} ${className}`}
-    >
+    <div className={`flex-1 min-h-0 overflow-y-auto p-5 ${className}`}>
       {children}
     </div>
   )

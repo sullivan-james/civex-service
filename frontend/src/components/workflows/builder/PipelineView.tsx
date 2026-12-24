@@ -14,6 +14,7 @@ import {
 } from '../../../utils/workflowFlow'
 import { runKey, useSample, type LiveSeen, type StepRan } from '../Sample'
 import { StepGave } from './StepGave'
+import { useNow } from '../../../pages/hostedRuns'
 import { firstLine } from '../../../utils/stepGave'
 import { SAVE } from '../../../utils/stepPorts'
 import type { Schema } from '../../../api/schemas'
@@ -21,40 +22,10 @@ import { displayLabel } from '../../../utils/naming'
 import { StepFlow } from './StepFlow'
 import { stepColor } from '../../../utils/stepColors'
 
-/** The time now, ticking each second while `on`. */
-function useNow(on: boolean): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [on])
-  return now
-}
-
 export function Arrow() {
   return (
     <div className="flex justify-center text-fg-subtle" aria-hidden>
       <ArrowDown size={16} />
-    </div>
-  )
-}
-
-/** A step that runs once per item is drawn inside a bracket saying so. */
-export function Loop({
-  label,
-  children,
-}: {
-  label: string | null
-  children: ReactNode
-}) {
-  if (!label) return <>{children}</>
-  return (
-    <div className="rounded-md border-l-4 border-accent bg-accent-subtle/30 pl-3">
-      <p className="py-1 text-xs font-medium text-accent">
-        {'↻'} {label}
-      </p>
-      {children}
     </div>
   )
 }
@@ -83,7 +54,6 @@ function StepState({
   ran,
   stale,
   running,
-  waiting,
   since,
   live,
   stage,
@@ -92,8 +62,6 @@ function StepState({
   ran?: StepRan
   stale: boolean
   running: boolean
-  /** Its turn comes after the step running now. */
-  waiting?: boolean
   /** When the running step started, for its timer. */
   since?: number | null
   /** Where it is in the test running now, when the test says. */
@@ -153,18 +121,16 @@ function StepState({
       </span>
     )
   }
-  if (running || waiting)
+  if (running)
     return (
       <span className="text-xs text-fg-muted" role="status">
-        {!running
-          ? 'Waiting'
-          : stage === 'queued'
-            ? `Waiting to start… ${secs.toFixed(0)} s`
-            : stage === 'waiting_for_runner'
-              ? `Waiting for a runner… ${secs.toFixed(0)} s`
-              : stage === 'preparing'
-                ? `Starting… ${secs.toFixed(0)} s`
-                : `Testing… ${secs.toFixed(0)} s`}
+        {stage === 'queued'
+          ? `Waiting to start… ${secs.toFixed(0)} s`
+          : stage === 'waiting_for_runner'
+            ? `Waiting for a runner… ${secs.toFixed(0)} s`
+            : stage === 'preparing'
+              ? `Starting… ${secs.toFixed(0)} s`
+              : `Testing… ${secs.toFixed(0)} s`}
       </span>
     )
   const [mark, text] =
@@ -217,7 +183,6 @@ export function PipelineView({
   kind,
   plugins,
   flows,
-  loopOf,
   needs,
   startNeeds,
   setupNeeds = false,
@@ -264,7 +229,6 @@ export function PipelineView({
   kind: string
   plugins: StepInfo[]
   flows: Flow[]
-  loopOf?: (step: DraftStep) => string | null
   /** Whether step `i` still needs something chosen. */
   needs: (i: number) => boolean
   startNeeds: boolean
@@ -419,7 +383,6 @@ export function PipelineView({
         const before = i > 0 ? draft.steps[i - 1] : null
         const runningThis =
           sample.running === step.id || sample.running === 'all'
-        const waiting = sample.queued.includes(step.id)
         const last = i === draft.steps.length - 1
         return (
           <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
@@ -439,167 +402,159 @@ export function PipelineView({
               <Arrow />
             )}
             {addAt?.(i)}
-            <Loop label={loopOf?.(step) ?? null}>
-              <div
-                ref={selected === i ? openRef : undefined}
-                className={`rounded-md border-l-4 transition-shadow ${highlight === step.id || selected === i ? 'ring-2 ring-accent' : kindless ? 'ring-1 ring-danger' : ''}`}
-                style={{ borderLeftColor: stepColor(i + 1).edge }}
-              >
-                <Card
-                  title={
-                    <span className="flex flex-wrap items-center gap-2">
-                      <StepNumber n={i + 1} />
-                      {!readOnly && (
-                        <StepState
-                          ran={ran}
-                          stale={stale}
-                          running={runningThis}
-                          waiting={waiting}
-                          since={sample.since}
-                          live={sample.live[step.id]}
-                          stage={sample.stage}
-                          builds={
-                            !sample.onHost ||
-                            (isCode(step) && !!draft.environment?.layers.length)
+            <div
+              ref={selected === i ? openRef : undefined}
+              className={`rounded-md border-l-4 transition-shadow ${highlight === step.id || selected === i ? 'ring-2 ring-accent' : kindless ? 'ring-1 ring-danger' : ''}`}
+              style={{ borderLeftColor: stepColor(i + 1).edge }}
+            >
+              <Card
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <StepNumber n={i + 1} />
+                    {!readOnly && (
+                      <StepState
+                        ran={ran}
+                        stale={stale}
+                        running={runningThis}
+                        since={sample.since}
+                        live={sample.live[step.id]}
+                        stage={sample.stage}
+                        builds={
+                          !sample.onHost ||
+                          (isCode(step) && !!draft.environment?.layers.length)
+                        }
+                      />
+                    )}
+                    {renaming === i ? (
+                      <Input
+                        size="sm"
+                        aria-label={`Name of step ${i + 1}`}
+                        className="min-w-0 max-w-xs"
+                        autoFocus
+                        value={typed}
+                        onChange={(e) => setTyped(e.target.value)}
+                        onFocus={(e) => e.target.select()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            finishRename(i)
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setRenaming(null)
                           }
-                        />
-                      )}
-                      {renaming === i ? (
-                        <Input
-                          size="sm"
-                          aria-label={`Name of step ${i + 1}`}
-                          className="min-w-0 max-w-xs"
-                          autoFocus
-                          value={typed}
-                          onChange={(e) => setTyped(e.target.value)}
-                          onFocus={(e) => e.target.select()}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              finishRename(i)
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              setRenaming(null)
-                            }
-                          }}
-                          onBlur={() => finishRename(i)}
-                        />
-                      ) : onRename && !readOnly ? (
-                        <button
-                          type="button"
-                          className="min-w-0 text-left [overflow-wrap:anywhere] hover:underline"
-                          title="Rename"
-                          aria-label={`Rename step ${i + 1}: ${name}`}
-                          onClick={() => startRename(i)}
-                        >
-                          {name}
-                        </button>
-                      ) : (
-                        name
-                      )}
-                      {needs(i) && NEEDS}
-                    </span>
-                  }
-                  action={
-                    readOnly ? (
+                        }}
+                        onBlur={() => finishRename(i)}
+                      />
+                    ) : onRename && !readOnly ? (
                       <button
                         type="button"
-                        className="text-sm text-accent"
-                        aria-expanded={shown === step.id}
-                        onClick={() =>
-                          setShown(shown === step.id ? null : step.id)
-                        }
+                        className="min-w-0 text-left [overflow-wrap:anywhere] hover:underline"
+                        title="Rename"
+                        aria-label={`Rename step ${i + 1}: ${name}`}
+                        onClick={() => startRename(i)}
                       >
-                        {shown === step.id ? 'Hide' : 'Latest result'}
+                        {name}
                       </button>
                     ) : (
-                      <span className="flex flex-wrap items-center gap-2">
-                        <IconButton
-                          icon={Play}
-                          aria-label={`Test up to step ${i + 1}`}
-                          disabled={
-                            !sample.canTest ||
-                            !content ||
-                            sample.running !== null
-                          }
-                          onClick={() =>
-                            onTest
-                              ? onTest(step.id)
-                              : void sample.run(content, scripts, step.id)
-                          }
-                        />
-                        <Link
-                          to={`${base}/steps/${i + 1}`}
-                          className="text-sm text-accent"
-                          aria-current={selected === i ? 'true' : undefined}
-                        >
-                          Edit
-                        </Link>
-                        {(onMove || onRename || onRemove) && (
-                          <Menu
-                            items={moveItems(i)}
-                            trigger={({ open, toggle }) => (
-                              <IconButton
-                                icon={MoreVertical}
-                                aria-label={`More for step ${i + 1}`}
-                                aria-expanded={open}
-                                aria-haspopup="menu"
-                                onClick={toggle}
-                              />
-                            )}
-                          />
-                        )}
-                      </span>
-                    )
-                  }
-                >
-                  <div className="space-y-2" data-step={step.id}>
-                    {kindless && (
-                      <p className="text-xs text-danger">
-                        It doesn’t say what it does.{' '}
-                        {!readOnly && (
-                          <Link
-                            to={`${base}/steps/${i + 1}`}
-                            className="underline"
-                          >
-                            Choose it or remove the step
-                          </Link>
-                        )}
-                      </p>
+                      name
                     )}
-                    {!readOnly && sample.toFix[step.id] && (
-                      <p className="whitespace-pre-wrap text-xs text-danger">
-                        {sample.toFix[step.id]}{' '}
+                    {needs(i) && NEEDS}
+                  </span>
+                }
+                action={
+                  readOnly ? (
+                    <button
+                      type="button"
+                      className="text-sm text-accent"
+                      aria-expanded={shown === step.id}
+                      onClick={() =>
+                        setShown(shown === step.id ? null : step.id)
+                      }
+                    >
+                      {shown === step.id ? 'Hide' : 'Latest result'}
+                    </button>
+                  ) : (
+                    <span className="flex flex-wrap items-center gap-2">
+                      <IconButton
+                        icon={Play}
+                        aria-label={`Test up to step ${i + 1}`}
+                        disabled={
+                          !sample.canTest || !content || sample.running !== null
+                        }
+                        onClick={() =>
+                          onTest
+                            ? onTest(step.id)
+                            : void sample.run(content, scripts, step.id)
+                        }
+                      />
+                      <Link
+                        to={`${base}/steps/${i + 1}`}
+                        className="text-sm text-accent"
+                        aria-current={selected === i ? 'true' : undefined}
+                      >
+                        Edit
+                      </Link>
+                      {(onMove || onRename || onRemove) && (
+                        <Menu
+                          items={moveItems(i)}
+                          trigger={({ open, toggle }) => (
+                            <IconButton
+                              icon={MoreVertical}
+                              aria-label={`More for step ${i + 1}`}
+                              aria-expanded={open}
+                              aria-haspopup="menu"
+                              onClick={toggle}
+                            />
+                          )}
+                        />
+                      )}
+                    </span>
+                  )
+                }
+              >
+                <div className="space-y-2" data-step={step.id}>
+                  {kindless && (
+                    <p className="text-xs text-danger">
+                      It doesn’t say what it does.{' '}
+                      {!readOnly && (
                         <Link
                           to={`${base}/steps/${i + 1}`}
                           className="underline"
                         >
-                          Fix this step
+                          Choose it or remove the step
                         </Link>
-                      </p>
-                    )}
-                    {!readOnly && ran?.exec.status === 'failed' && (
-                      <p
-                        className={`text-xs ${stale ? 'text-fg-muted' : 'text-danger'}`}
-                      >
-                        {firstLine(ran.exec.error) || 'It failed.'}
-                      </p>
-                    )}
-                    {readOnly && shown === step.id && result?.(step)}
-                    <StepFlow
-                      index={i}
-                      flows={flows}
-                      saves={
-                        savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
-                      }
-                      focus={focus}
-                      onFocus={onFocus}
-                    />
-                  </div>
-                </Card>
-              </div>
-            </Loop>
+                      )}
+                    </p>
+                  )}
+                  {!readOnly && sample.toFix[step.id] && (
+                    <p className="whitespace-pre-wrap text-xs text-danger">
+                      {sample.toFix[step.id]}{' '}
+                      <Link to={`${base}/steps/${i + 1}`} className="underline">
+                        Fix this step
+                      </Link>
+                    </p>
+                  )}
+                  {!readOnly && ran?.exec.status === 'failed' && (
+                    <p
+                      className={`text-xs ${stale ? 'text-fg-muted' : 'text-danger'}`}
+                    >
+                      {firstLine(ran.exec.error) || 'It failed.'}
+                    </p>
+                  )}
+                  {readOnly && shown === step.id && result?.(step)}
+                  <StepFlow
+                    index={i}
+                    flows={flows}
+                    saves={
+                      savesOf(step) ? `Saves ${savesOf(step)}s` : undefined
+                    }
+                    focus={focus}
+                    onFocus={onFocus}
+                  />
+                </div>
+              </Card>
+            </div>
             {last && !readOnly && ran && (
               <StepGave ran={ran} stale={stale} saves={savesOf(step)} />
             )}

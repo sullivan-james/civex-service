@@ -1,3 +1,4 @@
+import { pluralise } from '../../lib/utils'
 import { useState } from 'react'
 import type { Field as SchemaField } from '../../api/schemas'
 import type { TrialRecordChange, TrialResult } from '../../api/workflows'
@@ -152,9 +153,9 @@ export function Outcome({
     0,
   )
   const summary = [
-    created > 0 && `add ${created} record${created === 1 ? '' : 's'}`,
-    changed > 0 && `change ${changed} record${changed === 1 ? '' : 's'}`,
-    fileCount > 0 && `store ${fileCount} file${fileCount === 1 ? '' : 's'}`,
+    created > 0 && `add ${pluralise(created, 'record')}`,
+    changed > 0 && `change ${pluralise(changed, 'record')}`,
+    fileCount > 0 && `store ${pluralise(fileCount, 'file')}`,
   ].filter(Boolean)
   const { notes, notOnHost } = stepNotes(result.steps)
   const flowOf = (id: string) => {
@@ -213,7 +214,7 @@ export function Outcome({
       )}
       {Object.entries(result.would_start).map(([wf, n]) => (
         <p key={wf} className="text-sm text-fg-muted">
-          Its saves would also start “{wf}” on {n} record{n === 1 ? '' : 's'}.
+          Its saves would also start “{wf}” on {pluralise(n, 'record')}.
         </p>
       ))}
       {result.changes.map((c) => (

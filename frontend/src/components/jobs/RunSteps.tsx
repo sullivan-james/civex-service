@@ -1,3 +1,4 @@
+import { counted } from '../../lib/utils'
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Badge, Button, Disclosure, Spinner } from '../ui'
@@ -32,9 +33,6 @@ const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
 /** Records or fields named before "+N more". */
 const SHOWN = 5
 
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
-
 /** "8 files not saved: no name matched `x`" and its first examples. */
 export function ProblemLine({
   problem,
@@ -48,7 +46,7 @@ export function ProblemLine({
   return (
     <li>
       <span className="font-medium">
-        {plural(problem.count, unit)} not saved:
+        {counted(problem.count, unit)} not saved:
       </span>{' '}
       {problem.reason}
       {shown.length > 0 && (
@@ -77,7 +75,7 @@ function savedText(
     saved.unchanged && `${saved.unchanged.toLocaleString()} unchanged`,
     saved.not_saved && `${saved.not_saved.toLocaleString()} not saved`,
     saved.not_for_step &&
-      `${plural(saved.not_for_step, saved.unit)} not for this step`,
+      `${counted(saved.not_for_step, saved.unit)} not for this step`,
   ].filter(Boolean)
   const verb = trial ? 'Would save' : 'Saved'
   return `${verb} ${parts.join(' · ') || 'nothing'}`
@@ -319,7 +317,7 @@ function Handoff({
       if (g.items > 0)
         parts.push(
           `${g.name} (${g.items.toLocaleString()}${
-            g.records > 1 ? ` from ${plural(g.records, 'record')}` : ''
+            g.records > 1 ? ` from ${counted(g.records, 'record')}` : ''
           })`,
         )
   } else if (st.outputs) {
@@ -550,7 +548,6 @@ export default function RunSteps({
   record,
   flowKept = true,
   flowOf,
-  notices = {},
   save,
   trial = false,
   only,
@@ -567,8 +564,6 @@ export default function RunSteps({
   flowKept?: boolean
   /** What each step took in and gave, when it is at hand (a trial). */
   flowOf?: (stepId: string) => Flow | null
-  /** A line to say on a step (a warning about it), by step id. */
-  notices?: Record<string, ReactNode>
   /** The save stage: per kind and field, saved and unchanged. */
   save?: SaveStage | null
   /** A test, or a run waiting for review: what it *would* save. */
@@ -685,7 +680,7 @@ export default function RunSteps({
             {g.name}
             <span className="text-fg-muted">
               {' '}
-              · {g.items.toLocaleString()} from {plural(g.records, 'record')}
+              · {g.items.toLocaleString()} from {counted(g.records, 'record')}
             </span>
           </p>
         ))
@@ -726,14 +721,6 @@ export default function RunSteps({
         )}
         {only && line && st.status !== 'running' && (
           <p className="text-xs text-fg-muted">{line}</p>
-        )}
-        {notices[st.step_id] && (
-          <p
-            role="note"
-            className="mx-4 mb-2 rounded border border-attention-muted bg-attention-subtle px-2 py-1 text-xs"
-          >
-            {notices[st.step_id]}
-          </p>
         )}
         {isOpen && (
           <div

@@ -33,7 +33,6 @@ export function AuditTrail({
   fetchPage,
   describeEntry,
   emptyMessage,
-  ns = 'history.',
 }: {
   /** Base react-query key for this entity's audit log; page/pageSize are appended. */
   queryKey: readonly unknown[]
@@ -44,10 +43,8 @@ export function AuditTrail({
   ) => Promise<PaginatedAuditLog>
   describeEntry: (entry: AuditLogEntry) => AuditSummary
   emptyMessage: string
-  /** Prefix for this table's address parameters. */
-  ns?: string
 }) {
-  const list = useListParams(ns, ['action'])
+  const list = useListParams('history.', ['action'])
   const [open, setOpen] = useState<AuditLogEntry | null>(null)
   const view: AuditView = {
     action: list.picks.action || undefined,

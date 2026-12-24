@@ -76,7 +76,7 @@ function show() {
       <ThemeProvider>
         <MemoryRouter>
           <SampleProvider stem="w" schema="sel" kind="Selection" asks={[]}>
-            <SampleBar base="/w" content="v1" scripts={{}} stepIds={['a']} />
+            <SampleBar base="/w" content="v1" scripts={{}} />
             <Peek />
           </SampleProvider>
         </MemoryRouter>
@@ -123,7 +123,7 @@ describe('a test whose record has a file only on the server', () => {
       shas: [away.sha256],
       place: 'server',
     })
-    expect(tryIt.mock.calls[1][0]).toMatchObject({ content: 'v1', step: 'a' })
+    expect(tryIt.mock.calls[1][0]).toMatchObject({ content: 'v1' })
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Download' })).toBeNull(),
     )

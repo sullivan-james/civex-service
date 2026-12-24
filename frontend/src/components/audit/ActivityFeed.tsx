@@ -1,3 +1,4 @@
+import { counted } from '../../lib/utils'
 import { useMemo, useState } from 'react'
 import type { AuditEvent } from '../../api/audit'
 import { useAuditEvents, useAuditFilterFields } from '../../hooks/useAudit'
@@ -393,14 +394,10 @@ export function ActivityFeed({
             <div className="space-y-2">
               <p>
                 {[
-                  plan.collections &&
-                    `${plan.collections.toLocaleString()} collection${plan.collections === 1 ? '' : 's'}`,
-                  plan.schemas &&
-                    `${plan.schemas.toLocaleString()} schema${plan.schemas === 1 ? '' : 's'}`,
-                  plan.fields &&
-                    `${plan.fields.toLocaleString()} field${plan.fields === 1 ? '' : 's'}`,
-                  plan.records &&
-                    `${plan.records.toLocaleString()} record${plan.records === 1 ? '' : 's'}`,
+                  plan.collections && counted(plan.collections, 'collection'),
+                  plan.schemas && counted(plan.schemas, 'schema'),
+                  plan.fields && counted(plan.fields, 'field'),
+                  plan.records && counted(plan.records, 'record'),
                 ]
                   .filter(Boolean)
                   .join(', ')}{' '}
