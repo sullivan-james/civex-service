@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 import typer
 from rich.table import Table
@@ -373,6 +373,95 @@ def _formula_restrictions(
     return given
 
 
+# The rules a field may have, as `add-field` and `update-field` take them.
+MinOption = Annotated[
+    Optional[float], typer.Option("--min", help="Minimum value (integer/float)")
+]
+MaxOption = Annotated[
+    Optional[float], typer.Option("--max", help="Maximum value (integer/float)")
+]
+ChoicesOption = Annotated[
+    Optional[str],
+    typer.Option("--choices", help="Comma-separated allowed values (string)"),
+]
+MaxLengthOption = Annotated[
+    Optional[int],
+    typer.Option("--max-length", help="Maximum character length (string)"),
+]
+UnitOption = Annotated[
+    Optional[str],
+    typer.Option(
+        "--unit",
+        help="Unit every value is stored in, e.g. m or degC (float). It can't "
+        "change once the field holds a value.",
+    ),
+]
+UnitCodeOption = Annotated[
+    Optional[str],
+    typer.Option(
+        "--unit-code",
+        help="UCUM code of a unit civex doesn't know, e.g. umol/kg (float). "
+        "Units civex knows have theirs already.",
+    ),
+]
+PrecisionOption = Annotated[
+    Optional[str],
+    typer.Option(
+        "--precision",
+        help="Least precise date accepted: year | month | day (date)",
+    ),
+]
+GeometryTypesOption = Annotated[
+    Optional[str],
+    typer.Option(
+        "--geometry-types",
+        help="Comma-separated shapes allowed, e.g. Point,Polygon (geo)",
+    ),
+]
+BboxOption = Annotated[
+    Optional[str],
+    typer.Option(
+        "--bbox",
+        help="Allowed area as WEST,SOUTH,EAST,NORTH in degrees; west greater "
+        "than east crosses the 180th meridian (geo)",
+    ),
+]
+ExpressionOption = Annotated[
+    Optional[str], typer.Option("--expression", "-e", help=_EXPRESSION_HELP)
+]
+DecimalsOption = Annotated[
+    Optional[int],
+    typer.Option("--decimals", help="Decimal places for a formula giving a float"),
+]
+
+
+def _value_rules(
+    dtype: str,
+    min_val: float | None,
+    max_val: float | None,
+    choices: str | None,
+    max_length: int | None,
+    accept: str | None,
+    max_size: int | None,
+) -> dict:
+    """The rules given that a field of this type can have."""
+    rules: dict = {}
+    if dtype in ("integer", "float"):
+        number = int if dtype == "integer" else float
+        rules = {"min": min_val, "max": max_val}
+        rules = {k: number(v) for k, v in rules.items() if v is not None}
+    if dtype == "string" and choices:
+        rules["choices"] = [c.strip() for c in choices.split(",") if c.strip()]
+    if dtype in ("string", "longtext") and max_length is not None:
+        rules["max_length"] = max_length
+    if dtype in ("file", "file_list"):
+        if accept:
+            rules["accept"] = accept
+        if max_size is not None:
+            rules["max_size"] = max_size
+    return rules
+
+
 @app.command("add-field")
 def schema_add_field(
     schema_name: str = typer.Argument(..., help="Schema to add the field to"),
@@ -411,19 +500,11 @@ def schema_add_field(
         None, "--references", help="Target schema (--type reference)"
     ),
     # integer / float
-    min_val: Optional[float] = typer.Option(
-        None, "--min", help="Minimum value (integer/float)"
-    ),
-    max_val: Optional[float] = typer.Option(
-        None, "--max", help="Maximum value (integer/float)"
-    ),
+    min_val: MinOption = None,
+    max_val: MaxOption = None,
     # string
-    choices: Optional[str] = typer.Option(
-        None, "--choices", help="Comma-separated allowed values (string)"
-    ),
-    max_length: Optional[int] = typer.Option(
-        None, "--max-length", help="Maximum character length (string)"
-    ),
+    choices: ChoicesOption = None,
+    max_length: MaxLengthOption = None,
     # file / file_list
     accept: Optional[str] = typer.Option(
         None, "--accept", help="Allowed extensions e.g. '.csv,.txt' (file/file_list)"
@@ -432,36 +513,13 @@ def schema_add_field(
         None, "--max-size", help="Maximum file size in bytes (file/file_list)"
     ),
     # float
-    unit: Optional[str] = typer.Option(
-        None,
-        "--unit",
-        help="Unit every value is stored in, e.g. m or degC (float). It can't "
-        "change once the field holds a value.",
-    ),
-    unit_code: Optional[str] = typer.Option(
-        None,
-        "--unit-code",
-        help="UCUM code of a unit civex doesn't know, e.g. umol/kg (float). "
-        "Units civex knows have theirs already.",
-    ),
+    unit: UnitOption = None,
+    unit_code: UnitCodeOption = None,
     # date
-    precision: Optional[str] = typer.Option(
-        None,
-        "--precision",
-        help="Least precise date accepted: year | month | day (date)",
-    ),
+    precision: PrecisionOption = None,
     # geo
-    geometry_types: Optional[str] = typer.Option(
-        None,
-        "--geometry-types",
-        help="Comma-separated shapes allowed, e.g. Point,Polygon (geo)",
-    ),
-    bbox: Optional[str] = typer.Option(
-        None,
-        "--bbox",
-        help="Allowed area as WEST,SOUTH,EAST,NORTH in degrees; west greater "
-        "than east crosses the 180th meridian (geo)",
-    ),
+    geometry_types: GeometryTypesOption = None,
+    bbox: BboxOption = None,
     from_file: Optional[str] = typer.Option(
         None,
         "--from-file",
@@ -480,18 +538,14 @@ def schema_add_field(
         "capture group is the value. Give it more than once to try several "
         "patterns in order.",
     ),
-    expression: Optional[str] = typer.Option(
-        None, "--expression", "-e", help=_EXPRESSION_HELP
-    ),
+    expression: ExpressionOption = None,
     result: Optional[str] = typer.Option(
         None,
         "--result",
         help="What a formula gives: float | integer | string | boolean | date | "
         "datetime. Left out, it is worked out from the formula.",
     ),
-    decimals: Optional[int] = typer.Option(
-        None, "--decimals", help="Decimal places for a formula giving a float"
-    ),
+    decimals: DecimalsOption = None,
 ) -> None:
     """Add a field to a schema.
 
@@ -519,40 +573,21 @@ def schema_add_field(
     elif references:
         fail("--references is only valid for --type reference.")
 
-    if dtype in ("integer", "float"):
-        if min_val is not None:
-            restrictions["min"] = int(min_val) if dtype == "integer" else min_val
-        if max_val is not None:
-            restrictions["max"] = int(max_val) if dtype == "integer" else max_val
-    elif min_val is not None or max_val is not None:
+    if dtype not in ("integer", "float") and (min_val, max_val) != (None, None):
         fail("--min/--max are only valid for --type integer or float.")
-
-    if dtype == "string":
-        if choices:
-            restrictions["choices"] = [
-                c.strip() for c in choices.split(",") if c.strip()
-            ]
-        if max_length is not None:
-            restrictions["max_length"] = max_length
-    elif dtype == "longtext":
-        if choices:
-            fail("--choices is only valid for --type string.")
-        if max_length is not None:
-            restrictions["max_length"] = max_length
-    elif choices or max_length is not None:
+    if dtype == "longtext" and choices:
+        fail("--choices is only valid for --type string.")
+    if dtype not in ("string", "longtext") and (choices or max_length is not None):
         fail(
             "--choices/--max-length are only valid for --type string"
             " (--max-length also for longtext)."
         )
-
-    if dtype in ("file", "file_list"):
-        if accept:
-            restrictions["accept"] = accept
-        if max_size is not None:
-            restrictions["max_size"] = max_size
-    elif accept or max_size is not None:
+    if dtype not in ("file", "file_list") and (accept or max_size is not None):
         fail("--accept/--max-size are only valid for --type file or file_list.")
 
+    restrictions.update(
+        _value_rules(dtype, min_val, max_val, choices, max_length, accept, max_size)
+    )
     restrictions.update(
         _typed_restrictions(dtype, unit, precision, geometry_types, bbox, unit_code)
     )
@@ -678,19 +713,11 @@ def schema_update_field(
         None, "--required/--optional", help="Set required/optional"
     ),
     # integer / float
-    min_val: Optional[float] = typer.Option(
-        None, "--min", help="Minimum value (integer/float)"
-    ),
-    max_val: Optional[float] = typer.Option(
-        None, "--max", help="Maximum value (integer/float)"
-    ),
+    min_val: MinOption = None,
+    max_val: MaxOption = None,
     # string
-    choices: Optional[str] = typer.Option(
-        None, "--choices", help="Comma-separated allowed values (string)"
-    ),
-    max_length: Optional[int] = typer.Option(
-        None, "--max-length", help="Maximum character length (string)"
-    ),
+    choices: ChoicesOption = None,
+    max_length: MaxLengthOption = None,
     # file / file_list
     accept: Optional[str] = typer.Option(
         None, "--accept", help="Allowed extensions e.g. '.csv,.txt'"
@@ -699,36 +726,13 @@ def schema_update_field(
         None, "--max-size", help="Maximum file size in bytes"
     ),
     # float
-    unit: Optional[str] = typer.Option(
-        None,
-        "--unit",
-        help="Unit every value is stored in, e.g. m or degC (float). It can't "
-        "change once the field holds a value.",
-    ),
-    unit_code: Optional[str] = typer.Option(
-        None,
-        "--unit-code",
-        help="UCUM code of a unit civex doesn't know, e.g. umol/kg (float). "
-        "Units civex knows have theirs already.",
-    ),
+    unit: UnitOption = None,
+    unit_code: UnitCodeOption = None,
     # date
-    precision: Optional[str] = typer.Option(
-        None,
-        "--precision",
-        help="Least precise date accepted: year | month | day (date)",
-    ),
+    precision: PrecisionOption = None,
     # geo
-    geometry_types: Optional[str] = typer.Option(
-        None,
-        "--geometry-types",
-        help="Comma-separated shapes allowed, e.g. Point,Polygon (geo)",
-    ),
-    bbox: Optional[str] = typer.Option(
-        None,
-        "--bbox",
-        help="Allowed area as WEST,SOUTH,EAST,NORTH in degrees; west greater "
-        "than east crosses the 180th meridian (geo)",
-    ),
+    geometry_types: GeometryTypesOption = None,
+    bbox: BboxOption = None,
     from_file: Optional[str] = typer.Option(
         None,
         "--from-file",
@@ -746,18 +750,14 @@ def schema_update_field(
         "regular expression whose first capture group is the value. Give it "
         "more than once to try several patterns in order.",
     ),
-    expression: Optional[str] = typer.Option(
-        None, "--expression", "-e", help=_EXPRESSION_HELP
-    ),
+    expression: ExpressionOption = None,
     result: Optional[str] = typer.Option(
         None,
         "--result",
         help="What a formula gives: float | integer | string | boolean | date | "
         "datetime.",
     ),
-    decimals: Optional[int] = typer.Option(
-        None, "--decimals", help="Decimal places for a formula giving a float"
-    ),
+    decimals: DecimalsOption = None,
     clear_restrictions: bool = typer.Option(
         False, "--clear-restrictions", help="Remove all restrictions"
     ),
@@ -841,29 +841,9 @@ def schema_update_field(
     elif has_restriction_flags:
         new_restrictions = dict(field.restrictions or {})
         dtype = field.dtype
-        if dtype in ("integer", "float"):
-            if min_val is not None:
-                new_restrictions["min"] = (
-                    int(min_val) if dtype == "integer" else min_val
-                )
-            if max_val is not None:
-                new_restrictions["max"] = (
-                    int(max_val) if dtype == "integer" else max_val
-                )
-        if dtype == "string":
-            if choices:
-                new_restrictions["choices"] = [
-                    c.strip() for c in choices.split(",") if c.strip()
-                ]
-            if max_length is not None:
-                new_restrictions["max_length"] = max_length
-        if dtype == "longtext" and max_length is not None:
-            new_restrictions["max_length"] = max_length
-        if dtype in ("file", "file_list"):
-            if accept:
-                new_restrictions["accept"] = accept
-            if max_size is not None:
-                new_restrictions["max_size"] = max_size
+        new_restrictions.update(
+            _value_rules(dtype, min_val, max_val, choices, max_length, accept, max_size)
+        )
         if (
             unit is not None
             and unit_code is None
