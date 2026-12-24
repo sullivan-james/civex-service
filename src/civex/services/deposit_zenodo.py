@@ -51,7 +51,6 @@ from civex.services.deposit_target import (
 )
 
 ZENODO = "https://zenodo.org"
-SANDBOX = "https://sandbox.zenodo.org"
 _BLOCK = 1024 * 1024
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 _BUSY = {429, 503}  # not processed: safe to repeat whatever the method

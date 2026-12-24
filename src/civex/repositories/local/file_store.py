@@ -100,7 +100,6 @@ _HEX62_RE = re.compile(r"^[0-9a-f]{62}$")
 _COPY_CHUNK = 1024 * 1024
 _RECONCILE_BATCH = 5000
 _MANIFEST_READ_LIMIT = 256 * 1024 * 1024  # larger manifests aren't read for names
-_LOCATE_CHUNK = 500  # inventory lookups per query
 _LOCATE_DISK_FALLBACK = 25  # blobs the inventory doesn't know, looked up on disk
 
 _SCRATCH_DIRNAME = ".tmp"
@@ -3112,7 +3111,3 @@ class VolumeAwareFileObjectStore:
             )
 
         return True, ""
-
-
-# Backward-compat alias so existing imports don't break immediately.
-LocalFileObjectStore = VolumeAwareFileObjectStore

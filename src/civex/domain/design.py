@@ -82,17 +82,8 @@ RESTRICTION_RULES: dict[str, RestrictionRule] = {
     "decimals": "neutral",
 }
 
-_FIELD_ATTRS = (
-    "label",
-    "description",
-    "term",
-    "default_value",
-    "required",
-    "restrictions",
-)
 _SCHEMA_DISPLAY = ("label", "description", "term", "display_template", "charts")
 _COLLECTION_SAFE = ("description",)
-_COLLECTION_HARMFUL = ("scope", "timezone")
 
 
 @dataclass

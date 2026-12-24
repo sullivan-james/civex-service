@@ -101,10 +101,6 @@ FILE_PART_BYTES = 16 * 1024 * 1024
 FILE_PART_MIN = 1024 * 1024
 FILE_PART_MAX = 64 * 1024 * 1024
 MAX_FILE_PARTS = 10_000
-# A device may ask to join without an invite: it shows a short code, a person
-# approves it on the authority (`POST /device-login`, polled at
-# `GET /device-login/{device_code}`).
-DEVICE_LOGIN = "device_login"
 # Files go straight between a device and the authority's storage (a bucket) by
 # presigned URL: `POST /files/{sha}/upload` answers where, `POST
 # /files/{sha}/complete` records it, and `GET /files/{sha}` answers 307. An
@@ -326,7 +322,6 @@ def newer_field_type(dtype: str) -> SyncError:
 APPLIED = "applied"  # taken as sent
 MERGED = "merged"  # taken, with edits to other fields folded in
 CONFLICT = "conflict"  # a field both changed: the authority's value stayed
-DUPLICATE = "duplicate"  # seen before; nothing done
 REJECTED = "rejected"  # can never be accepted (it breaks a rule); say why
 DEFERRED = "deferred"  # not yet (a file hasn't arrived); send it again later
 
@@ -337,7 +332,6 @@ DEFERRED = "deferred"  # not yet (a file hasn't arrived); send it again later
 FOLLOWED = "followed"
 TAKEN = "taken"
 
-RETRY_STATUSES = frozenset({DEFERRED})
 
 # Why a refusal (`REJECTED`) was made, in the `code` of its `conflicts` item
 # (absent from an older authority). A permission refusal can go through once the

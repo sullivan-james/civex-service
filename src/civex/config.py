@@ -429,7 +429,6 @@ class DBLimits:
 
 VOLUME_KIND_STORE = "store"
 VOLUME_KIND_TRACKED = "tracked"
-VOLUME_KINDS = (VOLUME_KIND_STORE, VOLUME_KIND_TRACKED)
 
 
 @dataclass

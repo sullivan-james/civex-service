@@ -128,8 +128,6 @@ RESOURCE_TYPES: tuple[str, ...] = ("Dataset",)
 ORCID_URL = "https://orcid.org/"
 ROR_URL = "https://ror.org/"
 DOI_URL = "https://doi.org/"
-# Crossref's Open Funder Registry lives under this DOI prefix.
-FUNDREF_PREFIX = "10.13039/"
 
 _ORCID = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 # https://ror.readme.io/docs/identifier: a leading 0, six Crockford base32

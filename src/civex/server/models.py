@@ -676,12 +676,6 @@ class UpdateDatasetRequest(BaseModel):
     )
 
 
-# Collection aliases (user-facing rename of Dataset → Collection)
-CollectionResponse = DatasetResponse
-CreateCollectionRequest = CreateDatasetRequest
-UpdateCollectionRequest = UpdateDatasetRequest
-
-
 # --- Records ---
 
 

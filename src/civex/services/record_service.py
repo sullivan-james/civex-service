@@ -111,10 +111,6 @@ if TYPE_CHECKING:
     from civex.services.workflow_job_service import WorkflowJobService
 
 
-# Records per page when a bulk operation walks a whole result set.
-EXPORT_PAGE = 500
-
-
 def _is_uuid(value: str) -> bool:
     try:
         uuid.UUID(value)

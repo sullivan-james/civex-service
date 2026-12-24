@@ -108,8 +108,6 @@ JobStatusRow = tuple[date, str, int]
 StepFailureRow = tuple[str, str, int]
 # (day, action, entity_type, count) -- see LocalAuditRepository.event_counts_by_period
 AuditEventRow = tuple[date, str, str, int]
-# (trigger, count) -- see LocalWorkflowJobRepository.trigger_counts
-TriggerCountRow = tuple[str, int]
 
 
 @runtime_checkable

@@ -65,31 +65,12 @@ HASH_VERSION = 2
 RELEASE_JSON = "release.json"
 CITATION_CFF = "CITATION.cff"
 DATACITE_JSON = "datacite.json"
-RELEASE_MEMBERS = frozenset({RELEASE_JSON, CITATION_CFF, DATACITE_JSON})
 
 # A release's name: a version people type and cite (`v1`, `2026-thesis`).
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_TITLE = 300
 MAX_DESCRIPTION = 10_000
 
-# What a release *is*: fixed once made. Everything else is citation metadata a
-# person may correct (each correction is in history), plus the withdrawal and
-# the yank.
-CONTENT_FIELDS = frozenset(
-    {
-        "id",
-        "name",
-        "scope",
-        "content_hash",
-        "bundle_sha256",
-        "bundle_size",
-        "counts",
-        "feed_seq",
-        "civex_version",
-        "created_at",
-        "created_by",
-    }
-)
 METADATA_FIELDS = (
     "title",
     "description",

@@ -24,8 +24,6 @@ from pathlib import Path
 
 from civex.domain.exceptions import ConfigError
 
-DEFAULT_PORT = 8000
-
 
 def _platform() -> str:
     if sys.platform == "win32":
