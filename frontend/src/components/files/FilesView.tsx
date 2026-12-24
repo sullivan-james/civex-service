@@ -1,3 +1,4 @@
+import { sorting } from '../../lib/lists'
 import { counted, pluralise } from '../../lib/utils'
 import { useState } from 'react'
 import { Link } from 'react-router'
@@ -241,12 +242,7 @@ export function FilesView({
                   : 'None here: pick another place to see more.'
                 : 'None of these records holds a file.'
           }
-          sort={
-            list.sort
-              ? { key: list.sort.field, direction: list.sort.dir }
-              : undefined
-          }
-          onSortChange={list.toggleSort}
+          {...sorting(list)}
           selection={{
             ...picked.table,
             allLabel: 'Tick every file on this page',

@@ -1,3 +1,4 @@
+import { paging, sorting } from '../../lib/lists'
 import { pluralise } from '../../lib/utils'
 import { useCallback, useMemo, useState } from 'react'
 import { useListParams } from '../../hooks/useListParams'
@@ -557,12 +558,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
             return `Select the ${job?.workflow_name ?? ''} run`
           },
         }}
-        sort={
-          list.sort
-            ? { key: list.sort.field, direction: list.sort.dir }
-            : undefined
-        }
-        onSortChange={list.toggleSort}
+        {...sorting(list)}
         columns={columns}
         rows={jobs.data ?? []}
         getRowId={(job) => job.id}
@@ -598,13 +594,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
         actionsLabel="Actions"
         actionsWidth="96px"
       />
-      <Pagination
-        page={list.page}
-        pageSize={list.size}
-        total={total}
-        onPage={(page) => list.set({ page })}
-        onPageSize={(size) => list.set({ size })}
-      />
+      <Pagination {...paging(list, total)} />
     </div>
   )
 }

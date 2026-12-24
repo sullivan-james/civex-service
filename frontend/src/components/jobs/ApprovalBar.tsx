@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunApproval, type RunRow } from '../../api/workflows'
 import { Button } from '../ui'
@@ -32,30 +33,37 @@ export function ApprovalFacts({ approval }: { approval: RunApproval }) {
   )
 }
 
-/** A run waiting for approval to run: nothing of it has run yet. */
-export function ApprovalBar({ run }: { run: RunRow }) {
+/** A run that waits for a person: what it waits on, then Approve / Reject. */
+export function DecisionBar({
+  run,
+  label,
+  children,
+}: {
+  run: RunRow
+  label: string
+  children: ReactNode
+}) {
   const qc = useQueryClient()
-  const done = () => {
+  const onSuccess = () => {
     void qc.invalidateQueries({ queryKey: ['run', run.id] })
+    void qc.invalidateQueries({ queryKey: ['run-changes', run.id] })
   }
   const approve = useMutation({
     mutationFn: () => runsApi.approve(run.id),
-    onSuccess: done,
+    onSuccess,
   })
   const reject = useMutation({
     mutationFn: () => runsApi.reject(run.id),
-    onSuccess: done,
+    onSuccess,
   })
-  if (run.status !== 'approval' || !run.approval) return null
   const failed = (approve.error ?? reject.error) as Error | null
   const busy = approve.isPending || reject.isPending
   return (
     <section
-      aria-label="Waiting for approval to run"
+      aria-label={label}
       className="flex flex-col gap-2 rounded-md border border-attention bg-attention-subtle p-3"
     >
-      <p className="text-sm font-medium">Waiting for approval to run</p>
-      <ApprovalFacts approval={run.approval} />
+      {children}
       {failed && (
         <p role="alert" className="text-sm text-danger">
           {failed.message}
@@ -82,5 +90,16 @@ export function ApprovalBar({ run }: { run: RunRow }) {
         </div>
       )}
     </section>
+  )
+}
+
+/** A run waiting for approval to run: nothing of it has run yet. */
+export function ApprovalBar({ run }: { run: RunRow }) {
+  if (run.status !== 'approval' || !run.approval) return null
+  return (
+    <DecisionBar run={run} label="Waiting for approval to run">
+      <p className="text-sm font-medium">Waiting for approval to run</p>
+      <ApprovalFacts approval={run.approval} />
+    </DecisionBar>
   )
 }

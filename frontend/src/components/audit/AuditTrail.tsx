@@ -1,3 +1,4 @@
+import { paging, sorting } from '../../lib/lists'
 import { ACTION_VARIANT } from './actionVariant'
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -65,12 +66,7 @@ export function AuditTrail({
         ]}
       />
       <DataTable
-        sort={
-          list.sort
-            ? { key: list.sort.field, direction: list.sort.dir }
-            : undefined
-        }
-        onSortChange={list.toggleSort}
+        {...sorting(list)}
         layout="auto"
         columns={[
           {
@@ -118,13 +114,7 @@ export function AuditTrail({
         emptyMessage={list.picks.action ? undefined : emptyMessage}
       />
       {data && data.items.length > 0 && (
-        <Pagination
-          page={list.page}
-          pageSize={list.size}
-          total={data.total}
-          onPage={(page) => list.set({ page })}
-          onPageSize={(size) => list.set({ size })}
-        />
+        <Pagination {...paging(list, data.total)} />
       )}
       {open && (
         <AuditEntryDialog

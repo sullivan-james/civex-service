@@ -128,26 +128,12 @@ export function SiteList({
   }
   return (
     <div className="flex flex-col gap-2">
-      {sites.length > 0 && (
-        <ul className="flex flex-wrap gap-2" aria-label={label}>
-          {sites.map((site) => (
-            <li
-              key={site}
-              className="flex items-center gap-1 rounded border border-border px-2 py-0.5 font-mono text-xs"
-            >
-              {site}
-              {!readOnly && (
-                <IconButton
-                  icon={X}
-                  size="sm"
-                  aria-label={`Remove ${site}`}
-                  onClick={() => onChange(sites.filter((x) => x !== site))}
-                />
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <Names
+        names={sites}
+        label={label}
+        readOnly={readOnly}
+        onChange={onChange}
+      />
       {!readOnly && (
         <form
           className="flex flex-wrap items-center gap-2"
@@ -304,6 +290,41 @@ export function ComputerChoice({
   )
 }
 
+/** Sites or secrets, each a small box that can be taken away. */
+function Names({
+  names,
+  label,
+  readOnly,
+  onChange,
+}: {
+  names: string[]
+  label?: string
+  readOnly: boolean
+  onChange: (names: string[]) => void
+}) {
+  if (names.length === 0) return null
+  return (
+    <ul className="flex flex-wrap gap-2" aria-label={label}>
+      {names.map((n) => (
+        <li
+          key={n}
+          className="flex items-center gap-1 rounded border border-border px-2 py-0.5 font-mono text-xs"
+        >
+          {n}
+          {!readOnly && (
+            <IconButton
+              icon={X}
+              size="sm"
+              aria-label={`Remove ${n}`}
+              onClick={() => onChange(names.filter((x) => x !== n))}
+            />
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** The secrets its steps get, by name. */
 export function Secrets({
   names,
@@ -328,26 +349,7 @@ export function Secrets({
       {names.length === 0 && readOnly && (
         <p className="text-sm text-fg-muted">None</p>
       )}
-      {names.length > 0 && (
-        <ul className="flex flex-wrap gap-2">
-          {names.map((n) => (
-            <li
-              key={n}
-              className="flex items-center gap-1 rounded border border-border px-2 py-0.5 font-mono text-xs"
-            >
-              {n}
-              {!readOnly && (
-                <IconButton
-                  icon={X}
-                  size="sm"
-                  aria-label={`Remove ${n}`}
-                  onClick={() => onChange(names.filter((x) => x !== n))}
-                />
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <Names names={names} readOnly={readOnly} onChange={onChange} />
       {!readOnly && (
         <form
           className="flex flex-wrap items-center gap-2"

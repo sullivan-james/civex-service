@@ -1,3 +1,4 @@
+import { paging, sorting } from '../../lib/lists'
 import { ACTION_VARIANT } from './actionVariant'
 import { counted } from '../../lib/utils'
 import { useMemo, useState } from 'react'
@@ -244,12 +245,7 @@ export function ActivityFeed({
       )}
       <DataTable
         layout="auto"
-        sort={
-          list.sort
-            ? { key: list.sort.field, direction: list.sort.dir }
-            : undefined
-        }
-        onSortChange={list.toggleSort}
+        {...sorting(list)}
         onRowClick={setOpen}
         actions={(e) => (
           <span className="flex items-center justify-end gap-1">
@@ -334,13 +330,7 @@ export function ActivityFeed({
         emptyMessage={narrowed ? undefined : emptyMessage}
       />
       {data && data.items.length > 0 && (
-        <Pagination
-          page={list.page}
-          pageSize={list.size}
-          total={data.total}
-          onPage={(page) => list.set({ page })}
-          onPageSize={(size) => list.set({ size })}
-        />
+        <Pagination {...paging(list, data.total)} />
       )}
       {readsEarlier && <EarlierActivity under={underId ?? undefined} />}
       {open?.entry && (

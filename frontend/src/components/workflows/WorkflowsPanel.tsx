@@ -1,3 +1,4 @@
+import { paging, sorting } from '../../lib/lists'
 import { useState } from 'react'
 import type { Workflow } from '../../api/workflows'
 import { useListParams } from '../../hooks/useListParams'
@@ -276,12 +277,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
         rowHref={(r) => workflowHref(r.stem)}
         isLoading={isLoading}
         error={error?.message}
-        sort={
-          list.sort
-            ? { key: list.sort.field, direction: list.sort.dir }
-            : undefined
-        }
-        onSortChange={list.toggleSort}
+        {...sorting(list)}
         emptyTitle={
           filtered
             ? 'No workflows match'
@@ -322,13 +318,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
         actionsLabel="Actions"
         actionsWidth="120px"
       />
-      <Pagination
-        page={list.page}
-        pageSize={list.size}
-        total={matching.length}
-        onPage={(page) => list.set({ page })}
-        onPageSize={(size) => list.set({ size })}
-      />
+      <Pagination {...paging(list, matching.length)} />
 
       {installing && (
         <LibraryInstallDialog
