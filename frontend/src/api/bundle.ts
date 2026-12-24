@@ -1,5 +1,5 @@
 import { api } from './client'
-import { apiUrl, hostFetch } from '../utils/host'
+import { apiUrl } from '../utils/host'
 import { progressHeaders } from './fileAccess'
 
 /** What a bundle would hold (`GET /bundle/plan`): the counts the download
@@ -73,17 +73,9 @@ export const bundleApi = {
       progressHeaders(progressId),
     ),
 
-  async import(file: File): Promise<BundleImportResult> {
+  import(file: File): Promise<BundleImportResult> {
     const form = new FormData()
     form.append('file', file)
-    const res = await hostFetch(apiUrl('/bundle/import'), {
-      method: 'POST',
-      body: form,
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new Error(body.detail ?? `HTTP ${res.status}`)
-    }
-    return res.json()
+    return api.upload('/bundle/import', form)
   },
 }

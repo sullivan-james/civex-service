@@ -1,7 +1,6 @@
-import { api, ApiError } from './client'
-import { apiUrl, applyHostHeaders, hostFetch } from '../utils/host'
-import { UploadConnectionError, type UploadInfo } from './files'
-import { filenameOf, progressHeaders } from './fileAccess'
+import { api } from './client'
+import { putToCivex, type UploadInfo } from './put'
+import { progressHeaders } from './fileAccess'
 import type { Field } from './schemas'
 import {
   recordQueryString,
@@ -543,51 +542,13 @@ export const recordsApi = {
     onProgress?: (info: UploadInfo) => void,
     signal?: AbortSignal,
   ): Promise<CivexRecord> =>
-    new Promise((resolve, reject) => {
-      if (signal?.aborted) {
-        reject(new DOMException('Upload cancelled', 'AbortError'))
-        return
-      }
-      const query = new URLSearchParams({
-        name: file.name,
-        size: String(file.size),
-      })
-      const xhr = new XMLHttpRequest()
-      xhr.open(
-        'PUT',
-        apiUrl(
-          `/records/${encodeURIComponent(id)}/files/${encodeURIComponent(field)}?${query}`,
-        ),
-      )
-      applyHostHeaders(xhr)
-      xhr.upload.onprogress = (e) =>
-        onProgress?.({ loaded: e.loaded, total: file.size, saving: false })
-      xhr.upload.onload = () =>
-        onProgress?.({ loaded: file.size, total: file.size, saving: true })
-      signal?.addEventListener('abort', () => xhr.abort(), { once: true })
-      xhr.onabort = () =>
-        reject(new DOMException('Upload cancelled', 'AbortError'))
-      xhr.onload = () => {
-        let body: Record<string, unknown> = {}
-        try {
-          body = JSON.parse(xhr.responseText)
-        } catch {
-          /* not JSON */
-        }
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(body as unknown as CivexRecord)
-        } else if (xhr.status === 502 || xhr.status === 504) {
-          reject(
-            new UploadConnectionError(`Couldn't reach civex (${xhr.status})`),
-          )
-        } else {
-          reject(new ApiError(body.detail, xhr.status, body))
-        }
-      }
-      xhr.onerror = () =>
-        reject(new UploadConnectionError("Couldn't reach civex"))
-      xhr.send(file)
-    }),
+    putToCivex(
+      `/records/${encodeURIComponent(id)}/files/${encodeURIComponent(field)}?${new URLSearchParams({ name: file.name, size: String(file.size) })}`,
+      file,
+      file.size,
+      onProgress,
+      signal,
+    ),
 
   /** A file already stored (sent straight to storage) into a record's file
    * field, and the record saved, as `attachFile` does with the bytes. */
@@ -670,21 +631,11 @@ export const recordsApi = {
     api.post<RecordPoints>('/records/points', body),
 
   /** The same summary as a table file (a last row of totals). */
-  summaryFile: async (body: SummaryRequest, format: string) => {
-    const res = await hostFetch(
-      apiUrl(`/records/summary?format=${encodeURIComponent(format)}`),
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-    )
-    if (!res.ok) {
-      const detail = await res.json().catch(() => ({}))
-      throw new ApiError(detail.detail, res.status, detail)
-    }
-    return { blob: await res.blob(), filename: filenameOf(res) }
-  },
+  summaryFile: (body: SummaryRequest, format: string) =>
+    api.file(`/records/summary?format=${encodeURIComponent(format)}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   bulkEditPlan: (body: BulkEditRequest) =>
     api.post<BulkEditPlan>('/records/bulk-edit/plan', body),

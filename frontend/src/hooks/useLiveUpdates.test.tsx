@@ -2,33 +2,9 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { keysFor, livePoll, readFrames, useLiveUpdates } from './useLiveUpdates'
+import { keysFor, livePoll, useLiveUpdates } from './useLiveUpdates'
 
 afterEach(() => vi.unstubAllGlobals())
-
-function streamOf(...chunks: string[]): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder()
-  return new ReadableStream({
-    start(controller) {
-      for (const c of chunks) controller.enqueue(encoder.encode(c))
-      controller.close()
-    },
-  })
-}
-
-describe('readFrames', () => {
-  it('reads data lines across chunks and skips comments', async () => {
-    const seen: unknown[] = []
-    await readFrames(
-      streamOf(
-        'retry: 1000\ndata: [{"type":"hello"}]\n\n: .\n\nda',
-        'ta: [{"type":"run","id":"a"}]\n\n',
-      ),
-      (events) => seen.push(events),
-    )
-    expect(seen).toEqual([[{ type: 'hello' }], [{ type: 'run', id: 'a' }]])
-  })
-})
 
 describe('keysFor', () => {
   it('maps each change to the queries it makes stale', () => {

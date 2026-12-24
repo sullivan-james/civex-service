@@ -1,6 +1,7 @@
 import { createSHA256 } from 'hash-wasm'
 import { api } from './client'
-import { UploadConnectionError, type FileRef, type UploadInfo } from './files'
+import type { FileRef } from './files'
+import { cancelled, put, UploadConnectionError, type UploadInfo } from './put'
 
 /** Files at least this big go straight to storage where the server offers it
  * (`direct_files`); smaller ones go in batches through civex. */
@@ -61,8 +62,7 @@ export async function sha256Of(
   const hasher = await createSHA256()
   hasher.init()
   for (let at = 0; at < blob.size; at += chunk) {
-    if (signal?.aborted)
-      throw new DOMException('Upload cancelled', 'AbortError')
+    if (signal?.aborted) throw cancelled()
     const piece = await bytesOf(blob.slice(at, at + chunk))
     hasher.update(new Uint8Array(piece))
   }
@@ -105,38 +105,23 @@ class PartFailed extends Error {
 }
 
 /** PUT one part to its URL; its ETag. Reports bytes as they go. */
-function putPart(
+async function putPart(
   part: PlannedPart,
   body: Blob,
-  onBytes: (sent: number) => void,
+  onSent: (bytes: number) => void,
   signal: AbortSignal,
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    xhr.open('PUT', part.url)
-    const abort = () => xhr.abort()
-    signal.addEventListener('abort', abort, { once: true })
-    const done = () => signal.removeEventListener('abort', abort)
-    xhr.upload.onprogress = (e) => onBytes(e.loaded)
-    xhr.onabort = () => {
-      done()
-      reject(new DOMException('Upload cancelled', 'AbortError'))
-    }
-    xhr.onerror = () => {
-      done()
-      reject(new PartFailed('The connection dropped', 0))
-    }
-    xhr.onload = () => {
-      done()
-      const etag = xhr.getResponseHeader('ETag')
-      if (xhr.status >= 200 && xhr.status < 300 && etag) resolve(etag)
-      else if (xhr.status >= 200 && xhr.status < 300)
-        // Storage took it but won't say its tag to this page.
-        reject(new PartFailed('Storage did not answer as expected', 0))
-      else reject(new PartFailed(`Storage answered ${xhr.status}`, xhr.status))
-    }
-    xhr.send(body)
+  const xhr = await put(part.url, body, { signal, onSent }).catch((err) => {
+    throw err instanceof UploadConnectionError
+      ? new PartFailed(err.message, 0)
+      : err
   })
+  if (xhr.status < 200 || xhr.status >= 300)
+    throw new PartFailed(`Storage answered ${xhr.status}`, xhr.status)
+  const etag = xhr.getResponseHeader('ETag')
+  // Storage took it but won't say its tag to this page.
+  if (!etag) throw new PartFailed('Storage did not answer as expected', 0)
+  return etag
 }
 
 const pause = (ms: number, signal: AbortSignal) =>
@@ -146,7 +131,7 @@ const pause = (ms: number, signal: AbortSignal) =>
       'abort',
       () => {
         clearTimeout(timer)
-        reject(new DOMException('Upload cancelled', 'AbortError'))
+        reject(cancelled())
       },
       { once: true },
     )
@@ -188,7 +173,7 @@ export async function sendDirect(
   }
   if (signal.aborted) {
     stopped()
-    throw new DOMException('Upload cancelled', 'AbortError')
+    throw cancelled()
   }
   // Hashed alongside the sending, once per file however often it is resumed.
   current.sha256 ??= sha256Of(file)
@@ -274,7 +259,7 @@ export async function sendDirect(
     await Promise.all(lanes)
     if (failure) throw failure
     const sha256 = await current.sha256
-    if (signal.aborted) throw new DOMException('Upload cancelled', 'AbortError')
+    if (signal.aborted) throw cancelled()
     onProgress({ loaded: file.size, total: file.size, saving: true })
     let ref: FileRef
     try {
@@ -297,7 +282,7 @@ export async function sendDirect(
       (err instanceof DOMException && err.name === 'AbortError')
     ) {
       stopped()
-      throw new DOMException('Upload cancelled', 'AbortError')
+      throw cancelled()
     }
     if (err instanceof DirectUnavailable) {
       refusedHere = true

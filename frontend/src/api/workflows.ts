@@ -1,11 +1,9 @@
-import { ApiError, api } from './client'
+import { api, request } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
 import type { SaveStage } from './saveStage'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
-import { apiUrl, hostFetch } from '../utils/host'
 import { livePoll, onRunChanged } from '../hooks/useLiveUpdates'
-import { filenameOf } from './fileAccess'
 import { fileBatches, filesApi, type FileRef } from './files'
 
 export interface WorkflowInput {
@@ -441,36 +439,27 @@ export const workflowsApi = {
     }>(`/workflows/${encodeURIComponent(stem)}/files`),
   /** Save a file of a workflow's folder from the file itself (streamed): text or
    * not is decided by what it holds. Over a limit the answer says it in MB. */
-  uploadFile: async (path: string, file: Blob) => {
-    const res = await hostFetch(
-      apiUrl(
-        `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
-      ),
+  uploadFile: (path: string, file: Blob) =>
+    request<{
+      path: string
+      binary: boolean
+      size: number
+      version: number | null
+    }>(
+      `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: file,
       },
-    )
-    const body = await res.json().catch(() => ({}))
-    if (!res.ok) throw new ApiError(body.detail, res.status, body)
-    return body as {
-      path: string
-      binary: boolean
-      size: number
-      version: number | null
-    }
-  },
+    ),
   /** The bytes of a file of the workflow's folder, to save. */
-  downloadFile: async (path: string) => {
-    const res = await hostFetch(
-      apiUrl(
+  downloadFile: async (path: string) =>
+    (
+      await api.file(
         `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
-      ),
-    )
-    if (!res.ok) throw new ApiError('Could not download the file', res.status)
-    return res.blob()
-  },
+      )
+    ).blob,
   saveScript: (path: string, content: string) =>
     api.put<{ path: string; content: string }>(
       `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
@@ -520,18 +509,10 @@ export const workflowsApi = {
         form.append(inputName, file)
       }
     }
-    const res = await hostFetch(
-      apiUrl(`/workflows/${encodeURIComponent(name)}/run`),
-      {
-        method: 'POST',
-        body: form,
-      },
+    return api.upload<WorkflowJob>(
+      `/workflows/${encodeURIComponent(name)}/run`,
+      form,
     )
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new ApiError(body.detail, res.status, body)
-    }
-    return res.json()
   },
 }
 
@@ -1081,18 +1062,10 @@ export interface RerunOptions {
 
 export const runsApi = {
   get: (id: string) => api.get<RunRow>(`/runs/${encodeURIComponent(id)}`),
-  downloadKept: async (id: string, port: string) => {
-    const res = await hostFetch(
-      apiUrl(
-        `/runs/${encodeURIComponent(id)}/kept/${encodeURIComponent(port)}`,
-      ),
-    )
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new ApiError(body.detail, res.status, body)
-    }
-    return { blob: await res.blob(), filename: filenameOf(res) }
-  },
+  downloadKept: (id: string, port: string) =>
+    api.file(
+      `/runs/${encodeURIComponent(id)}/kept/${encodeURIComponent(port)}`,
+    ),
   cancel: (id: string) =>
     api.post<RunRow>(`/runs/${encodeURIComponent(id)}/cancel`, {}),
   rerun: (id: string, options: RerunOptions = {}) =>

@@ -1,14 +1,13 @@
 import type { AuditChange } from './audit'
 import type { Citation } from './citation'
-import { ApiError, api } from './client'
+import { api } from './client'
 import {
-  filenameOf,
   progressHeaders,
   type FileExportResult,
   type FilePlanSummary,
   type GatherResult,
 } from './fileAccess'
-import { apiUrl, hostFetch, releaseWriteUrl } from '../utils/host'
+import { apiUrl, releaseWriteUrl } from '../utils/host'
 
 /** What a release covers: the whole project (`{}`), some collections, the
  * records a query lists, or chosen records (each with the records above it). */
@@ -280,21 +279,11 @@ export const releasesApi = {
       body,
       progressHeaders(progressId),
     ),
-  zipFiles: async (
-    name: string,
-    allowPartial: boolean,
-    progressId?: string,
-  ) => {
-    const res = await hostFetch(
-      apiUrl(`${at(name)}/files/zip?allow_partial=${allowPartial}`),
-      { method: 'POST', headers: progressHeaders(progressId) },
-    )
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new ApiError(body.detail, res.status, body)
-    }
-    return { blob: await res.blob(), filename: filenameOf(res) }
-  },
+  zipFiles: (name: string, allowPartial: boolean, progressId?: string) =>
+    api.file(`${at(name)}/files/zip?allow_partial=${allowPartial}`, {
+      method: 'POST',
+      headers: progressHeaders(progressId),
+    }),
   gatherFiles: (name: string, volume: string) =>
     api.post<GatherResult>(`${at(name)}/files/gather`, { volume }),
   compare: (name: string, progressId?: string) =>

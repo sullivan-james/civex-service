@@ -1,5 +1,5 @@
 import { api } from './client'
-import { apiUrl, applyHostHeaders } from '../utils/host'
+import { putToCivex, type UploadInfo } from './put'
 
 /** Where a file is stored, stamped on file values in record responses. */
 export interface FileLocation {
@@ -44,17 +44,7 @@ export interface FileRef {
   location?: FileLocation | null
 }
 
-/** Adding a file failed because the connection to civex dropped or timed
- * out, not because civex refused it: trying again can help. */
-export class UploadConnectionError extends Error {}
-
-/** What `uploadBatch` reports as it goes. */
-export interface UploadInfo {
-  loaded: number
-  total: number
-  /** Every byte is sent; the server is still saving the file. */
-  saving: boolean
-}
+export { UploadConnectionError, type UploadInfo } from './put'
 
 /** What `PUT /files/batch` answers: the files stored, in order, and where it
  * stopped if one couldn't be stored. */
@@ -130,12 +120,6 @@ export interface FileInfo {
   }[]
 }
 
-/** `?collection=` for an upload: the collection the file is for. */
-const collectionQuery = (collectionId?: string, first = false) =>
-  collectionId
-    ? `${first ? '?' : '&'}collection=${encodeURIComponent(collectionId)}`
-    : ''
-
 export const filesApi = {
   /** How many more bytes of files the host will take for this project (null:
    * no limit), so a file that will not fit is refused before it is sent. */
@@ -164,60 +148,17 @@ export const filesApi = {
     onProgress?: (info: UploadInfo) => void,
     collectionId?: string,
     signal?: AbortSignal,
-  ): Promise<BatchResult> =>
-    new Promise((resolve, reject) => {
-      if (signal?.aborted) {
-        reject(new DOMException('Upload cancelled', 'AbortError'))
-        return
-      }
-      const list = new TextEncoder().encode(
-        JSON.stringify(files.map((f) => ({ name: f.name, size: f.size }))) +
-          '\n',
-      )
-      const total = files.reduce((n, f) => n + f.size, 0)
-      const sent = (loaded: number) =>
-        Math.min(total, Math.max(0, loaded - list.length))
-      const xhr = new XMLHttpRequest()
-      xhr.open(
-        'PUT',
-        apiUrl(`/files/batch${collectionQuery(collectionId, true)}`),
-      )
-      applyHostHeaders(xhr)
-      xhr.upload.onprogress = (e) =>
-        onProgress?.({ loaded: sent(e.loaded), total, saving: false })
-      xhr.upload.onload = () =>
-        onProgress?.({ loaded: total, total, saving: true })
-      signal?.addEventListener('abort', () => xhr.abort(), { once: true })
-      xhr.onabort = () =>
-        reject(new DOMException('Upload cancelled', 'AbortError'))
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText))
-          } catch {
-            reject(new Error('civex sent an answer that could not be read'))
-          }
-        } else if (xhr.status === 502 || xhr.status === 504) {
-          // A proxy in front of civex (the dev server) couldn't reach it.
-          reject(
-            new UploadConnectionError(`Couldn't reach civex (${xhr.status})`),
-          )
-        } else {
-          let detail = `HTTP ${xhr.status}`
-          try {
-            detail = JSON.parse(xhr.responseText)?.detail ?? detail
-          } catch {
-            /* response body wasn't JSON */
-          }
-          reject(new Error(detail))
-        }
-      }
-      xhr.onerror = () =>
-        reject(
-          new UploadConnectionError(
-            'The connection to civex dropped while adding the files',
-          ),
-        )
-      xhr.send(new Blob([list, ...files]))
-    }),
+  ): Promise<BatchResult> => {
+    const list = new TextEncoder().encode(
+      JSON.stringify(files.map((f) => ({ name: f.name, size: f.size }))) + '\n',
+    )
+    return putToCivex(
+      `/files/batch${collectionId ? `?collection=${encodeURIComponent(collectionId)}` : ''}`,
+      new Blob([list, ...files]),
+      files.reduce((n, f) => n + f.size, 0),
+      onProgress,
+      signal,
+      list.length,
+    )
+  },
 }

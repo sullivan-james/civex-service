@@ -1,3 +1,4 @@
+import { readEvents } from '../lib/sse'
 import { useEffect } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { apiUrl, hostFetch } from '../utils/host'
@@ -119,37 +120,6 @@ function throttled(qc: QueryClient) {
   return { touch, stop }
 }
 
-/** Reads `text/event-stream` frames from `body`, calling `onEvents` with each
- * `data:` list. Resolves when the stream ends. */
-export async function readFrames(
-  body: ReadableStream<Uint8Array>,
-  onEvents: (events: LiveEvent[]) => void,
-): Promise<void> {
-  const reader = body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) return
-    buffer += decoder.decode(value, { stream: true })
-    let end = buffer.indexOf('\n\n')
-    while (end >= 0) {
-      const frame = buffer.slice(0, end)
-      buffer = buffer.slice(end + 2)
-      for (const line of frame.split('\n')) {
-        if (!line.startsWith('data:')) continue
-        try {
-          const parsed = JSON.parse(line.slice(5))
-          if (Array.isArray(parsed)) onEvents(parsed as LiveEvent[])
-        } catch {
-          // not ours: skip it
-        }
-      }
-      end = buffer.indexOf('\n\n')
-    }
-  }
-}
-
 // After a failure, wait this long before trying again (doubling to the most).
 const RETRY_FIRST_MS = 1_000
 const RETRY_MOST_MS = 60_000
@@ -215,10 +185,11 @@ export function useLiveUpdates(): void {
         setConnected(true)
         if (missed) handle([{ type: 'reset' }])
         let bye = false
-        await readFrames(response.body, (events) => {
+        for await (const events of readEvents<LiveEvent[]>(response.body)) {
+          if (!Array.isArray(events)) continue
           if (events.some((e) => e.type === 'bye')) bye = true
           handle(events)
-        })
+        }
         // The server ends it every few minutes, saying so: open the next at
         // once (the gap is one round trip). Cut off: read again when back.
         missed = !bye
