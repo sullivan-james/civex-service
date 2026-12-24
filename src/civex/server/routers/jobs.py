@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import uuid
 
+from typing import Annotated
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
 from civex.context import AppContext, context_factory
@@ -85,6 +87,16 @@ def resume_automation(
     return _state(ctx)
 
 
+RunFilter = Annotated[
+    str | None,
+    Query(
+        description='A filter tree as JSON (`{"and": [{"field": "status", '
+        '"op": "eq", "value": "failed"}]}`), the same shape as the records '
+        "filter. Fields come from GET /jobs/filter-fields.",
+    ),
+]
+
+
 @read_router.get("/filter-fields", response_model=list[RunFieldResponse])
 def run_filter_fields(ctx: AppContext = Depends(get_ctx)):
     """The fields a run filter may test, with their types and operators."""
@@ -93,12 +105,7 @@ def run_filter_fields(ctx: AppContext = Depends(get_ctx)):
 
 @read_router.get("/failure-groups", response_model=list[FailureGroupResponse])
 def failure_groups(
-    filter: str | None = Query(
-        default=None,
-        description='A filter tree as JSON (`{"and": [{"field": "status", '
-        '"op": "eq", "value": "failed"}]}`), the same shape as the records '
-        "filter. Fields come from GET /jobs/filter-fields.",
-    ),
+    filter: RunFilter = None,
     ctx: AppContext = Depends(get_ctx),
 ):
     """Failed runs grouped by workflow and what went wrong, most first, so a
@@ -116,12 +123,7 @@ def count_jobs(
     trigger: str | None = None,
     search: str | None = None,
     workflow: str | None = None,
-    filter: str | None = Query(
-        default=None,
-        description='A filter tree as JSON (`{"and": [{"field": "status", '
-        '"op": "eq", "value": "failed"}]}`), the same shape as the records '
-        "filter. Fields come from GET /jobs/filter-fields.",
-    ),
+    filter: RunFilter = None,
     ctx: AppContext = Depends(get_ctx),
 ):
     return {
@@ -151,12 +153,7 @@ def list_jobs(
     search: str | None = Query(
         default=None, description="Match on workflow name or error text."
     ),
-    filter: str | None = Query(
-        default=None,
-        description='A filter tree as JSON (`{"and": [{"field": "status", '
-        '"op": "eq", "value": "failed"}]}`), the same shape as the records '
-        "filter. Fields come from GET /jobs/filter-fields.",
-    ),
+    filter: RunFilter = None,
     sort: str | None = Query(
         default=None,
         description="'column[:asc|desc]' over workflow_name, status, trigger, "

@@ -768,6 +768,24 @@ def _scripts(given: dict[str, str]) -> dict[str, str]:
     return given
 
 
+def _checked(ctx: AppContext, content: str) -> WorkflowDef:
+    """The workflow a trial was sent; 422 with every problem it has."""
+    try:
+        return ctx.workflow_svc.check(content)
+    except WorkflowValidationError as e:
+        raise HTTPException(422, detail=e.errors)
+
+
+def _recent(ctx: AppContext, wf_def: WorkflowDef, n: int) -> list[str]:
+    """The records changed last of the kind it runs on."""
+    kind = record_kind(wf_def)
+    if not kind:
+        raise HTTPException(
+            422, detail="Choose the kind of record it runs on to try it."
+        )
+    return [str(r.id) for r in ctx.record_svc.recently_changed(kind, n)]
+
+
 async def _form_inputs(
     form: Any, wf_def: WorkflowDef, record_id: str, ctx: AppContext
 ) -> dict[str, Any] | None:
@@ -999,10 +1017,7 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
     content, record_id, body_scripts = body.content, body.record_id, body.scripts
     if not record_id:
         raise HTTPException(422, detail="Choose a record to try it on.")
-    try:
-        wf_def = ctx.workflow_svc.check(content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
+    wf_def = _checked(ctx, content)
     input_data = (
         await _form_inputs(form, wf_def, record_id, ctx) if form is not None else None
     )
@@ -1058,20 +1073,12 @@ async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(ge
         body = WorkflowTrialManyRequest.model_validate(raw)
     except (json.JSONDecodeError, ValueError, PydanticValidationError) as e:
         raise HTTPException(422, detail=f"Invalid request: {e}")
-    try:
-        wf_def = ctx.workflow_svc.check(body.content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
+    wf_def = _checked(ctx, body.content)
     sampled = not body.record_ids and body.made_up is None
     if body.made_up is not None:
         ids: list[str] = []
     elif sampled:
-        kind = record_kind(wf_def)
-        if not kind:
-            raise HTTPException(
-                422, detail="Choose the kind of record it runs on to try it."
-            )
-        ids = [str(r.id) for r in ctx.record_svc.recently_changed(kind, body.sample)]
+        ids = _recent(ctx, wf_def, body.sample)
     else:
         ids = body.record_ids
     trials: list[TrialOnRecord] = []
@@ -1237,10 +1244,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
     can't be tried on come back in `trials` with their `problem`. Names no
     records and it takes the most recently changed of the kind it runs on."""
     hosted = _trying(ctx)
-    try:
-        wf_def = ctx.workflow_svc.check(body.content)
-    except WorkflowValidationError as e:
-        raise HTTPException(422, detail=e.errors)
+    wf_def = _checked(ctx, body.content)
     made_up = body.made_up
     sampled = not body.record_ids and made_up is None
     if made_up is not None:
@@ -1250,12 +1254,7 @@ def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ct
             raise HTTPException(422, detail="The made-up record's id is not valid.")
         ids: list[str] = []
     elif sampled:
-        kind = record_kind(wf_def)
-        if not kind:
-            raise HTTPException(
-                422, detail="Choose the kind of record it runs on to try it."
-            )
-        ids = [str(r.id) for r in ctx.record_svc.recently_changed(kind, body.sample)]
+        ids = _recent(ctx, wf_def, body.sample)
     else:
         ids = list(dict.fromkeys(body.record_ids))
     given = _started_with(wf_def, _given_inputs(body.inputs, wf_def, ctx), body.values)

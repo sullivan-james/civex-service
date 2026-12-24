@@ -1978,7 +1978,9 @@ class WorkflowInputResponse(FromDTO):
     )
 
 
-class WorkflowResponse(BaseModel):
+class WorkflowBase(BaseModel):
+    """What a list of workflows and one opened both say."""
+
     name: str
     description: str | None
     steps: int
@@ -1991,6 +1993,15 @@ class WorkflowResponse(BaseModel):
         description="Whether its triggers start runs. Off, it runs only when "
         "someone starts or tries it.",
     )
+    cant_read: str | None = Field(
+        default=None,
+        description="Set when this civex can't read the workflow (an older or "
+        "newer format, a mistake in it): the first problem, in one line. Such a "
+        "workflow is listed and opens as text so it can be fixed, but never runs.",
+    )
+
+
+class WorkflowResponse(WorkflowBase):
     runs_on: list[str] = Field(
         default_factory=list,
         description="What starts it by itself, one line each "
@@ -2001,12 +2012,6 @@ class WorkflowResponse(BaseModel):
         description='Why the host no longer starts it by itself ("Stopped after '
         '5 failures"), until `POST /workflows/{stem}/start-again`; null while '
         "it starts as usual.",
-    )
-    cant_read: str | None = Field(
-        default=None,
-        description="Set when this civex can't read the workflow (an older or "
-        "newer format, a mistake in it): the first problem, in one line. Such a "
-        "workflow is listed and opens as text so it can be fixed, but never runs.",
     )
 
 
@@ -2048,20 +2053,7 @@ class WorkflowTypesResponse(BaseModel):
     source: str
 
 
-class WorkflowDetailResponse(BaseModel):
-    name: str
-    description: str | None
-    steps: int
-    filename: str
-    stem: str
-    record_schema: str | None = None
-    inputs: dict[str, WorkflowInputResponse] | None = None
-    cant_read: str | None = Field(
-        default=None,
-        description="Set when this civex can't read the workflow (an older or "
-        "newer format, a mistake in it): the first problem, in one line. Such a "
-        "workflow is listed and opens as text so it can be fixed, but never runs.",
-    )
+class WorkflowDetailResponse(WorkflowBase):
     content: str  # raw YAML
     step_list: list[WorkflowStepResponse] = []
     triggers: dict[str, WorkflowTriggerResponse] | None = None
@@ -2070,11 +2062,6 @@ class WorkflowDetailResponse(BaseModel):
         description="Where this version can run: `hub` and/or `computers`.",
     )
     needs: dict | None = None
-    enabled: bool = Field(
-        True,
-        description="Whether its triggers start runs. Off, it runs only when "
-        "someone starts or tries it.",
-    )
     version: int | None = Field(
         None, description="On a host: the library version this is."
     )
