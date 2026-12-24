@@ -26,7 +26,7 @@ from civex.db.models import (
 from civex.domain.citation import Citation
 from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
 from civex.domain.dtos import ReleaseDTO
-from civex.repositories.local._ids import prefix_span
+from civex.repositories.local._ids import one_by_prefix
 
 _WRITABLE = frozenset(c.name for c in Release.__table__.columns) - {"id"}
 _CHUNK = 500
@@ -49,17 +49,8 @@ class LocalReleaseRepository:
         return _to_dto(row) if row is not None else None
 
     def get_by_prefix(self, prefix: str) -> ReleaseDTO | None:
-        """A release by id or the start of it (4 hex digits at least), when
-        exactly one matches."""
-        try:
-            return self.get(uuid.UUID(prefix))
-        except ValueError:
-            pass
-        span = prefix_span(prefix)
-        if span is None or len(prefix.replace("-", "")) < 4:
-            return None
-        rows = self._s.query(Release).filter(Release.id.between(*span)).limit(2).all()
-        return _to_dto(rows[0]) if len(rows) == 1 else None
+        row = one_by_prefix(self._s, Release, prefix)
+        return _to_dto(row) if row is not None else None
 
     def list_all(self) -> list[ReleaseDTO]:
         """Every release, newest first."""

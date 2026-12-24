@@ -1316,17 +1316,15 @@ class LocalRecordRepository:
         parent_record_id: uuid.UUID | None,
         key: dict[str, Any],
         exclude_id: uuid.UUID | None = None,
-        include_deleted: bool = False,
     ) -> RecordDTO | None:
-        """A record of the schema, in the same place (collection and parent),
-        holding exactly `key`'s values (field id -> scalar). Live ones only
-        unless `include_deleted`; `exclude_id` leaves out the record being
-        saved."""
+        """A live record of the schema, in the same place (collection and
+        parent), holding exactly `key`'s values (field id -> scalar).
+        `exclude_id` leaves out the record being saved."""
         q = self._s.query(Record).filter(
-            Record.dataset_id == dataset_id, Record.schema_id == schema_id
+            Record.dataset_id == dataset_id,
+            Record.schema_id == schema_id,
+            Record.deleted_at.is_(None),
         )
-        if not include_deleted:
-            q = q.filter(Record.deleted_at.is_(None))
         if parent_record_id is None:
             q = q.filter(Record.parent_record_id.is_(None))
         else:

@@ -70,6 +70,24 @@ def _asdict(value: Any) -> dict[str, Any]:
     return asdict(value)
 
 
+def _state(record: TransferRecord, now: datetime) -> dict[str, Any]:
+    """The columns that change as a transfer runs."""
+    return {
+        "status": record.status,
+        "plan": _asdict(record.plan) if record.plan else None,
+        "progress": _asdict(record.progress),
+        "failures": [_asdict(f) for f in record.failures],
+        "failures_total": record.failures_total,
+        "pause_reason": record.pause_reason,
+        "auto_resume": record.auto_resume,
+        "error": record.error,
+        "frozen": dict(record.frozen),
+        "started_at": record.started_at,
+        "finished_at": record.finished_at,
+        "updated_at": now,
+    }
+
+
 class LocalTransferRepository:
     """The saved account of each transfer. The caller commits."""
 
@@ -82,21 +100,10 @@ class LocalTransferRepository:
             StorageTransfer(
                 id=uuid.UUID(record.id),
                 kind=record.kind,
-                status=record.status,
                 spec=_asdict(record.spec),
-                plan=_asdict(record.plan) if record.plan else None,
-                progress=_asdict(record.progress),
-                failures=[_asdict(f) for f in record.failures],
-                failures_total=record.failures_total,
-                pause_reason=record.pause_reason,
-                auto_resume=record.auto_resume,
-                error=record.error,
                 control=record.control,
-                frozen=dict(record.frozen),
                 created_at=record.created_at or now,
-                started_at=record.started_at,
-                finished_at=record.finished_at,
-                updated_at=now,
+                **_state(record, now),
             )
         )
         self._s.flush()
@@ -173,20 +180,7 @@ class LocalTransferRepository:
         self._s.execute(
             update(StorageTransfer)
             .where(StorageTransfer.id == uuid.UUID(record.id))
-            .values(
-                status=record.status,
-                plan=_asdict(record.plan) if record.plan else None,
-                progress=_asdict(record.progress),
-                failures=[_asdict(f) for f in record.failures],
-                failures_total=record.failures_total,
-                pause_reason=record.pause_reason,
-                auto_resume=record.auto_resume,
-                error=record.error,
-                frozen=dict(record.frozen),
-                started_at=record.started_at,
-                finished_at=record.finished_at,
-                updated_at=datetime.now(timezone.utc),
-            )
+            .values(**_state(record, datetime.now(timezone.utc)))
         )
         self._s.flush()
         note_transfer(self._s)

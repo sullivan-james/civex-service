@@ -408,9 +408,25 @@ class LocalSyncRepository:
         time a download is refused again, up to `LACK_RETRY_MAX`). With
         `backoff` false (a look at what it holds, not a download that failed)
         a file already noted keeps its schedule."""
-        listed = sorted(set(shas))
         now = datetime.now(timezone.utc)
-        for page in chunks(listed, 500):
+        for row in self._lack_rows(shas):
+            if not backoff and row.misses > 0:
+                # Already noted and nothing to change: not rewritten (a pass
+                # over tens of thousands of files would otherwise update every
+                # row, every time, and bloat the table).
+                continue
+            row.asked_at = now
+            if row.damaged:  # the server answered: it just lacks it now
+                row.damaged = False
+                row.misses = 0
+            if backoff or row.misses == 0:
+                row.misses += 1
+                row.retry_at = now + lack_wait(row.misses)
+        self._s.flush()
+
+    def _lack_rows(self, shas: Iterable[str]) -> Iterator[ServerLack]:
+        """What is noted of each of these files: a new note for one with none."""
+        for page in chunks(sorted(set(shas)), 500):
             rows = {
                 r.sha256: r
                 for r in self._s.scalars(
@@ -422,43 +438,19 @@ class LocalSyncRepository:
                 if row is None:
                     row = ServerLack(sha256=sha, misses=0)
                     self._s.add(row)
-                elif not backoff and row.misses > 0:
-                    # Already noted and nothing to change: not rewritten (a
-                    # pass over tens of thousands of files would otherwise
-                    # update every row, every time, and bloat the table).
-                    continue
-                row.asked_at = now
-                if row.damaged:  # the server answered: it just lacks it now
-                    row.damaged = False
-                    row.misses = 0
-                if backoff or row.misses == 0:
-                    row.misses += 1
-                    row.retry_at = now + lack_wait(row.misses)
-        self._s.flush()
+                yield row
 
     def note_server_damaged(self, shas: Iterable[str]) -> None:
         """A download of these files came with content that does not hash to
         their name: noted as damaged (not missing), and not fetched again until
         later (`DAMAGED_WAITS`: an hour, six, then daily, a step each time it
         happens again), so the other files keep coming."""
-        listed = sorted(set(shas))
         now = datetime.now(timezone.utc)
-        for page in chunks(listed, _ID_CHUNK):
-            rows = {
-                r.sha256: r
-                for r in self._s.scalars(
-                    select(ServerLack).where(ServerLack.sha256.in_(page))
-                )
-            }
-            for sha in page:
-                row = rows.get(sha)
-                if row is None:
-                    row = ServerLack(sha256=sha, misses=0)
-                    self._s.add(row)
-                row.misses = (row.misses + 1) if row.damaged else 1
-                row.damaged = True
-                row.asked_at = now
-                row.retry_at = now + damaged_wait(row.misses)
+        for row in self._lack_rows(shas):
+            row.misses = (row.misses + 1) if row.damaged else 1
+            row.damaged = True
+            row.asked_at = now
+            row.retry_at = now + damaged_wait(row.misses)
         self._s.flush()
 
     def forget_lacks(self, shas: Iterable[str]) -> None:
@@ -1063,24 +1055,8 @@ class LocalSyncRepository:
         self._s.flush()
 
     def next_hub_seq(self) -> int:
-        """The next number, taken atomically: the counter is incremented in the
-        database, never read and written back, so two writers can't hand out the
-        same one. The new number comes back from the same statement (where the
-        database can say so), and the held row is told it, so taking one costs
-        one statement and expires nothing else the session holds."""
-        row = self._meta_row()
-        statement = (
-            update(SyncMeta)
-            .where(SyncMeta.id == 1)
-            .values(head_seq=SyncMeta.head_seq + 1)
-        )
-        if self._returning():
-            new = self._s.execute(statement.returning(SyncMeta.head_seq)).scalar_one()
-            set_committed_value(row, "head_seq", new)
-            return int(new)
-        self._s.execute(statement)
-        self._s.expire_all()
-        return self._meta_row().head_seq
+        """The next number (`reserve_hub_seqs`)."""
+        return self.reserve_hub_seqs(1)
 
     def _returning(self) -> bool:
         """Whether the database answers an UPDATE with the row (PostgreSQL, and
@@ -1493,8 +1469,12 @@ class LocalSyncRepository:
         return id in self._absent
 
     def reserve_hub_seqs(self, count: int) -> int:
-        """Take `count` consecutive numbers in one statement; the first is
-        returned. What `next_hub_seq` does, for a batch."""
+        """Take `count` consecutive numbers atomically; the first is returned.
+        The counter is moved on in the database, never read and written back,
+        so two writers can't hand out the same one. The new number comes back
+        from the same statement (where the database can say so), and the held
+        row is told it, so taking some costs one statement and expires nothing
+        else the session holds."""
         row = self._meta_row()
         statement = (
             update(SyncMeta)
@@ -3284,10 +3264,9 @@ class LocalSyncRepository:
         entry: SyncEntry,
         *,
         hub_seq: int | None,
-        state: str = "synced",
         apply_state: str = "applied",
     ) -> None:
-        self.insert_entries([(entry, hub_seq)], state, apply_state)
+        self.insert_entries([(entry, hub_seq)], "synced", apply_state)
 
     def held_things(self) -> set[tuple[str, uuid.UUID]]:
         """What `held_entries` are about."""

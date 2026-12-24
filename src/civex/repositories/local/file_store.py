@@ -437,17 +437,7 @@ class VolumeAwareFileObjectStore:
         )
 
         reasons: list[str] = []
-        for vol_name in candidates:
-            can, reason = self._can_write(vol_name, size)
-            if not can:
-                reasons.append(f"{vol_name}: {reason}")
-                continue
-
-            try:
-                tmp_path = self._scratch_path(vol_name)
-            except VolumeUnavailableError as e:
-                reasons.append(f"{vol_name}: {e}")
-                continue
+        for vol_name, tmp_path in self._writable(candidates, size, reasons):
             dest = self._object_path(sha256, vol_name)
             try:
                 # Written to a scratch file and renamed into place, same as
@@ -909,28 +899,9 @@ class VolumeAwareFileObjectStore:
         to, hashed as they come, then renamed into place, so each byte is
         written once. `volume` names the drive, else the collection's."""
         vol_name, tmp_path = self._open_scratch(size_hint, collection_id, volume)
-        hasher = hashlib.sha256()
-        size = 0
-        try:
-            with tmp_path.open("wb") as f:
-                for chunk in chunks:
-                    if not chunk:
-                        continue
-                    hasher.update(chunk)
-                    f.write(chunk)
-                    size += len(chunk)
-        except BaseException as e:
-            tmp_path.unlink(missing_ok=True)
-            if isinstance(e, OSError):
-                raise self._write_error(vol_name, e, size, streamed=True) from e
-            raise
+        sha256, size = self._receive(vol_name, tmp_path, chunks)
         return self._finalize(
-            vol_name,
-            tmp_path,
-            hasher.hexdigest(),
-            size,
-            original_filename,
-            collection_id,
+            vol_name, tmp_path, sha256, size, original_filename, collection_id
         )
 
     def put_path(
@@ -951,16 +922,7 @@ class VolumeAwareFileObjectStore:
         size = path.stat().st_size
         reasons: list[str] = []
         candidates = [volume] if volume else self._write_candidates(collection_id)
-        for vol_name in candidates:
-            can, reason = self._can_write(vol_name, size)
-            if not can:
-                reasons.append(f"{vol_name}: {reason}")
-                continue
-            try:
-                tmp_path = self._scratch_path(vol_name)
-            except VolumeUnavailableError as e:
-                reasons.append(f"{vol_name}: {e}")
-                continue
+        for vol_name, tmp_path in self._writable(candidates, size, reasons):
             hasher = hashlib.sha256()
             written = 0
             try:
@@ -1114,6 +1076,43 @@ class VolumeAwareFileObjectStore:
             ) from e
         return scratch_dir / f"{uuid.uuid4().hex}.part"
 
+    def _writable(
+        self, candidates: list[str], size: int, reasons: list[str]
+    ) -> Iterator[tuple[str, Path]]:
+        """Each of these volumes that can take `size` bytes, with a fresh
+        scratch path on it; why the others can't goes to `reasons`."""
+        for vol_name in candidates:
+            can, reason = self._can_write(vol_name, size)
+            if not can:
+                reasons.append(f"{vol_name}: {reason}")
+                continue
+            try:
+                tmp_path = self._scratch_path(vol_name)
+            except VolumeUnavailableError as e:
+                reasons.append(f"{vol_name}: {e}")
+                continue
+            yield vol_name, tmp_path
+
+    def _receive(
+        self, vol_name: str, tmp_path: Path, chunks: Iterable[bytes]
+    ) -> tuple[str, int]:
+        """Write `chunks` to a scratch file as they come: their hash and size.
+        Nothing is left of a write that fails."""
+        hasher = hashlib.sha256()
+        size = 0
+        try:
+            with tmp_path.open("wb") as f:
+                for chunk in chunks:
+                    hasher.update(chunk)
+                    f.write(chunk)
+                    size += len(chunk)
+        except BaseException as e:
+            tmp_path.unlink(missing_ok=True)
+            if isinstance(e, OSError):
+                raise self._write_error(vol_name, e, size, streamed=True) from e
+            raise
+        return hasher.hexdigest(), size
+
     def _open_scratch(
         self,
         size_hint: int | None,
@@ -1124,15 +1123,8 @@ class VolumeAwareFileObjectStore:
         the one `volume` named), plus a fresh scratch path on it."""
         reasons: list[str] = []
         candidates = [volume] if volume else self._write_candidates(collection_id)
-        for vol_name in candidates:
-            can, reason = self._can_write(vol_name, size_hint or 0)
-            if not can:
-                reasons.append(f"{vol_name}: {reason}")
-                continue
-            try:
-                return vol_name, self._scratch_path(vol_name)
-            except VolumeUnavailableError as e:
-                reasons.append(f"{vol_name}: {e}")
+        for found in self._writable(candidates, size_hint or 0, reasons):
+            return found
         raise self._all_volumes_full(size_hint, reasons, collection_id)
 
     @staticmethod
@@ -1204,16 +1196,9 @@ class VolumeAwareFileObjectStore:
         same = (before.st_dev, before.st_ino)
         size = before.st_size
         reasons: list[str] = []
-        for vol_name in self._write_candidates(None):
-            can, reason = self._can_write(vol_name, 0)
-            if not can:
-                reasons.append(f"{vol_name}: {reason}")
-                continue
-            try:
-                tmp_path = self._scratch_path(vol_name)
-            except VolumeUnavailableError as e:
-                reasons.append(f"{vol_name}: {e}")
-                continue
+        for vol_name, tmp_path in self._writable(
+            self._write_candidates(None), 0, reasons
+        ):
             how = "link"
             try:
                 try:
@@ -1290,16 +1275,9 @@ class VolumeAwareFileObjectStore:
         if self._existing_copy(sha256) is not None:
             return "present"
         vol_name, tmp_path = self._open_scratch(size_hint)
-        hasher = hashlib.sha256()
-        size = 0
+        got, size = self._receive(vol_name, tmp_path, chunks)
         try:
-            with tmp_path.open("wb") as f:
-                for chunk in chunks:
-                    if chunk:
-                        hasher.update(chunk)
-                        f.write(chunk)
-                        size += len(chunk)
-            if hasher.hexdigest() != sha256:
+            if got != sha256:
                 raise ValidationError(
                     f"The source's bytes for {sha256} are not that content; it was "
                     "not stored under that name"

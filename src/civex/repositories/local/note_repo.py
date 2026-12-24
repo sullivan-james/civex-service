@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from civex.db.models import RecordNote
 from civex.domain.dtos import NoteDTO
-from civex.repositories.local._ids import prefix_span
+from civex.repositories.local._ids import one_by_prefix
 
 
 class LocalNoteRepository:
@@ -23,22 +23,8 @@ class LocalNoteRepository:
         return _to_dto(row) if row is not None else None
 
     def get_by_prefix(self, prefix: str) -> NoteDTO | None:
-        """A note by its id or the start of it (at least 4 hex digits), when
-        exactly one matches."""
-        try:
-            return self.get(uuid.UUID(prefix))
-        except ValueError:
-            pass
-        span = prefix_span(prefix)
-        if span is None or len(prefix.replace("-", "")) < 4:
-            return None
-        rows = (
-            self._s.query(RecordNote)
-            .filter(RecordNote.id.between(*span))
-            .limit(2)
-            .all()
-        )
-        return _to_dto(rows[0]) if len(rows) == 1 else None
+        row = one_by_prefix(self._s, RecordNote, prefix)
+        return _to_dto(row) if row is not None else None
 
     def for_record(
         self, record_id: uuid.UUID, include_resolved: bool = True
