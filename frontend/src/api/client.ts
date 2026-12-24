@@ -146,6 +146,23 @@ export function url(
   return text.reduce((out, t, i) => out + escaped(parts[i - 1]) + t)
 }
 
+/** `?a=1&b=x`, or '' when nothing is asked: what is not set (or false, or
+ * empty) is left out, a list is its name once for each, a tree is JSON. */
+export function query(asked: object): string {
+  const out = new URLSearchParams()
+  for (const [name, value] of Object.entries(asked)) {
+    if (value === undefined || value === null || value === false) continue
+    if (value === '') continue
+    if (Array.isArray(value)) for (const v of value) out.append(name, v)
+    else
+      out.set(
+        name,
+        typeof value === 'object' ? JSON.stringify(value) : String(value),
+      )
+  }
+  return out.size ? `?${out}` : ''
+}
+
 export const api = {
   get: <T>(path: string, headers?: Record<string, string>) =>
     request<T>(path, headers ? { headers } : undefined),

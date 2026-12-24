@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/utils'
 import { logHref } from '../../api/logs'
 import { RefreshCw } from '../../components/ui/icons'
 import type { BackgroundTask } from '../../utils/backgroundTasks'
@@ -19,127 +20,94 @@ export function useSyncTasks(): BackgroundTask[] {
   const details = { label: 'Details', to: DETAILS }
   // What the server wrote about it, warnings and errors only.
   const viewLog = { label: 'View log', to: logHref('project', 'warning') }
+  const task = (said: Partial<BackgroundTask> & { title: string }) => [
+    {
+      id: 'sync',
+      tone: 'info' as const,
+      icon: RefreshCw,
+      actions: [details],
+      ...said,
+    },
+  ]
 
   if (data.progress) {
     const text = describeSyncProgress(data.progress)
-    return [
-      {
-        id: 'sync',
-        tone: 'info',
-        icon: RefreshCw,
-        spinning: true,
-        title: text.title,
-        progress:
-          text.fraction != null
-            ? { fraction: text.fraction, label: text.title, count: text.count }
-            : undefined,
-        // Without a bar (how many isn't known yet), the count says how far.
-        detail: text.fraction != null ? undefined : text.detail,
-        actions: [details],
-      },
-    ]
+    return task({
+      spinning: true,
+      title: text.title,
+      progress:
+        text.fraction != null
+          ? { fraction: text.fraction, label: text.title, count: text.count }
+          : undefined,
+      // Without a bar (how many isn't known yet), the count says how far.
+      detail: text.fraction != null ? undefined : text.detail,
+    })
   }
 
   if (data.connecting)
-    return [
-      {
-        id: 'sync',
-        tone: 'info',
-        icon: RefreshCw,
-        spinning: true,
-        title: 'Connecting to the server…',
-        actions: [details],
-      },
-    ]
+    return task({ spinning: true, title: 'Connecting to the server…' })
 
   if (data.connect_error)
-    return [
-      {
-        id: 'sync',
-        tone: 'attention',
-        icon: RefreshCw,
-        title: 'Could not connect',
-        detail: data.connect_error,
-        actions: [details, viewLog],
-      },
-    ]
+    return task({
+      tone: 'attention',
+      title: 'Could not connect',
+      detail: data.connect_error,
+      actions: [details, viewLog],
+    })
 
   if (data.running)
-    return [
-      {
-        id: 'sync',
-        tone: 'info',
-        icon: RefreshCw,
-        spinning: true,
-        title: 'Syncing…',
-        detail: toSend(data.pending),
-        actions: [details],
-      },
-    ]
+    return task({
+      spinning: true,
+      title: 'Syncing…',
+      detail: toSend(data.pending),
+    })
 
   if (data.last_error)
-    return [
-      {
-        id: 'sync',
-        tone: 'attention',
-        icon: RefreshCw,
-        title: 'Could not sync',
-        detail: data.last_error,
-        note: notSent(data.pending),
-        actions: [
-          {
-            label: 'Try now',
-            disabled: syncNow.isPending,
-            onClick: () => syncNow.mutate(),
-          },
-          details,
-          viewLog,
-        ],
-      },
-    ]
+    return task({
+      tone: 'attention',
+      title: 'Could not sync',
+      detail: data.last_error,
+      note: notSent(data.pending),
+      actions: [
+        {
+          label: 'Try now',
+          disabled: syncNow.isPending,
+          onClick: () => syncNow.mutate(),
+        },
+        details,
+        viewLog,
+      ],
+    })
 
   // The server will stop accepting this civex at its next update: said
   // before it happens, so nobody is cut off without warning.
   if (data.last_result?.notice)
-    return [
-      {
-        id: 'sync',
-        tone: 'attention',
-        icon: RefreshCw,
-        title: 'Update civex soon',
-        detail: data.last_result.notice,
-        actions: [details],
-      },
-    ]
+    return task({
+      tone: 'attention',
+      title: 'Update civex soon',
+      detail: data.last_result.notice,
+    })
 
   if (data.open_conflicts > 0)
-    return [
-      {
-        id: 'sync',
-        tone: 'attention',
-        icon: RefreshCw,
-        title: `${data.open_conflicts} change${
-          data.open_conflicts === 1 ? ' was' : 's were'
-        } not taken as made`,
-        actions: [{ label: 'Review', to: REVIEW }],
-      },
-    ]
+    return task({
+      tone: 'attention',
+      title: `${data.open_conflicts} change${
+        data.open_conflicts === 1 ? ' was' : 's were'
+      } not taken as made`,
+      actions: [{ label: 'Review', to: REVIEW }],
+    })
 
   return []
 }
 
-function plural(n: number, what: string): string {
-  return `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
-}
-
 /** What is still to go up, while a sync runs. */
 function toSend(changes: number): string | undefined {
-  return changes > 0 ? `${plural(changes, 'change')} to send` : undefined
+  return changes > 0 ? `${countOf(changes, 'change')} to send` : undefined
 }
 
 /** What is saved here but not on the server, when syncing failed. */
 function notSent(changes: number): string | undefined {
   return changes > 0
-    ? `${plural(changes, 'change')} saved here, not yet sent`
+    ? `${countOf(changes, 'change')} saved here, not yet sent`
     : undefined
 }

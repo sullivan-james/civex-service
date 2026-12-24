@@ -1,4 +1,4 @@
-import { api, url } from './client'
+import { api, url, query } from './client'
 import { progressHeaders } from './fileAccess'
 
 export type RestoreKind = 'record' | 'collection' | 'schema' | 'field'
@@ -80,13 +80,8 @@ function pathOf({ kind, ref, schema }: RestoreTarget): string {
   return `${PATHS[kind]}/${encodeURIComponent(ref)}`
 }
 
-function restoreQuery({ onlyThis, withParents }: RestoreTarget): string {
-  const qs = new URLSearchParams()
-  if (onlyThis) qs.set('only_this', 'true')
-  if (withParents) qs.set('with_parents', 'true')
-  const text = qs.toString()
-  return text ? `?${text}` : ''
-}
+const restoreQuery = ({ onlyThis, withParents }: RestoreTarget) =>
+  query({ only_this: onlyThis, with_parents: withParents })
 
 export const restoreApi = {
   plan: (target: RestoreTarget) =>

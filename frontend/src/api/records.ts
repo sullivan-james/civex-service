@@ -1,4 +1,4 @@
-import { api, url } from './client'
+import { api, url, query } from './client'
 import { putToCivex, type UploadInfo } from './put'
 import { progressHeaders } from './fileAccess'
 import type { Field } from './schemas'
@@ -537,7 +537,7 @@ export const recordsApi = {
     signal?: AbortSignal,
   ): Promise<CivexRecord> =>
     putToCivex(
-      `/records/${encodeURIComponent(id)}/files/${encodeURIComponent(field)}?${new URLSearchParams({ name: file.name, size: String(file.size) })}`,
+      `/records/${encodeURIComponent(id)}/files/${encodeURIComponent(field)}${query({ name: file.name, size: file.size })}`,
       file,
       file.size,
       onProgress,
@@ -648,20 +648,18 @@ export const recordsApi = {
     limit = 20,
     reachableFrom?: string,
   ) => {
-    const qs = new URLSearchParams({ schema: schemaName })
-    if (search) qs.set('search', search)
-    if (reachableFrom) qs.set('reachable_from', reachableFrom)
-    qs.set('limit', String(limit))
-    return api.get<CivexRecord[]>(`/records?${qs}`)
+    return api.get<CivexRecord[]>(
+      `/records${query({ schema: schemaName, search, reachable_from: reachableFrom, limit })}`,
+    )
   },
 
   /** Records of any schema matching `q`, best match first. Every
    * collection unless `collection` narrows it; each result carries its
    * collection's name. */
   search: (q: string, limit = 20, collection?: string) => {
-    const qs = new URLSearchParams({ q, limit: String(limit) })
-    if (collection) qs.set('collection', collection)
-    return api.get<CivexRecord[]>(`/records/search?${qs}`)
+    return api.get<CivexRecord[]>(
+      `/records/search${query({ q, limit, collection })}`,
+    )
   },
 
   restore: (id: string, progressId?: string) =>

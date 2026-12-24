@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, query } from './client'
 
 /** A column of the spreadsheet, as the server first reads it. */
 export interface ImportColumn {
@@ -73,13 +73,16 @@ export const importsApi = {
     /** Text files: split on all of these; detected when none. */
     delimiters?: string[],
     merge?: boolean,
-  ) => {
-    const q = new URLSearchParams({ sha256, filename })
-    if (sheet) q.set('sheet', sheet)
-    for (const d of delimiters ?? []) q.append('delimiters', d)
-    if (merge !== undefined) q.set('merge', String(merge))
-    return api.get<ImportSheet>(`/import/inspect?${q}`)
-  },
+  ) =>
+    api.get<ImportSheet>(
+      `/import/inspect${query({
+        sha256,
+        filename,
+        sheet,
+        delimiters,
+        merge: merge === undefined ? undefined : String(merge),
+      })}`,
+    ),
   /** A part of the file: `check` keeps nothing and says what saving would do.
    * `batch` puts the changes of every part in one event of history. */
   run: (

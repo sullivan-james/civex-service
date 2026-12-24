@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/utils'
 import { Download, Upload } from '../../components/ui/icons'
 import type { FilesWaiting, RemoteStatus } from '../../api/remote'
 import type { BackgroundTask } from '../../utils/backgroundTasks'
@@ -80,8 +81,8 @@ type Action = { disabled: boolean; onClick: () => void }
 
 export function serverFilesTasks(
   data: RemoteStatus,
-  send: { disabled: boolean; onClick: () => void },
-  keepAll?: { disabled: boolean; onClick: () => void; bytes?: number },
+  send: Action,
+  keepAll?: Action & { bytes?: number },
   /** What a drive is called, from its key. */
   name: (key: string) => string = (key) => key,
   /** Stop all (cancels what is queued), and fetching cancelled downloads. */
@@ -118,7 +119,7 @@ export function serverFilesTasks(
       id: 'server-files',
       tone: canGo ? 'info' : 'attention',
       icon: Upload,
-      title: `${plural(data.files_to_send, 'file')} to send to the server`,
+      title: `${countOf(data.files_to_send, 'file')} to send to the server`,
       detail: waiting
         ? whyWaiting(waiting, name)
         : 'Other computers can’t open them yet. They go up in the background.',
@@ -135,7 +136,7 @@ export function serverFilesTasks(
       id: 'server-files-cancelled-up',
       tone: 'info',
       icon: Upload,
-      title: `${plural(cancelledUp, 'upload')} cancelled`,
+      title: `${countOf(cancelledUp, 'upload')} cancelled`,
       actions: [{ label: 'Send them', ...moves.sendCancelled }],
     })
   const cancelledDown = data.files_cancelled_down ?? 0
@@ -144,7 +145,7 @@ export function serverFilesTasks(
       id: 'server-files-cancelled-down',
       tone: 'info',
       icon: Download,
-      title: `${plural(cancelledDown, 'download')} cancelled`,
+      title: `${countOf(cancelledDown, 'download')} cancelled`,
       actions: [{ label: 'Fetch them', ...moves.fetch }],
     })
 
@@ -154,7 +155,7 @@ export function serverFilesTasks(
       id: 'server-files-staying',
       tone: 'info',
       icon: Upload,
-      title: `${plural(staying, 'file')} ${staying === 1 ? 'stays' : 'stay'} on this computer`,
+      title: `${countOf(staying, 'file')} ${staying === 1 ? 'stays' : 'stay'} on this computer`,
       detail: `${notTaken(waiting?.staying_kinds ?? [])}.`,
     })
 
@@ -164,7 +165,7 @@ export function serverFilesTasks(
       id: 'server-files-arriving',
       tone: 'info',
       icon: Upload,
-      title: `${plural(arriving, 'file')} ${arriving === 1 ? 'isn’t' : 'aren’t'} on the server yet`,
+      title: `${countOf(arriving, 'file')} ${arriving === 1 ? 'isn’t' : 'aren’t'} on the server yet`,
       detail: `The device that added ${arriving === 1 ? 'it hasn’t uploaded it' : 'them hasn’t uploaded them'}.`,
       actions: [{ label: 'See which', to: MISSING }],
     })
@@ -174,7 +175,7 @@ export function serverFilesTasks(
       id: 'server-files-lacked',
       tone: 'attention',
       icon: Upload,
-      title: `${plural(lacked, 'file')} missing`,
+      title: `${countOf(lacked, 'file')} missing`,
       detail: `The device that added ${lacked === 1 ? 'it' : 'them'} never uploaded ${lacked === 1 ? 'it' : 'them'}.`,
       actions: [{ label: 'See which', to: MISSING }],
     })
@@ -196,7 +197,7 @@ export function serverFilesTasks(
       title: 'Files download when opened',
       actions: [
         {
-          label: `Download all files (${plural(notHere, 'file')}${size})`,
+          label: `Download all files (${countOf(notHere, 'file')}${size})`,
           variant: 'primary',
           disabled: keepAll.disabled,
           onClick: keepAll.onClick,
@@ -215,16 +216,12 @@ export function whyWaiting(
 ): string {
   const parts: string[] = []
   if (w.ready > 0)
-    parts.push(`${plural(w.ready, 'file')} will go up in the background.`)
+    parts.push(`${countOf(w.ready, 'file')} will go up in the background.`)
   for (const d of w.offline)
     parts.push(
-      `${plural(d.files, 'file')} ${d.files === 1 ? 'is' : 'are'} on the drive “${name(d.volume)}”, which can’t be read${d.reason ? ` (${d.reason})` : ''}; ${d.files === 1 ? 'it goes' : 'they go'} once it is plugged in.`,
+      `${countOf(d.files, 'file')} ${d.files === 1 ? 'is' : 'are'} on the drive “${name(d.volume)}”, which can’t be read${d.reason ? ` (${d.reason})` : ''}; ${d.files === 1 ? 'it goes' : 'they go'} once it is plugged in.`,
     )
   return parts.join(' ')
-}
-
-function plural(n: number, what: string): string {
-  return `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
 }
 
 /** Why files stay on this computer, as the server says it: "This repo

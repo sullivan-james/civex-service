@@ -1,6 +1,6 @@
 import type { AuditChange } from './audit'
 import type { Citation } from './citation'
-import { api, url } from './client'
+import { api, url, query } from './client'
 import {
   progressHeaders,
   type FileExportResult,
@@ -120,26 +120,6 @@ export interface ReleaseOmitted {
 export interface KindTotals {
   files: number
   bytes: number
-}
-
-/** `POST /releases/plan`: what a release would hold, after the rules. */
-export interface ReleasePlanResult {
-  records: number
-  files: number
-  file_bytes: number
-  omitted_files: number
-  omitted_bytes: number
-  omitted_by_kind: Record<string, KindTotals>
-  omitted_by_reason: Record<string, number>
-  kept_by_kind: Record<string, KindTotals>
-  fit: {
-    fits: boolean
-    bytes: number
-    over_bytes: number
-    largest_file_too_big: boolean
-    drop: { kind: string; files: number; bytes: number; accept: string }[]
-    enough: boolean
-  } | null
 }
 
 export interface ReleaseMetadata {
@@ -299,14 +279,8 @@ export const releasesApi = {
     limit: number,
     collection?: string,
   ) => {
-    const q = new URLSearchParams({
-      kind,
-      offset: String(offset),
-      limit: String(limit),
-    })
-    if (collection) q.set('collection', collection)
     return api.get<{ total: number; items: ComparedRecord[] }>(
-      `${at(name)}/compare/records?${q}`,
+      `${at(name)}/compare/records${query({ kind, offset, limit, collection })}`,
     )
   },
   recordDifferences: (name: string, id: string) =>

@@ -1,4 +1,4 @@
-import { api, request, url } from './client'
+import { api, request, url, query } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
 import type { SaveStage } from './saveStage'
@@ -123,14 +123,6 @@ export interface RunNote {
   message: string
   /** The record it is about, when the step named one. */
   record: string | null
-}
-
-/** A note with the run it came from, as listed for one record. */
-export interface RecordRunWarning extends RunNote {
-  job_id: string
-  workflow_name: string
-  status: string
-  finished_at: string | null
 }
 
 export interface WorkflowJob {
@@ -264,9 +256,7 @@ export const workflowsApi = {
       base_version: baseVersion ?? null,
     }),
   delete: (stem: string, force = false) =>
-    api.delete<void>(
-      `/workflows/${encodeURIComponent(stem)}${force ? '?force=true' : ''}`,
-    ),
+    api.delete<void>(url`/workflows/${stem}` + query({ force })),
   /** One run of a workflow per record (or per batch), in one request: for
    * the ticked records, or every record a list's query shows. */
   /** `values`: what it asks for when started, by name (left out: defaults). */
@@ -671,14 +661,6 @@ export interface RunQuery {
   filter?: FilterTreeWire | null
 }
 
-function setRunQuery(p: URLSearchParams, q?: RunQuery) {
-  if (q?.workflow) p.set('workflow', q.workflow)
-  if (q?.trigger) p.set('trigger', q.trigger)
-  if (q?.search) p.set('search', q.search)
-  if (q?.sort) p.set('sort', q.sort)
-  if (q?.filter) p.set('filter', JSON.stringify(q.filter))
-}
-
 /** Which runs a bulk action covers: those ticked, or every run the list
  * shows for a filter and search (`every` when nothing narrows it). */
 export type RunPick =
@@ -1052,8 +1034,7 @@ export const runsApi = {
   /** Save, or drop, what a run waiting for review holds. */
   approve: (id: string) => api.post<RunRow>(url`/runs/${id}/approve`, {}),
   reject: (id: string) => api.post<RunRow>(url`/runs/${id}/reject`, {}),
-  list: (workflow?: string) =>
-    api.get<RunRow[]>(`/runs${workflow ? url`?workflow=${workflow}` : ''}`),
+  list: (workflow?: string) => api.get<RunRow[]>(`/runs${query({ workflow })}`),
   changes: (id: string) => api.get<RunChanges>(url`/runs/${id}/changes`),
   /** A run's records, a page at a time. */
   records: (
@@ -1066,12 +1047,7 @@ export const runsApi = {
       changed?: boolean
     } = {},
   ) => {
-    const p = new URLSearchParams()
-    for (const [k, v] of Object.entries(q))
-      if (v !== undefined && v !== '') p.set(k, String(v))
-    return api.get<RunRecords>(
-      `/runs/${encodeURIComponent(id)}/records${p.size ? `?${p}` : ''}`,
-    )
+    return api.get<RunRecords>(url`/runs/${id}/records` + query(q))
   },
   /** One step's inputs and outputs (on many records: `record`'s, else a
    * failed one's, else the first). */
@@ -1084,11 +1060,7 @@ export const runsApi = {
         /** Too big to keep: only the names of what it took in and gave. */
         names_only?: boolean
       }
-    >(
-      `/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}${
-        record ? url`?record=${record}` : ''
-      }`,
-    ),
+    >(url`/runs/${id}/steps/${step}` + query({ record })),
   planUndo: (id: string, force = false) =>
     api.get<BatchRevert>(`/runs/${encodeURIComponent(id)}/undo?force=${force}`),
   undo: (id: string, force = false) =>
@@ -1102,32 +1074,32 @@ export const jobsApi = {
     offset?: number,
     limit?: number,
     affectedRecordId?: string,
-    query?: RunQuery,
-  ) => {
-    const p = new URLSearchParams()
-    if (status) p.set('status', status)
-    if (recordId) p.set('record_id', recordId)
-    if (affectedRecordId) p.set('affected_record_id', affectedRecordId)
-    setRunQuery(p, query)
-    if (offset !== undefined) p.set('offset', String(offset))
-    if (limit !== undefined) p.set('limit', String(limit))
-    const qs = p.toString()
-    return api.get<WorkflowJob[]>(`/jobs${qs ? `?${qs}` : ''}`)
-  },
+    asked?: RunQuery,
+  ) =>
+    api.get<WorkflowJob[]>(
+      `/jobs${query({
+        status,
+        record_id: recordId,
+        affected_record_id: affectedRecordId,
+        ...asked,
+        offset,
+        limit,
+      })}`,
+    ),
   count: (
     status?: string,
     recordId?: string,
     affectedRecordId?: string,
-    query?: RunQuery,
-  ) => {
-    const p = new URLSearchParams()
-    if (status) p.set('status', status)
-    if (recordId) p.set('record_id', recordId)
-    if (affectedRecordId) p.set('affected_record_id', affectedRecordId)
-    setRunQuery(p, query)
-    const qs = p.toString()
-    return api.get<{ total: number }>(`/jobs/count${qs ? `?${qs}` : ''}`)
-  },
+    asked?: RunQuery,
+  ) =>
+    api.get<{ total: number }>(
+      `/jobs/count${query({
+        status,
+        record_id: recordId,
+        affected_record_id: affectedRecordId,
+        ...asked,
+      })}`,
+    ),
   rerun: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/rerun`, {}),
   cancel: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/cancel`, {}),
   /** Repeat several runs in one request. */
@@ -1137,9 +1109,7 @@ export const jobsApi = {
     api.post<DeleteRunsResult>('/jobs/delete', which),
   filterFields: () => api.get<RunFilterField[]>('/jobs/filter-fields'),
   failureGroups: (filter?: FilterTreeWire | null) =>
-    api.get<FailureGroup[]>(
-      `/jobs/failure-groups${filter ? url`?filter=${JSON.stringify(filter)}` : ''}`,
-    ),
+    api.get<FailureGroup[]>(`/jobs/failure-groups${query({ filter })}`),
   drain: () => api.post<{ status: string }>('/jobs/drain', {}),
 }
 

@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, query } from './client'
 import { apiUrl } from '../utils/host'
 import { progressHeaders } from './fileAccess'
 
@@ -41,22 +41,20 @@ export interface BundleOptions {
   collections?: string[]
 }
 
-function query(options: BundleOptions): string {
-  const params = new URLSearchParams()
-  if (!options.files) params.set('files', 'false')
-  for (const c of options.collections ?? []) params.append('collection', c)
-  const s = params.toString()
-  return s ? `?${s}` : ''
-}
+const which = (options: BundleOptions) =>
+  query({
+    files: options.files ? undefined : 'false',
+    collection: options.collections,
+  })
 
 export const bundleApi = {
   plan: (options: BundleOptions) =>
-    api.get<BundlePlan>(`/bundle/plan${query(options)}`),
+    api.get<BundlePlan>(`/bundle/plan${which(options)}`),
 
   /** Starts the browser download of the bundle. */
   download(options: BundleOptions): void {
     const a = document.createElement('a')
-    a.href = apiUrl(`/bundle${query(options)}`)
+    a.href = apiUrl(`/bundle${which(options)}`)
     a.download = 'civex-bundle.civex.zip'
     a.click()
   },

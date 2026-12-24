@@ -18,12 +18,6 @@ export interface Note {
   replies: Note[]
 }
 
-export interface OpenNotes {
-  /** Open threads (a note and its replies count once). */
-  notes: number
-  records: number
-}
-
 export const notesApi = {
   /** A record's threads, oldest first, each with its replies. */
   notes: (recordId: string) => api.get<Note[]>(url`/records/${recordId}/notes`),

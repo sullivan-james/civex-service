@@ -19,11 +19,6 @@ export interface View {
 
 export type FilesLayout = 'tree' | 'grouped' | 'flat'
 
-export interface ViewPreview {
-  rows: Record<string, unknown>[]
-  total: number
-}
-
 export interface CreateViewBody {
   name: string
   columns?: string[]
@@ -39,14 +34,6 @@ export interface UpdateViewBody {
   sort?: ViewSortEntry[]
   files_layout?: FilesLayout
   /** null makes an analysis a plain saved filter again. */
-}
-
-export interface PreviewViewBody {
-  columns?: string[]
-  filter_tree?: FilterTreeWire | null
-  sort?: ViewSortEntry[]
-  limit?: number
-  offset?: number
 }
 
 export const viewsApi = {

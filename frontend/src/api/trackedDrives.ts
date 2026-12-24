@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, query } from './client'
 import type { ImportJob } from './fileImports'
 
 /** A folder of a tracked drive and its fingerprinted files. */
@@ -82,13 +82,7 @@ export const trackedDrivesApi = {
   files: (
     key: string,
     opts: { state?: TrackedFile['state'][]; after?: string; limit?: number },
-  ) => {
-    const q = new URLSearchParams()
-    for (const s of opts.state ?? []) q.append('state', s)
-    if (opts.after) q.set('after', opts.after)
-    if (opts.limit) q.set('limit', String(opts.limit))
-    return api.get<TrackedFile[]>(`${one(key)}/files?${q.toString()}`)
-  },
+  ) => api.get<TrackedFile[]>(`${one(key)}/files${query(opts)}`),
   check: (key: string) =>
     api.post<ImportJob<CheckReport>>(`${one(key)}/check`, {}),
   candidates: (key: string) =>
