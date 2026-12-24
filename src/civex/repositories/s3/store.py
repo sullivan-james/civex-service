@@ -267,11 +267,14 @@ def _is_missing(error: Exception) -> bool:
     return _error_code(error) in ("404", "NoSuchKey", "NotFound")
 
 
-def _part_size(size: int, least: int | None = None) -> int:
-    """The part size of a multipart upload of `size` bytes: whole MiB, and
-    few enough parts for the bucket."""
-    part_size = max(least or PART_SIZE, math.ceil(size / MAX_PARTS))
-    return math.ceil(part_size / (1024**2)) * 1024**2
+def _part_size(size: int) -> int:
+    """The part size of a multipart upload of `size` bytes."""
+    return _in_parts(size, PART_SIZE)
+
+
+def _in_parts(size: int, least: int) -> int:
+    """Parts of at least `least`: whole MiB, and few enough for the bucket."""
+    return math.ceil(max(least, math.ceil(size / MAX_PARTS)) / 1024**2) * 1024**2
 
 
 def _read_exactly(reader: BinaryIO, size: int) -> bytes:
@@ -857,7 +860,7 @@ class S3ObjectStore:
     def _copy_in_parts(
         self, bucket: str, key: str, origin: dict[str, str], size: int
     ) -> None:
-        part_size = _part_size(size, COPY_PART_SIZE)
+        part_size = _in_parts(size, COPY_PART_SIZE)
         with self._multipart(bucket, key) as part:
             for start in range(0, size, part_size):
                 end = min(start + part_size, size) - 1

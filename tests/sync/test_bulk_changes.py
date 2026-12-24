@@ -473,11 +473,11 @@ def test_a_run_the_database_refuses_is_settled_on_its_own(
     real = pair[0].sync_repo.insert_entries
     failed = []
 
-    def refuse(rows):
+    def refuse(*args):
         if not failed:
             failed.append(1)
             raise ValueError("refused")
-        return real(rows)
+        return real(*args)
 
     monkeypatch.setattr(pair[0].sync_repo, "insert_entries", refuse)
     answers = both(pair, [batch])

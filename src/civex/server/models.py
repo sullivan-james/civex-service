@@ -210,7 +210,7 @@ class SchemaResponse(FromDTO):
             "whose values no two records may share, within the same parent "
             "record (or the same collection, for a top-level record)."
         ),
-        validation_alias=AliasChoices("unique_keys", "unique_key_names"),
+        validation_alias=AliasChoices("unique_key_names", "unique_keys"),
     )
     charts: list[ChartModel] = Field(
         default_factory=list,
