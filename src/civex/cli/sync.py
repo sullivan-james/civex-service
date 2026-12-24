@@ -1057,7 +1057,7 @@ def _clone_release(
             if made:
                 shutil.rmtree(target, ignore_errors=True)
             if isinstance(e, (BundleError, CivexError)):
-                fail(escape(str(e)))
+                fail(str(e))
             raise
     if not writable:
         os.chdir(target)
@@ -1202,7 +1202,7 @@ def cancel(
             console.print(f"Cancelled {change.changed} transfer(s).")
             _unknown(change.unknown, "no record here cites")
     except ValueError as e:
-        fail(escape(str(e)))
+        fail(str(e))
 
 
 def _lifted(change: HoldChange) -> None:

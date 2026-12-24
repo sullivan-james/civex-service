@@ -160,6 +160,7 @@ def _start(spec: TransferSpec, dry_run: bool) -> None:
         f"Queued {record.id[:8]}. Ctrl+C pauses; resume with "
         f"`civex store transfers resume {record.id[:8]}`."
     )
+    ctx.close()
     _run_queue(record.id)
 
 
@@ -200,6 +201,7 @@ def move(
     if collection:
         ctx = get_ctx()
         ids = [str(ctx.collection_svc.get(n).id) for n in collection]
+        ctx.close()
     spec = TransferSpec(
         kind=KIND_DRAIN if off else KIND_CONSOLIDATE,
         targets=list(to),

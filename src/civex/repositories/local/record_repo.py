@@ -6,7 +6,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from collections.abc import Callable, Collection
-from typing import Any
+from typing import Iterator, Any
 
 from sqlalchemy import (
     and_,
@@ -318,10 +318,8 @@ def _bulk_size(session: Session) -> int:
     return _BULK_CHUNK
 
 
-def _bulkchunks(session: Session, ids: list[uuid.UUID], _CHUNK):
-    size = _bulk_size(session)
-    for part in chunks(ids, size):
-        yield part
+def _bulk_chunks(session: Session, ids: list[uuid.UUID]) -> Iterator[list[uuid.UUID]]:
+    return chunks(ids, _bulk_size(session))
 
 
 # The most a caller limited to some collections is counted to on PostgreSQL
@@ -1686,7 +1684,7 @@ class LocalRecordRepository:
         of the ids are done."""
         out: list[RestoreRow] = []
         done = 0
-        for chunk in _bulkchunks(self._s, list(dict.fromkeys(ids)), _CHUNK):
+        for chunk in _bulk_chunks(self._s, list(dict.fromkeys(ids))):
             q = select(*_RESTORE_COLUMNS).where(Record.id.in_(chunk))
             if deleted_only:
                 q = q.where(Record.deleted_at.is_not(None))
@@ -1701,7 +1699,7 @@ class LocalRecordRepository:
         columns, a statement per chunk."""
         return {
             rid: parent
-            for chunk in _bulkchunks(self._s, list(dict.fromkeys(ids)), _CHUNK)
+            for chunk in _bulk_chunks(self._s, list(dict.fromkeys(ids)))
             for rid, parent in self._s.execute(
                 select(Record.id, Record.parent_record_id).where(Record.id.in_(chunk))
             )
@@ -1712,7 +1710,7 @@ class LocalRecordRepository:
         one): two columns, a statement per chunk."""
         return {
             rid: at
-            for chunk in _bulkchunks(self._s, list(dict.fromkeys(ids)), _CHUNK)
+            for chunk in _bulk_chunks(self._s, list(dict.fromkeys(ids)))
             for rid, at in self._s.execute(
                 select(Record.id, Record.deleted_at).where(Record.id.in_(chunk))
             )
@@ -1728,7 +1726,7 @@ class LocalRecordRepository:
         hears how many of the parents are done."""
         above = aliased(Record)
         total = done = 0
-        for chunk in _bulkchunks(self._s, parent_ids, _CHUNK):
+        for chunk in _bulk_chunks(self._s, parent_ids):
             total += (
                 self._s.scalar(
                     select(func.count(Record.id))
@@ -1753,7 +1751,7 @@ class LocalRecordRepository:
         with them: deleted, with the very stamp the parent carries."""
         above = aliased(Record)
         out: list[tuple[uuid.UUID, uuid.UUID]] = []
-        for chunk in _bulkchunks(self._s, parent_ids, _CHUNK):
+        for chunk in _bulk_chunks(self._s, parent_ids):
             q = (
                 select(Record.id, Record.parent_record_id)
                 .join(above, above.id == Record.parent_record_id)
@@ -1771,7 +1769,7 @@ class LocalRecordRepository:
         statement restored (the mirror of `delete_many`: a record someone else
         restored first is not returned, so it is not put in history twice)."""
         won: set[uuid.UUID] = set()
-        for chunk in _bulkchunks(self._s, ids, _CHUNK):
+        for chunk in _bulk_chunks(self._s, ids):
             won |= self._changed(
                 chunk, Record.deleted_at.is_not(None), {"deleted_at": None}
             )

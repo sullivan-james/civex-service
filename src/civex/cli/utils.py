@@ -20,8 +20,8 @@ if TYPE_CHECKING:
 
 
 def fail(message: str) -> NoReturn:
-    """End the command, saying why. `message` is Rich markup."""
-    console.print(f"[error]{message}[/error]")
+    """End the command, saying why, as written: brackets in it are not markup."""
+    console.print(f"[error]{escape(message)}[/error]")
     raise typer.Exit(1)
 
 

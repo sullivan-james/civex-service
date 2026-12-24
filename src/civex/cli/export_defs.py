@@ -92,7 +92,7 @@ def _tables(
         try:
             value = json.loads(tables_json)
         except ValueError as e:
-            fail(f"--tables-json is not valid JSON: {escape(str(e))}")
+            fail(f"--tables-json is not valid JSON: {str(e)}")
         if not isinstance(value, list) or not all(isinstance(t, dict) for t in value):
             fail("--tables-json must be a JSON list of objects.")
         return value
@@ -138,7 +138,7 @@ def _filter(text: Optional[str]) -> dict[str, Any] | None:
     try:
         value = json.loads(text)
     except ValueError as e:
-        fail(f"--filter is not valid JSON: {escape(str(e))}")
+        fail(f"--filter is not valid JSON: {str(e)}")
     if not isinstance(value, dict):
         fail("--filter must be a JSON filter tree (an object).")
     return value

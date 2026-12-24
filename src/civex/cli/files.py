@@ -91,7 +91,7 @@ def _files_selection(
         ctx = get_ctx()
         selection = ctx.view_svc.file_selection(schema_name, view_name)
         if selection is None:
-            fail(f"The view '{escape(view)}' has no file columns.")
+            fail(f"The view '{view}' has no file columns.")
         selection.query.collection = collection
         selection.query.within = under
         if layout:
@@ -260,10 +260,10 @@ def _missing_picked(pool: list[str], pick: str | None) -> list[str]:
         return pool
     found = [s for s in pool if pick and s.startswith(pick)]
     if not found:
-        fail(f"No such missing file: '{escape(pick or '')}'.")
+        fail(f"No such missing file: '{pick or ''}'.")
     if len(found) > 1:
         fail(
-            f"'{escape(pick or '')}' starts {len(found)} missing files: "
+            f"'{pick or ''}' starts {len(found)} missing files: "
             "give more of the hash, or `all`."
         )
     return found
@@ -547,7 +547,7 @@ def files_download(
         )
         shutil.move(str(download.path), output)
     except FileNotFoundError as e:
-        fail(f"A file is no longer stored: {escape(str(e))}")
+        fail(f"A file is no longer stored: {str(e)}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     console.print(f"[success]Wrote {output}[/success]")
