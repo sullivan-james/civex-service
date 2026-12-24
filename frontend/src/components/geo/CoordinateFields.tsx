@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Input, Select } from '../ui'
+import { Input, Select, Problem } from '../ui'
 import {
   fromDms,
   parseCoordinates,
@@ -114,7 +114,7 @@ function AxisInput({
               aria-label={`${NAME[axis]} ${['degrees', 'minutes', 'seconds'][i]}`}
               aria-invalid={!!error}
               placeholder="0"
-              onChange={(e) => update(i, e.target.value)}
+              onValue={(v) => update(i, v)}
               className={format === 'dd' ? 'w-32' : i === 0 ? 'w-16' : 'w-20'}
             />
             <span className="text-fg-muted">{u}</span>
@@ -124,18 +124,14 @@ function AxisInput({
           size="sm"
           value={south ? HEMI[axis][1] : HEMI[axis][0]}
           aria-label={`${NAME[axis]} hemisphere`}
-          onChange={(e) => update(null, '', e.target.value === HEMI[axis][1])}
+          onValue={(v) => update(null, '', v === HEMI[axis][1])}
           className="w-16"
         >
           <option>{HEMI[axis][0]}</option>
           <option>{HEMI[axis][1]}</option>
         </Select>
       </div>
-      {error && (
-        <p role="alert" className="pl-[5.5rem] text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="pl-[5.5rem] text-xs" />
     </div>
   )
 }
@@ -187,9 +183,9 @@ export function CoordinateFields({
           value={paste}
           aria-invalid={bad}
           placeholder={`56°07'12"N 3°24'36"W   or   56.12, -3.41`}
-          onChange={(e) => {
-            setPaste(e.target.value)
-            const p = parseCoordinates(e.target.value)
+          onValue={(v) => {
+            setPaste(v)
+            const p = parseCoordinates(v)
             if (p && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180) {
               onChange(p[0], p[1])
             }

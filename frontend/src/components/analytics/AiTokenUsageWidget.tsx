@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useAiTokenUsage } from '../../hooks/useAiTokenUsage'
 import type { AnalyticsFiltersState } from '../../utils/analyticsFilters'
-import { Field, Select, Skeleton, ErrorState, EmptyState } from '../ui'
+import { Skeleton, ErrorState, EmptyState, Options, SelectField } from '../ui'
 import { errorMessage } from '../../lib/errors'
 import { TimeSeriesChart, type TimeSeriesPoint } from './TimeSeriesChart'
 import { StatTile } from './StatTile'
@@ -80,32 +80,22 @@ export function AiTokenUsageWidget({ filters }: AiTokenUsageWidgetProps) {
           </p>
         </div>
         <div className="flex gap-2">
-          <Field label="Provider">
-            <Select
-              value={provider ?? ''}
-              onChange={(e) => handleProviderChange(e.target.value || null)}
-            >
-              <option value="">All providers</option>
-              {providerOptions.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Model">
-            <Select
-              value={model ?? ''}
-              onChange={(e) => setModel(e.target.value || null)}
-            >
-              <option value="">All models</option>
-              {modelOptions.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <SelectField
+            label="Provider"
+            value={provider ?? ''}
+            onValue={(v) => handleProviderChange(v || null)}
+          >
+            <option value="">All providers</option>
+            <Options of={providerOptions} />
+          </SelectField>
+          <SelectField
+            label="Model"
+            value={model ?? ''}
+            onValue={(v) => setModel(v || null)}
+          >
+            <option value="">All models</option>
+            <Options of={modelOptions} />
+          </SelectField>
         </div>
       </div>
 

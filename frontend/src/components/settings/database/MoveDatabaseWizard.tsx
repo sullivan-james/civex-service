@@ -9,6 +9,7 @@ import {
   ModalHeader,
   Stepper,
   ProgressBar,
+  Problem,
 } from '../../ui'
 import {
   useCancelMove,
@@ -17,7 +18,6 @@ import {
   useStartMove,
 } from '../../../hooks/useDb'
 import type { DatabaseSummary } from '../../../api/db'
-import { errorMessage } from '../../../lib/errors'
 import {
   formatDuration,
   formatEstimate,
@@ -143,11 +143,7 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
                 </InfoTip>
               </p>
             )}
-            {start.error && (
-              <p role="alert" className="text-sm text-danger">
-                {errorMessage(start.error)}
-              </p>
-            )}
+            <Problem of={start.error} />
           </div>
         )}
 

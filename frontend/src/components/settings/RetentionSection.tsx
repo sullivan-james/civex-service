@@ -11,10 +11,10 @@ import {
   ConfirmDialog,
   DateInput,
   Field,
-  Input,
   Skeleton,
   Subheading,
   InfoTip,
+  TextField,
 } from '../ui'
 import {
   useForgetPurgedHistory,
@@ -53,18 +53,18 @@ function KeepFor({
 }) {
   return (
     <div className="flex flex-wrap items-end gap-4">
-      <Field label={label} info={info}>
-        <Input
-          type="number"
-          min={1}
-          className="w-28"
-          value={period.days}
-          disabled={period.forever}
-          invalid={!period.valid}
-          onChange={(e) => period.setDays(e.target.value)}
-          aria-label={`${label}, days`}
-        />
-      </Field>
+      <TextField
+        label={label}
+        info={info}
+        type="number"
+        min={1}
+        className="w-28"
+        value={period.days}
+        disabled={period.forever}
+        invalid={!period.valid}
+        onValue={(v) => period.setDays(v)}
+        aria-label={`${label}, days`}
+      />
       <Field label={foreverLabel} layout="inline">
         <Checkbox
           checked={period.forever}
@@ -99,18 +99,15 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
       <div className="space-y-3">
         <Subheading>Deleted items</Subheading>
         <div className="flex flex-wrap items-end gap-4">
-          <Field
+          <TextField
             label="Restorable for (days)"
             info="How long a deleted collection, schema or record can be restored."
-          >
-            <Input
-              type="number"
-              min={1}
-              className="w-28"
-              value={restorable}
-              onChange={(e) => setRestorable(e.target.value)}
-            />
-          </Field>
+            type="number"
+            min={1}
+            className="w-28"
+            value={restorable}
+            onValue={setRestorable}
+          />
           <Field
             label="Delete them for good when cleaning up"
             info="Off: deleted items stay until you delete them. On: a clean-up permanently deletes whatever was deleted longer ago than this."

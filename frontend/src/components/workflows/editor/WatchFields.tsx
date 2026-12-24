@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Input, Select } from '../../ui'
+import { Input, Select, Options } from '../../ui'
 
 /** The fields whose change starts it: up to 6 as chips, then "+N more", which
  * opens the rest in place with a filter. Nothing chosen means any field. */
@@ -54,7 +54,7 @@ export function WatchFields({
           aria-label="Filter fields"
           placeholder="Filter"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onValue={setQ}
           className="w-48"
         />
       )}
@@ -63,16 +63,10 @@ export function WatchFields({
           size="sm"
           aria-label="Add a field to watch"
           value=""
-          onChange={(e) =>
-            e.target.value && onChange([...value, e.target.value])
-          }
+          onValue={(v) => v && onChange([...value, v])}
         >
           <option value="">Add a field…</option>
-          {left.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
+          <Options of={left} />
         </Select>
       )}
     </div>

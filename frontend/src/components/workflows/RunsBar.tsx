@@ -3,8 +3,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
 import { useHasFeature } from '../../hooks/useFeatures'
-import { errorMessage } from '../../lib/errors'
-import { Button, IconButton } from '../ui'
+import { Button, IconButton, Problem } from '../ui'
 import { AlertTriangle, Check, Loader2, X, XCircle } from '../ui/icons'
 import { livePoll } from '../../hooks/useLiveUpdates'
 
@@ -344,11 +343,7 @@ export function RunsBar() {
           </Button>
         </div>
       )}
-      {decide.error && (
-        <p role="alert" className="px-3 pb-2 text-sm text-danger">
-          {errorMessage(decide.error)}
-        </p>
-      )}
+      <Problem of={decide.error} className="px-3 pb-2 text-sm" />
     </div>
   )
 }

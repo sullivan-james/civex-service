@@ -10,14 +10,14 @@ import type {
 import {
   Button,
   Card,
-  Field,
   FormError,
   IconButton,
-  Input,
   Page,
-  Select,
-  Textarea,
   useToast,
+  Options,
+  TextField,
+  AreaField,
+  SelectField,
 } from '../ui'
 import { Plus, Trash2 } from '../ui/icons'
 import { useCitationLists } from '../../hooks/useCitation'
@@ -105,43 +105,38 @@ export function CitationEditor({
           <div className="space-y-3 text-sm">
             {about && (
               <>
-                <Field label="Title">
-                  <Input
-                    value={draft.title}
-                    onChange={(e) => set({ title: e.target.value })}
-                  />
-                </Field>
-                <Field label="Description">
-                  <Textarea
-                    rows={3}
-                    value={draft.description ?? ''}
-                    onChange={(e) => set({ description: e.target.value })}
-                  />
-                </Field>
+                <TextField
+                  label="Title"
+                  value={draft.title}
+                  onValue={(v) => set({ title: v })}
+                />
+                <AreaField
+                  label="Description"
+                  rows={3}
+                  value={draft.description ?? ''}
+                  onValue={(v) => set({ description: v })}
+                />
               </>
             )}
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Keywords" info="Separated by commas.">
-                <Input
-                  value={keywords}
-                  onChange={(e) => setKeywords(e.target.value)}
-                />
-              </Field>
-              <Field label="Language" info="A tag such as en, fr or pt-BR.">
-                <Input
-                  value={draft.language ?? ''}
-                  onChange={(e) => set({ language: e.target.value })}
-                />
-              </Field>
-              <Field
+              <TextField
+                label="Keywords"
+                info="Separated by commas."
+                value={keywords}
+                onValue={setKeywords}
+              />
+              <TextField
+                label="Language"
+                info="A tag such as en, fr or pt-BR."
+                value={draft.language ?? ''}
+                onValue={(v) => set({ language: v })}
+              />
+              <TextField
                 label="Publisher"
                 info="Who publishes it. Left blank, a deposit at Zenodo says Zenodo."
-              >
-                <Input
-                  value={draft.publisher ?? ''}
-                  onChange={(e) => set({ publisher: e.target.value })}
-                />
-              </Field>
+                value={draft.publisher ?? ''}
+                onValue={(v) => set({ publisher: v })}
+              />
             </div>
           </div>
         </Card>
@@ -225,83 +220,66 @@ function PeopleCard({
           {people.map((p, i) => (
             <li key={i} className="space-y-2 py-3 first:pt-0 last:pb-0">
               <div className="flex items-end gap-2">
-                <Field label="Kind" hideLabel={i > 0}>
-                  <Select
-                    value={p.type}
-                    onChange={(e) =>
-                      onChange(
-                        replace(people, i, {
-                          type: e.target.value as Party['type'],
-                        }),
-                      )
-                    }
-                  >
-                    <option value="person">Person</option>
-                    <option value="organisation">Organisation</option>
-                  </Select>
-                </Field>
+                <SelectField
+                  label="Kind"
+                  hideLabel={i > 0}
+                  value={p.type}
+                  onValue={(v) =>
+                    onChange(
+                      replace(people, i, {
+                        type: v as Party['type'],
+                      }),
+                    )
+                  }
+                >
+                  <option value="person">Person</option>
+                  <option value="organisation">Organisation</option>
+                </SelectField>
                 {p.type === 'person' ? (
                   <>
-                    <Field label="Given names" hideLabel={i > 0}>
-                      <Input
-                        value={p.given ?? ''}
-                        onChange={(e) =>
-                          onChange(
-                            replace(people, i, { given: e.target.value }),
-                          )
-                        }
-                      />
-                    </Field>
-                    <Field label="Family name" hideLabel={i > 0}>
-                      <Input
-                        value={p.family ?? ''}
-                        onChange={(e) =>
-                          onChange(
-                            replace(people, i, { family: e.target.value }),
-                          )
-                        }
-                      />
-                    </Field>
-                    <Field
+                    <TextField
+                      label="Given names"
+                      hideLabel={i > 0}
+                      value={p.given ?? ''}
+                      onValue={(v) =>
+                        onChange(replace(people, i, { given: v }))
+                      }
+                    />
+                    <TextField
+                      label="Family name"
+                      hideLabel={i > 0}
+                      value={p.family ?? ''}
+                      onValue={(v) =>
+                        onChange(replace(people, i, { family: v }))
+                      }
+                    />
+                    <TextField
                       label="ORCID"
                       hideLabel={i > 0}
                       info="e.g. 0000-0002-1825-0097"
-                    >
-                      <Input
-                        value={p.orcid ?? ''}
-                        onChange={(e) =>
-                          onChange(
-                            replace(people, i, { orcid: e.target.value }),
-                          )
-                        }
-                      />
-                    </Field>
-                  </>
-                ) : (
-                  <Field label="Name" hideLabel={i > 0}>
-                    <Input
-                      value={p.name ?? ''}
-                      onChange={(e) =>
-                        onChange(replace(people, i, { name: e.target.value }))
+                      value={p.orcid ?? ''}
+                      onValue={(v) =>
+                        onChange(replace(people, i, { orcid: v }))
                       }
                     />
-                  </Field>
+                  </>
+                ) : (
+                  <TextField
+                    label="Name"
+                    hideLabel={i > 0}
+                    value={p.name ?? ''}
+                    onValue={(v) => onChange(replace(people, i, { name: v }))}
+                  />
                 )}
                 {roles !== undefined && (
-                  <Field label="Role" hideLabel={i > 0}>
-                    <Select
-                      value={p.role ?? ''}
-                      onChange={(e) =>
-                        onChange(replace(people, i, { role: e.target.value }))
-                      }
-                    >
-                      {roles.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
+                  <SelectField
+                    label="Role"
+                    hideLabel={i > 0}
+                    value={p.role ?? ''}
+                    onValue={(v) => onChange(replace(people, i, { role: v }))}
+                  >
+                    <Options of={roles} />
+                  </SelectField>
                 )}
                 <IconButton
                   icon={Trash2}
@@ -335,22 +313,17 @@ function Affiliations({
     <div className="space-y-2 pl-4">
       {list.map((a, i) => (
         <div key={i} className="flex items-end gap-2">
-          <Field label="Works at">
-            <Input
-              value={a.name}
-              onChange={(e) =>
-                onChange(replace(list, i, { name: e.target.value }))
-              }
-            />
-          </Field>
-          <Field label="ROR id" info="e.g. https://ror.org/02mhbdp94">
-            <Input
-              value={a.ror ?? ''}
-              onChange={(e) =>
-                onChange(replace(list, i, { ror: e.target.value }))
-              }
-            />
-          </Field>
+          <TextField
+            label="Works at"
+            value={a.name}
+            onValue={(v) => onChange(replace(list, i, { name: v }))}
+          />
+          <TextField
+            label="ROR id"
+            info="e.g. https://ror.org/02mhbdp94"
+            value={a.ror ?? ''}
+            onValue={(v) => onChange(replace(list, i, { ror: v }))}
+          />
           <IconButton
             icon={Trash2}
             variant="subtle"
@@ -399,56 +372,43 @@ function FundingCard({
               key={i}
               className="flex items-end gap-2 py-3 first:pt-0 last:pb-0"
             >
-              <Field label="Funder" hideLabel={i > 0}>
-                <Input
-                  value={f.funder_name}
-                  onChange={(e) =>
-                    onChange(
-                      replace(funding, i, { funder_name: e.target.value }),
-                    )
-                  }
-                />
-              </Field>
-              <Field
+              <TextField
+                label="Funder"
+                hideLabel={i > 0}
+                value={f.funder_name}
+                onValue={(v) =>
+                  onChange(replace(funding, i, { funder_name: v }))
+                }
+              />
+              <TextField
                 label="Funder id"
                 hideLabel={i > 0}
                 info="A ROR id or a Crossref Funder ID (10.13039/...)."
-              >
-                <Input
-                  value={f.funder_id ?? ''}
-                  onChange={(e) =>
-                    onChange(replace(funding, i, { funder_id: e.target.value }))
-                  }
-                />
-              </Field>
-              <Field label="Grant number" hideLabel={i > 0}>
-                <Input
-                  value={f.award_number ?? ''}
-                  onChange={(e) =>
-                    onChange(
-                      replace(funding, i, { award_number: e.target.value }),
-                    )
-                  }
-                />
-              </Field>
-              <Field label="Grant title" hideLabel={i > 0}>
-                <Input
-                  value={f.award_title ?? ''}
-                  onChange={(e) =>
-                    onChange(
-                      replace(funding, i, { award_title: e.target.value }),
-                    )
-                  }
-                />
-              </Field>
-              <Field label="Grant address" hideLabel={i > 0}>
-                <Input
-                  value={f.award_uri ?? ''}
-                  onChange={(e) =>
-                    onChange(replace(funding, i, { award_uri: e.target.value }))
-                  }
-                />
-              </Field>
+                value={f.funder_id ?? ''}
+                onValue={(v) => onChange(replace(funding, i, { funder_id: v }))}
+              />
+              <TextField
+                label="Grant number"
+                hideLabel={i > 0}
+                value={f.award_number ?? ''}
+                onValue={(v) =>
+                  onChange(replace(funding, i, { award_number: v }))
+                }
+              />
+              <TextField
+                label="Grant title"
+                hideLabel={i > 0}
+                value={f.award_title ?? ''}
+                onValue={(v) =>
+                  onChange(replace(funding, i, { award_title: v }))
+                }
+              />
+              <TextField
+                label="Grant address"
+                hideLabel={i > 0}
+                value={f.award_uri ?? ''}
+                onValue={(v) => onChange(replace(funding, i, { award_uri: v }))}
+              />
               <IconButton
                 icon={Trash2}
                 variant="subtle"
@@ -502,44 +462,30 @@ function RelatedCard({
               key={i}
               className="flex items-end gap-2 py-3 first:pt-0 last:pb-0"
             >
-              <Field label="This data" hideLabel={i > 0}>
-                <Select
-                  value={r.relation}
-                  onChange={(e) =>
-                    onChange(replace(related, i, { relation: e.target.value }))
-                  }
-                >
-                  {relations.map((x) => (
-                    <option key={x} value={x}>
-                      {x}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Kind of id" hideLabel={i > 0}>
-                <Select
-                  value={r.scheme}
-                  onChange={(e) =>
-                    onChange(replace(related, i, { scheme: e.target.value }))
-                  }
-                >
-                  {schemes.map((x) => (
-                    <option key={x} value={x}>
-                      {x}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Identifier" hideLabel={i > 0}>
-                <Input
-                  value={r.identifier}
-                  onChange={(e) =>
-                    onChange(
-                      replace(related, i, { identifier: e.target.value }),
-                    )
-                  }
-                />
-              </Field>
+              <SelectField
+                label="This data"
+                hideLabel={i > 0}
+                value={r.relation}
+                onValue={(v) => onChange(replace(related, i, { relation: v }))}
+              >
+                <Options of={relations} />
+              </SelectField>
+              <SelectField
+                label="Kind of id"
+                hideLabel={i > 0}
+                value={r.scheme}
+                onValue={(v) => onChange(replace(related, i, { scheme: v }))}
+              >
+                <Options of={schemes} />
+              </SelectField>
+              <TextField
+                label="Identifier"
+                hideLabel={i > 0}
+                value={r.identifier}
+                onValue={(v) =>
+                  onChange(replace(related, i, { identifier: v }))
+                }
+              />
               <IconButton
                 icon={Trash2}
                 variant="subtle"
@@ -572,39 +518,31 @@ function LicenceCard({
   return (
     <Card title="Licence">
       <div className="grid grid-cols-3 gap-3 text-sm">
-        <Field label="Licence">
-          <Select
-            value={id}
-            onChange={(e) =>
-              onChange(
-                e.target.value === OTHER
-                  ? { name: '', url: '' }
-                  : { spdx_id: e.target.value },
-              )
-            }
-          >
-            <option value={OTHER}>Another licence</option>
-            {Object.entries(known).map(([k, name]) => (
-              <option key={k} value={k}>
-                {name} ({k})
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <SelectField
+          label="Licence"
+          value={id}
+          onValue={(v) =>
+            onChange(v === OTHER ? { name: '', url: '' } : { spdx_id: v })
+          }
+        >
+          <option value={OTHER}>Another licence</option>
+          <Options
+            of={Object.entries(known)}
+            by={([k, name]) => [k, `${name} (${k})`]}
+          />
+        </SelectField>
         {id === OTHER ? (
           <>
-            <Field label="Name">
-              <Input
-                value={licence?.name ?? ''}
-                onChange={(e) => onChange({ ...licence, name: e.target.value })}
-              />
-            </Field>
-            <Field label="Address">
-              <Input
-                value={licence?.url ?? ''}
-                onChange={(e) => onChange({ ...licence, url: e.target.value })}
-              />
-            </Field>
+            <TextField
+              label="Name"
+              value={licence?.name ?? ''}
+              onValue={(v) => onChange({ ...licence, name: v })}
+            />
+            <TextField
+              label="Address"
+              value={licence?.url ?? ''}
+              onValue={(v) => onChange({ ...licence, url: v })}
+            />
           </>
         ) : (
           licence?.url && (

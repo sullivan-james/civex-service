@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import type { InstallPlan, LibraryHere } from '../../api/remote'
 import { useInstallPlan, useLibraryActions } from '../../hooks/useRemote'
-import { errorMessage } from '../../lib/errors'
-import { FormDialog, CheckRow } from '../ui'
+import { FormDialog, CheckRow, Problem } from '../ui'
 
 function stateOf(here: LibraryHere, had: number | null, to: number): string {
   if (here === 'same') return 'Unchanged'
@@ -65,11 +64,7 @@ export function LibraryInstallDialog({
         }
       }
     >
-      {error && (
-        <p role="alert" className="text-danger">
-          {errorMessage(error)}
-        </p>
-      )}
+      <Problem of={error} className="" />
       {!plan && !error && <p className="text-fg-muted">Checking…</p>}
       {plan && (
         <>
@@ -119,11 +114,7 @@ export function LibraryInstallDialog({
               Installed.
             </p>
           )}
-          {install.error && (
-            <p role="alert" className="text-danger">
-              {errorMessage(install.error)}
-            </p>
-          )}
+          <Problem of={install.error} className="" />
         </>
       )}
     </FormDialog>

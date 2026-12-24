@@ -6,15 +6,15 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  Input,
-  Field,
   Menu,
   Page,
-  Select,
   SegmentedControl,
   Skeleton,
   SortableList,
   type MenuEntry,
+  Options,
+  SelectField,
+  TextField,
 } from '../components/ui'
 import { Plus, Trash2 } from '../components/ui/icons'
 import {
@@ -217,21 +217,20 @@ export default function AnalyticsPage() {
         ) : (
           <div className="flex items-center gap-2">
             {hasCharts && (
-              <Field label="For" hideLabel>
-                <Select
-                  size="sm"
-                  aria-label="For"
-                  value={only ?? ''}
-                  onChange={(e) => setParam(FOR_PARAM, e.target.value || null)}
-                >
-                  <option value="">For: each chart's own records</option>
-                  {(collections ?? []).map((c) => (
-                    <option key={c.id} value={c.name}>
-                      For: {c.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+              <SelectField
+                label="For"
+                hideLabel
+                size="sm"
+                aria-label="For"
+                value={only ?? ''}
+                onValue={(v) => setParam(FOR_PARAM, v || null)}
+              >
+                <option value="">For: each chart's own records</option>
+                <Options
+                  of={collections ?? []}
+                  by={(c) => [c.name, `For: ${c.name}`]}
+                />
+              </SelectField>
             )}
             <Button
               size="sm"
@@ -451,18 +450,16 @@ function EditCards({
             <span className="min-w-0 flex-1 truncate text-sm font-medium">
               {cardName(c)}
             </span>
-            <Field label={`Title for ${cardName(c)}`} hideLabel>
-              <Input
-                size="sm"
-                className="w-48"
-                placeholder="Title"
-                value={c.title ?? ''}
-                maxLength={200}
-                onChange={(e) =>
-                  onCard(c.id, { title: e.target.value || null })
-                }
-              />
-            </Field>
+            <TextField
+              label={`Title for ${cardName(c)}`}
+              hideLabel
+              size="sm"
+              className="w-48"
+              placeholder="Title"
+              value={c.title ?? ''}
+              maxLength={200}
+              onValue={(v) => onCard(c.id, { title: v || null })}
+            />
             <SegmentedControl
               size="sm"
               label={`Size of ${cardName(c)}`}

@@ -10,6 +10,7 @@ import {
   Select,
   Spinner,
   type DataTableColumn,
+  Options,
 } from '../ui'
 import { stepStatusLabel } from '../../utils/glossary'
 import { formatElapsed, STATUS_VARIANT } from '../../pages/hostedRuns'
@@ -222,8 +223,8 @@ export default function RunRecords({
           <Select
             aria-label="Show"
             value={status}
-            onChange={(e) => {
-              setStatus(e.target.value)
+            onValue={(v) => {
+              setStatus(v)
               setPage(0)
             }}
           >
@@ -231,19 +232,21 @@ export default function RunRecords({
               Changed or failed ({data.changed.toLocaleString()})
             </option>
             <option value="">All {total.toLocaleString()}</option>
-            {statuses.map(([s, n]) => (
-              <option key={s} value={s}>
-                {stepStatusLabel(s)} ({n.toLocaleString()})
-              </option>
-            ))}
+            <Options
+              of={statuses}
+              by={([s, n]) => [
+                s,
+                `${stepStatusLabel(s)} (${n.toLocaleString()})`,
+              ]}
+            />
           </Select>
         )}
         {total > 1 && (
           <Select
             aria-label="Sort"
             value={sort}
-            onChange={(e) => {
-              setSort(e.target.value)
+            onValue={(v) => {
+              setSort(v)
               setPage(0)
             }}
           >

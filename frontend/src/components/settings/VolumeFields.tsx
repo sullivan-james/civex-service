@@ -23,7 +23,7 @@ export function FolderField({
       <Field label="Folder" className="flex-1" required={required}>
         <Input
           value={path}
-          onChange={(e) => onPath(e.target.value)}
+          onValue={onPath}
           placeholder={placeholder}
           className="font-mono"
         />
@@ -72,7 +72,7 @@ export function SpaceLimit({
             step="0.1"
             aria-label="Space limit in GB"
             value={gb}
-            onChange={(e) => onGb(e.target.value)}
+            onValue={onGb}
             className="w-32"
           />
           <span className="text-sm text-fg-muted">GB</span>

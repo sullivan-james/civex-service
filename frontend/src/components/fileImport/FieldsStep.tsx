@@ -11,6 +11,8 @@ import {
   Input,
   Select,
   Subheading,
+  Options,
+  SelectField,
 } from '../ui'
 import { ChevronDown, ChevronRight, X } from '../ui/icons'
 import {
@@ -77,17 +79,14 @@ export function FieldsStep({
     <div className="space-y-6">
       {(collections.length > 1 || !plan.collection) && (
         <div className="max-w-xs">
-          <Field label="Collection">
-            <Select
-              value={plan.collection}
-              onChange={(e) => onPlan({ ...plan, collection: e.target.value })}
-            >
-              <option value="">Choose…</option>
-              {collections.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </Select>
-          </Field>
+          <SelectField
+            label="Collection"
+            value={plan.collection}
+            onValue={(v) => onPlan({ ...plan, collection: v })}
+          >
+            <option value="">Choose…</option>
+            <Options of={collections} />
+          </SelectField>
         </div>
       )}
 
@@ -341,8 +340,8 @@ function Destination({
         className="w-full min-w-0"
         aria-label={`Where ${name} files go`}
         value={value}
-        onChange={(e) => {
-          const v = e.target.value
+        onValue={(text) => {
+          const v = text
           if (v === NEW)
             return onGoes({
               kind: '',
@@ -371,24 +370,24 @@ function Destination({
           )
           return (
             <optgroup key={s.name} label={displayLabel(s.name, s.label)}>
-              {fields.map((f) => (
-                <option key={f} value={`${s.name}.${f}`}>
-                  {displayLabel(s.name, s.label)} ›{' '}
-                  {displayLabel(
+              <Options
+                of={fields}
+                by={(f) => [
+                  `${s.name}.${f}`,
+                  `${displayLabel(s.name, s.label)} › ${displayLabel(
                     f,
                     s.fields.find((x) => x.name === f)?.label ?? null,
-                  )}
-                </option>
-              ))}
+                  )}`,
+                ]}
+              />
             </optgroup>
           )
         })}
         <optgroup label="Makes a field “File”">
-          {others.map((s) => (
-            <option key={s.name} value={`${s.name}.file`}>
-              {displayLabel(s.name, s.label)}
-            </option>
-          ))}
+          <Options
+            of={others}
+            by={(s) => [`${s.name}.file`, displayLabel(s.name, s.label)]}
+          />
           <option value={NEW}>New kind…</option>
         </optgroup>
       </Select>
@@ -399,10 +398,10 @@ function Destination({
           aria-label="Name of the new kind"
           placeholder="Name"
           value={first?.kindLabel ?? ''}
-          onChange={(e) =>
+          onValue={(v) =>
             onGoes({
-              kind: toKey(e.target.value),
-              kindLabel: e.target.value,
+              kind: toKey(v),
+              kindLabel: v,
               field: 'file',
               newField: true,
             })
@@ -431,7 +430,7 @@ function SplitBy({ onSplit }: { onSplit: (text: string) => void }) {
         aria-label="List files apart whose path contains"
         placeholder="Set files apart by a word in their name or folders"
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onValue={setText}
       />
       <Button type="submit" size="sm" disabled={!text.trim()}>
         Split
@@ -472,8 +471,8 @@ function PartRow({
           className="w-full min-w-0"
           aria-label={`What ${part.name} is`}
           value={goes ? `${goes.kind}.${goes.create ? NEW : goes.field}` : ''}
-          onChange={(e) => {
-            const [kind, field] = e.target.value.split('.')
+          onValue={(v) => {
+            const [kind, field] = v.split('.')
             if (field === undefined) onGoes(undefined)
             else if (field === NEW)
               onGoes({ kind, field: toKey(part.name), create: true })
@@ -501,7 +500,7 @@ function PartRow({
             className="w-full min-w-0"
             aria-label="Name of the new field"
             value={goes.field}
-            onChange={(e) => onGoes({ ...goes, field: toKey(e.target.value) })}
+            onValue={(v) => onGoes({ ...goes, field: toKey(v) })}
           />
         )}
       </div>

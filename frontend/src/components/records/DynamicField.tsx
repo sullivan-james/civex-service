@@ -13,6 +13,8 @@ import {
   Input,
   Select,
   Textarea,
+  Options,
+  Problem,
 } from '../ui'
 import { displayLabel } from '../../utils/naming'
 import {
@@ -102,8 +104,8 @@ function UnitInput({
           type="text"
           inputMode="decimal"
           value={shown}
-          onChange={(e) => {
-            const text = e.target.value
+          onValue={(v) => {
+            const text = v
             setDraft(text)
             const r = text.trim() === '' ? null : toFieldUnit(text, unit)
             if (r === null) onChange('')
@@ -187,8 +189,8 @@ function GeoInput({
           aria-required={required}
           type="text"
           value={shown}
-          onChange={(e) => {
-            const text = e.target.value
+          onValue={(v) => {
+            const text = v
             setDraft(text)
             if (text.trim() === '') return onChange('')
             onChange(parseLocation(text) ?? text)
@@ -255,11 +257,7 @@ function GeoInput({
             <span className="font-mono">56.12, -3.41</span>.
           </p>
         )}
-        {problem && (
-          <p role="alert" className="text-danger">
-            {problem}
-          </p>
-        )}
+        <Problem of={problem} className="" />
         {(shapes.length > 0 || box) && (
           <p>
             Allowed:{' '}
@@ -310,11 +308,7 @@ export function DynamicField({
         return (
           <Select {...control} className="w-full">
             {!field.required && <option value="">— optional —</option>}
-            {choices.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
+            <Options of={choices} />
           </Select>
         )
       }
@@ -499,8 +493,8 @@ export function DynamicField({
           aria-required={field.required}
           type="text"
           value={tagsVal}
-          onChange={(e) => {
-            const raw = e.target.value
+          onValue={(v) => {
+            const raw = v
             onChange(
               raw
                 ? raw

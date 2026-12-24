@@ -182,7 +182,7 @@ export function ColumnPicker({
         <Input
           type="search"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onValue={setSearch}
           placeholder="Find a column to add…"
           aria-label="Find a column to add"
           className="w-full"

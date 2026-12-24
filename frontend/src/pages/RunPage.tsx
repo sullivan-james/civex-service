@@ -10,6 +10,7 @@ import {
   Page,
   ProgressBar,
   Spinner,
+  Problem,
 } from '../components/ui'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import RunSteps, { SetupDetail } from '../components/jobs/RunSteps'
@@ -559,11 +560,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         ) : undefined
       }
     >
-      {actionError && (
-        <p role="alert" className="mb-3 text-sm text-danger">
-          {actionError.message}
-        </p>
-      )}
+      <Problem of={actionError} className="mb-3 text-sm" />
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
         <nav
           aria-label="Run"

@@ -25,6 +25,8 @@ import {
   Textarea,
   TimeZoneSelect,
   Tooltip,
+  Options,
+  Problem,
 } from '../ui'
 import { LocatorMap } from '../ui/LocatorMap'
 import { X } from '../ui/icons'
@@ -126,11 +128,7 @@ function Shell({
         {help && <InfoTip>{help}</InfoTip>}
       </legend>
       {children}
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="text-xs" />
     </fieldset>
   )
 }
@@ -149,15 +147,10 @@ export function NumberControl({ desc, rules, set }: ControlProps) {
         value={text}
         placeholder="none"
         aria-label={desc.label}
-        onChange={(e) => {
-          setText(e.target.value)
-          const n = whole
-            ? parseInt(e.target.value, 10)
-            : parseFloat(e.target.value)
-          set(
-            desc.key,
-            e.target.value === '' || Number.isNaN(n) ? undefined : n,
-          )
+        onValue={(v) => {
+          setText(v)
+          const n = whole ? parseInt(v, 10) : parseFloat(v)
+          set(desc.key, v === '' || Number.isNaN(n) ? undefined : n)
         }}
         className="w-40"
       />
@@ -205,9 +198,9 @@ export function BytesControl({ desc, rules, set }: ControlProps) {
           value={text}
           placeholder="no limit"
           aria-label={desc.label}
-          onChange={(e) => {
-            setText(e.target.value)
-            emit(e.target.value, unit)
+          onValue={(v) => {
+            setText(v)
+            emit(v, unit)
           }}
           className="w-32"
         />
@@ -215,15 +208,13 @@ export function BytesControl({ desc, rules, set }: ControlProps) {
           size="sm"
           value={unit}
           aria-label={`${desc.label} unit`}
-          onChange={(e) => {
-            setUnit(e.target.value)
-            emit(text, e.target.value)
+          onValue={(v) => {
+            setUnit(v)
+            emit(text, v)
           }}
           className="w-20"
         >
-          {BYTE_UNITS.map((u) => (
-            <option key={u.label}>{u.label}</option>
-          ))}
+          <Options of={BYTE_UNITS} by={(u) => [u.label, u.label]} />
         </Select>
       </div>
     </Shell>
@@ -268,7 +259,7 @@ export function ChoicesControl({ desc, rules, set }: ControlProps) {
           value={text}
           placeholder="Add a value, then press Enter"
           aria-label="New allowed value"
-          onChange={(e) => setText(e.target.value)}
+          onValue={setText}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault()
@@ -320,9 +311,9 @@ export function AcceptControl({ desc, rules, set }: ControlProps) {
         value={custom}
         placeholder="Other extensions, e.g. .nc, .h5"
         aria-label="Other file extensions"
-        onChange={(e) => {
-          setCustom(e.target.value)
-          apply(parsed.presets, e.target.value)
+        onValue={(v) => {
+          setCustom(v)
+          apply(parsed.presets, v)
         }}
         className="max-w-xs"
       />
@@ -421,15 +412,17 @@ export function FromFilenameControl({
           size="sm"
           value={field}
           aria-label="File field"
-          onChange={(e) => update(e.target.value, patterns)}
+          onValue={(v) => update(v, patterns)}
           className="max-w-xs"
         >
           <option value="">— not filled from a file —</option>
-          {fileFields.map((f) => (
-            <option key={f.name} value={f.name}>
-              {f.source ? `${f.label} (${f.source})` : f.label}
-            </option>
-          ))}
+          <Options
+            of={fileFields}
+            by={(f) => [
+              f.name,
+              f.source ? `${f.label} (${f.source})` : f.label,
+            ]}
+          />
         </Select>
       )}
       {field && (
@@ -446,10 +439,10 @@ export function FromFilenameControl({
                     placeholder={
                       isDate ? 'YYYYMMDD[-_]HHmmSS' : 'site-([A-Z]+)_'
                     }
-                    onChange={(e) =>
+                    onValue={(v) =>
                       update(
                         field,
-                        patterns.map((p, j) => (j === i ? e.target.value : p)),
+                        patterns.map((p, j) => (j === i ? v : p)),
                       )
                     }
                     className="max-w-md font-mono"
@@ -474,11 +467,7 @@ export function FromFilenameControl({
                     />
                   )}
                 </div>
-                {rowErrors[i] && (
-                  <p role="alert" className="text-xs text-danger">
-                    {rowErrors[i]}
-                  </p>
-                )}
+                <Problem of={rowErrors[i]} className="text-xs" />
               </div>
             )
           })}
@@ -502,7 +491,7 @@ export function FromFilenameControl({
             value={sample}
             aria-label="Try a file name"
             placeholder="Try it on a file name, e.g. 20240315_093000.wav"
-            onChange={(e) => setSample(e.target.value)}
+            onValue={setSample}
             className="max-w-md"
           />
           {tried && (
@@ -566,17 +555,14 @@ export function SchemaControl({
         size="sm"
         value={value}
         aria-label={desc.label}
-        onChange={(e) => set(desc.key, e.target.value || undefined)}
+        onValue={(v) => set(desc.key, v || undefined)}
         className="max-w-xs"
       >
         <option value="">— choose a schema —</option>
-        {ctx.schemas
-          .filter((s) => s.name !== ctx.schemaName)
-          .map((s) => (
-            <option key={s.id} value={s.name}>
-              {displayLabel(s.name, s.label)}
-            </option>
-          ))}
+        <Options
+          of={ctx.schemas.filter((s) => s.name !== ctx.schemaName)}
+          by={(s) => [s.name, displayLabel(s.name, s.label)]}
+        />
       </Select>
     </Shell>
   )
@@ -705,8 +691,8 @@ export function UnitControl({ desc, rules, set }: ControlProps) {
         value={value}
         placeholder="none (plain number)"
         aria-label={desc.label}
-        onChange={(e) => {
-          const next = e.target.value
+        onValue={(v) => {
+          const next = v
           set(desc.key, next.trim() ? next : undefined)
           if (rules.unit_code !== undefined)
             coded.current = { unit: value, code: rules.unit_code }
@@ -746,9 +732,7 @@ export function UnitCodeControl({ desc, rules, set }: ControlProps) {
         value={value}
         placeholder="e.g. umol/kg"
         aria-label={desc.label}
-        onChange={(e) =>
-          set(desc.key, e.target.value.trim() ? e.target.value : undefined)
-        }
+        onValue={(v) => set(desc.key, v.trim() ? v : undefined)}
         className="w-48"
       />
     </Shell>
@@ -764,16 +748,10 @@ export function PrecisionControl({ desc, rules, set }: ControlProps) {
         value={value}
         aria-label={desc.label}
         // 'day' is what a field without the key already means.
-        onChange={(e) =>
-          set(desc.key, e.target.value === 'day' ? undefined : e.target.value)
-        }
+        onValue={(v) => set(desc.key, v === 'day' ? undefined : v)}
         className="w-40"
       >
-        {PRECISIONS.map((p) => (
-          <option key={p} value={p}>
-            {p}
-          </option>
-        ))}
+        <Options of={PRECISIONS} />
       </Select>
     </Shell>
   )
@@ -853,10 +831,8 @@ export function BboxControl({ desc, rules, set, problem }: ControlProps) {
                 step="any"
                 value={edges[i]}
                 placeholder="any"
-                onChange={(e) => {
-                  const next = edges.map((v, j) =>
-                    j === i ? e.target.value : v,
-                  )
+                onValue={(text) => {
+                  const next = edges.map((v, j) => (j === i ? text : v))
                   setEdges(next)
                   const all = next.map((v) =>
                     v.trim() === '' ? NaN : Number(v),
@@ -950,7 +926,7 @@ export function FormulaControl({
         spellCheck={false}
         autoComplete="off"
         className="w-full font-mono"
-        onChange={(e) => set(desc.key, e.target.value || undefined)}
+        onValue={(v) => set(desc.key, v || undefined)}
       />
       <ValueInserter
         choices={choices}
@@ -962,19 +938,18 @@ export function FormulaControl({
         value=""
         aria-label="Insert a function"
         className="w-56"
-        onChange={(e) => {
-          const fn = FORMULA_FUNCTIONS.find((f) => f.name === e.target.value)
+        onValue={(v) => {
+          const fn = FORMULA_FUNCTIONS.find((f) => f.name === v)
           if (!fn) return
           // The cursor goes inside the brackets, where the first value goes.
           insert(fn.insert, fn.insert.length - fn.insert.indexOf('(') - 1)
         }}
       >
         <option value="">Insert a function…</option>
-        {FORMULA_FUNCTIONS.map((f) => (
-          <option key={f.name} value={f.name}>
-            {f.name}: {f.help}
-          </option>
-        ))}
+        <Options
+          of={FORMULA_FUNCTIONS}
+          by={(f) => [f.name, `${f.name}: ${f.help}`]}
+        />
       </Select>
       <div className="space-y-1.5 rounded-md bg-canvas-subtle px-3 py-2 text-sm">
         <div className="flex flex-wrap items-center gap-2">
@@ -1038,15 +1013,11 @@ export function FormulaResultControl({ desc, rules, set }: ControlProps) {
         size="sm"
         value={value}
         aria-label={desc.label}
-        onChange={(e) => set(desc.key, e.target.value || undefined)}
+        onValue={(v) => set(desc.key, v || undefined)}
         className="w-56"
       >
         <option value="">Worked out from the formula</option>
-        {FORMULA_RESULTS.map((r) => (
-          <option key={r.value} value={r.value}>
-            {r.label}
-          </option>
-        ))}
+        <Options of={FORMULA_RESULTS} />
       </Select>
     </Shell>
   )
@@ -1085,12 +1056,9 @@ export function DecimalsControl({ desc, rules, set }: ControlProps) {
         value={typeof stored === 'number' ? String(stored) : ''}
         placeholder="as worked out"
         aria-label={desc.label}
-        onChange={(e) => {
-          const n = parseInt(e.target.value, 10)
-          set(
-            desc.key,
-            e.target.value === '' || Number.isNaN(n) ? undefined : n,
-          )
+        onValue={(v) => {
+          const n = parseInt(v, 10)
+          set(desc.key, v === '' || Number.isNaN(n) ? undefined : n)
         }}
         className="w-40"
       />

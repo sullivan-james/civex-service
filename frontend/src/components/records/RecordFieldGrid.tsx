@@ -21,6 +21,7 @@ import {
   FormError,
   IconButton,
   Tooltip,
+  Problem,
 } from '../ui'
 import { Paperclip, X } from '../ui/icons'
 import { DynamicField, type FileRef } from './DynamicField'
@@ -273,11 +274,7 @@ function FileControl({
       >
         {multiple ? 'Add files' : items.length ? 'Replace' : 'Add file'}
       </FileDropZone>
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="text-xs" />
 
       {removing && (
         <ConfirmDialog

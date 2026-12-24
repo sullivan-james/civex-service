@@ -66,7 +66,7 @@ export default function ApprovalBar({
           <Field label="Filename" hideLabel className="flex-1">
             <Input
               value={stem}
-              onChange={(e) => setStem(e.target.value)}
+              onValue={setStem}
               placeholder="filename-stem"
               size="sm"
             />

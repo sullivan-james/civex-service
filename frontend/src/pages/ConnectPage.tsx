@@ -7,17 +7,16 @@ import { useCollections } from '../hooks/useCollections'
 import { useSchemas } from '../hooks/useSchemas'
 import { useConnectRemote, useRemoteStatus } from '../hooks/useRemote'
 import { useHasFeature } from '../hooks/useFeatures'
-import { errorMessage } from '../lib/errors'
 import { parseHubAddress } from '../utils/hubAddress'
 import {
   Button,
   Card,
   Disclosure,
   ErrorState,
-  Field,
-  Input,
   Page,
   Spinner,
+  TextField,
+  Problem,
 } from '../components/ui'
 import {
   AwaitingApproval,
@@ -124,15 +123,14 @@ export default function ConnectPage() {
     } else {
       body = (
         <div className="max-w-xl space-y-4">
-          <Field label="Server address">
-            <Input
-              value={raw}
-              onChange={(e) => setRaw(e.target.value)}
-              placeholder="https://data.example.org/owner/project"
-              className="font-mono"
-              autoFocus={!raw}
-            />
-          </Field>
+          <TextField
+            label="Server address"
+            value={raw}
+            onValue={setRaw}
+            placeholder="https://data.example.org/owner/project"
+            className="font-mono"
+            autoFocus={!raw}
+          />
           {raw.trim() && !parsed && (
             <p role="alert" className="text-xs text-danger">
               Use a web address like https://data.example.org/owner/project,
@@ -140,14 +138,13 @@ export default function ConnectPage() {
             </p>
           )}
           <Disclosure summary="Have an invite code?">
-            <Field label="Invite code">
-              <Input
-                type="password"
-                value={invite}
-                onChange={(e) => setInvite(e.target.value)}
-                autoComplete="off"
-              />
-            </Field>
+            <TextField
+              label="Invite code"
+              type="password"
+              value={invite}
+              onValue={setInvite}
+              autoComplete="off"
+            />
           </Disclosure>
           {parsed && loaded && (
             <div className="space-y-2 text-sm" data-testid="plan">
@@ -182,11 +179,7 @@ export default function ConnectPage() {
               )}
             </div>
           )}
-          {connect.error && (
-            <p role="alert" className="text-sm text-danger">
-              {errorMessage(connect.error)}
-            </p>
-          )}
+          <Problem of={connect.error} />
           <Button
             disabled={!parsed || !loaded || (!empty && !sure)}
             onClick={start}

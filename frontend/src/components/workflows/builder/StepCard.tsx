@@ -1,6 +1,6 @@
 import { useLocation } from 'react-router'
 import type { StepInfo } from '../../../api/steps'
-import { CheckRow, Input, Select } from '../../ui'
+import { CheckRow, Input, Select, Options } from '../../ui'
 import {
   missingSettings,
   settingsOf,
@@ -115,37 +115,27 @@ function ConditionEditor({
             size="sm"
             aria-label="Value tested"
             value={parsed.ref}
-            onChange={(e) => set(e.target.value, parsed.op, parsed.value)}
+            onValue={(v) => set(v, parsed.op, parsed.value)}
           >
             {!sources.some((s) => s.name === parsed.ref) && (
               <option value={parsed.ref}>{parsed.ref}</option>
             )}
-            {sources.map((s) => (
-              <option key={s.name} value={s.name}>
-                {s.name}
-              </option>
-            ))}
+            <Options of={sources} by={(s) => [s.name, s.name]} />
           </Select>
           <Select
             size="sm"
             aria-label="Test"
             value={parsed.op}
-            onChange={(e) =>
-              set(parsed.ref, e.target.value as ConditionOp, parsed.value)
-            }
+            onValue={(v) => set(parsed.ref, v as ConditionOp, parsed.value)}
           >
-            {CONDITION_OPS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
+            <Options of={CONDITION_OPS} />
           </Select>
           {parsed.op !== 'set' && parsed.op !== 'unset' && (
             <Input
               size="sm"
               aria-label="Compared with"
               value={parsed.value}
-              onChange={(e) => set(parsed.ref, parsed.op, e.target.value)}
+              onValue={(v) => set(parsed.ref, parsed.op, v)}
             />
           )}
         </div>
@@ -155,7 +145,7 @@ function ConditionEditor({
           aria-label="Condition"
           className="font-mono"
           value={step.condition}
-          onChange={(e) => onChange({ ...step, condition: e.target.value })}
+          onValue={(v) => onChange({ ...step, condition: v })}
         />
       ) : null}
     </CheckRow>

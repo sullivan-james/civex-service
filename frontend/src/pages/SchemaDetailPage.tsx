@@ -17,8 +17,6 @@ import {
   Card,
   DetailSkeleton,
   Skeleton,
-  Field,
-  Input,
   ConfirmDialog,
   Page,
   FormGrid,
@@ -26,6 +24,7 @@ import {
   TabNav,
   TabPanel,
   useTabParam,
+  TextField,
 } from '../components/ui'
 import { displayLabel, nameError } from '../utils/naming'
 import { SchemaFieldsSection } from '../components/schemas/SchemaFieldsSection'
@@ -96,13 +95,12 @@ function MetaEditor({
           onEnter={handleSave}
         />
       </FormGrid>
-      <Field label="Description">
-        <Input
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="No description"
-        />
-      </Field>
+      <TextField
+        label="Description"
+        value={description}
+        onValue={setDescription}
+        placeholder="No description"
+      />
       {updateSchema.error && (
         <p className="text-xs text-danger">
           {errorMessage(updateSchema.error)}

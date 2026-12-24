@@ -31,11 +31,12 @@ import {
   Disclosure,
   Field,
   FileDropZone,
-  Input,
   SegmentedControl,
-  Select,
-  Textarea,
   type DataTableColumn,
+  Options,
+  SelectField,
+  AreaField,
+  TextField,
 } from '../ui'
 
 /** What the dialog gives back: the pattern, and for a date read in two steps
@@ -275,19 +276,14 @@ export function PatternFromExampleDialog({
       ) : (
         <>
           {names.length > 1 && (
-            <Field label="Example">
-              <Select
-                size="sm"
-                value={example}
-                onChange={(e) => chooseExample(e.target.value)}
-              >
-                {names.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <SelectField
+              label="Example"
+              size="sm"
+              value={example}
+              onValue={chooseExample}
+            >
+              <Options of={names} />
+            </SelectField>
           )}
           <Field
             label={
@@ -359,22 +355,20 @@ export function PatternFromExampleDialog({
             </p>
           )}
           {formats.length > 1 && (
-            <Field label="It reads as">
-              <Select
-                size="sm"
-                value={chosenFormat}
-                onChange={(e) => {
-                  setFormat(e.target.value)
-                  setWritten(null)
-                }}
-              >
-                {formats.map((f) => (
-                  <option key={f} value={f}>
-                    {describeDateFormat(markedText, f)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <SelectField
+              label="It reads as"
+              size="sm"
+              value={chosenFormat}
+              onValue={(v) => {
+                setFormat(v)
+                setWritten(null)
+              }}
+            >
+              <Options
+                of={formats}
+                by={(f) => [f, describeDateFormat(markedText, f)]}
+              />
+            </SelectField>
           )}
           {formats.length === 1 && (
             <p className="text-sm">
@@ -422,14 +416,13 @@ export function PatternFromExampleDialog({
           >
             Choose files to add their names. Nothing is uploaded.
           </FileDropZone>
-          <Field label="Or paste names, one per line">
-            <Textarea
-              size="sm"
-              rows={3}
-              value={pasted}
-              onChange={(e) => setPasted(e.target.value)}
-            />
-          </Field>
+          <AreaField
+            label="Or paste names, one per line"
+            size="sm"
+            rows={3}
+            value={pasted}
+            onValue={setPasted}
+          />
           <Button
             size="sm"
             disabled={!pasted.trim()}
@@ -445,21 +438,18 @@ export function PatternFromExampleDialog({
 
       <Disclosure summary="Write the pattern yourself">
         <div className="p-3">
-          <Field
+          <TextField
             label="Pattern"
             info={
               isDate
                 ? 'Tokens YYYY MM DD HH mm SS; anything else is a regular expression, so [-_] takes a dash or an underscore.'
                 : 'A regular expression. The part in brackets ( ) is the value.'
             }
-          >
-            <Input
-              size="sm"
-              value={pattern}
-              className="font-mono"
-              onChange={(e) => setWritten(e.target.value)}
-            />
-          </Field>
+            size="sm"
+            value={pattern}
+            className="font-mono"
+            onValue={setWritten}
+          />
         </div>
       </Disclosure>
     </FormDialog>

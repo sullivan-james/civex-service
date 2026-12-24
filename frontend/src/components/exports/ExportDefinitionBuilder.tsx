@@ -23,7 +23,16 @@ import {
   type FlowContext,
 } from '../files/fileFlows'
 import { PROJECT } from '../../hooks/useDriveChoice'
-import { Button, ErrorState, Input, Select, Spinner, Stepper } from '../ui'
+import {
+  Button,
+  ErrorState,
+  Input,
+  Select,
+  Spinner,
+  Stepper,
+  Options,
+  Problem,
+} from '../ui'
 import { FilePreviewList } from './FilePreviewList'
 import { FilesStep, OneFolder, Row } from './ExportSteps'
 import { JustTheTable } from './JustTheTable'
@@ -214,20 +223,19 @@ export function ExportBuilder({
                     aria-label="Starts from"
                     size="lg"
                     className="w-full max-w-xl"
-                    onChange={(e) => {
-                      setAttachedTo(e.target.value)
+                    onValue={(v) => {
+                      setAttachedTo(v)
                       // What was ticked belonged to the other tree of folders.
                       setDraft((d) => ({ ...emptyDraft, name: d.name }))
                     }}
                   >
-                    {schemaLevels(schemas.filter((s) => !s.deleted_at)).map(
-                      (l) => (
-                        <option key={l.schema.name} value={l.schema.name}>
-                          {'\u00A0\u00A0'.repeat(l.depth)}
-                          {displayLabel(l.schema.name, l.schema.label)}
-                        </option>
-                      ),
-                    )}
+                    <Options
+                      of={schemaLevels(schemas.filter((s) => !s.deleted_at))}
+                      by={(l) => [
+                        l.schema.name,
+                        `${'\u00A0\u00A0'.repeat(l.depth)}${displayLabel(l.schema.name, l.schema.label)}`,
+                      ]}
+                    />
                   </Select>
                 )}
                 <p className="text-sm text-fg-muted">
@@ -269,7 +277,7 @@ export function ExportBuilder({
               <Row label="Name">
                 <Input
                   value={draft.name}
-                  onChange={(e) => set({ name: e.target.value })}
+                  onValue={(v) => set({ name: v })}
                   placeholder="Contour files, flat"
                   aria-label="Name"
                   size="lg"
@@ -311,11 +319,7 @@ export function ExportBuilder({
               )}
             </Row>
 
-            {save.error != null && (
-              <p role="alert" className="text-sm text-danger">
-                {errorMessage(save.error)}
-              </p>
-            )}
+            <Problem of={save.error} />
           </>
         )}
       </div>

@@ -2,16 +2,15 @@ import { countOf } from '../../../lib/utils'
 import { useEffect, useRef, useState } from 'react'
 import type { GCReport } from '../../../api/store'
 import { useRunGC, useVolumeLabel } from '../../../hooks/useStore'
-import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
 import {
   FormDialog,
   Button,
   Disclosure,
-  Field,
   InfoTip,
-  Input,
   Spinner,
+  TextField,
+  Problem,
 } from '../../ui'
 
 const DEFAULT_GRACE_DAYS = 14
@@ -99,11 +98,7 @@ export function CleanUpDialog({
           </p>
         )}
 
-        {gc.isError && (
-          <p role="alert" className="text-danger">
-            {errorMessage(gc.error)}
-          </p>
-        )}
+        <Problem of={gc.error} className="" />
 
         {freed && (
           <p className="text-success" role="status">
@@ -161,19 +156,16 @@ export function CleanUpDialog({
 
         <Disclosure summary={<span className="text-fg-muted">Options</span>}>
           <div className="flex items-end gap-3 p-3">
-            <Field
+            <TextField
               label="Keep files added in the last (days)"
               info="A file just uploaded may not be attached to its record yet, so recent files are left alone."
-            >
-              <Input
-                type="number"
-                min="0"
-                step="1"
-                value={graceDays}
-                onChange={(e) => setGraceDays(e.target.value)}
-                className="w-32"
-              />
-            </Field>
+              type="number"
+              min="0"
+              step="1"
+              value={graceDays}
+              onValue={setGraceDays}
+              className="w-32"
+            />
             <Button size="sm" onClick={look} disabled={gc.isPending}>
               Check again
             </Button>

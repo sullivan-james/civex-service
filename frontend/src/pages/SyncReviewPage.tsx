@@ -23,6 +23,8 @@ import {
   Page,
   Select,
   Skeleton,
+  Options,
+  Problem,
 } from '../components/ui'
 import { AuditValue } from '../components/audit/AuditValue'
 import {
@@ -228,14 +230,13 @@ export default function SyncReviewPage() {
               size="sm"
               aria-label="Show"
               value={kind ?? ''}
-              onChange={(e) => setKind(e.target.value || null)}
+              onValue={(v) => setKind(v || null)}
             >
               <option value="">All ({all.length})</option>
-              {kinds.map(([k, n]) => (
-                <option key={k} value={k}>
-                  {kindLabel(k)} ({n})
-                </option>
-              ))}
+              <Options
+                of={kinds}
+                by={([k, n]) => [k, `${kindLabel(k)} (${n})`]}
+              />
             </Select>
           )}
           <Button size="sm" onClick={startBulk} disabled={items.length === 0}>
@@ -269,11 +270,7 @@ export default function SyncReviewPage() {
           {many.data.failed[0].message}
         </p>
       )}
-      {many.error && (
-        <p role="alert" className="mb-3 text-sm text-danger">
-          {errorMessage(many.error)}
-        </p>
-      )}
+      <Problem of={many.error} className="mb-3 text-sm" />
       {shownOfAll && <p className="mb-3 text-xs text-fg-muted">{shownOfAll}</p>}
 
       {isLoading ? (

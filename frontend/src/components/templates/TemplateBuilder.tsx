@@ -11,6 +11,7 @@ import {
   Select,
   Tooltip,
   TriggerPopover,
+  Options,
 } from '../ui'
 import { Plus, X } from '../ui/icons'
 import {
@@ -173,7 +174,7 @@ function PickerPanel({
           value={q}
           placeholder="Search fields"
           aria-label="Search values"
-          onChange={(e) => setQ(e.target.value)}
+          onValue={setQ}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && shown[0]) {
               e.preventDefault()
@@ -324,7 +325,7 @@ export function TemplateBuilder({
           value={value}
           placeholder={placeholder}
           aria-label={label}
-          onChange={(e) => onChange(e.target.value.replace(/[\r\n]+/g, ''))}
+          onValue={(v) => onChange(v.replace(/[\r\n]+/g, ''))}
           className="!h-11 min-w-0 flex-1 !px-3 font-mono"
           // This is a template, not a login or an address: keep browsers and
           // password managers (Dashlane, 1Password, LastPass, Bitwarden) out.
@@ -374,18 +375,12 @@ export function TemplateBuilder({
                     size="sm"
                     aria-label={`Format for ${v.name}`}
                     value={v.spec ?? ''}
-                    onChange={(e) =>
-                      onChange(
-                        setVariableFormat(value, i, e.target.value || null),
-                      )
+                    onValue={(v) =>
+                      onChange(setVariableFormat(value, i, v || null))
                     }
                     className="max-w-52"
                   >
-                    {formats.map((c) => (
-                      <option key={c.spec ?? 'none'} value={c.spec ?? ''}>
-                        {c.label}
-                      </option>
-                    ))}
+                    <Options of={formats} by={(c) => [c.spec ?? '', c.label]} />
                     {custom && <option value={v.spec ?? ''}>{v.spec}</option>}
                   </Select>
                 )}

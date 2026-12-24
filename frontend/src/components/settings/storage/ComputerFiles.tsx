@@ -72,10 +72,10 @@ export function ComputerFilesCell({ collectionId }: { collectionId: string }) {
         aria-label={`Which of ${row.name}'s files this computer keeps`}
         value={row.chosen ? row.mode : ''}
         disabled={setMode.isPending}
-        onChange={(e) =>
+        onValue={(v) =>
           setMode.mutate({
             id: row.id,
-            mode: (e.target.value || null) as 'keep' | 'opened' | null,
+            mode: (v || null) as 'keep' | 'opened' | null,
           })
         }
       >

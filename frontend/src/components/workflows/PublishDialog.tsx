@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import type { PublishResult } from '../../api/remote'
 import { useLibraryActions } from '../../hooks/useRemote'
-import { errorMessage } from '../../lib/errors'
-import { FormDialog } from '../ui'
+import { FormDialog, Problem } from '../ui'
 
 /** Publish a workflow from this project to the library, with the files of its
  * own folder. */
@@ -49,11 +48,7 @@ export function PublishDialog({
           </p>
         </>
       )}
-      {publish.error && (
-        <p role="alert" className="text-danger">
-          {errorMessage(publish.error)}
-        </p>
-      )}
+      <Problem of={publish.error} className="" />
       {sent && (
         <div role="status" className="space-y-2">
           <p className="text-success">

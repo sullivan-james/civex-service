@@ -9,7 +9,14 @@ import { useCollections } from '../../hooks/useCollections'
 import { useMovePlan, useMoveRecords } from '../../hooks/useRecords'
 import { errorMessage } from '../../lib/errors'
 import { pluralise } from '../../lib/utils'
-import { FormDialog, Field, FormError, Select, Spinner } from '../ui'
+import {
+  FormDialog,
+  Field,
+  FormError,
+  Spinner,
+  Options,
+  SelectField,
+} from '../ui'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
 
 /** The records to move: the rows ticked, or everything the list's query shows. */
@@ -103,26 +110,21 @@ export function MoveRecordsDialog({
         onClick: confirm,
       }}
     >
-      <Field
+      <SelectField
         label="To collection"
         info="Each record goes with everything inside it and keeps its id, values and history. Its files stay where they are stored."
+        aria-label="To collection"
+        value={target ?? ''}
+        onValue={(v) => {
+          setTo(v)
+          setParent(undefined)
+        }}
       >
-        <Select
-          aria-label="To collection"
-          value={target ?? ''}
-          onChange={(e) => {
-            setTo(e.target.value)
-            setParent(undefined)
-          }}
-        >
-          {live.map((c) => (
-            <option key={c.id} value={c.name}>
-              {c.name}
-              {c.name === from ? ' (here)' : ''}
-            </option>
-          ))}
-        </Select>
-      </Field>
+        <Options
+          of={live}
+          by={(c) => [c.name, `${c.name}${c.name === from ? ' (here)' : ''}`]}
+        />
+      </SelectField>
       {holder && (
         <Field
           label={`Inside which ${holder.label ?? holder.name}`}

@@ -808,10 +808,8 @@ export default function WorkflowEditorPage({
                           id={stemId}
                           size="sm"
                           value={stem}
-                          onChange={(e) =>
-                            setStemEdited(
-                              e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''),
-                            )
+                          onValue={(v) =>
+                            setStemEdited(v.replace(/[^a-zA-Z0-9_-]/g, ''))
                           }
                           className="flex-1 font-mono"
                         />

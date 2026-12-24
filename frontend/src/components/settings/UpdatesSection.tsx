@@ -25,6 +25,7 @@ import {
   Spinner,
   Status,
   Subheading,
+  Problem,
 } from '../ui'
 
 /** The desktop app's civex as a terminal command: shown only in the desktop
@@ -75,11 +76,7 @@ function CommandLine() {
           `civex` isn’t a terminal command yet
         </Status>
       )}
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="text-xs" />
       <Button disabled={busy} onClick={() => void change(!data.on_path)}>
         {data.on_path ? 'Remove from PATH' : 'Add to PATH'}
       </Button>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { workflowsApi } from '../../../api/workflows'
-import { Button, Field, Input } from '../../ui'
+import { Button, Field, TextField } from '../../ui'
 import { languageFor } from '../../../utils/editorLanguages'
 import { starterCode, type StarterIo } from '../../../utils/starterCode'
 import {
@@ -92,15 +92,15 @@ export function StepCode({
   const text = path ? (scripts[path] ?? loaded[path] ?? '') : ''
   return (
     <div className="space-y-2">
-      <Field label="Run" error={error}>
-        <Input
-          className="font-mono"
-          placeholder="Rscript analyse.R"
-          value={run}
-          invalid={!!error}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      </Field>
+      <TextField
+        label="Run"
+        error={error}
+        className="font-mono"
+        placeholder="Rscript analyse.R"
+        value={run}
+        invalid={!!error}
+        onValue={onChange}
+      />
       {!run.trim() && folder && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-fg-muted">New script</span>

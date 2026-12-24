@@ -1,10 +1,11 @@
 import {
   Field,
-  Select,
   Button,
   FormGrid,
   FormFooter,
   DateTimeInput,
+  Options,
+  SelectField,
 } from '../ui'
 import {
   utcToDatetimeLocal,
@@ -53,19 +54,15 @@ function DimensionSelect({
   onChange: (value: string | null) => void
 }) {
   return (
-    <Field label={label} span={4}>
-      <Select
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value || null)}
-      >
-        <option value="">All</option>
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </Select>
-    </Field>
+    <SelectField
+      label={label}
+      span={4}
+      value={value ?? ''}
+      onValue={(v) => onChange(v || null)}
+    >
+      <option value="">All</option>
+      <Options of={options} />
+    </SelectField>
   )
 }
 
@@ -109,20 +106,14 @@ export function AnalyticsFilterBar({
         />
       </Field>
 
-      <Field label="Bucket" span={4}>
-        <Select
-          value={filters.bucket}
-          onChange={(e) =>
-            onChange({ bucket: e.target.value as AnalyticsBucket })
-          }
-        >
-          {BUCKET_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      <SelectField
+        label="Bucket"
+        span={4}
+        value={filters.bucket}
+        onValue={(v) => onChange({ bucket: v as AnalyticsBucket })}
+      >
+        <Options of={BUCKET_OPTIONS} />
+      </SelectField>
 
       <DimensionSelect
         label="Dataset"

@@ -13,7 +13,6 @@ import {
   Badge,
   ErrorState,
   Field,
-  Input,
   Page,
   PinButton,
   TimeZoneSelect,
@@ -21,6 +20,7 @@ import {
   Subheading,
   TabPanel,
   useTabParam,
+  TextField,
 } from '../components/ui'
 import { CollectionTimeZone } from '../components/records/CollectionTimeZone'
 import { recordCollectionVisit } from '../hooks/useFrequentCollections'
@@ -216,27 +216,25 @@ export default function CollectionDetailPage() {
         >
           {editing && (
             <div className="border border-border rounded-md p-4 bg-canvas-subtle flex flex-col gap-3">
-              <Field label="Collection name">
-                <Input
-                  autoFocus
-                  value={nameValue}
-                  onChange={(e) => setNameValue(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSaveEdit()
-                    if (e.key === 'Escape') setEditing(false)
-                  }}
-                />
-              </Field>
-              <Field label="Description">
-                <Input
-                  value={descriptionValue}
-                  onChange={(e) => setDescriptionValue(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setEditing(false)
-                  }}
-                  placeholder="No description"
-                />
-              </Field>
+              <TextField
+                label="Collection name"
+                autoFocus
+                value={nameValue}
+                onValue={setNameValue}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveEdit()
+                  if (e.key === 'Escape') setEditing(false)
+                }}
+              />
+              <TextField
+                label="Description"
+                value={descriptionValue}
+                onValue={setDescriptionValue}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setEditing(false)
+                }}
+                placeholder="No description"
+              />
               <Field
                 label="Timezone"
                 info="Datetimes without a UTC offset are read in this zone, and everyone sees them in it. Existing values are not changed, only how they are shown."

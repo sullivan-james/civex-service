@@ -13,11 +13,10 @@ import { formatSize } from '../../utils/storage'
 import {
   FormDialog,
   Spinner,
-  Field,
   FormError,
-  Input,
-  Textarea,
   useToast,
+  TextField,
+  AreaField,
 } from '../ui'
 
 /** Correct a release's own words: its title, description and DOI. Who made
@@ -65,19 +64,14 @@ export function EditReleaseDialog({
         onClick: save,
       }}
     >
-      <Field label="Title" required>
-        <Input value={title} onChange={(e) => setTitle(e.target.value)} />
-      </Field>
-      <Field label="Description">
-        <Textarea
-          rows={3}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </Field>
-      <Field label="DOI">
-        <Input value={doi} onChange={(e) => setDoi(e.target.value)} />
-      </Field>
+      <TextField label="Title" required value={title} onValue={setTitle} />
+      <AreaField
+        label="Description"
+        rows={3}
+        value={description}
+        onValue={setDescription}
+      />
+      <TextField label="DOI" value={doi} onValue={setDoi} />
       <p className="text-fg-muted">
         Authors, licence and funding were frozen from the project's citation
         when this release was made: correct them on{' '}
@@ -129,13 +123,13 @@ export function WithdrawReleaseDialog({
         checked; it says it was withdrawn, and why, wherever it is shown. To
         give its data up, yank it instead.
       </p>
-      <Field label="Why" required>
-        <Textarea
-          rows={3}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-        />
-      </Field>
+      <AreaField
+        label="Why"
+        required
+        rows={3}
+        value={reason}
+        onValue={setReason}
+      />
       {withdraw.error && <FormError message={errorMessage(withdraw.error)} />}
     </FormDialog>
   )
@@ -200,20 +194,19 @@ export function YankReleaseDialog({
         What is left is a record of it (its name, content hash, citation, and
         who yanked it, when and why), so a citation still finds it.
       </p>
-      <Field label="Why" required>
-        <Textarea
-          rows={3}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-        />
-      </Field>
-      <Field label={`It can't be undone: type ${release.name} to confirm`}>
-        <Input
-          value={typed}
-          autoComplete="off"
-          onChange={(e) => setTyped(e.target.value)}
-        />
-      </Field>
+      <AreaField
+        label="Why"
+        required
+        rows={3}
+        value={reason}
+        onValue={setReason}
+      />
+      <TextField
+        label={`It can't be undone: type ${release.name} to confirm`}
+        value={typed}
+        autoComplete="off"
+        onValue={setTyped}
+      />
       {yank.error && <FormError message={errorMessage(yank.error)} />}
     </FormDialog>
   )

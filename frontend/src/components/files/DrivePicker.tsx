@@ -1,5 +1,5 @@
 import { formatSize } from '../../utils/storage'
-import { Select } from '../ui'
+import { Select, Options } from '../ui'
 import { PROJECT } from '../../hooks/useDriveChoice'
 
 export function DrivePicker({
@@ -25,16 +25,19 @@ export function DrivePicker({
     <>
       <label className="block">
         <span className="mb-1 block font-medium text-fg">{label}</span>
-        <Select value={value} onChange={(e) => onChange(e.target.value)}>
+        <Select value={value} onValue={onChange}>
           {allowProject && <option value={PROJECT}>The project folder</option>}
-          {targets.map((v) => (
-            <option key={v.name} value={v.name}>
-              {v.label || v.name}
-              {v.disk_free_bytes != null
-                ? ` — ${formatSize(v.disk_free_bytes)} free`
-                : ''}
-            </option>
-          ))}
+          <Options
+            of={targets}
+            by={(v) => [
+              v.name,
+              `${v.label || v.name}${
+                v.disk_free_bytes != null
+                  ? ` — ${formatSize(v.disk_free_bytes)} free`
+                  : ''
+              }`,
+            ]}
+          />
         </Select>
       </label>
       {tooBig && (

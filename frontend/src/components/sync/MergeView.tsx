@@ -23,7 +23,7 @@ import {
 import { summarise } from '../../utils/restrictions'
 import { AuditValue } from '../audit/AuditValue'
 import { EditableValue } from '../records/RecordFieldGrid'
-import { Badge, Button, EmptyState } from '../ui'
+import { Badge, Button, EmptyState, Problem } from '../ui'
 import { DiffValue } from './DiffValue'
 
 /** A column's title, and a title the narrow layout shows in each cell instead. */
@@ -180,11 +180,7 @@ function Row({
           would overwrite it.
         </p>
       )}
-      {failure && (
-        <p role="alert" className="px-1 text-xs text-danger">
-          {errorMessage(failure)}
-        </p>
-      )}
+      <Problem of={failure} className="px-1 text-xs" />
     </div>
   )
 }
@@ -310,11 +306,7 @@ function RefusedFix({
           </Button>
         </div>
       )}
-      {resolve.error && (
-        <p role="alert" className="text-xs text-danger">
-          {errorMessage(resolve.error)}
-        </p>
-      )}
+      <Problem of={resolve.error} className="text-xs" />
     </div>
   )
 }
@@ -352,11 +344,7 @@ function AttemptHeader({ conflict: c }: { conflict: SyncConflict }) {
       ) : (
         <Badge variant="success">{settledLabel(c.resolution)}</Badge>
       )}
-      {resolve.error && (
-        <p role="alert" className="text-xs text-danger">
-          {errorMessage(resolve.error)}
-        </p>
-      )}
+      <Problem of={resolve.error} className="text-xs" />
     </div>
   )
 }

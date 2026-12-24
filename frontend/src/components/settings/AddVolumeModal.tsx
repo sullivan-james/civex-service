@@ -5,15 +5,14 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import {
   Button,
   Checkbox,
-  Field,
   InfoTip,
-  Input,
   Modal,
   ModalBody,
   ModalFooter,
   ModalHeader,
+  TextField,
+  Problem,
 } from '../ui'
-import { errorMessage } from '../../lib/errors'
 import { formatSize } from '../../utils/storage'
 import { FolderBrowser } from './FolderBrowser'
 import { PathCheck } from './PathCheck'
@@ -144,19 +143,16 @@ export function AddVolumeModal({
           title="Name"
           info="How you refer to it in commands and settings."
         >
-          <Field
+          <TextField
             label="Drive name"
             info="Letters, digits, hyphens and underscores."
             error={nameError}
             required
-          >
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. archive"
-              autoFocus
-            />
-          </Field>
+            value={name}
+            onValue={setName}
+            placeholder="e.g. archive"
+            autoFocus
+          />
         </Step>
 
         <Step
@@ -211,14 +207,10 @@ export function AddVolumeModal({
           </div>
         </Step>
 
-        {addVolume.isError && (
-          <p
-            role="alert"
-            className="mt-4 rounded-md border border-danger-muted bg-danger-subtle px-3 py-2 text-xs text-danger"
-          >
-            {errorMessage(addVolume.error)}
-          </p>
-        )}
+        <Problem
+          of={addVolume.error}
+          className="mt-4 rounded-md border border-danger-muted bg-danger-subtle px-3 py-2 text-xs"
+        />
       </ModalBody>
       <ModalFooter>
         <p className="mr-auto self-center text-xs text-fg-muted truncate">

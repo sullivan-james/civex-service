@@ -2,8 +2,7 @@ import { FolderField, SpaceLimit } from '../VolumeFields'
 import { useState } from 'react'
 import type { VolumeStats } from '../../../api/store'
 import { useUpdateVolume } from '../../../hooks/useStore'
-import { FormDialog, InfoTip } from '../../ui'
-import { errorMessage } from '../../../lib/errors'
+import { FormDialog, InfoTip, Problem } from '../../ui'
 import { VolumeStatus } from '../../files/Where'
 import { FolderPickerModal } from '../FolderPickerModal'
 import { driveName } from '../../../utils/volumes'
@@ -89,14 +88,10 @@ export function EditVolumeModal({
           gb={limitGb}
           onGb={setLimitGb}
         />
-        {updateVolume.isError && (
-          <p
-            role="alert"
-            className="rounded-md border border-danger-muted bg-danger-subtle px-3 py-2 text-xs text-danger"
-          >
-            {errorMessage(updateVolume.error)}
-          </p>
-        )}
+        <Problem
+          of={updateVolume.error}
+          className="rounded-md border border-danger-muted bg-danger-subtle px-3 py-2 text-xs"
+        />
       </div>
 
       {picking && (

@@ -11,7 +11,7 @@ import { useUISettings } from '../../../hooks/useUISettings'
 import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
 import { isBusy } from '../../../utils/transfers'
-import { FormDialog } from '../../ui'
+import { FormDialog, Options } from '../../ui'
 import { driveName } from '../../../utils/volumes'
 
 export interface TransferPreset {
@@ -97,11 +97,7 @@ export function NewTransferModal({
             onChange={(e) => setSource(e.target.value)}
           >
             <option value="">Choose a drive…</option>
-            {volumes.map((v) => (
-              <option key={v.name} value={v.name}>
-                {driveName(v)}
-              </option>
-            ))}
+            <Options of={volumes} by={(v) => [v.name, driveName(v)]} />
           </select>
         </label>
       ) : (
@@ -113,11 +109,7 @@ export function NewTransferModal({
             onChange={(e) => setCollectionId(e.target.value)}
           >
             <option value="">Choose a collection…</option>
-            {collections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
+            <Options of={collections} by={(c) => [c.id, c.name]} />
           </select>
         </label>
       )}

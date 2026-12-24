@@ -6,7 +6,7 @@ import { useSchemas } from '../../hooks/useSchemas'
 import { CollectionTimeZone } from '../records/CollectionTimeZone'
 import { RecordFieldGrid } from '../records/RecordFieldGrid'
 import { displayLabel } from '../../utils/naming'
-import { Button } from '../ui'
+import { Button, Options } from '../ui'
 
 /** A record made up to test on, as the form holds it: kept for as long as the
  * page is open, never saved. `values` may hold files chosen but not sent. */
@@ -71,11 +71,7 @@ export function MadeUpForm({
             value={collectionName}
             onChange={(e) => setChosen(e.target.value)}
           >
-            {live.map((c) => (
-              <option key={c.id} value={c.name}>
-                {c.name}
-              </option>
-            ))}
+            <Options of={live} by={(c) => [c.name, c.name]} />
           </select>
         </label>
       )}

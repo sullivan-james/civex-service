@@ -184,7 +184,7 @@ function SecretRow({
               placeholder={kept ? 'New value' : 'Value'}
               className="w-48"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onValue={setValue}
             />
             <Button size="sm" type="submit" disabled={!value || busy}>
               {kept ? 'Replace' : 'Set'}
@@ -234,7 +234,7 @@ function AddSecret({
         className="w-48 font-mono"
         placeholder="API_KEY"
         value={typed}
-        onChange={(e) => setTyped(e.target.value)}
+        onValue={setTyped}
       />
       {hosted && (
         <Input
@@ -245,7 +245,7 @@ function AddSecret({
           placeholder="Value"
           className="w-48"
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onValue={setValue}
         />
       )}
       <Button size="sm" type="submit" disabled={!ok}>

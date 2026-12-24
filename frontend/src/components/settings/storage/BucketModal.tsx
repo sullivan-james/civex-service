@@ -6,7 +6,7 @@ import type {
 } from '../../../api/bucket'
 import { useCheckBucket, useUseBucket } from '../../../hooks/useBucket'
 import { errorMessage } from '../../../lib/errors'
-import { FormDialog, Button, Checkbox, Field, FormError, Input } from '../../ui'
+import { FormDialog, Button, Checkbox, FormError, TextField } from '../../ui'
 
 /** Keep this project's files in a bucket, or change how the one it uses is
  * reached. The server tries the bucket before it saves anything; **Check**
@@ -83,54 +83,44 @@ export function BucketModal({
         where it runs, or from an AWS profile.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Bucket" required>
-          <Input
-            value={form.bucket}
-            onChange={(e) => set('bucket', e.target.value)}
-            className="font-mono"
-            autoFocus
-          />
-        </Field>
-        <Field
+        <TextField
+          label="Bucket"
+          required
+          value={form.bucket}
+          onValue={(v) => set('bucket', v)}
+          className="font-mono"
+          autoFocus
+        />
+        <TextField
           label="Folder in the bucket"
           info="Optional. Lets several projects share one bucket, each in its own folder."
-        >
-          <Input
-            value={form.prefix}
-            onChange={(e) => set('prefix', e.target.value)}
-            className="font-mono"
-          />
-        </Field>
-        <Field
+          value={form.prefix}
+          onValue={(v) => set('prefix', v)}
+          className="font-mono"
+        />
+        <TextField
           label="Endpoint"
           info="Only for a service other than AWS, e.g. http://127.0.0.1:9000 for MinIO on this computer."
-        >
-          <Input
-            value={form.endpoint ?? ''}
-            onChange={(e) => set('endpoint', e.target.value)}
-            placeholder="AWS"
-            className="font-mono"
-          />
-        </Field>
-        <Field label="Region">
-          <Input
-            value={form.region ?? ''}
-            onChange={(e) => set('region', e.target.value)}
-            placeholder="The default"
-            className="font-mono"
-          />
-        </Field>
-        <Field
+          value={form.endpoint ?? ''}
+          onValue={(v) => set('endpoint', v)}
+          placeholder="AWS"
+          className="font-mono"
+        />
+        <TextField
+          label="Region"
+          value={form.region ?? ''}
+          onValue={(v) => set('region', v)}
+          placeholder="The default"
+          className="font-mono"
+        />
+        <TextField
           label="AWS profile"
           info="Take credentials from this profile in ~/.aws instead of the environment."
-        >
-          <Input
-            value={form.profile ?? ''}
-            onChange={(e) => set('profile', e.target.value)}
-            placeholder="None"
-            className="font-mono"
-          />
-        </Field>
+          value={form.profile ?? ''}
+          onValue={(v) => set('profile', v)}
+          placeholder="None"
+          className="font-mono"
+        />
       </div>
       <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
         <Checkbox

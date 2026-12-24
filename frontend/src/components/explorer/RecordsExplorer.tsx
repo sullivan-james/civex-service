@@ -24,7 +24,6 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
-  Input,
   Pagination,
   Menu,
   StagingProgress,
@@ -33,10 +32,10 @@ import {
   type MenuItem,
   TriggerPopover,
   TableSkeleton,
-  Field,
   Skeleton,
   SplitPane,
   Subheading,
+  TextField,
 } from '../ui'
 import {
   AlertTriangle,
@@ -756,19 +755,19 @@ export function RecordsExplorer({
   const panelMode = panel && inside && !!listed && !aside
   const searchBox = (
     <div className="w-full sm:w-auto sm:min-w-[14rem] sm:max-w-xl sm:flex-1">
-      <Field label="Search records" hideLabel>
-        <Input
-          type="search"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          placeholder={
-            showFiles
-              ? 'Search files…'
-              : `Search ${listedLabel.toLowerCase() || 'records'}…`
-          }
-          className="w-full"
-        />
-      </Field>
+      <TextField
+        label="Search records"
+        hideLabel
+        type="search"
+        value={searchInput}
+        onValue={setSearchInput}
+        placeholder={
+          showFiles
+            ? 'Search files…'
+            : `Search ${listedLabel.toLowerCase() || 'records'}…`
+        }
+        className="w-full"
+      />
     </div>
   )
   const viewsBar = (

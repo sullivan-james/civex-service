@@ -18,12 +18,11 @@ import {
   Button,
   CheckRow,
   Disclosure,
-  Field,
   FormGrid,
-  Input,
   NameLabelFields,
   Skeleton,
-  Textarea,
+  AreaField,
+  TextField,
 } from '../ui'
 import { nameError } from '../../utils/naming'
 import type { TemplateField } from '../templates/TemplateBuilder'
@@ -261,15 +260,15 @@ export function FieldForm(props: FieldFormProps) {
             onEnter={submit}
             autoFocus
           />
-          <Field label="Description" span={12}>
-            <Textarea
-              size="sm"
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="What it holds"
-            />
-          </Field>
+          <AreaField
+            label="Description"
+            span={12}
+            size="sm"
+            rows={2}
+            value={description}
+            onValue={setDescription}
+            placeholder="What it holds"
+          />
         </FormGrid>
         {!descriptor?.computed && (
           <CheckRow
@@ -284,14 +283,14 @@ export function FieldForm(props: FieldFormProps) {
           <FieldIndexRow schemaName={schemaName} fieldName={editing.name} />
         )}
         {mode === 'create' && descriptor?.supports_default !== false && (
-          <Field label="Default value" span={6}>
-            <Input
-              value={defaultVal}
-              onChange={(e) => setDefaultVal(e.target.value)}
-              placeholder="None"
-              className="max-w-sm"
-            />
-          </Field>
+          <TextField
+            label="Default value"
+            span={6}
+            value={defaultVal}
+            onValue={setDefaultVal}
+            placeholder="None"
+            className="max-w-sm"
+          />
         )}
       </section>
 
@@ -309,18 +308,15 @@ export function FieldForm(props: FieldFormProps) {
         >
           <div className="space-y-5 px-4 pb-4 pt-2">
             {more.map(renderRule)}
-            <Field
+            <TextField
               label="Term"
               info="The concept this field stands for in a shared vocabulary, as a web address."
-            >
-              <Input
-                size="sm"
-                value={term}
-                onChange={(e) => setTerm(e.target.value)}
-                placeholder="https://…"
-                className="max-w-xl"
-              />
-            </Field>
+              size="sm"
+              value={term}
+              onValue={setTerm}
+              placeholder="https://…"
+              className="max-w-xl"
+            />
           </div>
         </Disclosure>
       )}

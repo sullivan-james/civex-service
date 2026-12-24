@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunApproval, type RunRow } from '../../api/workflows'
-import { Button } from '../ui'
+import { Button, Problem } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
 
 /** Its internet access, in words. */
@@ -64,11 +64,7 @@ export function DecisionBar({
       className="flex flex-col gap-2 rounded-md border border-attention bg-attention-subtle p-3"
     >
       {children}
-      {failed && (
-        <p role="alert" className="text-sm text-danger">
-          {failed.message}
-        </p>
-      )}
+      <Problem of={failed} />
       {run.can_review && (
         <div className="flex gap-2">
           <Button

@@ -2,7 +2,7 @@ import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunChanges } from '../../api/workflows'
-import { Button, Checkbox, Spinner } from '../ui'
+import { Button, Checkbox, Spinner, Problem } from '../ui'
 import { ChangesSummary, type KindChanges } from '../workflows/ChangesSummary'
 
 /** A run's changes as the editor says them: per kind, with a table's rows. */
@@ -93,11 +93,7 @@ export function Undo({ runId }: { runId: string }) {
               {countOf(p.conflicts, 'change')} met a later edit. Undo those too
             </label>
           )}
-          {undo.error && (
-            <p role="alert" className="text-danger">
-              {(undo.error as Error).message}
-            </p>
-          )}
+          <Problem of={undo.error} className="" />
           <div className="flex gap-2">
             <Button
               size="sm"

@@ -95,8 +95,8 @@ export function SiteList({
           className="w-64 font-mono"
           placeholder="example.com"
           value={typed}
-          onChange={(e) => {
-            setTyped(e.target.value)
+          onValue={(v) => {
+            setTyped(v)
             setBad(false)
           }}
         />

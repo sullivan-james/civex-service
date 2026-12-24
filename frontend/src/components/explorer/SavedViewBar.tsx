@@ -3,9 +3,7 @@ import type { FilesLayout, View } from '../../api/views'
 import {
   Button,
   ConfirmDialog,
-  Field,
   FormError,
-  Input,
   Menu,
   Modal,
   ModalBody,
@@ -14,6 +12,7 @@ import {
   IconButton,
   Chip,
   Subheading,
+  TextField,
 } from '../ui'
 import { MoreVertical, Save } from '../ui/icons'
 import { SAVED_KINDS } from '../../utils/savedKinds'
@@ -51,17 +50,17 @@ function ViewNameDialog({
     <Modal onClose={onClose} size="sm" dismissible={!isPending}>
       <ModalHeader onClose={onClose}>{title}</ModalHeader>
       <ModalBody className="space-y-3">
-        <Field label="Name" error={name ? invalid : undefined}>
-          <Input
-            autoFocus
-            value={name}
-            placeholder="Selections missing a table"
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !invalid) onSave(name.trim())
-            }}
-          />
-        </Field>
+        <TextField
+          label="Name"
+          error={name ? invalid : undefined}
+          autoFocus
+          value={name}
+          placeholder="Selections missing a table"
+          onValue={setName}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !invalid) onSave(name.trim())
+          }}
+        />
         {error != null && <FormError message={errorMessage(error)} />}
       </ModalBody>
       <ModalFooter>

@@ -153,10 +153,10 @@ export function Gives({
               size="sm"
               aria-label={`Kind of ${p.name}`}
               value={p.kind ?? ''}
-              onChange={(e) =>
+              onValue={(v) =>
                 set(p.name, {
                   ...gives[p.name],
-                  kind: e.target.value as PortKind,
+                  kind: v as PortKind,
                 })
               }
             >

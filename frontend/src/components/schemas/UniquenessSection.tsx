@@ -1,9 +1,16 @@
 import { useState } from 'react'
 import type { Schema } from '../../api/schemas'
 import { useSetUniqueKeys } from '../../hooks/useSchemas'
-import { errorMessage } from '../../lib/errors'
 import { displayLabel } from '../../utils/naming'
-import { Button, CheckRow, Chip, EmptyState, InfoTip, Subheading } from '../ui'
+import {
+  Button,
+  CheckRow,
+  Chip,
+  EmptyState,
+  InfoTip,
+  Subheading,
+  Problem,
+} from '../ui'
 
 /** Field types whose values compare as plain scalars (`domain/uniqueness.py`
  * is the authority; the server refuses the rest). */
@@ -103,11 +110,7 @@ export function UniquenessSection({ schema }: { schema: Schema }) {
             ))}
           </div>
         )}
-        {save.error && (
-          <p role="alert" className="text-sm text-danger">
-            {errorMessage(save.error)}
-          </p>
-        )}
+        <Problem of={save.error} />
         <Button
           variant="primary"
           disabled={draft.length === 0 || save.isPending}

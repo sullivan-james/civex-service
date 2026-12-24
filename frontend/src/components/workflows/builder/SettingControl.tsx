@@ -4,7 +4,15 @@ import { workflowsApi } from '../../../api/workflows'
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue'
 import type { Schema } from '../../../api/schemas'
 import type { Collection } from '../../../api/collections'
-import { Button, Checkbox, CheckRow, Field, Input, Select } from '../../ui'
+import {
+  Button,
+  Checkbox,
+  CheckRow,
+  Field,
+  Input,
+  Select,
+  Options,
+} from '../../ui'
 import { PatternFromExampleDialog } from '../../files/PatternFromExample'
 import { useExampleFilenames } from '../../../hooks/useExampleFilenames'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
@@ -108,9 +116,7 @@ function FieldValuesControl({
             className="w-48"
             aria-label={`${labelOf(key)} value`}
             value={str(v)}
-            onChange={(e) =>
-              set(rows.map((r) => (r[0] === key ? [key, e.target.value] : r)))
-            }
+            onValue={(v) => set(rows.map((r) => (r[0] === key ? [key, v] : r)))}
           />
           <Button
             size="sm"
@@ -127,16 +133,10 @@ function FieldValuesControl({
           size="sm"
           aria-label="Add a field to set"
           value=""
-          onChange={(e) =>
-            e.target.value && set([...rows, [e.target.value, '']])
-          }
+          onValue={(v) => v && set([...rows, [v, '']])}
         >
           <option value="">+ Add a field</option>
-          {free.map((f) => (
-            <option key={f.name} value={f.name}>
-              {f.label}
-            </option>
-          ))}
+          <Options of={free} by={(f) => [f.name, f.label]} />
         </Select>
       )}
     </div>
@@ -175,24 +175,20 @@ function FieldPicker({
   )
   const current = str(value)
   return (
-    <Select
-      size="sm"
-      id={id}
-      value={current}
-      onChange={(e) => onChange(e.target.value)}
-    >
+    <Select size="sm" id={id} value={current} onValue={onChange}>
       <option value="">— choose a field —</option>
       {current && !fields.some((f) => f.name === current) && (
         <option value={current}>
           {current} (not a field of {name})
         </option>
       )}
-      {fields.map((f) => (
-        <option key={f.name} value={f.name}>
-          {f.label}
-          {f.source ? ` (from ${f.source})` : ''}
-        </option>
-      ))}
+      <Options
+        of={fields}
+        by={(f) => [
+          f.name,
+          `${f.label}${f.source ? ` (from ${f.source})` : ''}`,
+        ]}
+      />
     </Select>
   )
 }
@@ -326,7 +322,7 @@ function PatternControl(props: Props & { id?: string }) {
           value={str(value)}
           className="font-mono"
           placeholder="sel_(\\d+)"
-          onChange={(e) => onChange(e.target.value)}
+          onValue={onChange}
         />
       </label>
       {open && (
@@ -366,38 +362,23 @@ function Control(props: Props & { id?: string }) {
       )
     case 'schema':
       return (
-        <Select
-          size="sm"
-          id={id}
-          value={str(value)}
-          onChange={(e) => onChange(e.target.value)}
-        >
+        <Select size="sm" id={id} value={str(value)} onValue={onChange}>
           <option value="">
             {setting.required
               ? '— choose a kind of record —'
               : 'What the workflow runs on'}
           </option>
-          {ctx.schemas.map((s) => (
-            <option key={s.id} value={s.name}>
-              {displayLabel(s.name, s.label)}
-            </option>
-          ))}
+          <Options
+            of={ctx.schemas}
+            by={(s) => [s.name, displayLabel(s.name, s.label)]}
+          />
         </Select>
       )
     case 'collection':
       return (
-        <Select
-          size="sm"
-          id={id}
-          value={str(value)}
-          onChange={(e) => onChange(e.target.value)}
-        >
+        <Select size="sm" id={id} value={str(value)} onValue={onChange}>
           <option value="">The record’s own collection</option>
-          {ctx.collections.map((c) => (
-            <option key={c.id} value={c.name}>
-              {c.name}
-            </option>
-          ))}
+          <Options of={ctx.collections} by={(c) => [c.name, c.name]} />
         </Select>
       )
     case 'record':
@@ -408,7 +389,7 @@ function Control(props: Props & { id?: string }) {
           value={str(value)}
           className="font-mono"
           placeholder="The record it runs on"
-          onChange={(e) => onChange(e.target.value)}
+          onValue={onChange}
         />
       )
     case 'pattern':
@@ -420,16 +401,12 @@ function Control(props: Props & { id?: string }) {
         size="sm"
         id={id}
         value={str(value ?? setting.default)}
-        onChange={(e) => onChange(e.target.value)}
+        onValue={onChange}
       >
         {!setting.required && setting.default === undefined && (
           <option value="">—</option>
         )}
-        {setting.choices.map((c) => (
-          <option key={c} value={c}>
-            {titleOf(c)}
-          </option>
-        ))}
+        <Options of={setting.choices} by={(c) => [c, titleOf(c)]} />
       </Select>
     )
   switch (setting.type) {
@@ -450,9 +427,7 @@ function Control(props: Props & { id?: string }) {
           type="number"
           value={str(value)}
           placeholder={str(setting.default)}
-          onChange={(e) =>
-            onChange(e.target.value === '' ? null : Number(e.target.value))
-          }
+          onValue={(v) => onChange(v === '' ? null : Number(v))}
         />
       )
     case 'array':
@@ -462,9 +437,9 @@ function Control(props: Props & { id?: string }) {
           id={id}
           value={Array.isArray(value) ? value.join(', ') : str(value)}
           placeholder="One, another, …"
-          onChange={(e) =>
+          onValue={(text) =>
             onChange(
-              e.target.value
+              text
                 .split(',')
                 .map((v) => v.trim())
                 .filter(Boolean),
@@ -480,7 +455,7 @@ function Control(props: Props & { id?: string }) {
       value={str(value)}
       placeholder={setting.default ? str(setting.default) : undefined}
       className={hint.kind === 'date_format' ? 'font-mono' : undefined}
-      onChange={(e) => onChange(e.target.value)}
+      onValue={onChange}
     />
   )
 }

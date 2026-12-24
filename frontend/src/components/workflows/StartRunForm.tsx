@@ -7,7 +7,7 @@ import type { FileRef } from '../../api/files'
 import { useFeatures, useHasFeature } from '../../hooks/useFeatures'
 import { triesOnHost } from '../../utils/features'
 import { FolderBrowser } from '../settings/FolderBrowser'
-import { Button, CheckRow, Field, FileDropZone, Input } from '../ui'
+import { Button, CheckRow, FileDropZone, TextField, Problem } from '../ui'
 import {
   storeForTest,
   type FolderChoice,
@@ -141,15 +141,12 @@ export function StartRunForm({
                 <p className="font-mono text-xs text-fg break-all">
                   {folder.folder}
                 </p>
-                <Field label="Only files named like">
-                  <Input
-                    size="sm"
-                    value={folder.glob ?? '*'}
-                    onChange={(e) =>
-                      setFolder(inputName, { ...folder, glob: e.target.value })
-                    }
-                  />
-                </Field>
+                <TextField
+                  label="Only files named like"
+                  size="sm"
+                  value={folder.glob ?? '*'}
+                  onValue={(v) => setFolder(inputName, { ...folder, glob: v })}
+                />
                 <CheckRow
                   compact
                   title="Include subfolders"
@@ -222,11 +219,7 @@ export function StartRunForm({
           )
         })}
 
-        {error && (
-          <p role="alert" className="text-sm text-danger">
-            {error}
-          </p>
-        )}
+        <Problem of={error} />
       </form>
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="default" onClick={onCancel} type="button">

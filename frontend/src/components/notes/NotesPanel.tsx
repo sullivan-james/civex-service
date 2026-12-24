@@ -85,9 +85,7 @@ export function NotesPanel({
               maxLength={MAX_LENGTH}
               rows={3}
               className="w-full"
-              onChange={(e) =>
-                setEditing({ id: note.id, body: e.target.value })
-              }
+              onValue={(v) => setEditing({ id: note.id, body: v })}
             />
             <div className="flex gap-2">
               <Button
@@ -190,9 +188,7 @@ export function NotesPanel({
               maxLength={MAX_LENGTH}
               rows={1}
               className="w-full"
-              onChange={(e) =>
-                setReplies((r) => ({ ...r, [note.id]: e.target.value }))
-              }
+              onValue={(v) => setReplies((r) => ({ ...r, [note.id]: v }))}
             />
             <Button
               size="sm"
@@ -225,7 +221,7 @@ export function NotesPanel({
           rows={3}
           className="w-full"
           disabled={!mayWrite}
-          onChange={(e) => setDraft(e.target.value)}
+          onValue={setDraft}
         />
         <div className="flex items-center justify-between gap-2">
           <Button

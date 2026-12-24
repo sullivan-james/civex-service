@@ -421,7 +421,7 @@ export function PipelineView({
                         className="min-w-0 max-w-xs"
                         autoFocus
                         value={typed}
-                        onChange={(e) => setTyped(e.target.value)}
+                        onValue={setTyped}
                         onFocus={(e) => e.target.select()}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
