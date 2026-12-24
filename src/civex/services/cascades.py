@@ -13,6 +13,8 @@ with records deleted on one and live on another.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 
 from civex.repositories.protocols import AuditRepository, RecordRepository
@@ -50,7 +52,7 @@ def changed_records(
 
 def log_cascade(
     records: RecordRepository,
-    audit: AuditRepository | None,
+    audit: AuditRepository,
     before: States,
     *,
     schema_id: uuid.UUID | None = None,
@@ -61,8 +63,6 @@ def log_cascade(
     """History for each record the delete or restore just made changed. All of
     it is the one action of the delete or restore (it is never committed in
     part), so `progress` only says how far the entries have got."""
-    if audit is None:
-        return
     changed = changed_records(
         records, before, schema_id=schema_id, dataset_id=dataset_id
     )
@@ -75,6 +75,21 @@ def log_cascade(
         _log_part(records, audit, part)
         if progress:
             progress.advance(min(at + _SLICE, len(changed)))
+
+
+@contextmanager
+def one_event(
+    audit: AuditRepository, kind: str, before: States, stamp: datetime | None = None
+) -> Iterator[None]:
+    """One action: a delete or restore, and what it does to its records. Shown
+    as one event only when it takes records with it. `stamp`: the moment a
+    restore brings back."""
+    many = any(
+        (at is None) if kind == "delete" else (stamp is not None and at == stamp)
+        for at in before.values()
+    )
+    with audit.operation(), audit.batch(kind) if many else nullcontext():
+        yield
 
 
 # Records read and logged at a time.

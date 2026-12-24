@@ -707,7 +707,7 @@ def purge_plan(record_id: str, ctx: AppContext = Depends(get_ctx)):
     keeps (`kept_by_releases`, by release name): those stay on the drives
     until the release is yanked."""
     try:
-        ids = ctx.record_svc.purge_set(record_id)
+        ids = ctx.record_svc.subtree_ids(record_id)
     except NotFoundError as e:
         raise HTTPException(404, detail=str(e))
     return {"records": len(ids), "kept_by_releases": ctx.release_svc.kept_for(ids)}

@@ -277,7 +277,7 @@ class ReleaseService:
         repo: ReleaseRepository,
         bundles: BundleService,
         store: ObjectStore,
-        audit_repo: AuditRepository | None = None,
+        audit_repo: AuditRepository,
         permissions: Permissions = EVERYTHING,
         actor: str | None = None,
         collections: Callable[[], dict[uuid.UUID, str]] | None = None,
@@ -527,20 +527,19 @@ class ReleaseService:
         self._repo.save_project_citation(
             after.to_dict(), self._actor, datetime.now(timezone.utc)
         )
-        if self._audit is not None:
-            if stored and not saved:
-                # Started by the upgrade, with no history yet: history begins
-                # with what it held, so every update has a create before it.
-                self._audit.log_change(
-                    "create", CITATION_KIND, CITATION_ID, None, before.to_dict()
-                )
+        if stored and not saved:
+            # Started by the upgrade, with no history yet: history begins
+            # with what it held, so every update has a create before it.
             self._audit.log_change(
-                "update" if stored else "create",
-                CITATION_KIND,
-                CITATION_ID,
-                before.to_dict() if stored else None,
-                after.to_dict(),
+                "create", CITATION_KIND, CITATION_ID, None, before.to_dict()
             )
+        self._audit.log_change(
+            "update" if stored else "create",
+            CITATION_KIND,
+            CITATION_ID,
+            before.to_dict() if stored else None,
+            after.to_dict(),
+        )
         return after
 
     # -- making ----------------------------------------------------------------
@@ -969,10 +968,7 @@ class ReleaseService:
                 + ", so it stays as a record: yank it to give its data up"
             )
         self._repo.disown(release.id)
-        if self._audit is not None:
-            self._audit.log_change(
-                "delete", "release", release.id, release.to_dict(), None
-            )
+        self._audit.log_change("delete", "release", release.id, release.to_dict(), None)
         package.forget(self.scratch, str(release.id))
 
     def plan_yank(self, name: str) -> YankPlan:
@@ -1925,14 +1921,13 @@ class ReleaseService:
             yield f
 
     def _log(self, action: str, before: ReleaseDTO | None, after: ReleaseDTO) -> None:
-        if self._audit is not None:
-            self._audit.log_change(
-                action,
-                "release",
-                after.id,
-                before.to_dict() if before else None,
-                after.to_dict(),
-            )
+        self._audit.log_change(
+            action,
+            "release",
+            after.id,
+            before.to_dict() if before else None,
+            after.to_dict(),
+        )
 
 
 # What `release.json` says. An allowlist: nothing about who made, withdrew or

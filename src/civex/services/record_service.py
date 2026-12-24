@@ -400,10 +400,10 @@ def _check_open_notes_leaf(leaf: FilterCondition) -> None:
         raise ValidationError(f"'{leaf.field}' is true or false")
 
 
-def _audit_batch(audit: AuditRepository | None, kind: str, many: bool):
+def _audit_batch(audit: AuditRepository, kind: str, many: bool):
     """One batch for an operation that touches several records, so history
     shows it as one event. A single record is just its own entry."""
-    return audit.batch(kind) if audit is not None and many else nullcontext()
+    return audit.batch(kind) if many else nullcontext()
 
 
 # Records deleted, and their history written, per statement.
@@ -907,8 +907,8 @@ class RecordService:
         dataset_repo: DatasetRepository,
         record_repo: RecordRepository,
         file_store: ObjectStore,
-        job_svc: WorkflowJobService | None = None,
-        audit_repo: AuditRepository | None = None,
+        job_svc: WorkflowJobService,
+        audit_repo: AuditRepository,
         permissions: Permissions = EVERYTHING,
     ) -> None:
         # What the caller may do, asked per collection before a record is
@@ -2689,9 +2689,7 @@ class RecordService:
         project (a bundle): it keeps its identity, so what sits inside it and
         what references it still mean the same; the caller has checked the id
         is free."""
-        dataset = self._datasets.get_by_name(collection_name, with_count=False)
-        if not dataset:
-            raise NotFoundError(f"Dataset '{collection_name}' not found")
+        dataset = self._collection(collection_name)
         self._permissions.require(permissions.WRITE_RECORDS, dataset.id)
 
         schema = self._schema_svc.get(schema_name)
@@ -2741,27 +2739,23 @@ class RecordService:
         shapes = self._schema_svc.resolver()
         shapes.prime(shape)
         named = self._with_names(dto, shapes)
-        if self._audit:
-            self._audit.log_change(
-                "create", "record", dto.id, None, self._snapshot(dto)
-            )
-        if self._job_svc:
-            self._job_svc.trigger_for_record(
-                named, "record_created", depth=_job_depth, cause=_cause
-            )
-            if named.data:
-                # Also fire record_updated so field-specific triggers (e.g. triggered on
-                # a particular field being set) fire even when the record is first created.
-                set_fields = {k for k, v in named.data.items() if v is not None}
-                if set_fields:
-                    self._job_svc.trigger_for_record(
-                        named,
-                        "record_updated",
-                        changed_fields=set_fields,
-                        depth=_job_depth,
-                        changes={k: (None, named.data[k]) for k in set_fields},
-                        cause=_cause,
-                    )
+        self._audit.log_change("create", "record", dto.id, None, self._snapshot(dto))
+        self._job_svc.trigger_for_record(
+            named, "record_created", depth=_job_depth, cause=_cause
+        )
+        if named.data:
+            # Also fire record_updated so field-specific triggers (e.g. triggered on
+            # a particular field being set) fire even when the record is first created.
+            set_fields = {k for k, v in named.data.items() if v is not None}
+            if set_fields:
+                self._job_svc.trigger_for_record(
+                    named,
+                    "record_updated",
+                    changed_fields=set_fields,
+                    depth=_job_depth,
+                    changes={k: (None, named.data[k]) for k in set_fields},
+                    cause=_cause,
+                )
         return (
             self._attach_reference_labels([named], shapes)[0] if with_labels else named
         )
@@ -2785,9 +2779,7 @@ class RecordService:
         return held[0]
 
     def get(self, record_id: str) -> RecordDTO:
-        record = self._records.get_by_prefix(record_id)
-        if not record:
-            raise NotFoundError(f"Record '{record_id}' not found")
+        record = self._record(record_id)
         return self._attach_open_notes(
             self._attach_reference_labels([self._with_names(record)])
         )[0]
@@ -2980,28 +2972,26 @@ class RecordService:
         # (`resolved_filename`): what "before" is, so it is what "after" must be,
         # or every file field would look edited on every save.
         new_data = self._ids_to_names(dto.data, shape)
-        if self._audit:
-            self._audit.log_change(
-                "update", "record", raw.id, self._snapshot(raw), self._snapshot(dto)
-            )
-        if self._job_svc:
-            # Which fields changed decides which triggers fire. A workflow that
-            # watches a file field and saves other fields on the same record
-            # would otherwise re-trigger itself forever.
-            changed = {
-                k
-                for k in set(old_data) | set(new_data)
-                if old_data.get(k) != new_data.get(k)
-            }
-            runs = self._job_svc.trigger_for_record(
-                named,
-                "record_updated",
-                changed_fields=changed,
-                depth=_job_depth,
-                changes={k: (old_data.get(k), new_data.get(k)) for k in changed},
-                cause=_cause,
-            )
-            return named, len(runs)
+        self._audit.log_change(
+            "update", "record", raw.id, self._snapshot(raw), self._snapshot(dto)
+        )
+        # Which fields changed decides which triggers fire. A workflow that
+        # watches a file field and saves other fields on the same record
+        # would otherwise re-trigger itself forever.
+        changed = {
+            k
+            for k in set(old_data) | set(new_data)
+            if old_data.get(k) != new_data.get(k)
+        }
+        runs = self._job_svc.trigger_for_record(
+            named,
+            "record_updated",
+            changed_fields=changed,
+            depth=_job_depth,
+            changes={k: (old_data.get(k), new_data.get(k)) for k in changed},
+            cause=_cause,
+        )
+        return named, len(runs)
         return named, 0
 
     # ------------------------------------------------------------------
@@ -3016,9 +3006,7 @@ class RecordService:
         resolve, so a bad query fails loudly instead of matching nothing."""
         dataset_id = None
         if query.collection:
-            dataset = self._datasets.get_by_name(query.collection, with_count=False)
-            if not dataset:
-                raise NotFoundError(f"Dataset '{query.collection}' not found")
+            dataset = self._collection(query.collection)
             dataset_id = dataset.id
         schema = self._schema_svc.get(query.schema) if query.schema else None
 
@@ -3755,9 +3743,7 @@ class RecordService:
         With `within` and no schema, counts each descendant schema of that
         record's own (one grouped count per schema, not per record)."""
         if query.within and not query.schema:
-            ancestor = self._records.get_by_prefix(query.within)
-            if not ancestor:
-                raise NotFoundError(f"Record '{query.within}' not found")
+            ancestor = self._record(query.within)
             counts: dict[str, int] = {}
             for descendant, _ in self._schema_svc.descendants(
                 self._schema_svc.get(ancestor.schema_name)
@@ -3871,9 +3857,7 @@ class RecordService:
         schema = self._schema_svc.get(schema_name)
         dataset_ids = None
         if reachable_from:
-            source = self._datasets.get_by_name(reachable_from, with_count=False)
-            if not source:
-                raise NotFoundError(f"Dataset '{reachable_from}' not found")
+            source = self._collection(reachable_from)
             dataset_ids = [source.id] + [
                 d.id
                 for d in self._datasets.list_all(with_count=False)
@@ -3902,9 +3886,7 @@ class RecordService:
             return []
         dataset_id = None
         if collection:
-            dataset = self._datasets.get_by_name(collection, with_count=False)
-            if not dataset:
-                raise NotFoundError(f"Dataset '{collection}' not found")
+            dataset = self._collection(collection)
             dataset_id = dataset.id
         records = self._records.search_all(search, limit=limit, dataset_id=dataset_id)
         return self._attach_reference_labels(self._with_names_many(records))
@@ -4451,18 +4433,36 @@ class RecordService:
         record = self.get(record_id)
         self.apply_changes(RecordChangesDTO(delete=[record.id]), force=force)
 
+    def _collection(self, name: str, called: str = "Dataset") -> DatasetDTO:
+        found = self._datasets.get_by_name(name, with_count=False)
+        if found is None:
+            raise NotFoundError(f"{called} '{name}' not found")
+        return found
+
+    def _record(self, record_id: str, include_deleted: bool = False) -> RecordDTO:
+        """The record this id, or unique start of one, names."""
+        found = self._records.get_by_prefix(record_id, include_deleted=include_deleted)
+        if found is None:
+            raise NotFoundError(f"Record '{record_id}' not found")
+        return found
+
+    def _ids_named(self, record_ids: list[str]) -> list[uuid.UUID]:
+        """The ids `record_ids` name: full ones as they are, prefixes looked up
+        (one that names nothing is left out)."""
+        out: list[uuid.UUID] = []
+        for rid in record_ids:
+            try:
+                out.append(uuid.UUID(rid))
+            except ValueError:
+                if record := self._records.get_by_prefix(rid):
+                    out.append(record.id)
+        return out
+
     def _live_ids(self, record_ids: list[str]) -> list[uuid.UUID]:
         """The live records `record_ids` name (full ids or unique prefixes);
         ids that are missing or already deleted are skipped."""
-        full: list[uuid.UUID] = []
-        for rid in record_ids:
-            try:
-                full.append(uuid.UUID(rid))
-            except ValueError:
-                record = self._records.get_by_prefix(rid)
-                if record:
-                    full.append(record.id)
-        return [r.id for r in self._records.list_by_ids(full) if r.deleted_at is None]
+        named = self._ids_named(record_ids)
+        return [r.id for r in self._records.list_by_ids(named) if r.deleted_at is None]
 
     def delete_many(self, record_ids: list[str], force: bool = False) -> int:
         """Delete the records `record_ids` name (full ids or unique prefixes);
@@ -4509,17 +4509,7 @@ class RecordService:
             )
             progress.phase("Finding the records", len(ids) if ids is not None else 0)
         if ids is not None:
-            full: list[uuid.UUID] = []
-            for rid in ids:
-                try:
-                    full.append(uuid.UUID(rid))
-                except ValueError:
-                    record = self._records.get_by_prefix(rid)
-                    if record:
-                        full.append(record.id)
-            chosen = [
-                r.id for r in self._records.list_by_ids(full) if r.deleted_at is None
-            ]
+            chosen = self._live_ids(ids)
         elif query is not None:
             chosen = self._records.list_ids(self.resolve(query))
         else:
@@ -4589,54 +4579,51 @@ class RecordService:
             if len(out.left) < MAX_REPORTED:
                 out.left[record_id] = reason
 
-        with nullcontext():
-            if changes.restore:
-                done = self.restore_set(
-                    changes.restore, dry_run=dry_run, progress=progress
+        if changes.restore:
+            done = self.restore_set(changes.restore, dry_run=dry_run, progress=progress)
+            out.restored, out.came_back = done.restored, done.came_back
+            self._note_absent(
+                [uuid.UUID(r) for r in done.absent], out, leave, "already back"
+            )
+            for raw in done.left:
+                leave(
+                    uuid.UUID(raw),
+                    "Something it belongs to is still deleted, or its unique "
+                    "values were taken meanwhile.",
                 )
-                out.restored, out.came_back = done.restored, done.came_back
-                self._note_absent(
-                    [uuid.UUID(r) for r in done.absent], out, leave, "already back"
-                )
-                for raw in done.left:
-                    leave(
-                        uuid.UUID(raw),
-                        "Something it belongs to is still deleted, or its unique "
-                        "values were taken meanwhile.",
-                    )
-            if changes.update and not dry_run:
-                # An undo puts back values the record held: a required field
-                # it empties again was empty then (unique keys still refuse).
-                chunk = self._update_chunk(
-                    changes.update,
-                    unset=True,
-                    cause=changes.cause,
-                    check_required=False,
-                )
-                out.updated, out.runs = chunk.changing, chunk.runs
-                for record_id in chunk.gone:
-                    leave(record_id, "This record no longer exists, or is deleted.")
-                for record_id, reason in chunk.failed.items():
-                    leave(record_id, reason)
-            if changes.delete:
-                states = self._records.deleted_at_of(changes.delete)
-                live = [
-                    i for i in dict.fromkeys(changes.delete) if states.get(i, 1) is None
-                ]
-                self._note_absent(
-                    [
-                        i
-                        for i in dict.fromkeys(changes.delete)
-                        if states.get(i, 1) is not None
-                    ],
-                    out,
-                    leave,
-                    "already deleted",
-                    states=states,
-                )
-                out.deleted_asked = len(live)
-                if live:
-                    out.deleted = self._delete_records(live, force, dry_run)
+        if changes.update and not dry_run:
+            # An undo puts back values the record held: a required field
+            # it empties again was empty then (unique keys still refuse).
+            chunk = self._update_chunk(
+                changes.update,
+                unset=True,
+                cause=changes.cause,
+                check_required=False,
+            )
+            out.updated, out.runs = chunk.changing, chunk.runs
+            for record_id in chunk.gone:
+                leave(record_id, "This record no longer exists, or is deleted.")
+            for record_id, reason in chunk.failed.items():
+                leave(record_id, reason)
+        if changes.delete:
+            states = self._records.deleted_at_of(changes.delete)
+            live = [
+                i for i in dict.fromkeys(changes.delete) if states.get(i, 1) is None
+            ]
+            self._note_absent(
+                [
+                    i
+                    for i in dict.fromkeys(changes.delete)
+                    if states.get(i, 1) is not None
+                ],
+                out,
+                leave,
+                "already deleted",
+                states=states,
+            )
+            out.deleted_asked = len(live)
+            if live:
+                out.deleted = self._delete_records(live, force, dry_run)
         return out
 
     def _note_absent(
@@ -4722,7 +4709,6 @@ class RecordService:
         # is not a project), but separate trees deleted at once don't.
         trees = _tree_ops(links)
         every = _by_tree(every, trees)  # a tree's entries together
-        ops = trees if self._audit else None
         gone = gone_roots = written = 0
         total = len(every)
         if progress:
@@ -4763,11 +4749,7 @@ class RecordService:
                 )
                 for start in range(0, len(chunk), _WRITE_SLICE):
                     part = chunk[start : start + _WRITE_SLICE]
-                    held = (
-                        {r.id: r for r in self._records.list_by_ids(part)}
-                        if self._audit
-                        else {}
-                    )
+                    held = {r.id: r for r in self._records.list_by_ids(part)}
                     # Written first, and history gets only what THIS statement
                     # deleted: a record another writer deleted meanwhile (a
                     # push, another person's bulk delete) is theirs, so undoing
@@ -4775,18 +4757,17 @@ class RecordService:
                     won = self._records.delete_many(part, stamp)
                     gone += len(won)
                     gone_roots += len(roots & won)
-                    if self._audit:
-                        self._audit.log_changes(
-                            "delete",
-                            "record",
-                            (
-                                (i, self._snapshot(held[i]), None)
-                                for i in part
-                                if i in held and i in won
-                            ),
-                            timestamp=stamp,
-                            ops=ops,
-                        )
+                    self._audit.log_changes(
+                        "delete",
+                        "record",
+                        (
+                            (i, self._snapshot(held[i]), None)
+                            for i in part
+                            if i in held and i in won
+                        ),
+                        timestamp=stamp,
+                        ops=trees,
+                    )
                     written += len(part)
                     if progress:
                         progress.advance(written, total)
@@ -4802,9 +4783,7 @@ class RecordService:
     ) -> list[RecordDTO]:
         dataset_id = None
         if collection_name:
-            dataset = self._datasets.get_by_name(collection_name, with_count=False)
-            if not dataset:
-                raise NotFoundError(f"Dataset '{collection_name}' not found")
+            dataset = self._collection(collection_name)
             dataset_id = dataset.id
         return self._attach_reference_labels(
             self._with_names_many(
@@ -4857,7 +4836,7 @@ class RecordService:
         stamp = _dt.now(timezone.utc)
         root_ids = {r.id for r in roots}
         # Only ids are kept from here: each chunk reads its own records.
-        tree = _tree_actions(records)
+        tree = _tree_ops({r.id: r.parent_record_id for r in records})
         ordered = _by_tree([r.id for r in records], tree)
         del records, roots
         chunks = list(_whole_trees(ordered, tree, _APPLY_CHUNK))
@@ -4888,7 +4867,7 @@ class RecordService:
                         + " ".join(fplan.problems)
                         + " What was moved before stays moved."
                     )
-                ftree = _tree_actions(frecords)
+                ftree = _tree_ops({r.id: r.parent_record_id for r in frecords})
                 by_id = {r.id: r for r in frecords}
                 froot_ids = {r.id for r in froots}
                 total += len(frecords) - len(chunk)
@@ -4927,26 +4906,25 @@ class RecordService:
     ) -> None:
         """Move these records (whole trees or the next part of one, parents
         first) and write their history entries."""
-        if self._audit:
-            for rid in part:
-                record = by_id[rid]
-                after = dataclasses.replace(
-                    record,
-                    dataset_id=target_id,
-                    parent_record_id=(
-                        parent_id if rid in froot_ids else record.parent_record_id
-                    ),
-                    updated_at=stamp,
-                )
-                self._audit.log_change(
-                    "update",
-                    "record",
-                    rid,
-                    self._snapshot(record),
-                    self._snapshot(after),
-                    timestamp=stamp,
-                    op=ftree[rid],
-                )
+        for rid in part:
+            record = by_id[rid]
+            after = dataclasses.replace(
+                record,
+                dataset_id=target_id,
+                parent_record_id=(
+                    parent_id if rid in froot_ids else record.parent_record_id
+                ),
+                updated_at=stamp,
+            )
+            self._audit.log_change(
+                "update",
+                "record",
+                rid,
+                self._snapshot(record),
+                self._snapshot(after),
+                timestamp=stamp,
+                op=ftree[rid],
+            )
         if part:
             self._records.move(
                 part, target_id, [r for r in part if r in froot_ids], parent_id, stamp
@@ -4979,14 +4957,10 @@ class RecordService:
         first, then the levels beneath, deleted descendants included: a
         child can't stay behind in another collection than its parent) and the
         target collection."""
-        target = self._datasets.get_by_name(to, with_count=False)
-        if target is None:
-            raise NotFoundError(f"Collection '{to}' not found")
+        target = self._collection(to, "Collection")
         above: RecordDTO | None = None
         if parent:
-            above = self._records.get_by_prefix(parent)
-            if above is None:
-                raise NotFoundError(f"Record '{parent}' not found")
+            above = self._record(parent)
             if above.dataset_id != target.id:
                 raise ValidationError(
                     f"'{self._deleted_name(above)}' is not in collection '{to}'"
@@ -5053,15 +5027,7 @@ class RecordService:
         "these, or all N matching" behind a move and a bulk edit. Deleted
         records may be among them: the caller leaves them out as it loads."""
         if ids is not None:
-            full: list[uuid.UUID] = []
-            for rid in ids:
-                try:
-                    full.append(uuid.UUID(rid))
-                except ValueError:
-                    record = self._records.get_by_prefix(rid)
-                    if record:
-                        full.append(record.id)
-            return list(dict.fromkeys(full))
+            return list(dict.fromkeys(self._ids_named(ids)))
         if query is not None:
             return self._records.list_ids(self.resolve(query))
         raise ValidationError(f"Choose the records to {verb}: ids, or a query")
@@ -5115,7 +5081,7 @@ class RecordService:
             progress.phase("Checking", len(rows))
         for dataset_id in {r[2] for r in rows if r[2] is not None}:
             self._permissions.require(permissions.WRITE_RECORDS, _as_uuid(dataset_id))
-        paused = self._job_svc.is_paused() if self._job_svc else True
+        paused = self._job_svc.is_paused()
         counts = {"changing": 0, "unchanged": 0, "skipped": 0}
         skipped: list[tuple[Any, str]] = []
         runs = 0
@@ -5215,7 +5181,7 @@ class RecordService:
             skipped_records=skips,
             runs=runs,
             workflows=sorted(workflows),
-            automation_paused=paused and self._job_svc is not None,
+            automation_paused=paused,
         )
 
     @staticmethod
@@ -5259,7 +5225,7 @@ class RecordService:
             before, id_data = self._checked_update(raw, merged, shape, dataset)
         except ValidationError as e:
             return str(e), []
-        if paused or self._job_svc is None:
+        if paused:
             return None, []
         after = self._ids_to_names(id_data, shape)
         changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
@@ -5344,7 +5310,7 @@ class RecordService:
                         )
                     continue
                 counts["changing"] += 1
-                if not paused and self._job_svc is not None:
+                if not paused:
                     after = self._ids_to_names(id_data, shape)
                     changed = {
                         k
@@ -5432,7 +5398,7 @@ class RecordService:
             self._permissions.require(permissions.WRITE_RECORDS, dataset_id)
         shapes = self._schema_svc.resolver()
         datasets: dict[uuid.UUID, DatasetDTO | None] = {}
-        paused = self._job_svc.is_paused() if self._job_svc else True
+        paused = self._job_svc.is_paused()
         starts: dict[tuple[str, frozenset[str]], bool] = {}
         skips: list[BulkEditSkipDTO] = []
         counts = {"changing": 0, "unchanged": 0, "skipped": 0}
@@ -5460,7 +5426,7 @@ class RecordService:
 
         batch = (
             self._audit.batch("edit", ", ".join(fields))
-            if self._audit is not None and len(chosen) > 1
+            if len(chosen) > 1
             else nullcontext()
         )
         if progress:
@@ -5510,7 +5476,7 @@ class RecordService:
         chosen = [uuid.UUID(r) for r in record_ids]
         batch = (
             self._audit.batch("edit", "remove missing files")
-            if self._audit is not None and not dry_run and len(chosen) > 1
+            if not dry_run and len(chosen) > 1
             else nullcontext()
         )
         with batch:
@@ -5654,7 +5620,7 @@ class RecordService:
         every collection it touches."""
         shapes = shapes or self._schema_svc.resolver()
         if paused is None:
-            paused = self._job_svc.is_paused() if self._job_svc else True
+            paused = self._job_svc.is_paused()
         datasets = {} if datasets is None else datasets
         starts = {} if starts is None else starts
         out = _UpdateChunk()
@@ -5747,20 +5713,19 @@ class RecordService:
             (raw, dataclasses.replace(raw, data=data, updated_at=stamp), before)
             for raw, data, before in checked
         ]
-        if self._audit:
-            self._audit.log_changes(
-                "update",
-                "record",
-                (
-                    (raw.id, self._snapshot(raw), self._snapshot(saved))
-                    for raw, saved, _ in every
-                ),
-            )
+        self._audit.log_changes(
+            "update",
+            "record",
+            (
+                (raw.id, self._snapshot(raw), self._snapshot(saved))
+                for raw, saved, _ in every
+            ),
+        )
         self._records.update_many([(raw.id, data) for raw, data, _ in checked], stamp)
         runs = 0
         for raw, saved, before in every:
             id_data = saved.data
-            if paused or self._job_svc is None:
+            if paused:
                 continue
             shape = shapes(raw.schema_id)
             if shape is None:
@@ -5982,9 +5947,7 @@ class RecordService:
 
     def subtree_ids(self, record_id: str) -> list[uuid.UUID]:
         """A record and every record beneath it, live or deleted."""
-        record = self._records.get_by_prefix(record_id, include_deleted=True)
-        if record is None:
-            raise NotFoundError(f"Record '{record_id}' not found")
+        record = self._record(record_id, include_deleted=True)
         levels = self._records.subtree_levels([record.id], deleted=None)
         return [rid for level in levels for rid in level]
 
@@ -6041,9 +6004,7 @@ class RecordService:
         lists it -- and an authority refuses it. It comes about from history
         (a record brought back by itself before that was refused, a cascade
         applied before cascades synced), never from an edit today."""
-        record = self._records.get_by_prefix(record_id, include_deleted=True)
-        if record is None:
-            raise NotFoundError(f"Record '{record_id}' not found")
+        record = self._record(record_id, include_deleted=True)
         if record.deleted_at is not None:
             return []
         return [self._with_names(r) for r in self._deleted_above(record)]
@@ -6100,9 +6061,7 @@ class RecordService:
         return out, total
 
     def _deleted_record(self, record_id: str) -> RecordDTO:
-        record = self._records.get_by_prefix(record_id, include_deleted=True)
-        if record is None:
-            raise NotFoundError(f"Record '{record_id}' not found")
+        record = self._record(record_id, include_deleted=True)
         if record.deleted_at is None:
             raise ValidationError(f"Record '{record_id}' is not deleted")
         return record
@@ -6247,16 +6206,8 @@ class RecordService:
             return BlockerDTO("schema", schema.id, schema.name)
         # The topmost of the deleted records directly above this one: bringing
         # that back brings its group back, and the next step is then open.
-        top: RecordDTO | None = None
-        current = record
-        while current.parent_record_id is not None:
-            parent = self._records.get_by_prefix(
-                str(current.parent_record_id), include_deleted=True
-            )
-            if parent is None or parent.deleted_at is None:
-                break
-            top = current = parent
-        if top is not None:
+        if above := self._deleted_above(record):
+            top = above[0]
             return BlockerDTO("record", top.id, self._deleted_name(top))
         return None
 
@@ -6539,7 +6490,7 @@ class RecordService:
                     # record someone else restored first is theirs.
                     won = self._records.restore_many(part)
                     got |= won
-                    if self._audit and won:
+                    if won:
                         self._audit.log_changes(
                             "restore",
                             "record",
@@ -6757,12 +6708,11 @@ class RecordService:
         # record does, and only for records that stay deleted meanwhile.
         locked = self._records.lock_deleted(ids)
         stones = [(i, tombstone(self._snapshot(going[i]))) for i in ids if i in locked]
-        if self._audit and stones:
+        if stones:
             self._audit.forget_records([i for i, _ in stones])
         gone = self._records.purge_deleted(list(locked))
-        if self._audit:
-            for record_id, stone in stones:
-                self._audit.log_change("purge", "record", record_id, stone, None)
+        for record_id, stone in stones:
+            self._audit.log_change("purge", "record", record_id, stone, None)
         # A record that is gone altogether (purged by someone else) is as wanted.
         return all(i in gone or i not in going for i in ids)
 
@@ -6777,24 +6727,15 @@ class RecordService:
         that's already in Recently Deleted — a separate, explicit action
         from delete(). Irreversible, and so is the history: every entry about
         the records removed is deleted, leaving one tombstone for each."""
-        record = self._records.get_by_prefix(record_id, include_deleted=True)
-        if record is None:
-            raise NotFoundError(f"Record '{record_id}' not found")
+        record = self._record(record_id, include_deleted=True)
         if record.deleted_at is None:
             raise ValidationError(
                 f"Record '{record_id}' must be deleted before it can be purged"
             )
         # Deepest first (see `purge_records_chunks`).
-        yield from self.purge_records_chunks(self.purge_set(record_id)[::-1], progress)
-
-    def purge_set(self, record_id: str) -> list[uuid.UUID]:
-        """The records a permanent delete of this deleted record removes: it and
-        everything beneath it."""
-        record = self._records.get_by_prefix(record_id, include_deleted=True)
-        if record is None:
-            raise NotFoundError(f"Record '{record_id}' not found")
-        levels = self._records.subtree_levels([record.id], deleted=None)
-        return [rid for level in levels for rid in level]
+        yield from self.purge_records_chunks(
+            self.subtree_ids(record_id)[::-1], progress
+        )
 
     def _reference_field_map(
         self, target_schema: str | None = None
@@ -6886,14 +6827,13 @@ class RecordService:
                 else:
                     new_data[fid_str] = None
             updated = self._records.update(id=rec.id, data=new_data)
-            if self._audit:
-                self._audit.log_change(
-                    "update",
-                    "record",
-                    rec.id,
-                    self._snapshot(rec),
-                    self._snapshot(updated),
-                )
+            self._audit.log_change(
+                "update",
+                "record",
+                rec.id,
+                self._snapshot(rec),
+                self._snapshot(updated),
+            )
 
     def find_dangling_references(self) -> list[dict[str, Any]]:
         """Every reference/reference_list value pointing at a record that no
@@ -6911,20 +6851,6 @@ class RecordService:
                 self._records.dangling_references([uuid.UUID(f) for f in field_map])
             )
         ]
-
-
-def _tree_actions(records: list[RecordDTO]) -> dict[uuid.UUID, uuid.UUID]:
-    """An action id per tree among `records`: each record gets the id of the
-    topmost of them it sits under (or its own), so a tree is one action."""
-    parent_of = {r.id: r.parent_record_id for r in records}
-    ops: dict[uuid.UUID, uuid.UUID] = {}
-    out: dict[uuid.UUID, uuid.UUID] = {}
-    for record in records:
-        root = record.id
-        while parent_of.get(root) in parent_of:
-            root = parent_of[root]  # type: ignore[assignment]
-        out[record.id] = ops.setdefault(root, uuid.uuid4())
-    return out
 
 
 @dataclasses.dataclass
