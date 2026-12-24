@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { updatesApi } from '../api/updates'
+import { useAction } from './useAction'
 
 /** Per-browser conveniences about updates, in localStorage: whether to look
  * for pre-releases, and which available version was put off ("Later"). None
@@ -64,10 +65,5 @@ export function useUpdateStatus(pre: boolean) {
 
 /** Forget the last update's outcome, for every page and the next opening of
  * the app alike (it is kept by the server, not this browser). */
-export function useDismissLastUpdate() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: updatesApi.dismissLast,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['update'] }),
-  })
-}
+export const useDismissLastUpdate = () =>
+  useAction(updatesApi.dismissLast, { reload: ['update'] })

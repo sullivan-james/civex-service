@@ -1,37 +1,25 @@
-import {
-  keepPreviousData,
-  type QueryClient,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import {
   automationApi,
   jobsApi,
   workflowsApi,
-  type AutomationStatus,
   type MadeUpRecord,
   type FolderChoice,
-  type RunPick,
   type RunQuery,
   type TrialLive,
   type TrialStage,
   type WorkflowJob,
 } from '../api/workflows'
-import { useToast } from '../components/ui/ToastProvider'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { RecordSelection } from '../api/records'
 import type { FileRef } from '../api/files'
 import { livePoll } from './useLiveUpdates'
+import { useAction, useToldAction } from './useAction'
 
 /** After anything that queues, finishes or stops runs: the lists, and the status
  * bar's tracker at once, instead of whenever it next polls (idle, that is every
  * 15 seconds, long enough for a bulk start to go unseen). */
-function refreshRuns(qc: QueryClient) {
-  qc.invalidateQueries({ queryKey: ['jobs'] })
-  qc.invalidateQueries({ queryKey: ['hosted-runs'] })
-  qc.invalidateQueries({ queryKey: ['automation'] })
-}
+const RUNS = ['jobs', 'hosted-runs', 'automation']
 
 export function useWorkflows() {
   return useQuery({ queryKey: ['workflows'], queryFn: workflowsApi.list })
@@ -45,111 +33,79 @@ export function useWorkflow(stem: string) {
   })
 }
 
-export function useSaveWorkflow() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: ({
-      stem,
-      content,
-      baseVersion,
-    }: {
-      stem: string
-      content: string
-      baseVersion?: number | null
-    }) => workflowsApi.save(stem, content, baseVersion),
-    onSuccess: (saved) => {
-      qc.invalidateQueries({ queryKey: ['workflows'] })
-      toast.success(`Workflow "${saved.name}" saved`)
+export const useSaveWorkflow = () =>
+  useToldAction(
+    (v: { stem: string; content: string; baseVersion?: number | null }) =>
+      workflowsApi.save(v.stem, v.content, v.baseVersion),
+    {
+      stale: ['workflows'],
+      said: (saved) => `Workflow "${saved.name}" saved`,
     },
-  })
-}
+  )
 
-export function useSetWorkflowEnabled() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: ({ stem, enabled }: { stem: string; enabled: boolean }) =>
-      workflowsApi.setEnabled(stem, enabled),
-    onSuccess: (saved) => {
-      qc.invalidateQueries({ queryKey: ['workflows'] })
-      toast.success(
+export const useSetWorkflowEnabled = () =>
+  useToldAction(
+    (v: { stem: string; enabled: boolean }) =>
+      workflowsApi.setEnabled(v.stem, v.enabled),
+    {
+      stale: ['workflows'],
+      said: (saved) =>
         saved.enabled
           ? `“${saved.name}” is on: it starts by itself.`
           : `“${saved.name}” is off: it runs only when started by hand.`,
-      )
     },
-  })
-}
+  )
 
-export function useDeleteWorkflow() {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: ({ stem, force }: { stem: string; force?: boolean }) =>
-      workflowsApi.delete(stem, force),
-    onSuccess: (_data, { stem }) => {
-      qc.invalidateQueries({ queryKey: ['workflows'] })
-      toast.success(`Workflow "${stem}" deleted`)
+export const useDeleteWorkflow = () =>
+  useToldAction(
+    (v: { stem: string; force?: boolean }) =>
+      workflowsApi.delete(v.stem, v.force),
+    {
+      stale: ['workflows'],
+      said: (_, { stem }) => `Workflow "${stem}" deleted`,
     },
-  })
-}
+  )
 
-export function useRunWorkflow() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      name,
-      recordId,
-      values,
-      inputs,
-    }: {
+export const useRunWorkflow = () =>
+  useAction(
+    (v: {
       name: string
       recordId: string
       values?: Record<string, unknown>
       inputs?: Record<string, FileRef[]>
-    }) => workflowsApi.run(name, recordId, values, inputs),
-    onSuccess: () => refreshRuns(qc),
-  })
-}
+    }) => workflowsApi.run(v.name, v.recordId, v.values, v.inputs),
+    { stale: RUNS },
+  )
 
 /** Run one workflow on several records at once. */
-export function useRunWorkflowOnMany() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      name,
-      selection,
-      values,
-    }: {
+export const useRunWorkflowOnMany = () =>
+  useAction(
+    (v: {
       name: string
       selection: RecordSelection
       values?: Record<string, unknown>
-    }) => workflowsApi.runMany(name, selection, values),
-    onSuccess: () => refreshRuns(qc),
-  })
-}
+    }) => workflowsApi.runMany(v.name, v.selection, v.values),
+    { stale: RUNS },
+  )
 
-export function useRunWorkflowWithFiles() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      name,
-      recordId,
-      fileInputs,
-      folders,
-      values,
-    }: {
+export const useRunWorkflowWithFiles = () =>
+  useAction(
+    (v: {
       name: string
       recordId: string
       fileInputs: Record<string, File[]>
       folders?: Record<string, FolderChoice>
       values?: Record<string, unknown>
     }) =>
-      workflowsApi.runWithFiles(name, recordId, fileInputs, folders, values),
-    onSuccess: () => refreshRuns(qc),
-  })
-}
+      workflowsApi.runWithFiles(
+        v.name,
+        v.recordId,
+        v.fileInputs,
+        v.folders,
+        v.values,
+      ),
+    { stale: RUNS },
+  )
 
 export function useJobs(status?: string, recordId?: string) {
   return useQuery({
@@ -234,59 +190,20 @@ export function useActiveJobCount() {
   })
 }
 
-export function useRerunJob() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) => jobsApi.rerun(id),
-    onSuccess: () => refreshRuns(qc),
-  })
-}
+export const useRerunJob = () => useAction(jobsApi.rerun, { stale: RUNS })
 
-export function useDrainJobs() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: jobsApi.drain,
-    onSuccess: () => refreshRuns(qc),
-  })
-}
+export const useDrainJobs = () => useAction(jobsApi.drain, { stale: RUNS })
 
 /** Repeat several runs at once (one request). */
-export function useRerunJobs() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (which: RunPick) => jobsApi.rerunMany(which),
-    onSuccess: () => refreshRuns(qc),
-  })
-}
+export const useRerunJobs = () => useAction(jobsApi.rerunMany, { stale: RUNS })
 
 /** Delete runs (one request): a waiting one never starts, a running one stops
  * before its next step. */
-export function useDeleteJobs() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (which: RunPick) => jobsApi.deleteMany(which),
-    onSuccess: () => {
-      refreshRuns(qc)
-      qc.invalidateQueries({ queryKey: ['job'] })
-      qc.invalidateQueries({ queryKey: ['automation'] })
-    },
-  })
-}
+export const useDeleteJobs = () =>
+  useAction(jobsApi.deleteMany, { stale: RUNS })
 
-export function useCancelJob() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) => jobsApi.cancel(id),
-    onSuccess: () => {
-      refreshRuns(qc)
-      qc.invalidateQueries({ queryKey: ['job'] })
-      qc.invalidateQueries({ queryKey: ['automation'] })
-    },
-  })
-}
+export const useCancelJob = () => useAction(jobsApi.cancel, { stale: RUNS })
 
-/** Whether automation is paused, and how many runs wait or run. Runs in the
- * app shell, so it backs off when nothing is going on. */
 /** The fields a run filter may test, from the server. */
 export function useRunFilterFields() {
   return useQuery({
@@ -310,6 +227,8 @@ export function useFailureGroups(
   })
 }
 
+/** Whether automation is paused, and how many runs wait or run. Runs in the
+ * app shell, so it backs off when nothing is going on. */
 export function useAutomation() {
   return useQuery({
     queryKey: ['automation'],
@@ -324,21 +243,10 @@ export function useAutomation() {
   })
 }
 
-function useAutomationAction(fn: () => Promise<AutomationStatus>) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['automation'] })
-      refreshRuns(qc)
-      qc.invalidateQueries({ queryKey: ['job'] })
-    },
-  })
-}
-
-export const useStopAutomation = () => useAutomationAction(automationApi.stop)
+export const useStopAutomation = () =>
+  useAction(automationApi.stop, { stale: RUNS })
 export const useResumeAutomation = () =>
-  useAutomationAction(automationApi.resume)
+  useAction(automationApi.resume, { stale: RUNS })
 
 /** The newest run of each workflow, by name, among the latest runs. */
 export function useLastRuns(): Map<string, WorkflowJob> {

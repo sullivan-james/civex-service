@@ -15,10 +15,7 @@ const RECORD_KEYS = [
   'record',
   'record-counts',
   'records-exist',
-  'records-deleted',
-  'record-audit',
   'record-sync',
-  'trash',
   'audit',
   'analytics',
   'notes',
@@ -26,9 +23,7 @@ const RECORD_KEYS = [
 const STRUCTURE_KEYS = [
   ...RECORD_KEYS,
   'schemas',
-  'schemas-deleted',
   'collections',
-  'collections-deleted',
   'views',
   'all-views',
   'dashboard',
@@ -41,7 +36,6 @@ const RUN_KEYS = [
   'run-changes',
   'run-step',
   'jobs',
-  'job',
   'automation',
   'logs',
 ]

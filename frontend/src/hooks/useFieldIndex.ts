@@ -1,9 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   indexesApi,
   type FieldIndex,
   type FieldIndexReport,
 } from '../api/indexes'
+import { useAction } from './useAction'
 
 const key = (schema: string, field: string) => ['field-index', schema, field]
 
@@ -21,17 +22,12 @@ export function useFieldIndex(schema: string, field: string, enabled = true) {
   })
 }
 
-export function useSetFieldIndex(schema: string, field: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (indexed: boolean) => indexesApi.set(schema, field, indexed),
-    onSuccess: (data) => {
-      qc.setQueryData(key(schema, field), data)
-      // The status bar shows the build that has just been asked for.
-      void qc.invalidateQueries({ queryKey: REPORT_KEY })
-    },
+export const useSetFieldIndex = (schema: string, field: string) =>
+  useAction((indexed: boolean) => indexesApi.set(schema, field, indexed), {
+    answers: key(schema, field),
+    // The status bar shows the build that has just been asked for.
+    stale: [REPORT_KEY],
   })
-}
 
 export const REPORT_KEY = ['db-indexes']
 

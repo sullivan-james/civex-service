@@ -3,13 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useHasFeature } from './useFeatures'
 import {
   remoteApi,
-  type Authority,
   type InstallOptions,
   type MoveAgain,
   type ResolveBody,
   type ResolveManyBody,
   type SyncConflict,
 } from '../api/remote'
+import { refreshKeys, useAction } from './useAction'
 
 const KEY = ['remote']
 
@@ -109,80 +109,39 @@ export function useMergeConflicts(entityId: string, enabled: boolean) {
 
 /** Everything that changes what a sync shows: the status, the conflicts, and the
  * data itself, which a sync may have changed under the page. */
-function useRefreshing() {
-  const qc = useQueryClient()
-  return () => {
-    qc.invalidateQueries({ queryKey: KEY })
-    qc.invalidateQueries({ queryKey: ['records'] })
-    qc.invalidateQueries({ queryKey: ['audit'] })
-  }
-}
+const SYNCED = { stale: [KEY, 'records', 'audit'] }
 
-export function useConnectRemote() {
-  const refresh = useRefreshing()
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({ url, invite }: { url: string; invite?: string }) =>
-      remoteApi.connect(url, invite),
-    onSuccess: () => {
-      refresh()
-      qc.invalidateQueries()
-    },
-  })
-}
+export const useConnectRemote = () =>
+  useAction(
+    (v: { url: string; invite?: string }) => remoteApi.connect(v.url, v.invite),
+    { stale: [[]] },
+  )
 
-export function useCancelConnect() {
-  const refresh = useRefreshing()
-  return useMutation({
-    mutationFn: remoteApi.cancelConnect,
-    onSuccess: refresh,
-  })
-}
+export const useCancelConnect = () => useAction(remoteApi.cancelConnect, SYNCED)
 
-export function useDisconnectRemote() {
-  const refresh = useRefreshing()
-  return useMutation({ mutationFn: remoteApi.disconnect, onSuccess: refresh })
-}
+export const useDisconnectRemote = () => useAction(remoteApi.disconnect, SYNCED)
 
 /** Upload the files the authority lacks now, apart from syncing; a cancelled
  * upload goes again only when named, or when every one is asked for. */
-export function useSendFilesNow() {
-  const refresh = useRefreshing()
-  return useMutation({
-    mutationFn: (again?: MoveAgain) => remoteApi.sendFilesNow(again),
-    onSuccess: refresh,
-  })
-}
+export const useSendFilesNow = () =>
+  useAction((again?: MoveAgain) => remoteApi.sendFilesNow(again), SYNCED)
 
 /** Download the files kept here now; cancels as for `useSendFilesNow`. */
-export function useFetchFilesNow() {
-  const refresh = useRefreshing()
-  return useMutation({
-    mutationFn: (again?: MoveAgain) => remoteApi.fetchFilesNow(again),
-    onSuccess: refresh,
-  })
-}
+export const useFetchFilesNow = () =>
+  useAction((again?: MoveAgain) => remoteApi.fetchFilesNow(again), SYNCED)
 
 /** Cancel a file's upload or download: it stays where it is. */
-export function useCancelFiles() {
-  const refresh = useRefreshing()
-  return useMutation({
-    mutationFn: (v: { sha256: string[]; direction?: 'up' | 'down' }) =>
+export const useCancelFiles = () =>
+  useAction(
+    (v: { sha256: string[]; direction?: 'up' | 'down' }) =>
       remoteApi.cancelFiles(v.sha256, v.direction),
-    onSuccess: refresh,
-  })
-}
+    SYNCED,
+  )
 
 /** Cancel every upload and download queued now. */
-export function useStopAllFiles() {
-  const refresh = useRefreshing()
-  return useMutation({ mutationFn: remoteApi.stopAllFiles, onSuccess: refresh })
-}
+export const useStopAllFiles = () => useAction(remoteApi.stopAllFiles, SYNCED)
 
-export function useSyncNow() {
-  const refresh = useRefreshing()
-  return useMutation({ mutationFn: remoteApi.syncNow, onSuccess: refresh })
-}
+export const useSyncNow = () => useAction(remoteApi.syncNow, SYNCED)
 
 /** Whether files can live only on a server: the project follows one (and isn't
  * one). Everything about keeping files on this computer shows only then. */
@@ -200,65 +159,50 @@ export function useCollectionFiles(enabled = true) {
   })
 }
 
-export function useSetCollectionMode() {
-  const refresh = useRefreshing()
-  return useMutation({
-    mutationFn: (v: { id: string; mode: 'keep' | 'opened' | null }) =>
+export const useSetCollectionMode = () =>
+  useAction(
+    (v: { id: string; mode: 'keep' | 'opened' | null }) =>
       remoteApi.setCollectionMode(v.id, v.mode),
-    onSuccess: refresh,
-  })
-}
+    SYNCED,
+  )
 
 /** Free a collection's space: `dryRun` only counts (and refreshes nothing). */
 export function useFreeUp() {
-  const refresh = useRefreshing()
-  return useMutation({
-    mutationFn: (v: { id: string; dryRun: boolean }) =>
-      remoteApi.freeUp(v.id, v.dryRun),
-    onSuccess: (r) => {
-      if (r.done) refresh()
-    },
-  })
+  const qc = useQueryClient()
+  return useAction(
+    (v: { id: string; dryRun: boolean }) => remoteApi.freeUp(v.id, v.dryRun),
+    { done: (r) => void (r.done && refreshKeys(qc, SYNCED.stale)) },
+  )
 }
 
-export function useUpdateRemote() {
-  const refresh = useRefreshing()
-  return useMutation({ mutationFn: remoteApi.update, onSuccess: refresh })
-}
+export const useUpdateRemote = () => useAction(remoteApi.update, SYNCED)
 
 /** Settle many in one request: the ticked ones (`ids`) or everything matching
  * (`kind`, `record_id`, or all). Those that fail their checks stay open and are
  * listed in the answer; the rest still go. A `dry_run` only counts, and changes
  * nothing, so it does not refresh. */
 export function useResolveMany() {
-  const refresh = useRefreshing()
+  const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: ResolveManyBody) => remoteApi.resolveMany(body),
     onSettled: (_data, _error, body) => {
-      if (!body.dry_run) refresh()
+      if (!body.dry_run) void refreshKeys(qc, SYNCED.stale)
     },
   })
 }
 
 /** Take back what was settled with "keep theirs": it changed nothing, so the
  * conflicts simply open again. */
-export function useReopenConflicts() {
-  const refresh = useRefreshing()
-  return useMutation({
-    mutationFn: (ids: string[]) => remoteApi.reopen(ids),
-    onSettled: refresh,
-  })
-}
+export const useReopenConflicts = () =>
+  useAction(remoteApi.reopen, { ...SYNCED, always: true })
 
-export function useResolveConflict() {
-  const refresh = useRefreshing()
-  return useMutation({
-    mutationFn: ({ id, ...body }: { id: string } & ResolveBody) =>
+export const useResolveConflict = () =>
+  useAction(
+    ({ id, ...body }: { id: string } & ResolveBody) =>
       remoteApi.resolve(id, body),
     // Also when it is refused: the list then says what changed (`stale`).
-    onSettled: refresh,
-  })
-}
+    { ...SYNCED, always: true },
+  )
 
 /** This project as an authority (what `civex sync authority|device` do). */
 export function useAuthority() {
@@ -270,47 +214,20 @@ export function useAuthority() {
 
 export function useAuthorityActions() {
   const qc = useQueryClient()
-  const settle = (data: Authority) => {
-    qc.setQueryData([...KEY, 'authority'], data)
-    qc.invalidateQueries({ queryKey: KEY, exact: true })
+  const options = {
+    answers: [...KEY, 'authority'],
+    done: () => void qc.invalidateQueries({ queryKey: KEY, exact: true }),
   }
   return {
-    setServing: useMutation({
-      mutationFn: remoteApi.setServing,
-      onSuccess: settle,
-    }),
-    invite: useMutation({
-      mutationFn: remoteApi.invite,
-      onSuccess: settle,
-    }),
-    cancelInvite: useMutation({
-      mutationFn: remoteApi.cancelInvite,
-      onSuccess: settle,
-    }),
-    revokeDevice: useMutation({
-      mutationFn: remoteApi.revokeDevice,
-      onSuccess: settle,
-    }),
-    approveLogin: useMutation({
-      mutationFn: remoteApi.approveLogin,
-      onSuccess: settle,
-    }),
-    denyLogin: useMutation({
-      mutationFn: remoteApi.denyLogin,
-      onSuccess: settle,
-    }),
-    setLibrary: useMutation({
-      mutationFn: remoteApi.setLibrary,
-      onSuccess: settle,
-    }),
-    setStoresFiles: useMutation({
-      mutationFn: remoteApi.setStoresFiles,
-      onSuccess: settle,
-    }),
-    allowPublish: useMutation({
-      mutationFn: remoteApi.allowPublish,
-      onSuccess: settle,
-    }),
+    setServing: useAction(remoteApi.setServing, options),
+    invite: useAction(remoteApi.invite, options),
+    cancelInvite: useAction(remoteApi.cancelInvite, options),
+    revokeDevice: useAction(remoteApi.revokeDevice, options),
+    approveLogin: useAction(remoteApi.approveLogin, options),
+    denyLogin: useAction(remoteApi.denyLogin, options),
+    setLibrary: useAction(remoteApi.setLibrary, options),
+    setStoresFiles: useAction(remoteApi.setStoresFiles, options),
+    allowPublish: useAction(remoteApi.allowPublish, options),
   }
 }
 
@@ -359,27 +276,23 @@ export function useInstallPlan(
 }
 
 export function useLibraryActions() {
-  const qc = useQueryClient()
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: LIBRARY })
-    // Installing writes workflows here.
-    qc.invalidateQueries({ queryKey: ['workflows'] })
-  }
+  // Installing writes workflows here.
+  const options = { stale: [LIBRARY, 'workflows'] }
   return {
-    publish: useMutation({ mutationFn: remoteApi.publish, onSuccess: refresh }),
-    install: useMutation({
-      mutationFn: (v: { kind: string; name: string } & InstallOptions) =>
+    publish: useAction(remoteApi.publish, options),
+    install: useAction(
+      (v: { kind: string; name: string } & InstallOptions) =>
         remoteApi.install(v.kind, v.name, v),
-      onSuccess: refresh,
-    }),
-    unpublish: useMutation({
-      mutationFn: (v: {
+      options,
+    ),
+    unpublish: useAction(
+      (v: {
         kind: string
         name: string
         version: number | null
         force: boolean
       }) => remoteApi.unpublish(v.kind, v.name, v.version, v.force),
-      onSuccess: refresh,
-    }),
+      options,
+    ),
   }
 }
