@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import uuid
 from datetime import datetime
@@ -12,7 +11,6 @@ from civex.domain.chunks import chunks
 from civex.config import ConfigStore
 from civex.domain.dtos import ErrorEnvelope, RecordDTO, WorkflowJobDTO
 from civex.domain.exceptions import NotFoundError, ValidationError
-from civex.domain.filters import FilterNode
 from civex.domain.run_filters import parse_run_filter
 from civex.repositories.protocols import WorkflowJobRepository
 from civex.workflows.definition import (
@@ -81,19 +79,6 @@ def follower_records(job: WorkflowJobDTO) -> list[uuid.UUID]:
         if rid not in ids:
             ids.append(rid)
     return ids
-
-
-def _parsed(where: Any) -> FilterNode | None:
-    """A run filter as given (JSON text or already decoded) checked and parsed;
-    None when there is none. Anything malformed is a ValidationError."""
-    if where is None or where == "":
-        return None
-    if isinstance(where, str):
-        try:
-            where = json.loads(where)
-        except json.JSONDecodeError as e:
-            raise ValidationError(f"Run filter isn't valid JSON: {e}")
-    return parse_run_filter(where)
 
 
 def _summarise(value: object) -> str | None:
@@ -849,7 +834,7 @@ class WorkflowJobService:
         where: Any = None,
     ) -> list[WorkflowJobDTO]:
         return self._repo.list_all(
-            where=_parsed(where),
+            where=parse_run_filter(where),
             workflow=workflow,
             affected_schema=affected_schema,
             trigger=trigger,
@@ -874,7 +859,7 @@ class WorkflowJobService:
         where: Any = None,
     ) -> int:
         return self._repo.count(
-            where=_parsed(where),
+            where=parse_run_filter(where),
             workflow=workflow,
             trigger=trigger,
             search=search,
@@ -889,11 +874,11 @@ class WorkflowJobService:
     ) -> list[uuid.UUID]:
         """Ids of every run a filter (and search) matches, newest first, at
         most `limit` (None: all of them)."""
-        return self._repo.ids_matching(_parsed(where), limit, search)
+        return self._repo.ids_matching(parse_run_filter(where), limit, search)
 
     def failure_groups(self, where: Any = None) -> list[dict]:
         """Failed runs a filter matches, grouped by workflow and what went wrong."""
-        return self._repo.failure_groups(_parsed(where))
+        return self._repo.failure_groups(parse_run_filter(where))
 
     def get_job(self, job_id: uuid.UUID) -> WorkflowJobDTO | None:
         return self._repo.get_by_id(job_id)

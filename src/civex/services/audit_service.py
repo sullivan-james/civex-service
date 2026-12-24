@@ -145,7 +145,9 @@ class AuditService:
         read with `page(batch_id=)`."""
         found, total = self._audit.list_events(
             AuditFilter(
-                where=self._resolve(tree) if (tree := _parsed(where)) else None,
+                where=self._resolve(tree)
+                if (tree := parse_audit_filter(where))
+                else None,
                 search=search,
             ),
             limit=limit,
@@ -833,7 +835,7 @@ class AuditService:
         deleted fields as (schema name, field id) and ids of the deleted records
         a history filter matches: all of them, however many. `progress` is told the
         stage (it has no steps to count: it is one statement)."""
-        tree = _parsed(where)
+        tree = parse_audit_filter(where)
         scope: list[FilterNode] = [
             FilterCondition("now", "eq", "deleted"),
             FilterCondition("change", "eq", "delete"),
@@ -1163,7 +1165,7 @@ class AuditService:
                 raise NotFoundError(f"History entry '{anchor}' not found")
             entry = self._audit.get_audit(ids[0])
         assert entry is not None
-        tree = _parsed(where)
+        tree = parse_audit_filter(where)
         found, others = self._audit.entries_after(
             entry.id,
             AuditFilter(
@@ -1422,19 +1424,6 @@ class AuditService:
             ):
                 return str(ref.get("filename") or ref["sha256"])
         return None
-
-
-def _parsed(where: Any) -> FilterNode | None:
-    """A history filter as given (JSON text or already decoded) checked and
-    parsed; None when there is none. Anything malformed is a ValidationError."""
-    if where is None or where == "":
-        return None
-    if isinstance(where, str):
-        try:
-            where = json.loads(where)
-        except json.JSONDecodeError as e:
-            raise ValidationError(f"History filter isn't valid JSON: {e}")
-    return parse_audit_filter(where)
 
 
 def _schema_id(snapshot: dict[str, Any] | None) -> uuid.UUID | None:

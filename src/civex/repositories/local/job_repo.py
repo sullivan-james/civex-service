@@ -151,6 +151,18 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _asked(
+    q: Any, start: datetime | None, end: datetime | None, equal: dict[Any, Any] = {}
+) -> Any:
+    """`q` for runs made in `[start, end)`, and where each column of `equal` is
+    its value; what is None is not asked."""
+    if start is not None:
+        q = q.filter(WorkflowJob.created_at >= start)
+    if end is not None:
+        q = q.filter(WorkflowJob.created_at < end)
+    return q.filter(*(c == value for c, value in equal.items() if value is not None))
+
+
 class LocalWorkflowJobRepository:
     def __init__(self, session: Session, *, keep_flow: bool = True) -> None:
         self._s = session
@@ -841,10 +853,7 @@ class LocalWorkflowJobRepository:
             .join(WorkflowJob, StepExecution.job_id == WorkflowJob.id)
             .filter(StepExecution.status == "failed")
         )
-        if start is not None:
-            q = q.filter(WorkflowJob.created_at >= start)
-        if end is not None:
-            q = q.filter(WorkflowJob.created_at < end)
+        q = _asked(q, start, end)
         rows = q.group_by(day, StepExecution.plugin).all()
         if bucket is None:
             totals: dict[str, int] = {}
@@ -866,16 +875,16 @@ class LocalWorkflowJobRepository:
         needed."""
         day = day_bucket(WorkflowJob.created_at)
         q = self._s.query(day, WorkflowJob.status, func.count(WorkflowJob.id))
-        if start is not None:
-            q = q.filter(WorkflowJob.created_at >= start)
-        if end is not None:
-            q = q.filter(WorkflowJob.created_at < end)
-        if workflow_name is not None:
-            q = q.filter(WorkflowJob.workflow_name == workflow_name)
-        if trigger is not None:
-            q = q.filter(WorkflowJob.trigger == trigger)
-        if status is not None:
-            q = q.filter(WorkflowJob.status == status)
+        q = _asked(
+            q,
+            start,
+            end,
+            {
+                WorkflowJob.workflow_name: workflow_name,
+                WorkflowJob.trigger: trigger,
+                WorkflowJob.status: status,
+            },
+        )
         rows = q.group_by(day, WorkflowJob.status).order_by(day).all()
         return [(d, s, count) for d, s, count in rows]
 
@@ -891,16 +900,16 @@ class LocalWorkflowJobRepository:
         widget. Filters directly on `workflow_jobs` columns, no join
         needed."""
         q = self._s.query(WorkflowJob.trigger, func.count(WorkflowJob.id))
-        if start is not None:
-            q = q.filter(WorkflowJob.created_at >= start)
-        if end is not None:
-            q = q.filter(WorkflowJob.created_at < end)
-        if workflow_name is not None:
-            q = q.filter(WorkflowJob.workflow_name == workflow_name)
-        if status is not None:
-            q = q.filter(WorkflowJob.status == status)
-        if trigger is not None:
-            q = q.filter(WorkflowJob.trigger == trigger)
+        q = _asked(
+            q,
+            start,
+            end,
+            {
+                WorkflowJob.workflow_name: workflow_name,
+                WorkflowJob.trigger: trigger,
+                WorkflowJob.status: status,
+            },
+        )
         rows = q.group_by(WorkflowJob.trigger).all()
         return [(t, count) for t, count in rows]
 
@@ -920,14 +929,12 @@ class LocalWorkflowJobRepository:
             .join(WorkflowJob, StepExecution.job_id == WorkflowJob.id)
             .filter(StepExecution.duration_seconds.isnot(None))
         )
-        if plugin is not None:
-            q = q.filter(StepExecution.plugin == plugin)
-        if status is not None:
-            q = q.filter(StepExecution.status == status)
-        if start is not None:
-            q = q.filter(WorkflowJob.created_at >= start)
-        if end is not None:
-            q = q.filter(WorkflowJob.created_at < end)
+        q = _asked(
+            q,
+            start,
+            end,
+            {StepExecution.plugin: plugin, StepExecution.status: status},
+        )
         return [d for (d,) in q.all() if d is not None]
 
 

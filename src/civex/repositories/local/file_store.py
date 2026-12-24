@@ -369,6 +369,26 @@ def _owner_alive(owner: str) -> bool:
     return True
 
 
+def _take(lock: Path, stale: Callable[[], bool]) -> bool:
+    """Make the file `lock`, holding this process's id: False when another holds
+    it, unless that one is `stale` (its process is gone). O_EXCL, so two
+    processes that reach for it at the same moment can't both get it."""
+    for _ in range(2):
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if not stale():
+                return False
+            lock.unlink(missing_ok=True)
+            continue
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        finally:
+            os.close(fd)
+        return True
+    return False
+
+
 class VolumeAwareFileObjectStore:
     supports_parts = True
     _deferred: list[tuple[str, str, int]] | None = None
@@ -1746,29 +1766,21 @@ class VolumeAwareFileObjectStore:
                 "it has finished, so the two never work on the same files."
             )
 
-        def _acquire() -> None:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            try:
-                os.write(fd, str(os.getpid()).encode())
-            finally:
-                os.close(fd)
-
-        try:
-            _acquire()
-        except FileExistsError:
+        def stale() -> bool:
             if self._gc_lock_is_live():
-                raise GCAlreadyRunningError(
-                    "A garbage-collection pass is already running against "
-                    "this object store. Wait for it to finish and retry."
-                )
+                return False
             log.warning(
                 "Reclaiming a GC lock whose process has gone or that is older "
                 "than %ds -- assuming the process that held it crashed.",
                 _GC_LOCK_STALE_SECONDS,
             )
-            lock_path.unlink(missing_ok=True)
-            _acquire()
+            return True
 
+        if not _take(lock_path, stale):
+            raise GCAlreadyRunningError(
+                "A garbage-collection pass is already running against "
+                "this object store. Wait for it to finish and retry."
+            )
         try:
             yield
         finally:
@@ -2184,24 +2196,7 @@ class VolumeAwareFileObjectStore:
             )
         lock_path = self._root / "_civex" / _TRANSFER_LOCK_FILENAME
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        # O_EXCL, so two processes (the server's worker and a terminal) that
-        # reach for the lock at the same moment can't both get it.
-        for _ in range(2):
-            try:
-                fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                if self._transfer_lock_is_live():
-                    raise GCAlreadyRunningError(
-                        "A storage transfer is already running."
-                    ) from None
-                lock_path.unlink(missing_ok=True)  # its process is gone
-                continue
-            try:
-                os.write(fd, str(os.getpid()).encode())
-            finally:
-                os.close(fd)
-            break
-        else:
+        if not _take(lock_path, lambda: not self._transfer_lock_is_live()):
             raise GCAlreadyRunningError("A storage transfer is already running.")
         try:
             yield
