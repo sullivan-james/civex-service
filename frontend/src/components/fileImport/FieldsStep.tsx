@@ -1,17 +1,30 @@
-import type { FileShape, Layout, PathPart } from '../../api/fileImports'
+import { useState } from 'react'
+import type { FileGroup, Layout, PathPart } from '../../api/fileImports'
 import type { Schema } from '../../api/schemas'
 import { displayLabel } from '../../utils/naming'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
-import { Button, Field, FormError, Input, Select, Subheading } from '../ui'
+import {
+  Button,
+  Field,
+  FormError,
+  IconButton,
+  Input,
+  Select,
+  Subheading,
+} from '../ui'
+import { ChevronDown, ChevronRight, X } from '../ui/icons'
 import {
   ALL,
-  chooseKind,
   fileFields,
   giveRecord,
+  groupKey,
   kindsOf,
+  likelyField,
+  nameParts,
+  notGiven,
   reading,
   readingFor,
-  shapeKey,
+  sendFiles,
   shown,
   toKey,
   unplaced,
@@ -21,15 +34,22 @@ import {
 } from './plan'
 
 const NEW = '__new__'
+const MIXED = '__mixed__'
+/** Folders shown at once under a type of file; more start folded away. */
+const OPEN_AT_MOST = 8
 
-/** Step 2: which kind and field each shape of file goes in, and what each
- * level of folder is. */
+const labelOf = (kind: string, schemas: Schema[]) =>
+  displayLabel(kind, schemas.find((s) => s.name === kind)?.label ?? null)
+
+/** Step 2: which field each type of file goes in, folder by folder where they
+ * differ, and what the folders and names above them say. */
 export function FieldsStep({
   plan,
   onPlan,
   collections,
   schemas,
   layout,
+  onTexts,
   problem,
   error,
   onBack,
@@ -40,14 +60,18 @@ export function FieldsStep({
   collections: string[]
   schemas: Schema[]
   layout: Layout
+  /** Files with one of these in their path are listed apart. */
+  onTexts: (texts: string[]) => void
   problem: string | null
   error: string | null
   onBack: () => void
   onNext: () => void
 }) {
   const kinds = kindsOf(plan, schemas)
-  const label = (kind: string) =>
-    displayLabel(kind, schemas.find((s) => s.name === kind)?.label ?? null)
+  const live = schemas.filter((s) => !s.deleted_at)
+  const types = [...new Set(layout.files.map((g) => g.extension))].map((e) =>
+    layout.files.filter((g) => g.extension === e),
+  )
 
   return (
     <div className="space-y-6">
@@ -70,24 +94,24 @@ export function FieldsStep({
       <section className="space-y-2">
         <Subheading>Files</Subheading>
         <Rows>
-          {layout.files.map((shape) => (
-            <FileRow
-              key={shapeKey(shape)}
-              shape={shape}
-              goes={plan.files[shapeKey(shape)]}
-              schemas={schemas}
-              onKind={(kind) =>
-                onPlan(chooseKind(plan, shape, kind, layout, schemas))
+          {types.map((groups) => (
+            <TypeRows
+              key={groups[0].extension}
+              groups={groups}
+              plan={plan}
+              schemas={live}
+              onSend={(some, goes) =>
+                onPlan(sendFiles(plan, some, goes, layout, schemas))
               }
-              onGoes={(goes) =>
-                onPlan({
-                  ...plan,
-                  files: { ...plan.files, [shapeKey(shape)]: goes },
-                })
+              onUnsplit={(text) =>
+                onTexts(plan.texts.filter((t) => t !== text))
               }
             />
           ))}
         </Rows>
+        <SplitBy
+          onSplit={(text) => onTexts([...new Set([...plan.texts, text])])}
+        />
       </section>
 
       {kinds.length > 0 && layout.folders.length > 0 && (
@@ -102,23 +126,59 @@ export function FieldsStep({
                 goes={plan.levels[i]}
                 kinds={kinds}
                 schemas={schemas}
-                onGoes={(goes) => {
-                  const { [i]: _, ...levels } = plan.levels
-                  onPlan({
-                    ...plan,
-                    levels: goes ? { ...levels, [i]: goes } : levels,
-                  })
-                }}
+                onGoes={(goes) =>
+                  onPlan({ ...plan, levels: put(plan.levels, i, goes) })
+                }
               />
             ))}
           </Rows>
         </section>
       )}
 
+      {Object.entries(nameParts(plan, layout)).map(([kind, parts]) => {
+        const missing = notGiven(plan, kind, schemas)
+        if (!parts.length && !missing.length) return null
+        return (
+          <section key={kind} className="space-y-2">
+            <Subheading>
+              {labelOf(kind, schemas) || 'New kind'} names
+            </Subheading>
+            {parts.length > 0 && (
+              <Rows>
+                {parts.map((part) => (
+                  <PartRow
+                    key={part.name}
+                    part={part}
+                    goes={plan.names[kind]?.[part.name]}
+                    kinds={[kind]}
+                    schemas={schemas}
+                    onGoes={(goes) =>
+                      onPlan({
+                        ...plan,
+                        names: {
+                          ...plan.names,
+                          [kind]: put(plan.names[kind] ?? {}, part.name, goes),
+                        },
+                      })
+                    }
+                  />
+                ))}
+              </Rows>
+            )}
+            {missing.length > 0 && (
+              <p className="text-sm text-attention">
+                Nothing gives{' '}
+                {missing.map((f) => displayLabel(f.name, f.label)).join(', ')}.
+              </p>
+            )}
+          </section>
+        )
+      })}
+
       {plan.collection &&
         unplaced(plan, layout, schemas).map((kind) => (
           <div key={kind} className="max-w-md">
-            <Field label={`${label(kind)} they are all in`}>
+            <Field label={`${labelOf(kind, schemas)} they are all in`}>
               <RecordSearchPicker
                 schemaName={kind}
                 collection={plan.collection}
@@ -156,127 +216,231 @@ function Rows({ children }: { children: React.ReactNode }) {
 }
 
 const ROW =
-  'grid items-center gap-3 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_11rem_13rem]'
+  'grid min-h-12 items-center gap-3 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_20rem]'
 
-function FileRow({
-  shape,
-  goes,
+function put<K extends PropertyKey>(
+  all: Record<K, Goes>,
+  at: K,
+  goes: Goes | undefined,
+): Record<K, Goes> {
+  const next = { ...all }
+  if (goes) next[at] = goes
+  else delete next[at]
+  return next
+}
+
+/** A type of file, and under it the folders they are in: sent somewhere all
+ * together, or folder by folder. */
+function TypeRows({
+  groups,
+  plan,
   schemas,
-  onKind,
-  onGoes,
+  onSend,
+  onUnsplit,
 }: {
-  shape: FileShape
-  goes: FileGoes | undefined
+  groups: FileGroup[]
+  plan: Plan
   schemas: Schema[]
-  onKind: (kind: string) => void
-  onGoes: (goes: FileGoes) => void
+  onSend: (groups: FileGroup[], goes: FileGoes | null) => void
+  onUnsplit: (text: string) => void
 }) {
-  const live = schemas.filter((s) => !s.deleted_at)
-  const schema = schemas.find((s) => s.name === goes?.kind)
-  const fields = fileFields(schema)
-  const isNew = goes ? goes.kindLabel !== null : false
+  const [open, setOpen] = useState(groups.length <= OPEN_AT_MOST)
+  const type = groups[0].extension || 'No extension'
+  const split = groups.length > 1
   return (
-    <div>
+    <div className="py-1">
       <div className={ROW}>
-        <div className="min-w-0 text-sm" title={shape.example}>
-          <span className="block truncate font-mono text-fg">
-            {shape.example.split('/').pop()}
-          </span>
-          <span className="block truncate text-xs text-fg-muted">
-            {shape.example.split('/').slice(0, -1).join(' / ')}
+        <div className="flex min-w-0 items-center gap-1">
+          {split && (
+            <IconButton
+              aria-label={`Folders with ${type} files`}
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+              icon={open ? ChevronDown : ChevronRight}
+            />
+          )}
+          <span className="font-medium text-fg" title={groups[0].example}>
+            {type}
           </span>
         </div>
-        <Select
-          size="sm"
-          aria-label={`What ${shape.shape} is`}
-          value={isNew ? NEW : (goes?.kind ?? '')}
-          onChange={(e) =>
-            e.target.value === NEW
-              ? onGoes({
-                  kind: '',
-                  kindLabel: '',
-                  field: 'file',
-                  newField: true,
-                  parts: {},
-                })
-              : onKind(e.target.value)
-          }
-        >
-          <option value="">Leave out</option>
-          {live.map((s) => (
-            <option key={s.name} value={s.name}>
-              {displayLabel(s.name, s.label)}
-            </option>
-          ))}
-          <option value={NEW}>New kind…</option>
-        </Select>
-        {goes && isNew ? (
-          <Input
-            size="sm"
-            aria-label="Name of the new kind"
-            placeholder="Name"
-            value={goes.kindLabel ?? ''}
-            onChange={(e) =>
-              onGoes({
-                ...goes,
-                kindLabel: e.target.value,
-                kind: toKey(e.target.value),
-                parts: Object.fromEntries(
-                  Object.entries(goes.parts).map(([i, g]) => [
-                    i,
-                    { ...g, kind: toKey(e.target.value) },
-                  ]),
-                ),
-              })
-            }
-          />
-        ) : goes ? (
-          <Select
-            size="sm"
-            aria-label="File field"
-            value={goes.newField ? NEW : goes.field}
-            onChange={(e) =>
-              onGoes({
-                ...goes,
-                field: e.target.value === NEW ? 'file' : e.target.value,
-                newField: e.target.value === NEW,
-              })
-            }
-          >
-            {fields.map((f) => (
-              <option key={f} value={f}>
-                {displayLabel(
-                  f,
-                  schema?.fields.find((x) => x.name === f)?.label ?? null,
-                )}
-              </option>
-            ))}
-            {!fields.includes('file') && (
-              <option value={NEW}>New field “File”</option>
-            )}
-          </Select>
-        ) : null}
+        <Destination
+          name={type}
+          goes={groups.map((g) => plan.files[groupKey(g)])}
+          plan={plan}
+          extension={groups[0].extension}
+          schemas={schemas}
+          onGoes={(goes) => onSend(groups, goes)}
+        />
       </div>
-      {goes?.kind &&
-        shape.parts.map((part, i) => (
-          <PartRow
-            key={i}
-            part={part}
-            goes={goes.parts[i]}
-            kinds={[goes.kind]}
-            schemas={schemas}
-            onGoes={(g) => {
-              const { [i]: _, ...parts } = goes.parts
-              onGoes({ ...goes, parts: g ? { ...parts, [i]: g } : parts })
-            }}
-          />
+      {split &&
+        open &&
+        groups.map((g) => (
+          <div key={groupKey(g)} className={ROW}>
+            <div className="flex min-w-0 items-center gap-1 pl-9 text-sm">
+              <span className="truncate text-fg-muted" title={g.example}>
+                {g.text ? `“${g.text}”` : (g.folder ?? 'Other folders')}
+                {g.folder === '' && 'Not in a folder'}
+              </span>
+              {g.text && (
+                <IconButton
+                  aria-label={`Don't list “${g.text}” apart`}
+                  onClick={() => onUnsplit(g.text!)}
+                  icon={X}
+                />
+              )}
+            </div>
+            <Destination
+              name={`${type} in ${g.text ?? g.folder}`}
+              goes={[plan.files[groupKey(g)]]}
+              plan={plan}
+              extension={g.extension}
+              schemas={schemas}
+              onGoes={(goes) => onSend([g], goes)}
+            />
+          </div>
         ))}
     </div>
   )
 }
 
-/** A part of the paths, and the field it goes in: of the one kind there is,
- * or of a kind chosen first. */
+/** The one menu that says where files go: a file field of a kind of record. */
+function Destination({
+  name,
+  goes,
+  plan,
+  extension,
+  schemas,
+  onGoes,
+}: {
+  name: string
+  goes: (FileGoes | undefined)[]
+  plan: Plan
+  extension: string
+  schemas: Schema[]
+  onGoes: (goes: FileGoes | null) => void
+}) {
+  const [first] = goes
+  const mixed = goes.some(
+    (g) => g?.kind !== first?.kind || g?.field !== first?.field,
+  )
+  const isNew = !mixed && first?.kindLabel !== undefined
+  // The kinds that take files come first, each with its likeliest field first.
+  const taking = schemas.filter((s) => fileFields(s).length)
+  const others = schemas.filter((s) => !fileFields(s).length)
+  const value = mixed
+    ? MIXED
+    : isNew
+      ? NEW
+      : first
+        ? `${first.kind}.${first.field}`
+        : ''
+  return (
+    <div className="flex gap-2">
+      <Select
+        size="sm"
+        className="w-full min-w-0"
+        aria-label={`Where ${name} files go`}
+        value={value}
+        onChange={(e) => {
+          const v = e.target.value
+          if (v === NEW)
+            return onGoes({
+              kind: '',
+              kindLabel: '',
+              field: 'file',
+              newField: true,
+            })
+          if (!v) return onGoes(null)
+          const [kind, field] = v.split('.')
+          const there = schemas
+            .find((s) => s.name === kind)
+            ?.fields.some((f) => f.name === field)
+          onGoes({ kind, field, ...(there ? {} : { newField: true }) })
+        }}
+      >
+        {mixed && (
+          <option value={MIXED} disabled>
+            Different places
+          </option>
+        )}
+        <option value="">Leave out</option>
+        {taking.map((s) => {
+          const likely = likelyField(plan, s, extension)
+          const fields = fileFields(s).sort(
+            (a, b) => Number(b === likely) - Number(a === likely),
+          )
+          return (
+            <optgroup key={s.name} label={displayLabel(s.name, s.label)}>
+              {fields.map((f) => (
+                <option key={f} value={`${s.name}.${f}`}>
+                  {displayLabel(s.name, s.label)} ›{' '}
+                  {displayLabel(
+                    f,
+                    s.fields.find((x) => x.name === f)?.label ?? null,
+                  )}
+                </option>
+              ))}
+            </optgroup>
+          )
+        })}
+        <optgroup label="Makes a field “File”">
+          {others.map((s) => (
+            <option key={s.name} value={`${s.name}.file`}>
+              {displayLabel(s.name, s.label)}
+            </option>
+          ))}
+          <option value={NEW}>New kind…</option>
+        </optgroup>
+      </Select>
+      {isNew && (
+        <Input
+          size="sm"
+          className="w-full min-w-0"
+          aria-label="Name of the new kind"
+          placeholder="Name"
+          value={first?.kindLabel ?? ''}
+          onChange={(e) =>
+            onGoes({
+              kind: toKey(e.target.value),
+              kindLabel: e.target.value,
+              field: 'file',
+              newField: true,
+            })
+          }
+        />
+      )}
+    </div>
+  )
+}
+
+/** Sets files apart that neither their type nor their folder does. */
+function SplitBy({ onSplit }: { onSplit: (text: string) => void }) {
+  const [text, setText] = useState('')
+  return (
+    <form
+      className="flex max-w-lg items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (text.trim()) onSplit(text.trim())
+        setText('')
+      }}
+    >
+      <Input
+        size="sm"
+        className="w-full"
+        aria-label="List files apart whose path contains"
+        placeholder="Set files apart by a word in their name or folders"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <Button type="submit" size="sm" disabled={!text.trim()}>
+        Split
+      </Button>
+    </form>
+  )
+}
+
+/** A part of the paths, and the field it goes in. */
 function PartRow({
   part,
   goes,
@@ -292,89 +456,55 @@ function PartRow({
   folder?: boolean
   onGoes: (goes: Goes | undefined) => void
 }) {
-  const kind = goes?.kind ?? (folder ? '' : kinds[0])
-  const schema = schemas.find((s) => s.name === kind)
-  const takes = (schema?.fields ?? []).filter((f) => readingFor(part, f.type))
-  const examples = reading(part, goes, schemas, folder).examples
+  const examples = reading(part, goes, schemas, folder)?.examples ?? []
   return (
-    <div className={`${ROW} ${folder ? '' : 'pt-0'}`}>
-      <span
-        className={`min-w-0 truncate text-sm text-fg-muted ${folder ? '' : 'pl-6'}`}
-      >
-        {examples.slice(0, 3).map(shown).join(', ')}
-        {examples.length > 3 && '…'}
+    <div className={ROW}>
+      <span className="min-w-0 truncate text-sm">
+        {!folder && <span className="text-fg">{part.name}: </span>}
+        <span className="text-fg-muted">
+          {examples.slice(0, 3).map(shown).join(', ')}
+          {examples.length > 3 && '…'}
+        </span>
       </span>
-      {folder ? (
+      <div className="flex gap-2">
         <Select
           size="sm"
+          className="w-full min-w-0"
           aria-label={`What ${part.name} is`}
-          value={kind}
+          value={goes ? `${goes.kind}.${goes.create ? NEW : goes.field}` : ''}
           onChange={(e) => {
-            const s = schemas.find((x) => x.name === e.target.value)
-            const f = s?.fields.find((x) => readingFor(part, x.type))
-            onGoes(
-              e.target.value
-                ? {
-                    kind: e.target.value,
-                    field: f?.name ?? toKey(part.name),
-                    create: !f,
-                  }
-                : undefined,
-            )
+            const [kind, field] = e.target.value.split('.')
+            if (field === undefined) onGoes(undefined)
+            else if (field === NEW)
+              onGoes({ kind, field: toKey(part.name), create: true })
+            else onGoes({ kind, field })
           }}
         >
           <option value="">Ignore</option>
           {kinds.map((k) => (
-            <option key={k} value={k}>
-              {displayLabel(
-                k,
-                schemas.find((s) => s.name === k)?.label ?? null,
-              )}
-            </option>
+            <optgroup key={k} label={labelOf(k, schemas)}>
+              {(schemas.find((s) => s.name === k)?.fields ?? [])
+                .filter((f) => readingFor(part, f.type))
+                .map((f) => (
+                  <option key={f.name} value={`${k}.${f.name}`}>
+                    {folder && `${labelOf(k, schemas)} › `}
+                    {displayLabel(f.name, f.label)}
+                  </option>
+                ))}
+              <option value={`${k}.${NEW}`}>New field…</option>
+            </optgroup>
           ))}
         </Select>
-      ) : (
-        <span />
-      )}
-      {(!folder || goes) && (
-        <div className="flex gap-2">
-          <Select
+        {goes?.create && (
+          <Input
             size="sm"
             className="w-full min-w-0"
-            aria-label={`Field for ${part.name}`}
-            value={goes ? (goes.create ? NEW : goes.field) : ''}
-            onChange={(e) => {
-              const v = e.target.value
-              onGoes(
-                v === NEW
-                  ? { kind, field: toKey(part.name), create: true }
-                  : v
-                    ? { kind, field: v }
-                    : undefined,
-              )
-            }}
-          >
-            {!folder && <option value="">Ignore</option>}
-            {takes.map((f) => (
-              <option key={f.name} value={f.name}>
-                {displayLabel(f.name, f.label)}
-              </option>
-            ))}
-            <option value={NEW}>New field…</option>
-          </Select>
-          {goes?.create && (
-            <Input
-              size="sm"
-              className="w-full min-w-0"
-              aria-label="Name of the new field"
-              value={goes.field}
-              onChange={(e) =>
-                onGoes({ ...goes, field: toKey(e.target.value) })
-              }
-            />
-          )}
-        </div>
-      )}
+            aria-label="Name of the new field"
+            value={goes.field}
+            onChange={(e) => onGoes({ ...goes, field: toKey(e.target.value) })}
+          />
+        )}
+      </div>
     </div>
   )
 }

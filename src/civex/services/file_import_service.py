@@ -290,31 +290,22 @@ class FileImportService:
         return path_fields.propose(map(path_fields.normalise, samples))
 
     def layout(
-        self, samples: list[str], extensions: list[str], folders: list[str]
+        self,
+        samples: list[str],
+        extensions: list[str],
+        folders: list[str],
+        texts: list[str] | None = None,
     ) -> path_fields.Layout:
-        """The folder levels and file shapes of the samples chosen."""
+        """The folder levels and types of file of the samples chosen."""
         self.offered()
         return path_fields.layout(
-            p
-            for p in map(path_fields.normalise, samples)
-            if folder_scan.matches(p, extensions, folders)
+            (
+                p
+                for p in map(path_fields.normalise, samples)
+                if folder_scan.matches(p, extensions, folders)
+            ),
+            [t for t in texts or [] if t],
         )
-
-    def preview(
-        self, spec: fi.FileImportSpec, samples: list[str]
-    ) -> list[tuple[str, path_fields.Reading]]:
-        """What the rules read from each sample path of the chosen types."""
-        self.offered()
-        sorts = self._sorts(spec)
-        problems = [p for s in sorts for p in path_fields.check(s.spec.rules)]
-        if problems:
-            raise ValidationError(" ".join(problems))
-        out = []
-        for p in samples:
-            p = path_fields.normalise(p)
-            if hit := self._read(sorts, p):
-                out.append((p, hit[1]))
-        return out
 
     def _sorts(self, spec: fi.FileImportSpec) -> list[Sorted]:
         """The sorts of file `spec` takes. A rule for a field that is there
@@ -353,9 +344,9 @@ class FileImportService:
         for s in sorts:
             if not folder_scan.matches(path, s.spec.extensions, s.spec.folders):
                 continue
-            reading = path_fields.apply(path, s.spec.rules)
             if s.spec.pattern and not re.search(s.spec.pattern, path):
-                reading = path_fields.Reading(problem="another shape of path")
+                continue
+            reading = path_fields.apply(path, s.spec.rules)
             if reading.problem is None:
                 for r in s.spec.rules:
                     kind, _ = fi.split_field(r.field)

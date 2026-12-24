@@ -30,7 +30,9 @@ const EMPTY: Plan = {
   extensions: [],
   folders: [],
   collection: '',
+  texts: [],
   files: {},
+  names: {},
   levels: {},
   given: {},
   duplicates: DEFAULT_DUPLICATES,
@@ -132,25 +134,34 @@ export function FileImportWizard({
     }
   }
 
-  async function toFields() {
-    if (!scan) return
-    if (savedSpec) return toCheck()
+  async function look(texts: string[]) {
+    if (!scan) return false
     setError(null)
     try {
+      const { extensions, folders } = plan
       setLayout(
-        await fileImportsApi.layout(
-          scan.samples,
-          plan.extensions,
-          plan.folders,
-        ),
+        await fileImportsApi.layout({
+          samples: scan.samples,
+          extensions,
+          folders,
+          texts,
+        }),
       )
+      setPlan((p) => ({
+        ...p,
+        texts,
+        collection: p.collection || (names.length === 1 ? names[0] : ''),
+      }))
+      return true
     } catch (e) {
       setError(errorMessage(e))
-      return
+      return false
     }
-    if (!plan.collection && names.length === 1)
-      setPlan({ ...plan, collection: names[0] })
-    setPhase('fields')
+  }
+
+  async function toFields() {
+    if (savedSpec) return toCheck()
+    if (await look(plan.texts)) setPhase('fields')
   }
 
   async function toCheck(next: Plan = plan) {
@@ -234,6 +245,7 @@ export function FileImportWizard({
           collections={names}
           schemas={schemas}
           layout={layout}
+          onTexts={(texts) => void look(texts)}
           problem={whyNot(plan, layout, schemas)}
           error={error}
           onBack={() => setPhase('folder')}

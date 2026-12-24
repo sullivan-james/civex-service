@@ -209,13 +209,13 @@ def test_a_spec_round_trips():
     )
 
 
-def test_a_file_goes_by_the_shape_of_its_name_not_its_folders(ctx, sea):
-    """Folders read alike in every sort: only the name tells a clip from the
-    whole recording beside it."""
+def test_a_file_goes_by_the_folder_it_is_in(ctx, sea):
+    """The levels above read alike in every sort: the folder a file is in tells
+    a clip from the whole recording."""
     svc = ctx.file_import_svc
     got = svc.layout(svc.scan(str(sea)).samples, [], [])
-    shapes = {f.shape: f for f in got.files}
-    clip, whole = shapes["sel_*.wav"], shapes["HICEAS.wav"]
+    groups = {f.folder: f for f in got.files}
+    clip, whole = groups["clips"], groups["whole"]
 
     def levels(start: str) -> list[FieldRule]:
         text = next(r for r in got.folders[0].readings if r.rule.dtype == "string")

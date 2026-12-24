@@ -4,6 +4,7 @@ import os
 import re
 import uuid
 from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from civex.config import Config, ConfigStore, PlacementConfig, VolumeConfig
@@ -375,29 +376,40 @@ class StoreService:
         list of places must come back at once. (`inspect_path` reads it for the
         one location actually chosen.)"""
 
-        def at(
-            label: str, path: str, kind: str, drive: fs_locations.Drive | None = None
-        ):
-            network = bool(drive and drive.network)
-            free, total = (None, None) if network else fs_locations.disk_usage(path)
-            return StorageLocation(
+        drives = fs_locations.mounted_drives()
+        places = [
+            ("Project", fs_locations.normalise(str(self._store._root)), "project"),
+            ("Home", fs_locations.normalise("~"), "home"),
+            *((d.label, d.path, "drive") for d in drives),
+        ]
+        network = {d.path: d.source for d in drives if d.network}
+
+        def room(place: tuple[str, str, str]) -> tuple[int | None, int | None]:
+            _, path, kind = place
+            if kind == "drive" and path in network:
+                return None, None
+            try:
+                return fs_locations.guarded(
+                    f"room:{path}", fs_locations.disk_usage, path
+                )
+            except fs_locations.Unresponsive:
+                return None, None
+
+        # All at once: one drive that is slow to wake holds up no other.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            rooms = list(pool.map(room, places))
+        return [
+            StorageLocation(
                 label,
                 path,
                 kind,
                 free,
                 total,
-                network=network,
-                source=drive.source if drive else None,
+                network=kind == "drive" and path in network,
+                source=network.get(path) if kind == "drive" else None,
             )
-
-        places = [
-            at("Project", fs_locations.normalise(str(self._store._root)), "project"),
-            at("Home", fs_locations.normalise("~"), "home"),
+            for (label, path, kind), (free, total) in zip(places, rooms, strict=True)
         ]
-        places += [
-            at(d.label, d.path, "drive", d) for d in fs_locations.mounted_drives()
-        ]
-        return places
 
     def inspect_path(self, path: str) -> PathInspection:
         """Everything adding `path` as a volume would involve. The rules that

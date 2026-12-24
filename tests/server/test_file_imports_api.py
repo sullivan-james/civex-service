@@ -42,7 +42,7 @@ def test_a_folder_comes_in_through_the_api(client: TestClient, tmp_path: Path):
     layout = client.post(
         "/api/file-imports/layout", json={"samples": scan["result"]["samples"]}
     ).json()
-    (folder,), (files,) = layout["folders"], layout["files"]
+    (folder,), files = layout["folders"], layout["files"][0]
     parts = {"p": folder, files["parts"][0]["name"]: files["parts"][0]}
     rules = [
         {**part["readings"][0]["rule"], "field": name, "create": True}

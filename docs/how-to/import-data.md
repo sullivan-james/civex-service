@@ -77,15 +77,16 @@ their drive instead: see [Track files where they are](#track-files-where-they-ar
 
 ### 2. Say what the files and folders are
 
-**Files** lists each shape of file name. Choose the kind of record it is and
-the field the file goes in; leave the rest out. Different files can go in
-different kinds: whole recordings in *Recording*, their clips in *Selection*.
-Parts of the name that vary can fill fields too.
+**Files** lists the types of file and, under each, the folders they are in. Say
+where a type goes with one menu (*Selection › Selection File*), or folder by
+folder where they differ; the rest stays out. When neither tells files apart, a
+word in their name or folders can.
 
 **Folders** lists each level of folder. When a kind sits inside others, say
 which level is which: `s125/20020814_115547/clips/sel_01.wav` is *Encounter*
-s125, *Recording* 2002-08-14 11:55:47, *Selection* 1. Civex suggests both; change
-what is wrong. If no folder says which record the files are in, choose it.
+s125, *Recording* 2002-08-14 11:55:47, *Selection* 1. If no folder says which
+record the files are in, choose it. Under it are the numbers, dates and words in
+the files' names. Civex suggests what each is; change what is wrong.
 
 A record there already is found by what its folder says, inside the one above
 it, and used; otherwise it is made. If its file field is empty, the file goes

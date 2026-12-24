@@ -143,28 +143,33 @@ class LayoutRequest(BaseModel):
     folders: list[str] = Field(
         default_factory=list, description="Only these top-level folders."
     )
+    texts: list[str] = Field(
+        default_factory=list, description="Files with one in their path are apart."
+    )
 
 
 class PartModel(BaseModel):
     name: str = Field(description="Folder 1, or the name part's own name.")
+    files: int = Field(description="Sample files that have it.")
     readings: list[ProposedFieldModel] = Field(
         description="Each way to read it, one a type; the rules name no field."
     )
 
 
-class FileShapeModel(BaseModel):
-    shape: str = Field(description="The name's shape, * where it varies.")
-    example: str = Field(description="One of the files.")
-    samples: int = Field(description="Sample files of this shape.")
+class FileGroupModel(BaseModel):
     extension: str
-    depth: int = Field(description="Folders above it.")
-    pattern: str = Field(description="What every path of this shape matches.")
-    parts: list[PartModel] = Field(description="What varies in the name.")
+    folder: str | None = Field(description="The folder they are in; null: any.")
+    text: str | None = Field(description="What their paths contain, if split by it.")
+    example: str = Field(description="One of the files.")
+    samples: int = Field(description="Sample files in the group.")
+    depth: int = Field(description="Folders above them, at most.")
+    pattern: str = Field(description="What the paths of just these files match.")
+    parts: list[PartModel] = Field(description="What varies in their names.")
 
 
 class LayoutModel(BaseModel):
     folders: list[PartModel] = Field(description="By level, the top first.")
-    files: list[FileShapeModel] = Field(description="Most common first.")
+    files: list[FileGroupModel] = Field(description="By type, most files first.")
 
 
 class CheckRequest(BaseModel):
@@ -326,7 +331,9 @@ def layout(body: LayoutRequest, ctx: AppContext = Depends(get_ctx)) -> LayoutMod
     """The folder levels and shapes of file name of sample paths."""
     return LayoutModel(
         **asdict(
-            ctx.file_import_svc.layout(body.samples, body.extensions, body.folders)
+            ctx.file_import_svc.layout(
+                body.samples, body.extensions, body.folders, body.texts
+            )
         )
     )
 

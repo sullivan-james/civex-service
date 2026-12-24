@@ -2,7 +2,7 @@ import type {
   DuplicateCase,
   FieldRule,
   FileImportSpec,
-  FileShape,
+  FileGroup,
   Given,
   ImportSort,
   Layout,
@@ -19,15 +19,13 @@ export interface Goes {
   create?: boolean
 }
 
-/** Where one shape of file goes. */
+/** Where files go. */
 export interface FileGoes {
   kind: string
   /** Set when the import makes the kind. */
-  kindLabel: string | null
+  kindLabel?: string
   field: string
-  newField: boolean
-  /** By the part's place in the name. */
-  parts: Record<number, Goes>
+  newField?: boolean
 }
 
 /** Everything the person has chosen, before it is an import. */
@@ -37,8 +35,12 @@ export interface Plan {
   extensions: string[]
   folders: string[]
   collection: string
-  /** By `shapeKey`; a shape with no kind stays out. */
+  /** Texts that set files with one in their path apart. */
+  texts: string[]
+  /** By `groupKey`; a group not here stays out. */
   files: Record<string, FileGoes>
+  /** What the parts of the files' names are, by kind and the part's name. */
+  names: Record<string, Record<string, Goes>>
   /** By level of folder, the top first. */
   levels: Record<number, Goes>
   given: Given
@@ -56,7 +58,8 @@ export const DEFAULT_DUPLICATES: Record<DuplicateCase, string> = {
 /** `given`'s key for every record of a kind. */
 export const ALL = ''
 
-export const shapeKey = (s: FileShape) => `${s.depth}|${s.extension}|${s.shape}`
+export const groupKey = (g: FileGroup) =>
+  [g.extension, g.text ? 'text' : 'folder', g.text ?? g.folder ?? ''].join('|')
 
 /** The file fields of a kind of record. */
 export function fileFields(schema: Schema | undefined): string[] {
@@ -157,92 +160,164 @@ function likely(part: PathPart, schema: Schema | undefined, used: Set<string>) {
   )
 }
 
-/** The plan with a shape's files going in `kind`, and what its name and the
- * folders above most likely are. Nothing the person chose is changed. */
-export function chooseKind(
+const varies = (part: PathPart) =>
+  part.readings.some((r) => r.examples.length > 1)
+
+/** Where files of a type most likely go in a kind: its field for that type of
+ * file, else one nothing goes in yet. */
+export function likelyField(
   plan: Plan,
-  shape: FileShape,
-  kind: string,
-  layout: Layout,
-  schemas: Schema[],
-): Plan {
-  const key = shapeKey(shape)
-  const { [key]: _, ...others } = plan.files
-  if (!kind) return { ...plan, files: others }
-  const schema = schemas.find((s) => s.name === kind)
-  const taken = Object.values(others)
-    .filter((f) => f.kind === kind)
-    .map((f) => f.field)
+  schema: Schema,
+  extension: string,
+): string | undefined {
   const fields = fileFields(schema)
   const accepts = (name: string) => {
-    const accept = schema?.fields.find((f) => f.name === name)?.restrictions
+    const accept = schema.fields.find((f) => f.name === name)?.restrictions
       .accept
     return (
       accept !== undefined &&
-      JSON.stringify(accept).toLowerCase().includes(shape.extension)
+      JSON.stringify(accept).toLowerCase().includes(extension)
     )
   }
+  const taken = Object.values(plan.files)
+    .filter((f) => f.kind === schema.name)
+    .map((f) => f.field)
   const free = fields.filter((f) => !taken.includes(f))
-  const field = free.find(accepts) ?? free[0] ?? fields[0]
-  // What a folder says already isn't read from the name as well.
-  const used = new Set(
-    Object.values(plan.levels)
-      .filter((g) => g.kind === kind)
-      .map((g) => g.field),
-  )
-  const parts: Record<number, Goes> = {}
-  shape.parts.forEach((part, i) => {
-    const f = likely(part, schema, used)
-    if (!f) return
-    used.add(f.name)
-    parts[i] = { kind, field: f.name }
-  })
-  const levels = { ...plan.levels }
-  const line = lineage(kind, schemas)
-  let next = 0
-  for (const k of line) {
-    if (k === kind && Object.keys(parts).length) break
-    const at = Object.keys(levels).find((i) => levels[+i].kind === k)
-    if (at !== undefined) {
-      next = +at + 1
-      continue
-    }
-    for (let i = next; i < shape.depth; i++) {
-      if (levels[i]) continue
-      const f = likely(
-        layout.folders[i],
-        schemas.find((s) => s.name === k),
-        used,
-      )
-      if (!f) continue
-      levels[i] = { kind: k, field: f.name }
-      next = i + 1
-      break
-    }
-  }
-  return {
-    ...plan,
-    levels,
-    files: {
-      ...others,
-      [key]: {
-        kind,
-        kindLabel: null,
-        field: field ?? 'file',
-        newField: !field,
-        parts,
-      },
-    },
-  }
+  return free.find(accepts) ?? free[0] ?? fields[0]
 }
 
-/** The shapes of file that come in, with where they go. */
-export function chosen(plan: Plan, layout: Layout) {
-  return layout.files.flatMap((shape) => {
-    const goes = plan.files[shapeKey(shape)]
-    return goes?.kind ? [{ shape, goes }] : []
-  })
+/** The plan with some groups of files going somewhere (null: left out), and
+ * what their names and the folders above most likely are. Nothing the person
+ * chose is changed. */
+export function sendFiles(
+  plan: Plan,
+  groups: FileGroup[],
+  goes: FileGoes | null,
+  layout: Layout,
+  schemas: Schema[],
+): Plan {
+  const files = { ...plan.files }
+  for (const g of groups) {
+    if (goes) files[groupKey(g)] = goes
+    else delete files[groupKey(g)]
+  }
+  const next = { ...plan, files }
+  if (!goes || goes.kindLabel !== undefined) return next
+  const { kind } = goes
+  const schema = schemas.find((s) => s.name === kind)
+  // What a folder says already isn't read from the name as well.
+  const used = new Set(
+    [
+      ...Object.values(plan.levels),
+      ...Object.values(plan.names[kind] ?? {}),
+    ].flatMap((g) => (g.kind === kind ? [g.field] : [])),
+  )
+  const names = { ...plan.names[kind] }
+  for (const part of nameParts(next, layout)[kind] ?? []) {
+    if (names[part.name]) continue
+    const f = likely(part, schema, used)
+    if (!f) continue
+    used.add(f.name)
+    names[part.name] = { kind, field: f.name }
+  }
+  const levels = { ...plan.levels }
+  const depth = Math.max(0, ...groups.map((g) => g.depth))
+  let from = 0
+  for (const k of lineage(kind, schemas)) {
+    if (k === kind && Object.keys(names).length) break
+    const at = Object.keys(levels).find((i) => levels[+i].kind === k)
+    if (at !== undefined) {
+      from = +at + 1
+      continue
+    }
+    const above = schemas.find((s) => s.name === k)
+    const fits = [...Array(depth).keys()].slice(from).flatMap((i) => {
+      const f = levels[i] ? undefined : likely(layout.folders[i], above, used)
+      return f ? [{ i, field: f.name }] : []
+    })
+    // A folder every file is in tells no records apart: the last resort.
+    const best = fits.find((x) => varies(layout.folders[x.i])) ?? fits[0]
+    if (!best) continue
+    levels[best.i] = { kind: k, field: best.field }
+    from = best.i + 1
+  }
+  return { ...next, levels, names: { ...plan.names, [kind]: names } }
 }
+
+/** The groups of file that come in, together when they go to one place. */
+export function chosen(plan: Plan, layout: Layout) {
+  const out: { goes: FileGoes; groups: FileGroup[] }[] = []
+  for (const g of layout.files) {
+    const goes = plan.files[groupKey(g)]
+    if (!goes) continue
+    const same = out.find(
+      (o) => o.goes.kind === goes.kind && o.goes.field === goes.field,
+    )
+    if (same) same.groups.push(g)
+    else out.push({ goes, groups: [g] })
+  }
+  return out
+}
+
+/** The parts of several groups' names, those with one name as one. */
+function together(groups: FileGroup[]): PathPart[] {
+  const out: PathPart[] = []
+  for (const part of groups.flatMap((g) => g.parts)) {
+    const at = out.findIndex((p) => p.name === part.name)
+    if (at < 0) {
+      out.push(part)
+      continue
+    }
+    const readings = [...out[at].readings]
+    for (const r of part.readings) {
+      const i = readings.findIndex((x) => x.rule.dtype === r.rule.dtype)
+      if (i < 0) readings.push(r)
+      else
+        readings[i] = {
+          rule: {
+            ...readings[i].rule,
+            patterns: [
+              ...new Set([...readings[i].rule.patterns, ...r.rule.patterns]),
+            ],
+          },
+          examples: [...new Set([...readings[i].examples, ...r.examples])],
+        }
+    }
+    out[at] = { ...part, files: out[at].files + part.files, readings }
+  }
+  // What only a stray file or two has is not worth a line.
+  const all = groups.reduce((n, g) => n + g.samples, 0)
+  return out.filter((p) => p.files * 10 >= all)
+}
+
+/** What the names of the files going in each kind hold. */
+export function nameParts(
+  plan: Plan,
+  layout: Layout,
+): Record<string, PathPart[]> {
+  const by: Record<string, FileGroup[]> = {}
+  for (const { goes, groups } of chosen(plan, layout))
+    (by[goes.kind] ??= []).push(...groups)
+  return Object.fromEntries(
+    Object.entries(by).map(([kind, groups]) => [kind, together(groups)]),
+  )
+}
+
+/** Required fields of a kind the files go in that nothing gives. */
+export function notGiven(plan: Plan, kind: string, schemas: Schema[]): Field[] {
+  const given = new Set(
+    [
+      ...Object.values(plan.levels),
+      ...Object.values(plan.names[kind] ?? {}),
+      ...Object.values(plan.files),
+    ].flatMap((g) => (g.kind === kind ? [g.field] : [])),
+  )
+  return (schemas.find((s) => s.name === kind)?.fields ?? []).filter(
+    (f) => f.required && f.default == null && !given.has(f.name),
+  )
+}
+
+const depthOf = (groups: FileGroup[]) => Math.max(...groups.map((g) => g.depth))
 
 /** The kinds above the files' that no folder names: one record is chosen for
  * each, the lowest being enough. */
@@ -252,10 +327,10 @@ export function unplaced(
   schemas: Schema[],
 ): string[] {
   const out = new Set<string>()
-  for (const { shape, goes } of chosen(plan, layout)) {
+  for (const { groups, goes } of chosen(plan, layout)) {
     for (const kind of lineage(goes.kind, schemas).slice(0, -1).reverse()) {
       const named = Object.entries(plan.levels).some(
-        ([i, g]) => +i < shape.depth && g.kind === kind,
+        ([i, g]) => +i < depthOf(groups) && g.kind === kind,
       )
       if (named) continue
       out.add(kind)
@@ -270,7 +345,7 @@ export function buildSpec(
   layout: Layout,
   schemas: Schema[],
 ): FileImportSpec {
-  const sorts: ImportSort[] = chosen(plan, layout).map(({ shape, goes }) => {
+  const sorts: ImportSort[] = chosen(plan, layout).map(({ goes, groups }) => {
     const line = lineage(goes.kind, schemas)
     const rule = (part: PathPart, g: Goes, folder: boolean): FieldRule => ({
       ...reading(part, g, schemas, folder).rule,
@@ -279,27 +354,31 @@ export function buildSpec(
       create: !!g.create,
       where: part.name,
     })
+    const names = together(groups).flatMap((part) => {
+      const g = plan.names[goes.kind]?.[part.name]
+      return g ? [rule(part, g, false)] : []
+    })
+    const extensions = [...new Set(groups.map((g) => g.extension))]
+    // Files of the type in folders not seen yet come too, unless some don't.
+    const all = layout.files
+      .filter((g) => extensions.includes(g.extension))
+      .every((g) => groups.includes(g))
     return {
       kind: goes.kind,
-      kind_label: goes.kindLabel,
+      kind_label: goes.kindLabel ?? null,
       file_field: goes.field,
-      create_file_field: goes.newField,
-      pattern: shape.pattern,
-      extensions: shape.extension ? [shape.extension] : [],
+      create_file_field: !!goes.newField,
+      pattern: all ? null : groups.map((g) => g.pattern).join('|'),
+      extensions: extensions.filter((e) => e),
       rules: [
-        ...layout.folders.slice(0, shape.depth).flatMap((part, i) => {
+        ...layout.folders.slice(0, depthOf(groups)).flatMap((part, i) => {
           const g = plan.levels[i]
-          // A name nearer the file wins over its folder.
-          const nearer = Object.values(goes.parts).some(
-            (p) => p.kind === g?.kind && p.field === g.field,
-          )
-          return g && !nearer && line.includes(g.kind)
-            ? [rule(part, g, true)]
-            : []
+          if (!g || !line.includes(g.kind)) return []
+          const r = rule(part, g, true)
+          // A name is nearer the file than its folder, and wins.
+          return names.some((n) => n.field === r.field) ? [] : [r]
         }),
-        ...shape.parts.flatMap((part, i) =>
-          goes.parts[i] ? [rule(part, goes.parts[i], false)] : [],
-        ),
+        ...names,
       ],
     }
   })
@@ -326,12 +405,15 @@ export function whyNot(
 ): string | null {
   if (!plan.collection) return 'Choose the collection.'
   const files = chosen(plan, layout)
-  if (!files.length) return 'Choose what the files are.'
+  if (!files.length) return 'Choose where the files go.'
   for (const { goes } of files) {
-    if (goes.kindLabel !== null && !goes.kindLabel.trim())
+    if (goes.kindLabel !== undefined && !goes.kindLabel.trim())
       return 'Name the new kind.'
     if (!goes.field) return 'Choose the field the files go in.'
   }
+  const kinds = kindsOf(plan, schemas)
+  if (Object.values(plan.levels).some((g) => !kinds.includes(g.kind)))
+    return 'A folder is a kind no files go in or under.'
   const spec = buildSpec(plan, layout, schemas)
   for (const sort of [spec, ...(spec.also ?? [])]) {
     const names = sort.rules.map((r) => r.field)

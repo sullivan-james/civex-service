@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import type { Layout, LevelCheck, PathPart } from '../../api/fileImports'
+import type {
+  FileGroup,
+  Layout,
+  LevelCheck,
+  PathPart,
+} from '../../api/fileImports'
 import type { Field, Schema } from '../../api/schemas'
 import {
   ALL,
   DEFAULT_DUPLICATES,
   buildSpec,
-  chooseKind,
   giveRecord,
   giveValues,
-  shapeKey,
+  groupKey,
+  notGiven,
+  sendFiles,
   stillNeeds,
   toKey,
   unplaced,
@@ -39,10 +45,25 @@ const SCHEMAS = [
 
 const part = (name: string, ...types: string[]): PathPart => ({
   name,
+  files: 8,
   readings: types.map((dtype) => ({
     rule: { field: '', dtype, patterns: [`${name}:${dtype}`] },
-    examples: ['x'],
+    examples: ['x', 'y'],
   })),
+})
+const group = (
+  extension: string,
+  folder: string,
+  ...parts: PathPart[]
+): FileGroup => ({
+  extension,
+  folder,
+  text: null,
+  example: `s125/20020814_115747/${folder}/x${extension}`,
+  samples: 8,
+  depth: 3,
+  pattern: `/${folder}/`,
+  parts,
 })
 const LAYOUT: Layout = {
   folders: [
@@ -51,83 +72,98 @@ const LAYOUT: Layout = {
     part('Folder 3', 'string'),
   ],
   files: [
-    {
-      shape: 'sel_*_<date>.wav',
-      example: 's125/20020814_115747/clips/sel_01_20020814_115747.wav',
-      samples: 8,
-      extension: '.wav',
-      depth: 3,
-      pattern: '.',
-      parts: [part('sel', 'integer', 'string'), part('datetime', 'datetime')],
-    },
-    {
-      shape: 'HICEAS*.wav',
-      example: 's125/20020814_115747/wav file/HICEAS020814.wav',
-      samples: 2,
-      extension: '.wav',
-      depth: 3,
-      pattern: '.',
-      parts: [part('HICEAS', 'integer', 'string')],
-    },
+    group('.wav', 'clips', part('sel', 'integer', 'string')),
+    group('.wav', 'traced', part('sel', 'integer', 'string')),
+    group('.wav', 'wav file', part('HICEAS', 'integer', 'string')),
+    group('.csv', 'contours', part('sel', 'integer', 'string')),
   ],
 }
-const [CLIP, WHOLE] = LAYOUT.files
+const [CLIP, TRACED, WHOLE, CONTOUR] = LAYOUT.files
 const EMPTY: Plan = {
   name: 'Survey',
   folder: '/drive',
   extensions: [],
   folders: [],
   collection: 'ocean',
+  texts: [],
   files: {},
+  names: {},
   levels: {},
   given: {},
   duplicates: DEFAULT_DUPLICATES,
   keep: 'copy',
 }
-const pick = (plan: Plan, shape: typeof CLIP, k: string) =>
-  chooseKind(plan, shape, k, LAYOUT, SCHEMAS)
+const send = (plan: Plan, groups: FileGroup[], to: string) => {
+  const [kind, field] = to.split('.')
+  return sendFiles(plan, groups, { kind, field }, LAYOUT, SCHEMAS)
+}
+const clips = () => send(EMPTY, [CLIP, TRACED], 'selection.selection_file')
 
-describe('choosing what the files are', () => {
+describe('saying where the files go', () => {
   it('says what the folders above and the parts of the name are', () => {
-    const plan = pick(EMPTY, CLIP, 'selection')
+    const plan = clips()
     expect(plan.levels).toEqual({
       0: { kind: 'encounter', field: 'encounter_name' },
       1: { kind: 'recording', field: 'start_time' },
     })
-    expect(plan.files[shapeKey(CLIP)]).toMatchObject({
-      field: 'selection_file',
-      parts: { 0: { kind: 'selection', field: 'selection_number' } },
+    expect(plan.names.selection).toEqual({
+      sel: { kind: 'selection', field: 'selection_number' },
     })
     expect(whyNot(plan, LAYOUT, SCHEMAS)).toBeNull()
+    expect(notGiven(plan, 'selection', SCHEMAS)).toEqual([])
+  })
+
+  it('does not take a folder every file is in for a record', () => {
+    const one = part('Folder 0', 'string')
+    const layout = {
+      folders: [
+        { ...one, readings: [{ ...one.readings[0], examples: ['Drive'] }] },
+        ...LAYOUT.folders,
+      ],
+      files: [{ ...CLIP, depth: 4 }],
+    }
+    const goes = { kind: 'selection', field: 'selection_file' }
+    const { levels } = sendFiles(EMPTY, layout.files, goes, layout, SCHEMAS)
+    expect(Object.keys(levels)).toEqual(['1', '2'])
   })
 
   it('makes one import of several kinds of file', () => {
-    const plan = pick(pick(EMPTY, CLIP, 'selection'), WHOLE, 'recording')
+    const plan = send(
+      send(clips(), [WHOLE], 'recording.recording_file'),
+      [CONTOUR],
+      'selection.contour_file',
+    )
     const spec = buildSpec(plan, LAYOUT, SCHEMAS)
+    const [whole, contour] = spec.also!
     const read = (rules: typeof spec.rules) =>
       rules.map((r) => [r.field, r.patterns[0]])
+    // Two folders that go to one place are one sort of file.
     expect(spec).toMatchObject({
-      kind: 'selection',
       file_field: 'selection_file',
+      extensions: ['.wav'],
+      pattern: '/clips/|/traced/',
     })
     expect(read(spec.rules)).toEqual([
       ['encounter.encounter_name', 'Folder 1:string'],
       ['recording.start_time', 'Folder 2:datetime'],
       ['selection_number', 'sel:integer'],
     ])
-    expect(spec.also).toHaveLength(1)
-    expect(spec.also![0]).toMatchObject({
-      kind: 'recording',
-      file_field: 'recording_file',
-    })
-    expect(read(spec.also![0].rules)).toEqual([
+    expect(whole).toMatchObject({ kind: 'recording', pattern: '/wav file/' })
+    expect(read(whole.rules)).toEqual([
       ['encounter.encounter_name', 'Folder 1:string'],
       ['start_time', 'Folder 2:datetime'],
     ])
+    // A type that all goes to one place comes from any folder.
+    expect(contour).toMatchObject({ extensions: ['.csv'], pattern: null })
+  })
+
+  it('leaves out what is sent nowhere', () => {
+    const plan = sendFiles(clips(), [TRACED], null, LAYOUT, SCHEMAS)
+    expect(Object.keys(plan.files)).toEqual([groupKey(CLIP)])
   })
 
   it('asks which record the files are in when no folder says', () => {
-    const plan = { ...pick(EMPTY, CLIP, 'selection'), levels: {} }
+    const plan = { ...clips(), levels: {} }
     expect(unplaced(plan, LAYOUT, SCHEMAS)).toEqual(['encounter', 'recording'])
     expect(whyNot(plan, LAYOUT, SCHEMAS)).toMatch(/files are in/)
     // The recording is in its encounter already.
@@ -137,13 +173,13 @@ describe('choosing what the files are', () => {
   })
 
   it('says why it cannot go on', () => {
-    expect(whyNot(EMPTY, LAYOUT, SCHEMAS)).toBe('Choose what the files are.')
-    const plan = pick(EMPTY, CLIP, 'selection')
-    plan.files[shapeKey(CLIP)].parts[1] = {
-      kind: 'selection',
-      field: 'selection_number',
-    }
-    expect(whyNot(plan, LAYOUT, SCHEMAS)).toMatch(/same field/)
+    expect(whyNot(EMPTY, LAYOUT, SCHEMAS)).toBe('Choose where the files go.')
+    const twice = clips()
+    twice.names.selection.sel = { kind: 'selection', field: 'selection_file' }
+    expect(whyNot(twice, LAYOUT, SCHEMAS)).toMatch(/same field/)
+    const stray = send(EMPTY, [WHOLE], 'recording.recording_file')
+    stray.levels[2] = { kind: 'selection', field: 'selection_number' }
+    expect(whyNot(stray, LAYOUT, SCHEMAS)).toMatch(/no files go in/)
   })
 })
 

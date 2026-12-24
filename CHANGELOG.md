@@ -19,9 +19,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   all of a kind's new records or one, or the record a folder is. A record there
   with its file field empty is filled (`filled` in a run's counts). A check
   lists the records above (`levels`). `civex import-files new --set`. The page
-  asks what each shape of file and level of folder is (`POST
-  /file-imports/layout`, which replaces `propose`, `teach` and `preview`), and
-  sets values in bulk with the bulk edit's own rows (`FieldChanges`).
+  asks where each type of file goes, folder by folder where they differ, and
+  what each level of folder is (`POST /file-imports/layout`, which replaces
+  `propose`, `teach` and `preview`), and sets values in bulk with the bulk
+  edit's own rows (`FieldChanges`).
+- **Choosing a folder no longer waits for a drive that is asleep**: free space is
+  asked of every place at once, each with the usual time limit.
 - **A run keeps the outputs its workflow says `keep: true` of**, for people to
   download from its page: `GET /runs/{id}` lists them (`kept`) and `GET
   /runs/{id}/kept/{port}` gives one (its file, or a zip of several; a folder

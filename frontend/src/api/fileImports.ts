@@ -86,23 +86,29 @@ export interface ProposedField {
 /** One place in the paths a value can be read from, and each way to read it. */
 export interface PathPart {
   name: string
+  /** Sample files that have it. */
+  files: number
   readings: ProposedField[]
 }
 
-export interface FileShape {
-  shape: string
+/** The files of one type in folders of one name, or with a text in their
+ * path. */
+export interface FileGroup {
+  extension: string
+  /** Null: any. */
+  folder: string | null
+  text: string | null
   example: string
   samples: number
-  extension: string
   depth: number
-  /** What every path of this shape matches. */
+  /** What the paths of just these files match. */
   pattern: string
   parts: PathPart[]
 }
 
 export interface Layout {
   folders: PathPart[]
-  files: FileShape[]
+  files: FileGroup[]
 }
 
 export interface LevelCheck {
@@ -219,8 +225,12 @@ export const fileImportsApi = {
     api.delete<void>(`${base}/saved/${encodeURIComponent(key)}`),
   scan: (folder: string) =>
     api.post<ImportJob<ScanSummary>>(`${base}/scan`, { folder }),
-  layout: (samples: string[], extensions: string[], folders: string[]) =>
-    api.post<Layout>(`${base}/layout`, { samples, extensions, folders }),
+  layout: (body: {
+    samples: string[]
+    extensions: string[]
+    folders: string[]
+    texts: string[]
+  }) => api.post<Layout>(`${base}/layout`, body),
   check: (spec: FileImportSpec, folder: string) =>
     api.post<ImportJob<ImportCheck>>(`${base}/check`, { spec, folder }),
   start: (body: {
