@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 
 import pytest
 
@@ -74,15 +75,6 @@ def test_dates_without_separators_and_with_times():
     assert pf.read_one("x/20240316_120001.wav", rule) == "2024-03-16T12:00:01"
 
 
-def test_merge_teaches_another_shape():
-    shapes = pf.propose(PATHS)
-    rules = pf.merge([f.rule for f in shapes[0].fields], shapes[2])
-    by_field = {r.field: r for r in rules}
-    assert len(by_field["date"].patterns) == 2
-    reading = pf.apply("site_A/2024-03-20/notes.txt", rules)
-    assert reading.problem is None and reading.values == {"date": "2024-03-20"}
-
-
 def test_check_names_bad_rules():
     bad = pf.FieldRule("when", "date", ("(\\d+)",))
     assert pf.check([bad])
@@ -128,3 +120,67 @@ def test_the_step_and_key_reader_hold_no_parsing_of_their_own():
                 )
     src = inspect.getsource(value_from_filename.step)
     assert "filename_extract.read(" in src
+
+
+def _survey() -> list[str]:
+    return [
+        f"{s}/{d}/{f}/sel_{n}{sep}{d}.wav"
+        for s, d in (("s125", "20020814_115747"), ("s167", "20020820_101010"))
+        for f, sep in (("clips", "_"), ("Clips", "_HICEAS_"), ("traced", "_"))
+        for n in ("01", "02")
+    ] + ["s125/20020814_115747/wav file/HICEAS020814-115747.wav"]
+
+
+def _ways(part: pf.Part) -> dict:
+    return {r.rule.dtype: r.examples[0] for r in part.readings}
+
+
+def test_a_layout_is_the_folder_levels_and_the_files_by_type_and_folder():
+    got = pf.layout(_survey())
+    assert [_ways(f) for f in got.folders] == [
+        {"integer": 125, "string": "s125"},
+        {"datetime": "2002-08-14T11:57:47", "string": "20020814_115747"},
+        {"string": "clips"},
+    ]
+    # Folders that differ in case are one.
+    assert [(f.extension, f.folder, f.samples) for f in got.files] == [
+        (".wav", "clips", 8),
+        (".wav", "traced", 4),
+        (".wav", "wav file", 1),
+    ]
+
+
+def test_names_written_differently_give_the_same_parts():
+    clips = pf.layout(_survey()).files[0]
+    parts = {p.name: p for p in clips.parts}
+    number, when = parts["sel"].readings[0].rule, parts["date"].readings[0].rule
+    for name in ("sel_7_20020814_115747.wav", "sel_7HICEAS-20020814_115747 (2).wav"):
+        assert pf.read_one(f"new/x/clips/{name}", number) == 7
+        assert pf.read_one(name, when) == "2002-08-14T11:57:47"
+    assert pf.read_one("a/b/counsel_7.wav", number) is None
+
+
+def test_a_group_of_files_is_told_by_its_pattern():
+    paths = [*_survey(), "loose.wav"]
+    groups = pf.layout(paths, ["traced", "HICEAS"]).files
+    assert {(g.folder, g.text) for g in groups} == {
+        ("clips", None),
+        (None, "traced"),
+        (None, "HICEAS"),
+        ("", None),
+    }
+    for path in paths:
+        of = [g for g in groups if re.search(g.pattern, path)]
+        assert len(of) == 1, path
+    assert sum(g.samples for g in groups) == len(paths)
+
+
+def test_folders_that_are_values_are_not_sorts_of_file():
+    (group,) = pf.layout(f"day {n}/img_{n}.jpg" for n in range(40)).files
+    assert (group.folder, group.samples) == (None, 40)
+
+
+def test_one_folder_named_wrongly_does_not_hide_what_the_level_is():
+    paths = [f"2024-03-{d:02}/a.tif" for d in range(1, 9)] + ["misc/a.tif"]
+    (level,) = pf.layout(paths).folders
+    assert _ways(level)["date"] == "2024-03-01"

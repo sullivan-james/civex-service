@@ -6,59 +6,30 @@ import {
   type BulkEditRequest,
   type RecordSelection,
 } from '../../api/records'
-import type { Field as SchemaField, Schema } from '../../api/schemas'
+import type { Schema } from '../../api/schemas'
 import { useBulkEditPlan } from '../../hooks/useRecords'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { errorMessage } from '../../lib/errors'
 import { pluralise } from '../../lib/utils'
 import { displayLabel } from '../../utils/naming'
 import { bulkEditableFields } from '../../utils/bulkEdit'
-import { DynamicField } from '../records/DynamicField'
-import { toSaved } from '../records/RecordFieldGrid'
+import { FieldChanges } from '../records/FieldChanges'
+import {
+  changesOf,
+  firstRows,
+  type ChangeRow,
+} from '../records/fieldChangeRows'
 import { editRecords } from './bulkEditFlow'
 import {
   Button,
-  Field,
   FormError,
-  IconButton,
   Modal,
   ModalBody,
   ModalFooter,
   ModalHeader,
-  SegmentedControl,
-  Select,
   Spinner,
 } from '../ui'
-import { Plus, X } from '../ui/icons'
 import { useToast } from '../ui/ToastProvider'
-
-type Mode = 'set' | 'clear'
-interface Row {
-  field: string
-  mode: Mode
-  draft: unknown
-}
-
-/** The changes the rows say, as the API takes them; null while a value is
- * still unusable (half-typed number, say) or a set has no value. */
-function changesOf(
-  rows: Row[],
-  byName: Map<string, SchemaField>,
-): Record<string, unknown> | null {
-  const changes: Record<string, unknown> = {}
-  for (const row of rows) {
-    const field = byName.get(row.field)
-    if (!field) return null
-    if (row.mode === 'clear') {
-      changes[row.field] = null
-      continue
-    }
-    const value = toSaved(field, row.draft)
-    if (value === null || value === undefined) return null
-    changes[row.field] = value
-  }
-  return Object.keys(changes).length ? changes : null
-}
 
 /** Set (or clear) one or more fields on every chosen record at once: the
  * rows ticked, or all N the list matches. Each value is entered with the
@@ -86,8 +57,8 @@ export function BulkEditDialog({
     () => new Map(fields.map((f) => [f.name, f])),
     [fields],
   )
-  const [rows, setRows] = useState<Row[]>(() =>
-    fields.length ? [{ field: fields[0].name, mode: 'set', draft: '' }] : [],
+  const [rows, setRows] = useState<ChangeRow[]>(() =>
+    firstRows(fields.slice(0, 1)),
   )
   const changes = changesOf(rows, byName)
   // Compared by what it says, not by identity: a body is made each render.
@@ -105,11 +76,6 @@ export function BulkEditDialog({
   const kind = displayLabel(listed.name, listed.label)
   const current = settledKey === bodyKey
   const canApply = !!plan.data?.can_apply && current
-
-  function update(i: number, next: Partial<Row>) {
-    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...next } : r)))
-  }
-  const unused = fields.filter((f) => !rows.some((r) => r.field === f.name))
 
   /** The edit runs as a job (the status bar shows how far it has got, and
    * can stop it), so the dialog is done as soon as it is asked for. */
@@ -133,79 +99,12 @@ export function BulkEditDialog({
               A {kind} has no fields of its own that can be set here.
             </p>
           )}
-          {rows.map((row, i) => {
-            const field = byName.get(row.field)!
-            const label = displayLabel(field.name, field.label)
-            return (
-              <div
-                key={row.field}
-                className="space-y-2 rounded-md border border-border p-3"
-                data-testid="bulk-edit-row"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select
-                    aria-label="Field"
-                    value={row.field}
-                    onChange={(e) =>
-                      update(i, { field: e.target.value, draft: '' })
-                    }
-                    className="min-w-0 flex-1"
-                  >
-                    {[field, ...unused].map((f) => (
-                      <option key={f.name} value={f.name}>
-                        {displayLabel(f.name, f.label)}
-                      </option>
-                    ))}
-                  </Select>
-                  <SegmentedControl<Mode>
-                    label={`Set or clear ${label}`}
-                    size="sm"
-                    value={row.mode}
-                    onChange={(mode) => update(i, { mode })}
-                    options={[
-                      { value: 'set', label: 'Set to' },
-                      { value: 'clear', label: 'Clear' },
-                    ]}
-                  />
-                  {rows.length > 1 && (
-                    <IconButton
-                      icon={X}
-                      aria-label={`Don't change ${label}`}
-                      onClick={() =>
-                        setRows((rs) => rs.filter((_, j) => j !== i))
-                      }
-                    />
-                  )}
-                </div>
-                {row.mode === 'set' ? (
-                  <Field label={label} hideLabel>
-                    <DynamicField
-                      field={{ ...field, required: false }}
-                      value={row.draft}
-                      onChange={(draft) => update(i, { draft })}
-                    />
-                  </Field>
-                ) : (
-                  <p className="text-sm text-fg-muted">
-                    {label} will be emptied on every chosen record.
-                  </p>
-                )}
-              </div>
-            )
-          })}
-          {unused.length > 0 && rows.length > 0 && (
-            <Button
-              size="sm"
-              onClick={() =>
-                setRows((rs) => [
-                  ...rs,
-                  { field: unused[0].name, mode: 'set', draft: '' },
-                ])
-              }
-            >
-              <Plus className="h-4 w-4" aria-hidden /> Another field
-            </Button>
-          )}
+          <FieldChanges
+            fields={fields}
+            rows={rows}
+            onRows={setRows}
+            clearable
+          />
           <PlanText
             waiting={!bodyKey}
             loading={!plan.data}

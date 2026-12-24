@@ -39,11 +39,16 @@ def test_a_folder_comes_in_through_the_api(client: TestClient, tmp_path: Path):
     assert scan["status"] == "done", scan
     assert scan["result"]["files"] == 3
 
-    proposals = client.post(
-        "/api/file-imports/propose", json={"samples": scan["result"]["samples"]}
+    layout = client.post(
+        "/api/file-imports/layout", json={"samples": scan["result"]["samples"]}
     ).json()
-    rules = [f["rule"] for f in proposals[0]["fields"]]
-    assert {r["field"] for r in rules} == {"p", "r"}
+    (folder,), files = layout["folders"], layout["files"][0]
+    parts = {"p": folder, files["parts"][0]["name"]: files["parts"][0]}
+    rules = [
+        {**part["readings"][0]["rule"], "field": name, "create": True}
+        for name, part in parts.items()
+    ]
+    assert set(parts) == {"p", "r"}
     spec = {
         "name": "Runs",
         "collection": "runs",

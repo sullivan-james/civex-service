@@ -104,6 +104,29 @@ def test_browsing_a_location_that_stops_answering_reports_it(
         release.set()
 
 
+def test_a_sleeping_drive_does_not_hold_up_the_places(
+    ctx: AppContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    short_timeout: None,
+) -> None:
+    drives = [fs_locations.Drive(f"d{n}", f"/media/d{n}") for n in range(6)]
+    monkeypatch.setattr(fs_locations, "mounted_drives", lambda: drives)
+    woken, real = threading.Event(), fs_locations.disk_usage
+    monkeypatch.setattr(
+        fs_locations,
+        "disk_usage",
+        lambda p: woken.wait(30) and real(p) if p.startswith("/media") else real(p),
+    )
+    started = time.monotonic()
+    places = ctx.store_svc.browse_directory(str(tmp_path)).locations
+    took = time.monotonic() - started
+    woken.set()
+    assert took < 1.5  # six time limits one after another would be 1.8 s
+    room = {p.label: p.free_bytes for p in places}
+    assert room["Home"] and room["d0"] is None
+
+
 def test_create_folder(ctx: AppContext, tmp_path: Path) -> None:
     made = ctx.store_svc.create_folder(str(tmp_path), "civex-data")
     assert Path(made).is_dir() and made == (tmp_path / "civex-data").as_posix()

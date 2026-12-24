@@ -33,11 +33,13 @@ from typing import Any
 # What became of a file.
 ADDED = "added"  # a record was made for it
 REPLACED = "replaced"  # it replaced the file of the record with its values
+FILLED = "filled"  # it went in the empty file field of the record it names
 SKIPPED = "skipped"  # already in the collection, as it is
 LEFT = "left"  # left out for the person to decide
 UNFIT = "unfit"  # its path doesn't fit the rules
 FAILED = "failed"  # it could not be read or saved
-STATES = (ADDED, REPLACED, SKIPPED, LEFT, UNFIT, FAILED)
+STATES = (ADDED, REPLACED, FILLED, SKIPPED, LEFT, UNFIT, FAILED)
+SAVED = (ADDED, REPLACED, FILLED)  # a record holds it now
 
 # How a run ended (or that it hasn't).
 RUNNING, STOPPED, DONE, FAILED_RUN = "running", "stopped", "done", "failed"
@@ -260,7 +262,7 @@ class RunRows:
             marks = ",".join("?" * len(part))
             for sha, vkey in self.db.execute(
                 f"SELECT sha256, vkey FROM files WHERE sha256 IN ({marks}) "
-                f"AND state IN ('{ADDED}', '{REPLACED}')",
+                f"AND state IN {SAVED}",
                 part,
             ):
                 out.setdefault(sha, []).append(vkey)
@@ -275,7 +277,7 @@ class RunRows:
             marks = ",".join("?" * len(part))
             for vkey, sha in self.db.execute(
                 f"SELECT vkey, sha256 FROM files WHERE vkey IN ({marks}) "
-                f"AND state IN ('{ADDED}', '{REPLACED}')",
+                f"AND state IN {SAVED}",
                 part,
             ):
                 out.setdefault(vkey, []).append(sha)
