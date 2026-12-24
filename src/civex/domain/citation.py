@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from civex.domain.plain import Plain
 
+import dataclasses
 import re
 import uuid
 from dataclasses import dataclass, field
