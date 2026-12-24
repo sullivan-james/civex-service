@@ -7,7 +7,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import get_ctx as _ctx
+from civex.cli.utils import fail, get_ctx as _ctx
 from civex.console import console
 from civex.domain.dtos import (
     BatchRevertDTO,
@@ -187,8 +187,7 @@ def history_revert(
     ctx = _ctx()
     plan = ctx.history_svc.plan_revert(entry_id, field or None)
     if plan.blocked:
-        console.print(f"[error]{plan.blocked}[/error]")
-        raise typer.Exit(1)
+        fail(f"{plan.blocked}")
     _print_plan(plan)
     if plan.has_conflicts and not force:
         console.print(
@@ -227,16 +226,14 @@ def history_undo_edit(
     since, or one that no longer takes its old value, is left and listed.
     """
     if (batch_id is None) == (not last):
-        console.print("[error]Give the bulk edit's id, or --last.[/error]")
-        raise typer.Exit(1)
+        fail("Give the bulk edit's id, or --last.")
     ctx = _ctx()
     if last:
         found, _ = ctx.history_svc.events(
             where={"field": "how", "op": "eq", "value": "edit"}, limit=1
         )
         if not found or found[0].batch is None:
-            console.print("[error]There is no bulk edit to undo.[/error]")
-            raise typer.Exit(1)
+            fail("There is no bulk edit to undo.")
         batch_id = str(found[0].batch.id)
         label = found[0].batch.label
         if label:

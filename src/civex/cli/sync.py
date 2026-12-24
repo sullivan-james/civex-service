@@ -20,7 +20,7 @@ from rich.table import Table
 from civex import keys
 from civex.cli.db import _size
 from civex.cli.library import app as library_app
-from civex.cli.utils import cli_load_config, get_ctx as _ctx
+from civex.cli.utils import fail, cli_load_config, get_ctx as _ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError
 from civex.domain.rates import Meter, eta_seconds
@@ -151,13 +151,6 @@ _NO_BROWSER_HELP = (
 )
 
 
-def _fail(e: Exception) -> typer.Exit:
-    console.print(f"[error]{escape(str(e))}[/error]")
-    if detail := getattr(e, "detail", ""):
-        console.print(f"[dim]{escape(detail)}[/dim]")
-    return typer.Exit(1)
-
-
 def _describe(report) -> None:  # noqa: ANN001 — SyncReport
     console.print(f"Received {report.pulled}, sent {report.pushed}")
     if report.server_version:
@@ -249,10 +242,7 @@ def now(
     c = _ctx()
     try:
         if not c.sync_svc.configured:
-            console.print(
-                "[error]No authority is set. Use `civex sync connect`.[/error]"
-            )
-            raise typer.Exit(1)
+            fail("No authority is set. Use `civex sync connect`.")
         try:
             report = _sync_showing_progress(c)
         except SyncError as e:
@@ -268,7 +258,7 @@ def now(
     except SyncBusy as e:
         console.print(f"[warning]{escape(str(e))}[/warning]")
     except (SyncError, CivexError) as e:
-        raise _fail(e)
+        fail(escape(str(e)))
     finally:
         c.close()
 
@@ -311,7 +301,7 @@ def send(
 
     c = _ctx()
     if not c.sync_svc.fetches_files:
-        raise _fail(ValueError("This project doesn't follow an authority."))
+        fail("This project doesn't follow an authority.")
     _lifted(c.sync_svc.send_again(None if cancelled else list(shas or [])))
     with Progress(
         TextColumn("Sending files"),
@@ -381,7 +371,7 @@ def interval(
     try:
         seconds = 0 if value.lower() == "never" else int(value)
     except ValueError:
-        raise _fail(ValueError("Give a number of seconds, or 'never'"))
+        fail("Give a number of seconds, or 'never'")
     c = _ctx()
     c.sync_svc.set_interval(seconds)
     console.print(
@@ -520,7 +510,7 @@ def fetch(
 
     c = _ctx()
     if not c.sync_svc.fetches_files:
-        raise _fail(ValueError("This project doesn't follow an authority."))
+        fail("This project doesn't follow an authority.")
     _lifted(c.sync_svc.fetch_again(None if cancelled else list(shas or [])))
     total = c.sync_svc.files_to_try()
     if not total:
@@ -586,8 +576,7 @@ def watch() -> None:
 
     config = cli_load_config()
     if not config.sync.remote:
-        console.print("[error]No authority is set. Use `civex sync connect`.[/error]")
-        raise typer.Exit(1)
+        fail("No authority is set. Use `civex sync connect`.")
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
@@ -733,7 +722,7 @@ def conflicts(
         try:
             entity = uuid.UUID(record)
         except ValueError:
-            raise _fail(ValueError("That is not a record id"))
+            fail("That is not a record id")
     c = _ctx()
     found = c.sync_svc.conflicts(None if all_ else "open", entity_id=entity)
     if not found:
@@ -804,13 +793,13 @@ def resolve(
 ) -> None:
     """Settle a conflict, or with --all every open one."""
     if all_ == (conflict_id is not None):
-        raise _fail(ValueError("Give a conflict id, or --all"))
+        fail("Give a conflict id, or --all")
     if kind and not all_:
-        raise _fail(ValueError("--kind goes with --all"))
+        fail("--kind goes with --all")
     if (take == "value") != (value is not None):
-        raise _fail(ValueError("--value goes with --take value, and it needs one"))
+        fail("--value goes with --take value, and it needs one")
     if take == "value" and all_:
-        raise _fail(ValueError("One value can't settle every conflict: give an id"))
+        fail("One value can't settle every conflict: give an id")
     if all_:
         c = _ctx()
         report = c.sync_svc.resolve_many(take, kind=kind, force=force)
@@ -827,7 +816,7 @@ def resolve(
     try:
         cid = uuid.UUID(conflict_id)
     except ValueError:
-        raise _fail(ValueError("That is not a conflict id"))
+        fail("That is not a conflict id")
     c = _ctx()
     c.sync_svc.resolve_conflict(cid, take, value=_read_value(value), force=force)
     if take in ("retry", "restore_above"):
@@ -860,7 +849,7 @@ def reopen(
     try:
         ids = [uuid.UUID(i) for i in conflict_ids]
     except ValueError:
-        raise _fail(ValueError("That is not a conflict id"))
+        fail("That is not a conflict id")
     c = _ctx()
     n = c.sync_svc.reopen_conflicts(ids)
     console.print(f"Opened {n} again.")
@@ -956,7 +945,7 @@ def device_deny(
     ok = c.device_keys.deny_login(code)
     c.commit()
     if not ok:
-        raise _fail(ValueError(f"No device is waiting with the code {code}"))
+        fail(f"No device is waiting with the code {code}")
     console.print(f"Denied {escape(code)}.")
 
 
@@ -1001,7 +990,7 @@ def device_cancel(name: str = typer.Argument(help="The device's name.")) -> None
     ok = c.device_keys.cancel_invite(name)
     c.commit()
     if not ok:
-        raise _fail(ValueError(f"No invite waiting for {name}"))
+        fail(f"No invite waiting for {name}")
     console.print(f"Cancelled the invite for {escape(name)}.")
 
 
@@ -1012,7 +1001,7 @@ def device_revoke(name: str = typer.Argument(help="The device's name.")) -> None
     ok = c.device_keys.revoke_device(name)
     c.commit()
     if not ok:
-        raise _fail(ValueError(f"No active device named {name}"))
+        fail(f"No active device named {name}")
     console.print(f"Revoked {escape(name)}.")
 
 
@@ -1034,7 +1023,7 @@ def _set_publish(name: str, allowed: bool) -> None:
     ok = c.device_keys.allow_publish(name, allowed)
     c.commit()
     if not ok:
-        raise _fail(ValueError(f"No active device named {name}"))
+        fail(f"No active device named {name}")
     console.print(
         f"{escape(name)} {'may' if allowed else 'may no longer'} publish to the library."
     )
@@ -1066,9 +1055,7 @@ def _clone_release(
         parts.pop()  # a hub's address ends in /data: name the repository
     target = (path or Path(f"{(parts or ['civex-project'])[-1]}-{release}")).resolve()
     if (target / "_civex").exists():
-        raise _fail(
-            ValueError(f"{target} is already a civex project: clone into a new folder")
-        )
+        fail(f"{target} is already a civex project: clone into a new folder")
     with tempfile.TemporaryDirectory(prefix="civex-release-") as scratch:
         bundle = Path(scratch) / "release.civex.zip"
         with Progress(
@@ -1103,7 +1090,7 @@ def _clone_release(
             if made:
                 shutil.rmtree(target, ignore_errors=True)
             if isinstance(e, (BundleError, CivexError)):
-                raise _fail(e)
+                fail(escape(str(e)))
             raise
     if not writable:
         os.chdir(target)
@@ -1181,11 +1168,7 @@ def clone(
         if (followed and followed.rstrip("/") != url.strip().rstrip("/")) or (
             not followed and c.schema_svc.list_all()
         ):
-            raise _fail(
-                ValueError(
-                    f"{target} is already a civex project: clone into a new folder"
-                )
-            )
+            fail(f"{target} is already a civex project: clone into a new folder")
     _connect_showing_progress(c, url, invite, no_browser)
     console.print(f"[success]Cloned into {target}.[/success]")
 
@@ -1237,13 +1220,13 @@ def cancel(
     `civex sync fetch`, or opening the file). With --all, everything queued
     now is cancelled; files added later move as usual. Nothing is deleted."""
     if not shas and not every:
-        raise _fail(ValueError("Name the files to cancel, or use --all."))
+        fail("Name the files to cancel, or use --all.")
     if direction not in (None, "up", "down"):
-        raise _fail(ValueError("--direction is up or down."))
+        fail("--direction is up or down.")
     c = _ctx()
     try:
         if not c.sync_svc.fetches_files:
-            raise _fail(ValueError("This project doesn't follow an authority."))
+            fail("This project doesn't follow an authority.")
         if every:
             up, down = c.sync_svc.stop_all_files()
             console.print(f"Cancelled {up} upload(s) and {down} download(s).")
@@ -1252,7 +1235,7 @@ def cancel(
             console.print(f"Cancelled {change.changed} transfer(s).")
             _unknown(change.unknown, "no record here cites")
     except (ValueError, CivexError) as e:
-        raise _fail(e)
+        fail(escape(str(e)))
     finally:
         c.close()
 

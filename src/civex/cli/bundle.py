@@ -8,7 +8,7 @@ from typing import Optional
 import typer
 from rich.table import Table
 
-from civex.cli.utils import get_ctx
+from civex.cli.utils import fail, get_ctx
 from civex.console import console
 from civex.domain.bundle import EXTENSION, ExportOptions, Manifest
 from civex.services.bundle_service import BundlePlan, ImportResult
@@ -211,18 +211,16 @@ _ANY_ARGS = {"allow_extra_args": True, "ignore_unknown_options": True}
 
 def dump_replaced(ctx: typer.Context) -> None:
     """Replaced by `civex bundle export`."""
-    console.print(
-        "[error]`civex dump` has been replaced by `civex bundle export`, which "
-        "writes a bundle (a zip) that keeps record ids and can carry the files.[/error]"
+    fail(
+        "`civex dump` has been replaced by `civex bundle export`, which "
+        "writes a bundle (a zip) that keeps record ids and can carry the files."
     )
-    raise typer.Exit(1)
 
 
 def restore_replaced(ctx: typer.Context) -> None:
     """Replaced by `civex bundle import`."""
-    console.print(
-        "[error]`civex restore` has been replaced by `civex bundle import`. A YAML "
+    fail(
+        "`civex restore` has been replaced by `civex bundle import`. A YAML "
         "dump from an older civex can be read by that civex and exported again as "
-        "a bundle.[/error]"
+        "a bundle."
     )
-    raise typer.Exit(1)

@@ -7,10 +7,9 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import get_ctx
+from civex.cli.utils import fail, get_ctx
 from civex.console import console
 from civex.domain.dtos import ExportDefinitionDTO
-from civex.domain.exceptions import CivexError
 from civex.domain.file_access import LAYOUTS
 from civex.domain.tables import FORMATS
 
@@ -86,30 +85,20 @@ def _tables(
     singles = [column, of, in_, shape, name]
     if tables_json:
         if table or any(singles) or keep_empty:
-            console.print(
-                "[error]--tables-json replaces --table and the --table-* options: "
-                "give one or the other.[/error]"
+            fail(
+                "--tables-json replaces --table and the --table-* options: "
+                "give one or the other."
             )
-            raise typer.Exit(1)
         try:
             value = json.loads(tables_json)
         except ValueError as e:
-            console.print(
-                f"[error]--tables-json is not valid JSON: {escape(str(e))}[/error]"
-            )
-            raise typer.Exit(1)
+            fail(f"--tables-json is not valid JSON: {escape(str(e))}")
         if not isinstance(value, list) or not all(isinstance(t, dict) for t in value):
-            console.print(
-                "[error]--tables-json must be a JSON list of objects.[/error]"
-            )
-            raise typer.Exit(1)
+            fail("--tables-json must be a JSON list of objects.")
         return value
     if not table:
         if any(singles) or keep_empty:
-            console.print(
-                "[error]The --table-* options and --column need --table FORMAT.[/error]"
-            )
-            raise typer.Exit(1)
+            fail("The --table-* options and --column need --table FORMAT.")
         return None
     return [
         {
@@ -149,11 +138,9 @@ def _filter(text: Optional[str]) -> dict[str, Any] | None:
     try:
         value = json.loads(text)
     except ValueError as e:
-        console.print(f"[error]--filter is not valid JSON: {escape(str(e))}[/error]")
-        raise typer.Exit(1)
+        fail(f"--filter is not valid JSON: {escape(str(e))}")
     if not isinstance(value, dict):
-        console.print("[error]--filter must be a JSON filter tree (an object).[/error]")
-        raise typer.Exit(1)
+        fail("--filter must be a JSON filter tree (an object).")
     return value
 
 
@@ -169,11 +156,6 @@ def _describe(d: ExportDefinitionDTO) -> str:
     if d.filter_tree:
         parts.append("filtered")
     return " · ".join(parts)
-
-
-def _fail(e: CivexError) -> None:
-    console.print(f"[error]{escape(str(e))}[/error]")
-    raise typer.Exit(1)
 
 
 @app.command("list")
@@ -372,14 +354,11 @@ def exports_set(
     doesn't have the chosen fields is refused.
     """
     if kind and any_kind:
-        console.print("[error]Give --kind or --any-kind, not both.[/error]")
-        raise typer.Exit(1)
+        fail("Give --kind or --any-kind, not both.")
     if field and all_fields:
-        console.print("[error]Give --field or --all-fields, not both.[/error]")
-        raise typer.Exit(1)
+        fail("Give --field or --all-fields, not both.")
     if filter_ and no_filter:
-        console.print("[error]Give --filter or --no-filter, not both.[/error]")
-        raise typer.Exit(1)
+        fail("Give --filter or --no-filter, not both.")
     changes: dict[str, Any] = {}
     if kind:
         changes["holder"] = kind
@@ -396,8 +375,7 @@ def exports_set(
     if layout:
         changes["files_layout"] = layout
     if table and no_table:
-        console.print("[error]Give --table or --no-table, not both.[/error]")
-        raise typer.Exit(1)
+        fail("Give --table or --no-table, not both.")
     tables = _tables(
         table,
         column,
@@ -419,8 +397,7 @@ def exports_set(
     if to:
         changes["volume"] = to
     if not changes and not rename:
-        console.print("[error]Nothing to change.[/error]")
-        raise typer.Exit(1)
+        fail("Nothing to change.")
     ctx = get_ctx()
     d = ctx.export_def_svc.update(schema, name, new_name=rename, **changes)
     ctx.commit()

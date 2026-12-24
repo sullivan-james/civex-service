@@ -8,7 +8,7 @@ from typing import Any
 import typer
 from rich.table import Table
 
-from civex.cli.utils import cli_load_config, drain_jobs, get_ctx
+from civex.cli.utils import fail, cli_load_config, drain_jobs, get_ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError, WorkflowValidationError
 from civex.workflows.definition import WorkflowDef, load_workflow
@@ -54,25 +54,20 @@ def _resolve_inputs(
 
     for arg in raw_args:
         if "=" not in arg:
-            console.print(
-                f"[error]--input must be in name=value format, got: {arg}[/error]"
-            )
-            raise typer.Exit(1)
+            fail(f"--input must be in name=value format, got: {arg}")
         input_name, value = arg.split("=", 1)
 
         decl = declared.get(input_name)
         if decl is None:
-            console.print(
-                f"[error]Workflow has no declared input '{input_name}'. "
-                f"Declared inputs: {list(declared.keys()) or 'none'}[/error]"
+            fail(
+                f"Workflow has no declared input '{input_name}'. "
+                f"Declared inputs: {list(declared.keys()) or 'none'}"
             )
-            raise typer.Exit(1)
 
         if decl.type == "files":
             paths = sorted(_glob.glob(value, recursive=True))
             if not paths:
-                console.print(f"[error]No files matched: {value}[/error]")
-                raise typer.Exit(1)
+                fail(f"No files matched: {value}")
             refs = []
             for p in paths:
                 file_path = Path(p)
@@ -85,10 +80,7 @@ def _resolve_inputs(
             resolved[input_name] = value
 
         else:
-            console.print(
-                f"[error]Unknown input type '{decl.type}' for input '{input_name}'[/error]"
-            )
-            raise typer.Exit(1)
+            fail(f"Unknown input type '{decl.type}' for input '{input_name}'")
 
     return {_INPUT_STEP: resolved}
 
@@ -163,16 +155,12 @@ def workflow_run(
     config = cli_load_config()
     wf_def = _find_workflow(name, config.civex_dir / "workflows")
     if wf_def is None:
-        console.print(
-            f"[error]Workflow '{name}' not found in {config.civex_dir / 'workflows'}[/error]"
-        )
-        raise typer.Exit(1)
+        fail(f"Workflow '{name}' not found in {config.civex_dir / 'workflows'}")
 
     app_ctx = get_ctx()
 
     if (record_id is None) == (sample is None):
-        console.print("[error]Give either --record or --sample.[/error]")
-        raise typer.Exit(1)
+        fail("Give either --record or --sample.")
     if sample is not None:
         _run_sample(app_ctx, wf_def, sample, dry_run, input_args)
         return
@@ -217,8 +205,7 @@ def _dry_run(app_ctx, wf_def, record_ids: list[str], input_args: list[str]) -> N
                         f"{_show_value(f.before)} -> {_show_value(f.after)}"
                     )
     except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
     finally:
         app_ctx.rollback()
         app_ctx.close()
@@ -292,14 +279,12 @@ def workflow_try(
         else:
             found = _find_workflow(name, config.civex_dir / "workflows")
             if found is None:
-                console.print(f"[error]Workflow '{name}' not found[/error]")
-                raise typer.Exit(1)
+                fail(f"Workflow '{name}' not found")
             wf_def = found
         input_data = _resolve_inputs(wf_def, input_args, app_ctx) or None
         result = try_workflow(app_ctx, wf_def, record_id, input_data)
     except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
     finally:
         app_ctx.rollback()
         app_ctx.close()
@@ -342,8 +327,7 @@ def _switch(stem: str, enabled: bool) -> None:
             )
         raise typer.Exit(1)
     except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
     finally:
         app_ctx.close()
     state = (

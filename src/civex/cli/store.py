@@ -4,7 +4,7 @@ from typing import Optional
 
 import typer
 
-from civex.cli.utils import format_bytes, get_ctx
+from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
 from civex.domain.exceptions import (
     CivexError,
@@ -301,11 +301,9 @@ def store_gc(
         report = ctx.gc_svc.run(dry_run=not apply, grace_days=grace_days, volume=volume)
         label = ctx.config.store_config.label_of
     except CivexError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
     except OSError as e:
-        console.print(f"[error]Storage error while running GC: {e}[/error]")
-        raise typer.Exit(1)
+        fail(f"Storage error while running GC: {e}")
     finally:
         ctx.close()
 

@@ -9,7 +9,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import format_bytes, get_ctx
+from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError
 from civex.domain.file_access import (
@@ -47,18 +47,13 @@ def _selection(
     )
     if table:
         if table not in FORMATS:
-            console.print(
-                f"[error]--table must be one of: {', '.join(FORMATS)}[/error]"
-            )
-            raise typer.Exit(1)
+            fail(f"--table must be one of: {', '.join(FORMATS)}")
         selection.tables = [TableSpec(table, columns or None)]
     elif columns:
-        console.print("[error]--column needs --table FORMAT.[/error]")
-        raise typer.Exit(1)
+        fail("--column needs --table FORMAT.")
     if no_files:
         if not selection.tables:
-            console.print("[error]--no-files needs --table FORMAT.[/error]")
-            raise typer.Exit(1)
+            fail("--no-files needs --table FORMAT.")
         selection.files = False
     return selection
 
@@ -78,8 +73,7 @@ def _files_selection(
         # An export saved with a schema: its kind, fields, filter and layout. The
         # collection (--in) and/or record (--under) it is run on are given here.
         if "/" not in export:
-            console.print("[error]--export is `schema/name`, e.g. site/photos.[/error]")
-            raise typer.Exit(1)
+            fail("--export is `schema/name`, e.g. site/photos.")
         schema_name, _, export_name = export.partition("/")
         ctx = get_ctx()
         definition = ctx.export_def_svc.get(schema_name, export_name)
@@ -92,27 +86,19 @@ def _files_selection(
     if view:
         # A saved view is a preset: its filter, its file columns and its layout.
         if "/" not in view:
-            console.print("[error]--view is `schema/view`, e.g. sample/photos.[/error]")
-            raise typer.Exit(1)
+            fail("--view is `schema/view`, e.g. sample/photos.")
         schema_name, _, view_name = view.partition("/")
         ctx = get_ctx()
         selection = ctx.view_svc.file_selection(schema_name, view_name)
         if selection is None:
-            console.print(
-                f"[error]The view '{escape(view)}' has no file columns.[/error]"
-            )
-            raise typer.Exit(1)
+            fail(f"The view '{escape(view)}' has no file columns.")
         selection.query.collection = collection
         selection.query.within = under
         if layout:
             selection.layout = layout
         return selection
     if not (collection or schema or under):
-        console.print(
-            "[error]Say which files: give --in, --schema, --under, --view or "
-            "--export.[/error]"
-        )
-        raise typer.Exit(1)
+        fail("Say which files: give --in, --schema, --under, --view or --export.")
     return FileSelection(
         query=RecordQuery(
             collection=collection,
@@ -274,14 +260,12 @@ def _missing_picked(pool: list[str], pick: str | None) -> list[str]:
         return pool
     found = [s for s in pool if pick and s.startswith(pick)]
     if not found:
-        console.print(f"[error]No such missing file: '{escape(pick or '')}'.[/error]")
-        raise typer.Exit(1)
+        fail(f"No such missing file: '{escape(pick or '')}'.")
     if len(found) > 1:
-        console.print(
-            f"[error]'{escape(pick or '')}' starts {len(found)} missing files: "
-            "give more of the hash, or `all`.[/error]"
+        fail(
+            f"'{escape(pick or '')}' starts {len(found)} missing files: "
+            "give more of the hash, or `all`."
         )
-        raise typer.Exit(1)
     return found
 
 
@@ -316,11 +300,9 @@ def files_missing(
     is and named.
     """
     if sum(o is not None for o in (ignore, unignore, remove)) > 1:
-        console.print("[error]Give one of --ignore, --unignore, --remove.[/error]")
-        raise typer.Exit(1)
+        fail("Give one of --ignore, --unignore, --remove.")
     if dry_run and remove is None:
-        console.print("[error]--dry-run goes with --remove.[/error]")
-        raise typer.Exit(1)
+        fail("--dry-run goes with --remove.")
     ctx = get_ctx()
     svc = ctx.sync_svc
     if unignore is not None:
@@ -447,10 +429,7 @@ def files_export(
     remove`.
     """
     if mode not in EXPORT_MODES:
-        console.print(
-            f"[error]--mode must be one of: {', '.join(EXPORT_MODES)}[/error]"
-        )
-        raise typer.Exit(1)
+        fail(f"--mode must be one of: {', '.join(EXPORT_MODES)}")
     selection = _selection(
         collection,
         schema,
@@ -481,8 +460,7 @@ def files_export(
             and typer.confirm(f"Export the {plan.available} available file(s)?")
         )
         if not go:
-            console.print("[error]Nothing was exported.[/error]")
-            raise typer.Exit(1)
+            fail("Nothing was exported.")
     if dest is not None:
         result = svc.export(selection, dest, mode, allow_partial=True, plan=plan)
     else:
@@ -563,18 +541,15 @@ def files_download(
         if not plan.complete:
             _print_unreachable(plan)
             if not allow_partial:
-                console.print("[error]Nothing was written.[/error]")
-                raise typer.Exit(1)
+                fail("Nothing was written.")
         download = build_download(
             ctx.file_access_svc, ctx.file_svc, selection, plan, scratch, output.stem
         )
         shutil.move(str(download.path), output)
     except FileNotFoundError as e:
-        console.print(f"[error]A file is no longer stored: {escape(str(e))}[/error]")
-        raise typer.Exit(1)
+        fail(f"A file is no longer stored: {escape(str(e))}")
     except CivexError as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
+        fail(f"{escape(str(e))}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
         ctx.close()
@@ -816,8 +791,7 @@ def exports_remove(
     are left (and so is the folder).
     """
     if not (names or all_ or older_than is not None):
-        console.print("[error]Say which: names, --all or --older-than.[/error]")
-        raise typer.Exit(1)
+        fail("Say which: names, --all or --older-than.")
     ctx = get_ctx()
     svc = ctx.file_access_svc
     listed = svc.list_exports()

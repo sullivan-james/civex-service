@@ -6,7 +6,7 @@ from typing import Optional
 import typer
 from rich.table import Table
 
-from civex.cli.utils import cli_load_config, get_ctx as _ctx
+from civex.cli.utils import fail, cli_load_config, get_ctx as _ctx
 from civex.console import console
 from civex.domain.dtos import RetentionReportDTO
 
@@ -23,11 +23,10 @@ def _date(value: Optional[str], option: str) -> Optional[datetime]:
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError:
-        console.print(
-            f"[error]{option} must be a date like 2026-01-31 or "
-            f"2026-01-31T12:00, not '{value}'.[/error]"
+        fail(
+            f"{option} must be a date like 2026-01-31 or "
+            f"2026-01-31T12:00, not '{value}'."
         )
-        raise typer.Exit(1)
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
@@ -156,11 +155,10 @@ def retention_run(
         _date(runs_before, "--runs-before"),
     )
     if not from_settings and not any(dates):
-        console.print(
-            "[error]Say what to clean up: --settings, or --deleted-before, "
-            "--history-before, --runs-before.[/error]"
+        fail(
+            "Say what to clean up: --settings, or --deleted-before, "
+            "--history-before, --runs-before."
         )
-        raise typer.Exit(1)
     ctx = _ctx()
     cutoffs = ctx.retention_svc.cutoffs(from_settings, *dates)
     preview = ctx.retention_svc.run(cutoffs, dry_run=True)

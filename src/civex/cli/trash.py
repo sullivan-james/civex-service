@@ -7,7 +7,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import cli_load_config, get_ctx as _ctx
+from civex.cli.utils import fail, cli_load_config, get_ctx as _ctx
 from civex.console import console
 from civex.domain.audit_diff import entry_snapshots
 from civex.domain.dtos import DatasetDTO, RecordDTO, SchemaDTO
@@ -58,8 +58,7 @@ def trash_list(
     tree, is one line.
     """
     if kind is not None and kind not in KINDS:
-        console.print(f"[error]--kind must be one of: {', '.join(KINDS)}[/error]")
-        raise typer.Exit(1)
+        fail(f"--kind must be one of: {', '.join(KINDS)}")
     conditions = [
         {"field": "now", "op": "eq", "value": "deleted"},
         {"field": "change", "op": "eq", "value": "delete"},

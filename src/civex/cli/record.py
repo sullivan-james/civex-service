@@ -5,7 +5,7 @@ from typing import Optional
 import typer
 from rich.table import Table
 
-from civex.cli.utils import drain_jobs, get_ctx as _ctx
+from civex.cli.utils import fail, drain_jobs, get_ctx as _ctx
 from civex.console import console
 from civex.domain.dtos import FileRef
 from civex.domain.field_descriptors import COMPUTED_DTYPES
@@ -247,8 +247,7 @@ def record_find(
             limit=limit,
         )
     except (NotFoundError, ValidationError, ValueError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
 
     if not records:
         console.print("[info]No records match.[/info]")
@@ -361,8 +360,7 @@ def record_summarise(
             request,
         )
     except (NotFoundError, ValidationError, ValueError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
     finally:
         ctx.close()
 
@@ -470,8 +468,7 @@ def record_check(
         else:
             report = ctx.quality_svc.check(query)
     except (NotFoundError, ValidationError, ValueError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
     finally:
         ctx.close()
 
@@ -799,8 +796,7 @@ def record_set(
     from civex.domain.query import RecordQuery
 
     if bool(record_ids) == bool(collection):
-        console.print("[error]Choose the records: --id, or --in a collection.[/error]")
-        raise typer.Exit(1)
+        fail("Choose the records: --id, or --in a collection.")
     ctx = _ctx()
     query = (
         RecordQuery(

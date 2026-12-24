@@ -1539,6 +1539,8 @@ class LocalRecordRepository:
     def references_of(
         self, record_ids: list[uuid.UUID]
     ) -> list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]]:
+        """(record id, field id, target id) for every reference value these
+        records hold, live or deleted."""
         rr = RecordReference
         return [
             (row[0], row[1], row[2])
@@ -1551,6 +1553,8 @@ class LocalRecordRepository:
         ]
 
     def dataset_mismatches(self, record_ids: list[uuid.UUID]) -> int:
+        """How many of `record_ids`, or of the records directly beneath them,
+        are in a different collection from the record above them."""
         parent = aliased(Record)
         total = 0
         for chunk in _chunks(list(record_ids)):
@@ -1568,8 +1572,11 @@ class LocalRecordRepository:
         return total
 
     def follow_parents(self, record_ids: list[uuid.UUID]) -> None:
-        """See the protocol. The database refuses, when the transaction
-        commits, a record whose parent is gone or in another collection."""
+        """Put each of these records, and what is beneath it, in the collection
+        of the record above it; one whose parent is not here sits under
+        nothing. Neither is an edit: no date changes.
+        The database refuses, when the transaction commits, a record whose
+        parent is gone or in another collection."""
         parent = aliased(Record)
         same = {"updated_at": Record.updated_at}  # (or its on-update stamps it)
         changed = False

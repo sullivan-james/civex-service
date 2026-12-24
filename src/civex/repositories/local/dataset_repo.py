@@ -25,6 +25,9 @@ class LocalDatasetRepository:
         include_deleted: bool = False,
         with_count: bool = True,
     ) -> DatasetDTO | None:
+        """`with_count=False` skips the live-record count (an O(records) scan)
+        and leaves `record_count` at 0 -- for callers that don't read
+        them."""
         q = self._s.query(Dataset).filter_by(name=name)
         if not include_deleted:
             q = q.filter(Dataset.deleted_at.is_(None))
@@ -32,6 +35,8 @@ class LocalDatasetRepository:
         return _to_dto(self._s, row, with_count) if row else None
 
     def name_taken(self, name: str) -> bool:
+        """Whether any collection has this name, whatever the caller can see:
+        deleted ones and ones hidden from them included."""
         from civex.db.read_scope import unscoped
 
         with unscoped(self._s):

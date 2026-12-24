@@ -12,7 +12,7 @@ from rich.markup import escape
 from rich.syntax import Syntax
 from rich.table import Table
 
-from civex.cli.utils import get_ctx as _ctx
+from civex.cli.utils import fail, get_ctx as _ctx
 from civex.console import console
 from civex.domain.library import ABSENT, DIFFERENT, KINDS, OLDER, SAME
 
@@ -38,14 +38,8 @@ def _here(item) -> str:  # noqa: ANN001 - LibraryItemDTO
 
 def _kind(kind: str) -> str:
     if kind not in KINDS:
-        console.print("[error]Say workflow.[/error]")
-        raise typer.Exit(1)
+        fail("Say workflow.")
     return kind
-
-
-def _fail(e: Exception) -> typer.Exit:
-    console.print(f"[error]{escape(str(e))}[/error]")
-    return typer.Exit(1)
 
 
 @app.command("list")
@@ -159,7 +153,7 @@ def library_install(
     for warning in plan.warnings:
         console.print(f"  [warning]{escape(warning)}[/warning]")
     if plan.blocked:
-        raise _fail(ValueError(" ".join(plan.blocked)))
+        fail(" ".join(plan.blocked))
     if plan.nothing_to_do:
         console.print("Already installed.")
         return

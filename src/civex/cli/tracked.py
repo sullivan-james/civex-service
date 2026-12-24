@@ -12,7 +12,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import format_bytes, get_ctx
+from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError
 from civex.services.tracking_service import TrackedDrive
@@ -23,11 +23,6 @@ tracked_app = typer.Typer(
 )
 
 _DRIVE = typer.Argument(help="A tracked drive (its name or key).")
-
-
-def _fail(e: CivexError | str) -> None:
-    console.print(f"[error]{escape(str(e))}[/error]")
-    raise typer.Exit(1)
 
 
 def _state(d: TrackedDrive) -> str:
@@ -121,7 +116,7 @@ def check(drive: str = _DRIVE) -> None:
                 f"Changed: civex store tracked files {escape(drive)} --state changed"
             )
     except CivexError as e:
-        _fail(e)
+        fail(escape(str(e)))
     finally:
         signal.signal(signal.SIGINT, previous)
         ctx.close()
@@ -141,7 +136,7 @@ def pick(
     if path is None:
         found = ctx.tracking_svc.candidates(drive)
         if not found:
-            _fail("No drive connected now holds its folders. Connect it first.")
+            fail("No drive connected now holds its folders. Connect it first.")
         for c in found:
             console.print(
                 f"{escape(c.path)}  {escape(c.label)}: "

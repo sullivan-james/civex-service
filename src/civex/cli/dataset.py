@@ -7,7 +7,7 @@ import typer
 from rich.table import Table
 from rich.tree import Tree
 
-from civex.cli.utils import get_ctx as _ctx
+from civex.cli.utils import fail, get_ctx as _ctx
 from civex.console import console
 from civex.domain.dtos import SchemaDTO
 from civex.domain.query import RecordQuery
@@ -121,11 +121,7 @@ def dataset_update(
 ) -> None:
     """Update a collection's name, description, timezone or scope."""
     if rename is None and description is None and timezone is None and scope is None:
-        console.print(
-            "[error]Provide at least one of --rename, --description, --timezone "
-            "or --scope.[/error]"
-        )
-        raise typer.Exit(1)
+        fail("Provide at least one of --rename, --description, --timezone or --scope.")
     ctx = _ctx()
     dataset = ctx.collection_svc.update(
         name,

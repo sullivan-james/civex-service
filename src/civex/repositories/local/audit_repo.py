@@ -382,6 +382,7 @@ class LocalAuditRepository:
         return _batch_dto(row) if row else None
 
     def batch_by_ref(self, kind: str, ref: str) -> AuditBatchDTO | None:
+        """The batch a thing started (`ref`: a workflow run's id), if it wrote."""
         row = (
             self._s.query(AuditBatch)
             .filter(AuditBatch.kind == kind, AuditBatch.ref == ref)
@@ -542,6 +543,8 @@ class LocalAuditRepository:
         return out
 
     def batch_entry_ids(self, batch_id: uuid.UUID) -> list[uuid.UUID]:
+        """The ids of every entry in a batch, newest first (ties by id), in one
+        query however many there are."""
         return [
             r[0]
             for r in self._s.query(AuditLog.id)
@@ -555,6 +558,8 @@ class LocalAuditRepository:
         ]
 
     def get_audit_many(self, ids: list[uuid.UUID]) -> list[AuditLogDTO]:
+        """These entries (those that exist), in no particular order: one query
+        per chunk of ids."""
         return [
             _audit_dto(r)
             for start in range(0, len(ids), _ID_CHUNK)

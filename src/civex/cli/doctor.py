@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import typer
 
-from civex.cli.utils import cli_load_config
+from civex.cli.utils import fail, cli_load_config
 from civex.config import find_project_root
 from civex.console import console
 from civex.install_check import run_install_checks
@@ -46,14 +46,12 @@ def doctor(
     in_project = find_project_root() is not None
     if repair:
         if not in_project:
-            console.print("[error]--repair needs a civex project.[/error]")
-            raise typer.Exit(1)
+            fail("--repair needs a civex project.")
         project = Project.local(cli_load_config())
         try:
             result = health_service.repair_database(project)
         except health_service.RepairRefused as e:
-            console.print(f"[error]{e}[/error]")
-            raise typer.Exit(1)
+            fail(f"{e}")
         console.print(f"Backed the database up to {result.backup}")
         if result.added:
             console.print(f"Added: {', '.join(result.added)}")

@@ -7,7 +7,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import drain_jobs, get_ctx, work_job
+from civex.cli.utils import fail, drain_jobs, get_ctx, work_job
 from civex.console import console
 from civex.workflows.review import expire_held
 
@@ -132,8 +132,7 @@ def worker_logs(
         None,
     )
     if job is None:
-        console.print(f"[error]Job '{job_id}' not found.[/error]")
-        raise typer.Exit(1)
+        fail(f"Job '{job_id}' not found.")
 
     console.print(
         f"[bold]Job {str(job.id)[:8]}…[/bold]  {job.workflow_name}  [{job.status}]"
@@ -251,8 +250,7 @@ def worker_cancel(
         None,
     )
     if job is None:
-        console.print(f"[error]Job '{job_id}' not found.[/error]")
-        raise typer.Exit(1)
+        fail(f"Job '{job_id}' not found.")
     if job.status not in ("pending", "running"):
         console.print(f"Job {str(job.id)[:8]}… is already {job.status}.")
         return
@@ -277,8 +275,7 @@ def worker_delete(
     log. What a run already changed in records stays, in their history.
     """
     if not job_ids and not pending:
-        console.print("[error]Name runs to delete, or use --pending.[/error]")
-        raise typer.Exit(1)
+        fail("Name runs to delete, or use --pending.")
     ctx = get_ctx()
     jobs = ctx.job_svc.list_jobs(status="pending") if pending else []
     if job_ids:
@@ -286,11 +283,7 @@ def worker_delete(
         for prefix in job_ids:
             found = [j for j in every if str(j.id).startswith(prefix)]
             if len(found) != 1:
-                console.print(
-                    f"[error]'{prefix}' matches {len(found)} runs: give more of "
-                    "its id.[/error]"
-                )
-                raise typer.Exit(1)
+                fail(f"'{prefix}' matches {len(found)} runs: give more of its id.")
             jobs.append(found[0])
     jobs = list({j.id: j for j in jobs}.values())
     if not jobs:

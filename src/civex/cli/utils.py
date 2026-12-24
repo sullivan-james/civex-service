@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import sys
 import time
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable, NoReturn
 
-import click
 import typer
 from rich.markup import escape
 from typer.core import TyperGroup
@@ -18,14 +17,25 @@ if TYPE_CHECKING:
     from civex.context import AppContext
 
 
+def fail(message: str) -> NoReturn:
+    """End the command, saying why. `message` is Rich markup."""
+    console.print(f"[error]{message}[/error]")
+    raise typer.Exit(1)
+
+
+#: The projects the running command opened, closed when it ends.
+_open: list[AppContext] = []
+
+
 class CivexGroup(TyperGroup):
     """The root command: what any command below it refuses is said once, here,
     so a command only handles an error it does something else about."""
 
-    def invoke(self, ctx: click.Context) -> object:
+    def invoke(self, ctx: Any) -> object:
         from civex.domain.bundle import BundleError
         from civex.domain.sync import SyncError
 
+        already = len(_open)
         try:
             return super().invoke(ctx)
         except (CivexError, SyncError, BundleError) as e:
@@ -33,6 +43,9 @@ class CivexGroup(TyperGroup):
             if detail := getattr(e, "detail", ""):
                 console.print(f"[dim]{escape(str(detail))}[/dim]")
             raise typer.Exit(1) from e
+        finally:
+            while len(_open) > already:
+                _open.pop().close()
 
 
 def _ensure_container_ready(project_name: str) -> None:
@@ -164,8 +177,7 @@ def get_ctx() -> AppContext:
     except DatabaseTooNewError as e:
         print_database_too_new(e)
         raise typer.Exit(1)
-    if command := click.get_current_context(silent=True):
-        command.call_on_close(ctx.close)
+    _open.append(ctx)
     return ctx
 
 

@@ -6,7 +6,7 @@ from typing import Optional
 
 import typer
 
-from civex.cli.utils import format_bytes, get_ctx
+from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
 from civex.domain.transfers import (
     KIND_CONSOLIDATE,
@@ -214,10 +214,7 @@ def move(
 def _find(ctx, prefix: str) -> TransferRecord:
     matches = [r for r in ctx.transfer_svc.recent(200) if r.id.startswith(prefix)]
     if len(matches) != 1:
-        console.print(
-            f"[red]{'No' if not matches else 'More than one'} transfer matches '{prefix}'.[/red]"
-        )
-        raise typer.Exit(1)
+        fail(f"{'No' if not matches else 'More than one'} transfer matches '{prefix}'.")
     return matches[0]
 
 
@@ -282,8 +279,7 @@ def transfers_resume(transfer: str = typer.Argument(..., help="Transfer id.")) -
     ctx = get_ctx()
     record = _find(ctx, transfer)
     if record.status not in RESUMABLE:
-        console.print(f"[red]It is {record.status}; nothing to resume.[/red]")
-        raise typer.Exit(1)
+        fail(f"It is {record.status}; nothing to resume.")
     ctx.transfer_svc.begin_resume(record.id)
     _run_queue(record.id)
 

@@ -12,7 +12,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import format_bytes, get_ctx
+from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
 from civex.domain import file_import as fi
 from civex.domain.exceptions import CivexError
@@ -31,11 +31,6 @@ _CHOICE_HELP = {
     fi.SAME_FILE_OTHER_VALUES: "A file already in the collection with other values: leave (out, to decide later) or add.",
     fi.SAME_VALUES_OTHER_FILE: "A record with the same values holds another file (a changed file): leave, replace or add.",
 }
-
-
-def _fail(e: CivexError | str) -> None:
-    console.print(f"[error]{escape(str(e))}[/error]")
-    raise typer.Exit(1)
 
 
 def _rules_table(
@@ -85,7 +80,7 @@ def _parse_pairs(values: list[str], what: str) -> dict[str, str]:
     for v in values:
         key, eq, value = v.partition("=")
         if not eq or not key or not value:
-            _fail(f"{what} takes FIELD=VALUE (got '{v}').")
+            fail(f"{what} takes FIELD=VALUE (got '{v}').")
         out[key] = value
     return out
 
@@ -160,7 +155,7 @@ def new(
     ]
     proposals = ctx.file_import_svc.propose(samples)
     if not proposals:
-        _fail("No files to learn from.")
+        fail("No files to learn from.")
     renames, types = _parse_pairs(rename, "--rename"), _parse_pairs(type_, "--type")
     rules = []
     for f in proposals[0].fields:
@@ -416,7 +411,7 @@ def run(
         spec = replace(spec, keep=fi.TRACK)
     where = folder or spec.last_folder
     if not where:
-        _fail("Say which folder.")
+        fail("Say which folder.")
     assert where is not None
     info = ctx.file_import_svc.start(
         spec,
@@ -504,7 +499,7 @@ def decide(
             or "Nothing to decide."
         )
     except CivexError as e:
-        _fail(e)
+        fail(escape(str(e)))
     finally:
         signal.signal(signal.SIGINT, previous)
         ctx.close()

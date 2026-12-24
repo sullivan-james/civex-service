@@ -7,7 +7,7 @@ from typing import Optional
 
 import typer
 
-from civex.cli.utils import get_ctx as _ctx
+from civex.cli.utils import fail, get_ctx as _ctx
 from civex.console import console
 from civex.domain.naming import safe_filename
 from civex.domain.exceptions import NotFoundError, ValidationError
@@ -42,8 +42,7 @@ def view_export(
     folder.
     """
     if format not in FORMATS:
-        console.print(f"[error]--format must be one of: {', '.join(FORMATS)}[/error]")
-        raise typer.Exit(1)
+        fail(f"--format must be one of: {', '.join(FORMATS)}")
 
     ctx = _ctx()
     scratch = Path(tempfile.mkdtemp(prefix="civex-view-"))
@@ -62,13 +61,9 @@ def view_export(
                 "MISSING.txt in the zip lists them.[/warning]"
             )
     except FileNotFoundError:
-        console.print(
-            "[error]A file in this export was not found locally or on remote[/error]"
-        )
-        raise typer.Exit(1)
+        fail("A file in this export was not found locally or on remote")
     except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
         ctx.close()

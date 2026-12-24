@@ -5,7 +5,7 @@ from typing import Any, Optional
 import typer
 from rich.table import Table
 
-from civex.cli.utils import get_ctx as _ctx, queue_indexes
+from civex.cli.utils import fail, get_ctx as _ctx, queue_indexes
 from civex.console import console
 from civex.domain import units
 from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
@@ -166,10 +166,7 @@ def schema_remove_unique(
     current = ctx.schema_svc.get(name).unique_key_names
     remaining = [k for k in current if set(k) != set(fields)]
     if len(remaining) == len(current):
-        console.print(
-            f"[error]'{name}' has no uniqueness key on ({', '.join(fields)}).[/error]"
-        )
-        raise typer.Exit(1)
+        fail(f"'{name}' has no uniqueness key on ({', '.join(fields)}).")
     ctx.schema_svc.set_unique_keys(name, remaining)
     ctx.commit()
     console.print(f"[success]Removed the unique ({', '.join(fields)}).[/success]")
@@ -286,8 +283,7 @@ def schema_charts_remove(
     current = ctx.schema_svc.get(name).charts
     kept = [c for c in current if c["id"] != chart]
     if len(kept) == len(current):
-        console.print(f"[error]'{name}' has no chart '{chart}'.[/error]")
-        raise typer.Exit(1)
+        fail(f"'{name}' has no chart '{chart}'.")
     ctx.schema_svc.set_charts(name, kept)
     ctx.commit()
     console.print(f"[success]Removed chart {chart}.[/success]")
@@ -308,8 +304,7 @@ def _parse_bbox(text: str) -> list[float]:
     except ValueError:
         parts = []
     if len(parts) != 4:
-        console.print("[error]--bbox must be WEST,SOUTH,EAST,NORTH in degrees.[/error]")
-        raise typer.Exit(1)
+        fail("--bbox must be WEST,SOUTH,EAST,NORTH in degrees.")
     return parts
 
 
@@ -339,10 +334,7 @@ def _typed_restrictions(
         if value is None:
             continue
         if dtype not in types:
-            console.print(
-                f"[error]{flag} is only valid for --type {' or '.join(types)}.[/error]"
-            )
-            raise typer.Exit(1)
+            fail(f"{flag} is only valid for --type {' or '.join(types)}.")
         if key == "geometry_types":
             out[key] = [t.strip() for t in value.split(",") if t.strip()]
         elif key == "bbox":
@@ -377,11 +369,7 @@ def _formula_restrictions(
         if v is not None
     }
     if given and dtype != "formula":
-        console.print(
-            "[error]--expression/--result/--decimals are only valid for "
-            "--type formula.[/error]"
-        )
-        raise typer.Exit(1)
+        fail("--expression/--result/--decimals are only valid for --type formula.")
     return given
 
 
@@ -526,14 +514,10 @@ def schema_add_field(
 
     if dtype == "reference":
         if not references:
-            console.print(
-                "[error]--references SCHEMA is required when --type is reference.[/error]"
-            )
-            raise typer.Exit(1)
+            fail("--references SCHEMA is required when --type is reference.")
         restrictions["schema"] = references
     elif references:
-        console.print("[error]--references is only valid for --type reference.[/error]")
-        raise typer.Exit(1)
+        fail("--references is only valid for --type reference.")
 
     if dtype in ("integer", "float"):
         if min_val is not None:
@@ -541,10 +525,7 @@ def schema_add_field(
         if max_val is not None:
             restrictions["max"] = int(max_val) if dtype == "integer" else max_val
     elif min_val is not None or max_val is not None:
-        console.print(
-            "[error]--min/--max are only valid for --type integer or float.[/error]"
-        )
-        raise typer.Exit(1)
+        fail("--min/--max are only valid for --type integer or float.")
 
     if dtype == "string":
         if choices:
@@ -555,16 +536,14 @@ def schema_add_field(
             restrictions["max_length"] = max_length
     elif dtype == "longtext":
         if choices:
-            console.print("[error]--choices is only valid for --type string.[/error]")
-            raise typer.Exit(1)
+            fail("--choices is only valid for --type string.")
         if max_length is not None:
             restrictions["max_length"] = max_length
     elif choices or max_length is not None:
-        console.print(
-            "[error]--choices/--max-length are only valid for --type string"
-            " (--max-length also for longtext).[/error]"
+        fail(
+            "--choices/--max-length are only valid for --type string"
+            " (--max-length also for longtext)."
         )
-        raise typer.Exit(1)
 
     if dtype in ("file", "file_list"):
         if accept:
@@ -572,10 +551,7 @@ def schema_add_field(
         if max_size is not None:
             restrictions["max_size"] = max_size
     elif accept or max_size is not None:
-        console.print(
-            "[error]--accept/--max-size are only valid for --type file or file_list.[/error]"
-        )
-        raise typer.Exit(1)
+        fail("--accept/--max-size are only valid for --type file or file_list.")
 
     restrictions.update(
         _typed_restrictions(dtype, unit, precision, geometry_types, bbox, unit_code)
@@ -583,10 +559,7 @@ def schema_add_field(
     restrictions.update(_formula_restrictions(dtype, expression, result, decimals))
     if from_file is not None or filename_pattern is not None:
         if not (from_file and filename_pattern):
-            console.print(
-                "[error]--from-file and --filename-pattern go together.[/error]"
-            )
-            raise typer.Exit(1)
+            fail("--from-file and --filename-pattern go together.")
         restrictions["from_filename"] = {
             "field": from_file,
             "pattern": _one_or_many(filename_pattern),
@@ -612,8 +585,7 @@ def schema_add_field(
             f"[success]Added '{field.name}' ({field.dtype}{ref}{req}){restr} to schema '{schema_name}'.[/success]"
         )
     except (NotFoundError, AlreadyExistsError, ValidationError, ValueError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
 
 
 @app.command("update")
@@ -657,10 +629,9 @@ def schema_update(
         and display_template is None
         and not clear_display_template
     ):
-        console.print(
-            "[error]Provide at least one of --rename, --label, --description, --term, --display-template, or --clear-display-template.[/error]"
+        fail(
+            "Provide at least one of --rename, --label, --description, --term, --display-template, or --clear-display-template."
         )
-        raise typer.Exit(1)
     tpl: Any = ...
     if display_template is not None:
         tpl = display_template
@@ -824,10 +795,9 @@ def schema_update_field(
         and not has_restriction_flags
         and not clear_restrictions
     ):
-        console.print(
-            "[error]Provide at least one of: --rename, --label, --description, --term, --required/--optional, restriction flags, --clear-restrictions.[/error]"
+        fail(
+            "Provide at least one of: --rename, --label, --description, --term, --required/--optional, restriction flags, --clear-restrictions."
         )
-        raise typer.Exit(1)
 
     ctx = _ctx()
     # Look up field to get its dtype for restriction building
@@ -1002,8 +972,7 @@ def schema_preview_formula(
         record_id=record,
     )
     if preview.problem:
-        console.print(f"[error]{preview.problem}[/error]")
-        raise typer.Exit(1)
+        fail(f"{preview.problem}")
     where = (
         f"For {preview.record_name or str(preview.record_id)[:8]}"
         if preview.record_id
@@ -1067,11 +1036,10 @@ def schema_restore_field(
     try:
         parsed = uuid.UUID(field_id)
     except ValueError:
-        console.print(
-            "[error]That is not a field ID. Find it with "
-            "`civex trash list --kind field` (give the full ID).[/error]"
+        fail(
+            "That is not a field ID. Find it with "
+            "`civex trash list --kind field` (give the full ID)."
         )
-        raise typer.Exit(1)
     ctx = _ctx()
     field = ctx.schema_svc.restore_field(schema_name, parsed)
     ctx.commit()

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import typer
 
+from civex.cli.utils import fail
 from civex.console import console
 from civex.domain.exceptions import ValidationError
 from civex.services import db_service
@@ -189,8 +190,7 @@ def teardown(
     from civex.config import find_project_root
 
     if not db_service.docker_available():
-        console.print("[error]Docker is not usable.[/error]")
-        raise typer.Exit(1)
+        fail("Docker is not usable.")
 
     root = find_project_root()
     project_name = root.name if root else Path.cwd().name
@@ -213,8 +213,7 @@ def teardown(
     ok, err = db_service.teardown_docker_container(status.name)
     if not ok:
         console.print("[error]FAILED[/error]")
-        console.print(f"[error]{err}[/error]")
-        raise typer.Exit(1)
+        fail(f"{err}")
     console.print("[success]OK[/success]")
     console.print(
         "[dim]_civex/config.toml still points at this container — run "
@@ -273,13 +272,11 @@ def setup_postgres(
             err2 = db_service.test_connection(db_url)
             if err2:
                 console.print("[error]FAILED[/error]")
-                console.print(f"[error]{err2}[/error]")
-                raise typer.Exit(1)
+                fail(f"{err2}")
             console.print("[success]OK[/success]")
         else:
             console.print("[error]FAILED[/error]")
-            console.print(f"[error]{err}[/error]")
-            raise typer.Exit(1)
+            fail(f"{err}")
     else:
         console.print("[success]OK[/success]")
 
@@ -296,8 +293,7 @@ def setup_postgres(
         status = db_service.set_url(config, db_url)
     except ValidationError as exc:
         console.print("[error]FAILED[/error]")
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+        fail(f"{exc}")
     console.print("[success]OK[/success]")
 
     console.print("\n[success]PostgreSQL setup complete.[/success]")
@@ -383,8 +379,7 @@ def current() -> None:
     info = db_service.migration_status(config.db.url)
 
     if info.error:
-        console.print(f"[error]Could not connect: {info.error}[/error]")
-        raise typer.Exit(1)
+        fail(f"Could not connect: {info.error}")
 
     if info.too_new:
         from civex.cli.utils import print_database_too_new
@@ -434,8 +429,7 @@ def migrate() -> None:
         raise typer.Exit(1)
     except Exception as exc:
         console.print("[error]FAILED[/error]")
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+        fail(f"{exc}")
     console.print("[success]OK[/success]")
 
 
@@ -623,8 +617,7 @@ def move(
     except ValidationError as exc:
         if progress_bar:
             progress_bar.stop()
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+        fail(f"{exc}")
     except KeyboardInterrupt:
         if progress_bar:
             progress_bar.stop()
