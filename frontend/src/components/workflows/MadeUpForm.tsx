@@ -1,5 +1,5 @@
+import { PARENT, parentField } from '../records/parentField'
 import { useMemo, useState } from 'react'
-import type { Field as SchemaField } from '../../api/schemas'
 import { useCollection, useCollections } from '../../hooks/useCollections'
 import { UploadCollectionContext } from '../../hooks/uploadCollection'
 import { useSchemas } from '../../hooks/useSchemas'
@@ -7,8 +7,6 @@ import { CollectionTimeZone } from '../records/CollectionTimeZone'
 import { RecordFieldGrid } from '../records/RecordFieldGrid'
 import { displayLabel } from '../../utils/naming'
 import { Button } from '../ui'
-
-export const MADE_UP_PARENT = '__parent__'
 
 /** A record made up to test on, as the form holds it: kept for as long as the
  * page is open, never saved. `values` may hold files chosen but not sent. */
@@ -49,20 +47,8 @@ export function MadeUpForm({
   const parentSchema = schema?.parent_id
     ? schemas?.find((s) => s.id === schema.parent_id)
     : undefined
-  const parentField = useMemo<SchemaField | null>(
-    () =>
-      parentSchema
-        ? {
-            id: MADE_UP_PARENT,
-            name: MADE_UP_PARENT,
-            label: `Parent ${displayLabel(parentSchema.name, parentSchema.label)}`,
-            type: 'reference',
-            required: true,
-            restrictions: { schema: parentSchema.name },
-            default: null,
-            position: -1,
-          }
-        : null,
+  const parent = useMemo(
+    () => (parentSchema ? parentField(parentSchema) : null),
     [parentSchema],
   )
   if (!schema || !collections) return null
@@ -73,7 +59,7 @@ export function MadeUpForm({
       </p>
     )
   const label = displayLabel(schema.name, schema.label)
-  const fields = parentField ? [parentField, ...schema.fields] : schema.fields
+  const fields = parent ? [parent, ...schema.fields] : schema.fields
   return (
     <div className="space-y-2 rounded border border-border bg-canvas p-2">
       <p className="text-sm font-semibold">A made-up {label} · not saved</p>
@@ -119,7 +105,7 @@ export function MadeUpForm({
         <Button
           size="sm"
           variant="primary"
-          disabled={!!parentField && !values[MADE_UP_PARENT]}
+          disabled={!!parent && !values[PARENT]}
           onClick={() =>
             onDone({
               id: draft?.id ?? crypto.randomUUID(),

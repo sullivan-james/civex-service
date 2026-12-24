@@ -152,7 +152,6 @@ export default function CollectionDetailPage() {
   }
 
   const recordCount = collection.record_count
-  const shownTab = tab
 
   return (
     <CollectionTimeZone
@@ -273,28 +272,28 @@ export default function CollectionDetailPage() {
             </div>
           )}
 
-          {shownTab !== 'records' && (
+          {tab !== 'records' && (
             <div className="flex items-center gap-3">
               <Subheading as="h2">
-                {shownTab === 'exports' ? 'Exports' : 'Activity'}
+                {tab === 'exports' ? 'Exports' : 'Activity'}
               </Subheading>
               <Button size="sm" variant="link" to={tabHref('records')}>
                 Back to records
               </Button>
             </div>
           )}
-          <TabPanel id="records" value={shownTab}>
+          <TabPanel id="records" value={tab}>
             <RecordsExplorer
               dataset={collection.name}
               scopeLabel={collection.name}
             />
           </TabPanel>
 
-          <TabPanel id="exports" value={shownTab}>
+          <TabPanel id="exports" value={tab}>
             <CollectionExportsSection collection={collection.name} />
           </TabPanel>
 
-          <TabPanel id="activity" value={shownTab}>
+          <TabPanel id="activity" value={tab}>
             <ActivityFeed
               scope={inCollection(collection.name)}
               ns="history."

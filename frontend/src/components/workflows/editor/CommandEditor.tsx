@@ -1,7 +1,6 @@
 import CodeMirror from '@uiw/react-codemirror'
 import { failedAt, failedTheme, shell } from '../../../utils/editorLanguages'
 import type { Extension } from '@codemirror/state'
-import { useWorkflowFiles } from '../WorkflowFiles'
 import { useTheme } from '../../../hooks/useTheme'
 
 /** Where commands are written: monospace, with line numbers and colour for
@@ -24,7 +23,6 @@ export function CommandEditor({
   placeholder?: string
 }) {
   const { resolved } = useTheme()
-  const { files, open } = useWorkflowFiles()
   return (
     <div
       aria-label={label}

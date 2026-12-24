@@ -1,6 +1,6 @@
+import { PARENT, parentField } from '../components/records/parentField'
 import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
-import type { Field as SchemaField } from '../api/schemas'
 import { useCollection } from '../hooks/useCollections'
 import {
   UploadCollectionContext,
@@ -27,8 +27,6 @@ import { FromFilenameFill } from '../components/records/FromFilenameFill'
 import { errorMessage } from '../lib/errors'
 import { useBack } from '../hooks/useBack'
 import { AddFieldRow } from '../components/schemas/AddFieldRow'
-
-const PARENT = '__parent__'
 
 /** A new record, laid out exactly like an existing one: the same field rows,
  * all blank, edited in place. Nothing is saved until "Add". Reached from a
@@ -71,22 +69,9 @@ export default function NewRecordPage() {
     ? schemas?.find((s) => s.id === schema.parent_id)
     : undefined
 
-  // Choosing the parent is one more row, above the schema's own fields --
-  // unless the list this came from already fixed it.
-  const parentField = useMemo<SchemaField | null>(
-    () =>
-      parentSchema && !parentParam
-        ? {
-            id: PARENT,
-            name: PARENT,
-            label: `Parent ${displayLabel(parentSchema.name, parentSchema.label)}`,
-            type: 'reference',
-            required: true,
-            restrictions: { schema: parentSchema.name },
-            default: null,
-            position: -1,
-          }
-        : null,
+  // Unless the list this came from already fixed it.
+  const parent = useMemo(
+    () => (parentSchema && !parentParam ? parentField(parentSchema) : null),
     [parentSchema, parentParam],
   )
 
@@ -131,7 +116,7 @@ export default function NewRecordPage() {
     )
 
   const label = displayLabel(schema.name, schema.label)
-  const fields = parentField ? [parentField, ...schema.fields] : schema.fields
+  const fields = parent ? [parent, ...schema.fields] : schema.fields
   // Anything the server didn't pin to a field goes on the first row, where
   // it is seen alongside the Add button.
   const errors = fieldSaveErrors(
@@ -228,7 +213,7 @@ export default function NewRecordPage() {
             disabled={
               uploads > 0 ||
               createRecord.isPending ||
-              (!!parentField && !values[PARENT])
+              (!!parent && !values[PARENT])
             }
           >
             {uploads > 0
@@ -242,7 +227,7 @@ export default function NewRecordPage() {
             disabled={
               uploads > 0 ||
               createRecord.isPending ||
-              (!!parentField && !values[PARENT])
+              (!!parent && !values[PARENT])
             }
           >
             Add and add another

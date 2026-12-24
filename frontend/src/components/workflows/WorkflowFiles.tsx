@@ -22,9 +22,6 @@ interface Value {
   /** Files that are not editable text, relative to the folder: downloaded, replaced
    * or deleted, never edited. */
   binaries: { path: string; size: number }[]
-  /** The file a click asked to open (a new object for each ask). */
-  wanted: { file: string } | null
-  open: (file: string) => void
   failure: FailedPlace | null
   setFailure: (f: FailedPlace | null) => void
   /** Forget a file the panel removed or renamed. */
@@ -35,8 +32,6 @@ const Ctx = createContext<Value>({
   files: [],
   folder: null,
   binaries: [],
-  wanted: null,
-  open: () => {},
   failure: null,
   setFailure: () => {},
   refresh: () => {},
@@ -44,7 +39,7 @@ const Ctx = createContext<Value>({
 
 export const useWorkflowFiles = () => useContext(Ctx)
 
-/** The workflow's own files, shared by the commands (names that open a file),
+/** The workflow's own files, shared by the commands,
  * the Files panel and a run's error (the file and line it names). */
 export function WorkflowFilesProvider({
   workflow,
@@ -60,8 +55,6 @@ export function WorkflowFilesProvider({
   const folder = workflow ? `steps/${workflow}/` : null
   const [listed, setListed] = useState<string[]>([])
   const [bins, setBins] = useState<{ path: string; size: number }[]>([])
-  const [wanted, setWanted] = useState<{ file: string } | null>(null)
-  const open = (file: string) => setWanted({ file })
   const [failure, setFailure] = useState<FailedPlace | null>(null)
   const [tick, setTick] = useState(0)
   useEffect(() => {
@@ -90,13 +83,11 @@ export function WorkflowFilesProvider({
       binaries: folder
         ? bins.map((b) => ({ path: b.path.slice(folder.length), size: b.size }))
         : [],
-      wanted,
-      open,
       failure,
       setFailure,
       refresh: () => setTick((t) => t + 1),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listed, bins, scripts, folder, wanted, failure])
+  }, [listed, bins, scripts, folder, failure])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

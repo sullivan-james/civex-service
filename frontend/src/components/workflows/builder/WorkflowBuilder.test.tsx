@@ -88,7 +88,7 @@ const keep = (d: WorkflowDraft) => {
 function Harness({
   initial,
   stem,
-  view = 'all',
+  view: first = 'pipeline',
   test,
   yaml = false,
 }: {
@@ -100,6 +100,7 @@ function Harness({
   yaml?: boolean
 }) {
   const [draft, setDraft] = useState(initial)
+  const [view, setView] = useState(first)
   return (
     <WorkflowBuilder
       draft={draft}
@@ -116,6 +117,8 @@ function Harness({
       problems={checkDraft(draft)}
       showMissing={false}
       view={view}
+      // The step just added is opened, as the editor page does.
+      onAdded={(_id, at) => setView({ step: at })}
       stem={stem}
       content="format: 2"
       test={test}
@@ -183,10 +186,14 @@ describe('WorkflowBuilder', () => {
       schema: 'recording',
       inputs: [{ key: 'photos', type: 'files' as const, label: 'Photos' }],
     }
-    const first = renderIt({
-      ...draft,
-      steps: [uses('save', 'civex/save', { gets: { files: 'photos' } })],
-    })
+    const first = renderIt(
+      {
+        ...draft,
+        steps: [uses('save', 'civex/save', { gets: { files: 'photos' } })],
+      },
+      undefined,
+      { view: { step: 0 } },
+    )
     expect(screen.getByText(/Each file becomes a/)).toBeInTheDocument()
     const picker = screen.getByLabelText(/Attach files to field/)
     // Only the fields that hold files, by name.
@@ -199,40 +206,52 @@ describe('WorkflowBuilder', () => {
     expect(latest.steps[0].config).toEqual({ file_field: 'audio' })
     first.unmount()
 
-    renderIt({
-      ...draft,
-      steps: [
-        uses('read', 'civex/records'),
-        uses('save', 'civex/save', { gets: { rows: 'records' } }),
-      ],
-    })
+    renderIt(
+      {
+        ...draft,
+        steps: [
+          uses('read', 'civex/records'),
+          uses('save', 'civex/save', { gets: { rows: 'records' } }),
+        ],
+      },
+      undefined,
+      { view: { step: 1 } },
+    )
     expect(screen.getByText(/Each row becomes a/)).toBeInTheDocument()
     expect(screen.queryByLabelText(/Attach files to field/)).toBeNull()
     expect(screen.getByLabelText('Column name')).toBeInTheDocument()
   })
 
   it('shows rare settings with the rest', () => {
-    renderIt({
-      ...emptyDraft(),
-      name: 'x',
-      schema: 'recording',
-      steps: [uses('read', 'civex/table')],
-    })
+    renderIt(
+      {
+        ...emptyDraft(),
+        name: 'x',
+        schema: 'recording',
+        steps: [uses('read', 'civex/table')],
+      },
+      undefined,
+      { view: { step: 0 } },
+    )
     expect(screen.getByLabelText(/Text encoding/)).toBeVisible()
     expect(screen.queryByRole('button', { name: /^More$/ })).toBeNull()
   })
 
   it('renames what a step gives, here and where it is taken', async () => {
     const user = userEvent.setup()
-    renderIt({
-      ...emptyDraft(),
-      name: 'x',
-      schema: 'recording',
-      steps: [
-        uses('read', 'civex/records'),
-        uses('save', 'civex/save', { gets: { rows: 'records' } }),
-      ],
-    })
+    renderIt(
+      {
+        ...emptyDraft(),
+        name: 'x',
+        schema: 'recording',
+        steps: [
+          uses('read', 'civex/records'),
+          uses('save', 'civex/save', { gets: { rows: 'records' } }),
+        ],
+      },
+      undefined,
+      { view: { step: 0 } },
+    )
     const box = screen.getByLabelText('Name of what it gives 1')
     await user.clear(box)
     await user.type(box, 'plates{Enter}')
@@ -257,16 +276,20 @@ describe('WorkflowBuilder', () => {
 
   it('fills a date pattern and its format together from the dialog', async () => {
     const user = userEvent.setup()
-    renderIt({
-      ...emptyDraft(),
-      name: 'x',
-      schema: 'recording',
-      steps: [
-        uses('take', 'civex/value_from_filename', {
-          config: { read_as: 'date' },
-        }),
-      ],
-    })
+    renderIt(
+      {
+        ...emptyDraft(),
+        name: 'x',
+        schema: 'recording',
+        steps: [
+          uses('take', 'civex/value_from_filename', {
+            config: { read_as: 'date' },
+          }),
+        ],
+      },
+      undefined,
+      { view: { step: 0 } },
+    )
     await user.click(
       screen.getByRole('button', { name: 'The part of the name to take' }),
     )
@@ -286,12 +309,16 @@ describe('WorkflowBuilder', () => {
 
   it('warns that watching every field can start it again when it saves', async () => {
     const user = userEvent.setup()
-    renderIt({
-      ...emptyDraft(),
-      name: 'x',
-      schema: 'recording',
-      steps: [uses('set', 'civex/save')],
-    })
+    renderIt(
+      {
+        ...emptyDraft(),
+        name: 'x',
+        schema: 'recording',
+        steps: [uses('set', 'civex/save')],
+      },
+      undefined,
+      { view: 'start' },
+    )
     await user.click(
       screen.getByRole('checkbox', { name: /When a Recording changes/ }),
     )
@@ -349,7 +376,11 @@ describe('the editor: Starts when, Runs for, steps', () => {
 
   it('turns on a schedule, which needs a host, and says so beside the field', async () => {
     const user = userEvent.setup()
-    renderIt({ ...emptyDraft(), name: 'Nightly', schema: 'recording' })
+    renderIt(
+      { ...emptyDraft(), name: 'Nightly', schema: 'recording' },
+      undefined,
+      { view: 'start' },
+    )
     await user.click(screen.getByRole('checkbox', { name: 'On a schedule' }))
     expect(latest.schedule).toMatchObject({ cron: '0 3 * * *' })
 
@@ -362,7 +393,11 @@ describe('the editor: Starts when, Runs for, steps', () => {
 
   it('puts the schedule’s records under the schedule, with no count', async () => {
     const user = userEvent.setup()
-    renderIt({ ...emptyDraft(), name: 'Nightly', schema: 'recording' })
+    renderIt(
+      { ...emptyDraft(), name: 'Nightly', schema: 'recording' },
+      undefined,
+      { view: 'start' },
+    )
     expect(screen.queryByText(/Each time the schedule comes round/)).toBeNull()
     await user.click(screen.getByRole('checkbox', { name: 'On a schedule' }))
     expect(
@@ -397,7 +432,11 @@ describe('the editor: Starts when, Runs for, steps', () => {
       triggers: null,
     })
     const user = userEvent.setup()
-    renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
+    renderIt(
+      { ...emptyDraft(), name: 'Stats', schema: 'recording' },
+      undefined,
+      { view: 'start' },
+    )
     await user.click(
       screen.getByRole('checkbox', { name: 'When another workflow finishes' }),
     )
@@ -413,13 +452,17 @@ describe('the editor: Starts when, Runs for, steps', () => {
 
   it('holds what starts by itself to a filter, only with a kind of record', async () => {
     const user = userEvent.setup()
-    const { unmount } = renderIt({ ...emptyDraft(), name: 'Loose' })
+    const { unmount } = renderIt(
+      { ...emptyDraft(), name: 'Loose' },
+      undefined,
+      { view: 'start' },
+    )
     expect(screen.queryByRole('checkbox', { name: /Only for/ })).toBeNull()
     unmount()
     renderIt(
       { ...emptyDraft(), name: 'Stats', schema: 'recording' },
       undefined,
-      { yaml: true },
+      { view: 'start', yaml: true },
     )
     const row = screen.getByRole('checkbox', {
       name: 'Only for Recordings where…',

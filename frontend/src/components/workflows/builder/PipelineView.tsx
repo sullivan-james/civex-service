@@ -193,11 +193,9 @@ export function PipelineView({
   content,
   scripts,
   schemas,
-  result,
   highlight = null,
   selected = null,
   onTest,
-  readOnly = false,
   onMove,
   onRename,
   onRemove,
@@ -216,10 +214,6 @@ export function PipelineView({
   selected?: 'start' | 'setup' | number | null
   /** The step to mark for a moment (the one just added). */
   highlight?: string | null
-  /** What the latest run did at a step, shown when its card is clicked. */
-  result?: (step: DraftStep) => ReactNode
-  /** To look at, not to edit: no Edit links; a card opens its latest result. */
-  readOnly?: boolean
   /** The YAML on screen and the scripts being edited: previews come from the
    * last Try for these. */
   content: string
@@ -243,7 +237,6 @@ export function PipelineView({
    * and after the last. None when not given. */
   addAt?: (at: number) => ReactNode
 }) {
-  const [shown, setShown] = useState<string | null>(null)
   // The step whose name is being typed, by place, and what is typed.
   const [renaming, setRenaming] = useState<number | null>(null)
   const [typed, setTyped] = useState('')
@@ -348,16 +341,14 @@ export function PipelineView({
                 </span>
               }
               action={
-                readOnly ? undefined : (
-                  <Link
-                    to={`${base}/${id}`}
-                    className="text-sm text-accent"
-                    aria-label={`Edit ${name.toLowerCase()}`}
-                    aria-current={selected === id ? 'true' : undefined}
-                  >
-                    Edit
-                  </Link>
-                )
+                <Link
+                  to={`${base}/${id}`}
+                  className="text-sm text-accent"
+                  aria-label={`Edit ${name.toLowerCase()}`}
+                  aria-current={selected === id ? 'true' : undefined}
+                >
+                  Edit
+                </Link>
               }
             />
           </div>
@@ -386,7 +377,7 @@ export function PipelineView({
         const last = i === draft.steps.length - 1
         return (
           <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
-            {before && !readOnly ? (
+            {before ? (
               <StepGave
                 ran={sample.steps[before.id]}
                 stale={
@@ -411,20 +402,18 @@ export function PipelineView({
                 title={
                   <span className="flex flex-wrap items-center gap-2">
                     <StepNumber n={i + 1} />
-                    {!readOnly && (
-                      <StepState
-                        ran={ran}
-                        stale={stale}
-                        running={runningThis}
-                        since={sample.since}
-                        live={sample.live[step.id]}
-                        stage={sample.stage}
-                        builds={
-                          !sample.onHost ||
-                          (isCode(step) && !!draft.environment?.layers.length)
-                        }
-                      />
-                    )}
+                    <StepState
+                      ran={ran}
+                      stale={stale}
+                      running={runningThis}
+                      since={sample.since}
+                      live={sample.live[step.id]}
+                      stage={sample.stage}
+                      builds={
+                        !sample.onHost ||
+                        (isCode(step) && !!draft.environment?.layers.length)
+                      }
+                    />
                     {renaming === i ? (
                       <Input
                         size="sm"
@@ -446,7 +435,7 @@ export function PipelineView({
                         }}
                         onBlur={() => finishRename(i)}
                       />
-                    ) : onRename && !readOnly ? (
+                    ) : onRename ? (
                       <button
                         type="button"
                         className="min-w-0 text-left [overflow-wrap:anywhere] hover:underline"
@@ -463,71 +452,53 @@ export function PipelineView({
                   </span>
                 }
                 action={
-                  readOnly ? (
-                    <button
-                      type="button"
-                      className="text-sm text-accent"
-                      aria-expanded={shown === step.id}
-                      onClick={() =>
-                        setShown(shown === step.id ? null : step.id)
+                  <span className="flex flex-wrap items-center gap-2">
+                    <IconButton
+                      icon={Play}
+                      aria-label={`Test up to step ${i + 1}`}
+                      disabled={
+                        !sample.canTest || !content || sample.running !== null
                       }
+                      onClick={() =>
+                        onTest
+                          ? onTest(step.id)
+                          : void sample.run(content, scripts, step.id)
+                      }
+                    />
+                    <Link
+                      to={`${base}/steps/${i + 1}`}
+                      className="text-sm text-accent"
+                      aria-current={selected === i ? 'true' : undefined}
                     >
-                      {shown === step.id ? 'Hide' : 'Latest result'}
-                    </button>
-                  ) : (
-                    <span className="flex flex-wrap items-center gap-2">
-                      <IconButton
-                        icon={Play}
-                        aria-label={`Test up to step ${i + 1}`}
-                        disabled={
-                          !sample.canTest || !content || sample.running !== null
-                        }
-                        onClick={() =>
-                          onTest
-                            ? onTest(step.id)
-                            : void sample.run(content, scripts, step.id)
-                        }
+                      Edit
+                    </Link>
+                    {(onMove || onRename || onRemove) && (
+                      <Menu
+                        items={moveItems(i)}
+                        trigger={({ open, toggle }) => (
+                          <IconButton
+                            icon={MoreVertical}
+                            aria-label={`More for step ${i + 1}`}
+                            aria-expanded={open}
+                            aria-haspopup="menu"
+                            onClick={toggle}
+                          />
+                        )}
                       />
-                      <Link
-                        to={`${base}/steps/${i + 1}`}
-                        className="text-sm text-accent"
-                        aria-current={selected === i ? 'true' : undefined}
-                      >
-                        Edit
-                      </Link>
-                      {(onMove || onRename || onRemove) && (
-                        <Menu
-                          items={moveItems(i)}
-                          trigger={({ open, toggle }) => (
-                            <IconButton
-                              icon={MoreVertical}
-                              aria-label={`More for step ${i + 1}`}
-                              aria-expanded={open}
-                              aria-haspopup="menu"
-                              onClick={toggle}
-                            />
-                          )}
-                        />
-                      )}
-                    </span>
-                  )
+                    )}
+                  </span>
                 }
               >
                 <div className="space-y-2" data-step={step.id}>
                   {kindless && (
                     <p className="text-xs text-danger">
                       It doesn’t say what it does.{' '}
-                      {!readOnly && (
-                        <Link
-                          to={`${base}/steps/${i + 1}`}
-                          className="underline"
-                        >
-                          Choose it or remove the step
-                        </Link>
-                      )}
+                      <Link to={`${base}/steps/${i + 1}`} className="underline">
+                        Choose it or remove the step
+                      </Link>
                     </p>
                   )}
-                  {!readOnly && sample.toFix[step.id] && (
+                  {sample.toFix[step.id] && (
                     <p className="whitespace-pre-wrap text-xs text-danger">
                       {sample.toFix[step.id]}{' '}
                       <Link to={`${base}/steps/${i + 1}`} className="underline">
@@ -535,14 +506,13 @@ export function PipelineView({
                       </Link>
                     </p>
                   )}
-                  {!readOnly && ran?.exec.status === 'failed' && (
+                  {ran?.exec.status === 'failed' && (
                     <p
                       className={`text-xs ${stale ? 'text-fg-muted' : 'text-danger'}`}
                     >
                       {firstLine(ran.exec.error) || 'It failed.'}
                     </p>
                   )}
-                  {readOnly && shown === step.id && result?.(step)}
                   <StepFlow
                     index={i}
                     flows={flows}
@@ -555,7 +525,7 @@ export function PipelineView({
                 </div>
               </Card>
             </div>
-            {last && !readOnly && ran && (
+            {last && ran && (
               <StepGave ran={ran} stale={stale} saves={savesOf(step)} />
             )}
           </div>

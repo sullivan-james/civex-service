@@ -1,3 +1,4 @@
+import { SyncProgressCard } from '../components/sync/SyncProgressCard'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { remoteApi } from '../api/remote'
@@ -8,7 +9,6 @@ import { useConnectRemote, useRemoteStatus } from '../hooks/useRemote'
 import { useHasFeature } from '../hooks/useFeatures'
 import { errorMessage } from '../lib/errors'
 import { parseHubAddress } from '../utils/hubAddress'
-import { describeSyncProgress } from '../utils/syncProgress'
 import {
   Button,
   Card,
@@ -17,7 +17,6 @@ import {
   Field,
   Input,
   Page,
-  ProgressBar,
   Spinner,
 } from '../components/ui'
 import {
@@ -250,23 +249,7 @@ export default function ConnectPage() {
       </AwaitingApproval>
     )
   } else if (s?.progress) {
-    const text = describeSyncProgress(s.progress)
-    body = (
-      <Card title={text.title}>
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          {text.fraction != null ? (
-            <ProgressBar
-              fraction={text.fraction}
-              label={text.title}
-              className="w-64"
-            />
-          ) : (
-            <Spinner />
-          )}
-          <span className="text-fg-muted">{text.detail}</span>
-        </div>
-      </Card>
-    )
+    body = <SyncProgressCard progress={s.progress} />
   } else {
     body = (
       <Card title={`Connecting to ${name}`}>

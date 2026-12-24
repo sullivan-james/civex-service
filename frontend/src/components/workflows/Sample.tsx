@@ -27,7 +27,8 @@ import {
 } from '../../api/workflows'
 import type { FileRef } from '../../api/files'
 import { isPendingFile, splitPendingFiles } from '../records/pendingFiles'
-import { MADE_UP_PARENT, MadeUpForm, type MadeUpDraft } from './MadeUpForm'
+import { MadeUpForm, type MadeUpDraft } from './MadeUpForm'
+import { PARENT } from '../records/parentField'
 import { RecordsExplorer } from '../explorer/RecordsExplorer'
 import { useRecord } from '../../hooks/useRecords'
 import { useFeatures } from '../../hooks/useFeatures'
@@ -396,7 +397,7 @@ export function SampleProvider({
         }
       }
       if (madeUp) {
-        const { [MADE_UP_PARENT]: parent, ...rest } = stored ?? madeUp.values
+        const { [PARENT]: parent, ...rest } = stored ?? madeUp.values
         const { data, files: held } = splitPendingFiles(rest)
         made = {
           id: madeUp.id,

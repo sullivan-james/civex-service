@@ -1,3 +1,4 @@
+import { SyncProgressCard } from '../sync/SyncProgressCard'
 import { pluralise } from '../../lib/utils'
 import { NotAvailable } from '../FeatureGate'
 import { useState } from 'react'
@@ -21,12 +22,10 @@ import {
   Disclosure,
   Field,
   Input,
-  ProgressBar,
   Select,
   Skeleton,
   Spinner,
 } from '../ui'
-import { describeSyncProgress } from '../../utils/syncProgress'
 import { SyncServing } from './SyncServing'
 import { AwaitingApproval, CancelConnect } from '../sync/AwaitingApproval'
 import { useHasFeature } from '../../hooks/useFeatures'
@@ -130,28 +129,15 @@ function Conflicts({ count }: { count: number }) {
 function Copying({ s }: { s: RemoteStatus }) {
   const again = useConnectRemote()
   if (s.progress) {
-    const text = describeSyncProgress(s.progress)
     return (
-      <Card title={text.title}>
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          {text.fraction != null ? (
-            <ProgressBar
-              fraction={text.fraction}
-              label={text.title}
-              className="w-64"
-            />
-          ) : (
-            <Spinner />
-          )}
-          <span className="text-fg-muted">{text.detail}</span>
-        </div>
+      <SyncProgressCard progress={s.progress}>
         {s.progress.phase === 'files' && (
           <p className="mt-2 text-xs text-fg-muted">
             Everything else works meanwhile; a file opened now is downloaded
             first.
           </p>
         )}
-      </Card>
+      </SyncProgressCard>
     )
   }
   if (s.connecting && s.awaiting_approval)

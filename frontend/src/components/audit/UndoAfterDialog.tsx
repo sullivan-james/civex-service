@@ -1,3 +1,4 @@
+import { UndoPlanDialog } from './UndoPlanDialog'
 import { counted } from '../../lib/utils'
 import { useRevertAfter, useRevertAfterPlan } from '../../hooks/useAudit'
 import type { AuditEventQuery } from '../../api/audit'
@@ -20,34 +21,22 @@ export function UndoAfterDialog({
 }) {
   const { data: plan, error, isLoading } = useRevertAfterPlan(anchor, query)
   const undo = useRevertAfter(onClose)
-  const nothing = !!plan && plan.applied === 0
   const narrowed = !!(query.filter || query.search)
 
   return (
-    <FormDialog
+    <UndoPlanDialog
       title="Undo everything after this"
-      size="md"
+      noun="change"
+      action="Undo everything after"
+      danger
+      plan={plan}
+      failed={!!error}
+      loading={isLoading}
+      undoing={undo.isPending}
+      onUndo={() => undo.mutate({ anchor, query })}
       onClose={onClose}
-      busy={undo.isPending}
-      closable={!undo.isPending}
-      className="space-y-3"
-      cancel={nothing ? 'Close' : 'Cancel'}
-      action={
-        !nothing && {
-          label: undo.isPending ? 'Undoing…' : 'Undo everything after',
-          variant: 'danger',
-          disabled: !plan || undo.isPending,
-          onClick: () => undo.mutate({ anchor, query }),
-        }
-      }
     >
-      {error ? (
-        <p className="text-sm text-danger">
-          Could not check what would be undone.
-        </p>
-      ) : isLoading || !plan ? (
-        <Spinner />
-      ) : (
+      {(plan, nothing) => (
         <>
           <p className="text-sm text-fg">
             {nothing
@@ -74,18 +63,8 @@ export function UndoAfterDialog({
               </ul>
             </div>
           )}
-          {plan.left > 0 && (
-            <div className="space-y-1 text-sm text-fg-muted">
-              <p>{counted(plan.left, 'change')} stay as they are:</p>
-              <ul className="list-disc pl-5">
-                {plan.reasons.slice(0, 5).map((r) => (
-                  <li key={r.record_id}>{r.reason}</li>
-                ))}
-              </ul>
-            </div>
-          )}
         </>
       )}
-    </FormDialog>
+    </UndoPlanDialog>
   )
 }

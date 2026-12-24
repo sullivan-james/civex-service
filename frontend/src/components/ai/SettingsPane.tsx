@@ -10,22 +10,33 @@ import {
 import { Button, Field, Input, Select } from '../ui'
 import { Check, RotateCcw, ArrowRight } from '../ui/icons'
 
+const SPINNING = (
+  <svg
+    className="animate-spin w-3.5 h-3.5"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.5"
+  >
+    <path
+      d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+const presetOf = (id: PresetProviderId) =>
+  PRESET_PROVIDERS.find((p) => p.id === id)!
+
 function detectPreset(cfg: AiConfig | null): PresetProviderId {
   if (!cfg?.configured) return 'groq'
   if (cfg.provider === 'anthropic') return 'anthropic'
-  const groq = PRESET_PROVIDERS.find((p) => p.id === 'groq')!
-  const gemini = PRESET_PROVIDERS.find((p) => p.id === 'gemini')!
-  const ollama = PRESET_PROVIDERS.find((p) => p.id === 'ollama')!
-  const openrouter = PRESET_PROVIDERS.find((p) => p.id === 'openrouter')!
-  if (cfg.base_url === groq.base_url) return 'groq'
-  if (cfg.base_url === gemini.base_url) return 'gemini'
-  if (cfg.base_url === openrouter.base_url) return 'openrouter'
-  if (
-    cfg.base_url?.startsWith('http://localhost:11434') ||
-    cfg.base_url === ollama.base_url
-  )
-    return 'ollama'
-  return 'custom'
+  // (a custom address may be kept as '', which is the custom preset's own)
+  const known = PRESET_PROVIDERS.find((p) => p.base_url === cfg.base_url)
+  if (known?.base_url) return known.id
+  return cfg.base_url?.startsWith('http://localhost:11434')
+    ? 'ollama'
+    : 'custom'
 }
 
 export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
@@ -65,12 +76,13 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
       .finally(() => setLoading(false))
   }, [])
 
-  const presetObj = PRESET_PROVIDERS.find((p) => p.id === preset)!
+  const presetObj = presetOf(preset)
+  const note = 'note' in presetObj ? presetObj.note : ''
 
   function handlePresetChange(newPreset: PresetProviderId) {
     setPreset(newPreset)
     setError(null)
-    const p = PRESET_PROVIDERS.find((x) => x.id === newPreset)!
+    const p = presetOf(newPreset)
     if (newPreset === 'openrouter') {
       // Pre-fill with the first free model as a convenient starting point,
       // but the field stays free-text so any paid OpenRouter slug works too.
@@ -129,18 +141,13 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
   // Fetch OpenRouter limits whenever we're on the openrouter preset and configured
   useEffect(() => {
     if (!cfg?.configured || detectPreset(cfg) !== 'openrouter') return
-    aiApi
-      .getOpenRouterLimits()
-      .then(setOrLimits)
-      .catch(() => {})
-    const id = setInterval(
-      () =>
-        aiApi
-          .getOpenRouterLimits()
-          .then(setOrLimits)
-          .catch(() => {}),
-      30_000,
-    )
+    const ask = () =>
+      aiApi
+        .getOpenRouterLimits()
+        .then(setOrLimits)
+        .catch(() => {})
+    void ask()
+    const id = setInterval(ask, 30_000)
     return () => clearInterval(id)
   }, [cfg])
 
@@ -296,7 +303,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
             </>
           ) : isOllama ? (
             <>
-              {'note' in presetObj ? (presetObj as { note: string }).note : ''}{' '}
+              {note}{' '}
               <a
                 href="https://ollama.com"
                 target="_blank"
@@ -307,11 +314,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
               </a>
             </>
           ) : isOpenRouter ? (
-            'note' in presetObj ? (
-              (presetObj as { note: string }).note
-            ) : (
-              ''
-            )
+            note
           ) : undefined
         }
       >
@@ -359,18 +362,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
           >
             {orPolling ? (
               <>
-                <svg
-                  className="animate-spin w-3.5 h-3.5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                >
-                  <path
-                    d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                {SPINNING}
                 Waiting for login…
               </>
             ) : cfg?.configured && detectPreset(cfg) === 'openrouter' ? (
@@ -442,18 +434,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
         {isOllama ? (
           ollamaLoading ? (
             <div className="flex items-center gap-2 text-xs text-fg-muted py-2">
-              <svg
-                className="animate-spin w-3.5 h-3.5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-              >
-                <path
-                  d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"
-                  strokeLinecap="round"
-                />
-              </svg>
+              {SPINNING}
               Detecting installed models…
             </div>
           ) : ollamaError ? (

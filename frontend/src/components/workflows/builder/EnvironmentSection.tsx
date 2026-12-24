@@ -37,12 +37,10 @@ export function megabytes(size: string): number {
 function CommandRows({
   label,
   commands,
-  readOnly,
   onChange,
 }: {
   label: string
   commands: string[]
-  readOnly: boolean
   onChange: (commands: string[]) => void
 }) {
   const key = commands.join('\n')
@@ -56,7 +54,6 @@ function CommandRows({
       value={typed.text}
       placeholder="pip install pandas"
       onChange={(v) => {
-        if (readOnly) return
         const list = v
           .split('\n')
           .map((l) => l.trim())
@@ -150,7 +147,6 @@ export function EnvironmentSection({
   setUp,
   onSetUp,
   onChange,
-  readOnly = false,
 }: {
   environment: DraftEnvironment | null
   problems?: Record<string, string>
@@ -160,12 +156,11 @@ export function EnvironmentSection({
   setUp?: { running: boolean; output: string | null; ok: boolean | null }
   onSetUp?: () => void
   onChange: (environment: DraftEnvironment) => void
-  readOnly?: boolean
 }) {
   // One environment for every place: a computer adapts it when the workflow is installed there.
   const env = environment ?? { image: DEFAULT_ENVIRONMENT, layers: [] }
   const write = (next: Partial<DraftEnvironment>) =>
-    !readOnly && onChange({ ...env, ...next })
+    onChange({ ...env, ...next })
   return (
     <Card title="Environment">
       <div className="flex flex-col gap-3">
@@ -189,11 +184,10 @@ export function EnvironmentSection({
               <CommandRows
                 label="Setup commands"
                 commands={env.layers}
-                readOnly={readOnly}
                 onChange={(layers) => write({ layers })}
               />
             </div>
-            {!readOnly && onSetUp && hasCommands && (
+            {onSetUp && hasCommands && (
               <div className="space-y-1">
                 <Button size="sm" disabled={setUp?.running} onClick={onSetUp}>
                   {setUp?.running ? 'Setting up…' : 'Set up now'}

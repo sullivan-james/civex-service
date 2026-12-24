@@ -486,13 +486,13 @@ export default function WorkflowEditorPage({
   const base = isNew
     ? '/workflows/new'
     : `/workflows/${encodeURIComponent(initialStem)}`
-  const sub = choosing ? 'Sample' : null
   const breadcrumbs = [
     { label: 'Workflows', to: '/workflows' },
-    ...(isNew
-      ? [{ label: 'New workflow', ...(sub ? { to: base } : {}) }]
-      : [{ label: name, ...(sub ? { to: base } : {}) }]),
-    ...(sub ? [{ label: sub }] : []),
+    {
+      label: isNew ? 'New workflow' : name,
+      ...(choosing ? { to: base } : {}),
+    },
+    ...(choosing ? [{ label: 'Sample' }] : []),
   ]
   // The pipeline stays on screen while its start or a step is edited beside it.
   const pipeline = !choosing

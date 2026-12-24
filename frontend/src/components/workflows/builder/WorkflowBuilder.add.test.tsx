@@ -67,10 +67,7 @@ const step = (id: string, uses: string): DraftStep => ({
   condition: '',
 })
 
-function mount(
-  steps: ReturnType<typeof step>[],
-  view: 'pipeline' | 'all' = 'pipeline',
-) {
+function mount(steps: ReturnType<typeof step>[]) {
   window.matchMedia ??= ((q: string) => ({
     matches: false,
     media: q,
@@ -92,7 +89,7 @@ function mount(
             errors={new Map()}
             problems={{}}
             showMissing={false}
-            view={view}
+            view="pipeline"
             base="/workflows/w/edit"
             onAdded={onAdded}
           />
@@ -160,10 +157,7 @@ describe('the step chooser', () => {
   })
 
   it('makes nothing on Cancel or Escape', async () => {
-    const { onChange, onAdded, user } = mount(
-      [step('a', 'civex/records')],
-      'all',
-    )
+    const { onChange, onAdded, user } = mount([step('a', 'civex/records')])
     await user.click(screen.getByRole('button', { name: /^Add a step/ }))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('region', { name: 'Choose a step' })).toBeNull()

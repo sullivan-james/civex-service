@@ -25,7 +25,7 @@ export function StepScripts({
 }) {
   const named = scriptPaths(content)
   const folder = workflow ? `steps/${workflow}/` : null
-  const { files, binaries, wanted, failure, refresh } = useWorkflowFiles()
+  const { files, binaries, failure, refresh } = useWorkflowFiles()
   const picker = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState<string | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -51,13 +51,12 @@ export function StepScripts({
     setTabs((t) => (t.includes(path) ? t : [...t, path]))
     setCurrent(path)
   }
-  // A name in the commands, or a failed run, asked for a file: opened once
-  // per ask (state adjusted while rendering, not in an effect).
+  // A failed run names a file: opened once per failure (state adjusted while
+  // rendering, not in an effect).
   const [seen, setSeen] = useState<object | null>(null)
-  const ask = wanted ?? failure
-  if (folder && ask && ask !== seen) {
-    setSeen(ask)
-    show(folder + ('file' in ask ? ask.file : ''))
+  if (folder && failure && failure !== seen) {
+    setSeen(failure)
+    show(folder + failure.file)
   }
   useEffect(() => {
     if (current && !(current in loaded) && !(current in scripts))

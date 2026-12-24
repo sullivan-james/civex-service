@@ -1,3 +1,4 @@
+import { UndoPlanDialog } from './UndoPlanDialog'
 import { counted } from '../../lib/utils'
 import { useState } from 'react'
 import { useBatchRevertPlan, useRevertBatch } from '../../hooks/useAudit'
@@ -18,32 +19,19 @@ export function UndoEditDialog({
   const [force, setForce] = useState(false)
   const { data: plan, error, isLoading } = useBatchRevertPlan(batchId, force)
   const undo = useRevertBatch(onClose)
-  const nothing = !!plan && plan.applied === 0
 
   return (
-    <FormDialog
+    <UndoPlanDialog
       title={title}
-      size="md"
+      noun="record"
+      plan={plan}
+      failed={!!error}
+      loading={isLoading}
+      undoing={undo.isPending}
+      onUndo={() => undo.mutate({ batchId, force })}
       onClose={onClose}
-      busy={undo.isPending}
-      closable={!undo.isPending}
-      className="space-y-3"
-      cancel={nothing ? 'Close' : 'Cancel'}
-      action={
-        !nothing && {
-          label: undo.isPending ? 'Undoing…' : 'Undo',
-          disabled: !plan || undo.isPending,
-          onClick: () => undo.mutate({ batchId, force }),
-        }
-      }
     >
-      {error ? (
-        <p className="text-sm text-danger">
-          Could not check what would be undone.
-        </p>
-      ) : isLoading || !plan ? (
-        <Spinner />
-      ) : (
+      {(plan, nothing) => (
         <>
           <p className="text-sm text-fg">
             {nothing
@@ -62,18 +50,8 @@ export function UndoEditDialog({
               their old values back too
             </label>
           )}
-          {plan.left > 0 && (
-            <div className="space-y-1 text-sm text-fg-muted">
-              <p>{counted(plan.left, 'record')} stay as they are:</p>
-              <ul className="list-disc pl-5">
-                {plan.reasons.slice(0, 5).map((r) => (
-                  <li key={r.record_id}>{r.reason}</li>
-                ))}
-              </ul>
-            </div>
-          )}
         </>
       )}
-    </FormDialog>
+    </UndoPlanDialog>
   )
 }
