@@ -1,11 +1,19 @@
 import { useState } from 'react'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Given } from '../../api/fileImports'
+import { recordsApi } from '../../api/records'
 import type { Schema } from '../../api/schemas'
 import { LevelTable } from './LevelTable'
+
+beforeEach(() => {
+  vi.spyOn(recordsApi, 'list').mockResolvedValue({
+    items: [],
+    total: 0,
+  } as unknown as Awaited<ReturnType<typeof recordsApi.list>>)
+})
 
 const SCHEMA = {
   id: 'e',
