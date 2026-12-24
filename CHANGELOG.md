@@ -214,6 +214,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **The same Civex in less code.** Repeated code is written once and code nothing
+  reached is gone: storage classes are no longer described twice, responses copy
+  what they answer with, and the app has one hook for an action that changes
+  something (`useAction`). The API keeps its routes and answers. History reads
+  better ("every record of it", "restored"), and a download, bundle import or
+  file run that fails gives the server's reason.
 - A Save step with no `collection` matches a table's `id` column only in the
   collection the run was made from, not in every collection its records are in.
   Rows naming others are left out and said. Saving `fields` with no table still
@@ -286,6 +292,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **Saving settings kept only some of the settings file**: `[logging]`,
+  `[telemetry]` and the workflows' file limits were lost.
+- A server's sync answers left out that its protocol is being retired
+  (`protocol_retiring`), that a delete had already been made (`already_done`)
+  and which change its latest is (`mark`).
+- `civex workflow run` finds a workflow given as `name.yaml` or `name.yml`.
 - **A first upload lost its records' units, so the server refused them.** A
   project connected to an empty server sent its records without saying which
   unit each value was entered in, and every record with a value in a field
