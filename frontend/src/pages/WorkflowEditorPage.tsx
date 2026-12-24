@@ -93,7 +93,7 @@ import { errorMessage } from '../lib/errors'
 
 type Mode = 'builder' | 'yaml'
 
-/** What is still to choose before it can be saved, countOf the way the
+/** What is still to choose before it can be saved, counted the way the
  * builder marks it. */
 function unfinished(
   draft: WorkflowDraft,

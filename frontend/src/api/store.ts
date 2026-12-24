@@ -63,7 +63,7 @@ export interface CollectionVolumeShare {
   files: number
   bytes: number
   /** Of those, files another collection's records use too (the same
-   * copies, countOf under each collection). */
+   * copies, counted under each collection). */
   shared_files: number
   /** The size of those. */
   shared_bytes: number

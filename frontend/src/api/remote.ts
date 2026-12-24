@@ -215,7 +215,7 @@ export interface SyncProgress {
   bytes_done?: number
   bytes_total?: number | null
   rate?: number
-  /** Sending: files that could not be read here (not countOf in `done`). */
+  /** Sending: files that could not be read here (not counted in `done`). */
   owed?: number
   /** Seconds left at this rate (null when not known). */
   eta?: number | null

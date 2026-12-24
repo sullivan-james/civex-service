@@ -6,7 +6,7 @@ const what = (r: SaveRow) => {
   return r.field ? `${kind} · ${r.field}` : `${kind} · New records`
 }
 
-/** What was saved per kind and field; what was already so is only countOf,
+/** What was saved per kind and field; what was already so is only counted,
  * in the line above. */
 export function SaveRows({
   stage,

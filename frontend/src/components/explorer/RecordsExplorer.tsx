@@ -225,7 +225,7 @@ export function RecordsExplorer({
     )
   // How many listed records have something to look at: the data check reads
   // every listed record, so it is asked by itself only for a list up to
-  // CHECK_COUNT_UP_TO records; a bigger one is countOf once Checks is opened.
+  // CHECK_COUNT_UP_TO records; a bigger one is counted once Checks is opened.
   // Shared with ChecksView (the same query, under `records`, so an edit
   // counts again).
   const listedTotal = x.page.data?.total ?? 0

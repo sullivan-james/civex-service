@@ -21,7 +21,7 @@ import { useAutomation, useResumeAutomation } from '../useWorkflows'
  * ordinary edit starts a run that is over in a moment, and must not flash it. */
 export const SHOW_AFTER_MS = 2000
 
-/** How a batch that has ended came out, countOf by the server: every run queued
+/** How a batch that has ended came out, counted by the server: every run queued
  * since it began, and how many of those failed. */
 function useBatchOutcome(since: string | null) {
   return useQuery({
@@ -59,7 +59,7 @@ export function describeStep(step: RunStep): string {
 }
 
 /** Workflow runs, as tasks: a pause that must not be forgotten (and answers
- * "why did nothing run?"); the runs going on, as a batch countOf by the server
+ * "why did nothing run?"); the runs going on, as a batch counted by the server
  * -- so a bulk start of 50 shows as 50 at once, with how many succeeded and
  * failed so far, and failures count as done so a batch of nothing but errors
  * still moves; a way to stop a runaway loop without finding the right page; and,

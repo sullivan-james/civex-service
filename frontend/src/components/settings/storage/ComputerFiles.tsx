@@ -119,7 +119,7 @@ export function FreeUpDialog({
   run: () => Promise<FreeUp>
   onClose: () => void
 }) {
-  const [countOf, setCounted] = useState<FreeUp | null>(null)
+  const [counted, setCounted] = useState<FreeUp | null>(null)
   const [failed, setFailed] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -134,7 +134,7 @@ export function FreeUpDialog({
     // Counted once, when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const c = countOf
+  const c = counted
   const kept = [
     c?.kept_shared
       ? `${c.kept_shared.toLocaleString()} in a collection kept on this computer`

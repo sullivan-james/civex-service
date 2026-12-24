@@ -562,7 +562,7 @@ const SERVER_LABEL: Record<ServerState, string> = {
 
 /** Whether the server has the files, each a filter like a place: click one
  * to list only those, click it again to list them all. Shown only while the
- * project follows a server. A file on no drive here isn't countOf: nothing
+ * project follows a server. A file on no drive here isn't counted: nothing
  * here can send it, and the places say it is missing. */
 function OnServer({
   counts,

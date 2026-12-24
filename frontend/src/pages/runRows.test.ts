@@ -53,7 +53,7 @@ describe('runRows', () => {
     ])
   })
 
-  it('lists every step from the start, the one going countOf on the records', () => {
+  it('lists every step from the start, the one going counted on the records', () => {
     const rows = runRows(
       run({
         stage: 'running',

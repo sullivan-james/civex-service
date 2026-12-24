@@ -200,7 +200,7 @@ describe('FilesView', () => {
     expect(sent).not.toHaveProperty('shas')
   })
 
-  it('narrows to kinds of file, several at once, countOf for each kind', async () => {
+  it('narrows to kinds of file, several at once, counted for each kind', async () => {
     const calls = fakeServer({
       '/api/file-access/files': {
         ...LISTING,

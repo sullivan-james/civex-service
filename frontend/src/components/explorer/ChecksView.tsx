@@ -35,7 +35,7 @@ type Line = QualityIssue & { id: string }
 
 /** What needs a look in the records the explorer lists (its kind, filters,
  * search and place): values their field's rules now refuse, required fields
- * left empty, shared unique keys, broken links and missing files, countOf per
+ * left empty, shared unique keys, broken links and missing files, counted per
  * field. A line opens the records that have it, to open, or to tick and put
  * right with **Edit…**; an empty field's line lists them in the explorer. */
 export function ChecksView({

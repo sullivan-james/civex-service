@@ -115,7 +115,7 @@ export interface FilePlanSummary {
   unavailable: UnavailableGroup[]
   /** The tables the selection asks for, beside the files. */
   tables: PlannedTable[]
-  /** Files only on the server: downloaded first, so not countOf as out of
+  /** Files only on the server: downloaded first, so not counted as out of
    * reach. */
   to_fetch?: { files: number; bytes: number }
 }

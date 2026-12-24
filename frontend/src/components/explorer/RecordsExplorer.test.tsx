@@ -2277,7 +2277,7 @@ describe('checks', () => {
 
   it('checks exactly what the list shows, and opens the records with an issue', async () => {
     renderExplorer({}, '/collections/hb?schema=recording&q=9')
-    // A fact beside the count, countOf before it is opened.
+    // A fact beside the count, counted before it is opened.
     expect(screen.queryByRole('button', { name: 'Check data' })).toBeNull()
     const button = await screen.findByRole('button', { name: '2 problems' })
     await userEvent.click(button)

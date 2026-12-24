@@ -743,7 +743,7 @@ export interface RunRow {
   then?: RunChainLink[]
   /** Whether the person asking started it; null when not known. */
   mine?: boolean | null
-  /** Records it did not get done so far, when countOf. */
+  /** Records it did not get done so far, when counted. */
   failed?: number | null
   chunks_done?: number | null
   chunks_total?: number | null
@@ -1121,7 +1121,7 @@ export interface AutomationStatus {
   running: number
   /** How many runs a stop just cancelled. */
   cancelled: number
-  /** The current stretch of work, countOf by the server; null when idle. */
+  /** The current stretch of work, counted by the server; null when idle. */
   batch: AutomationBatch | null
   /** For each run going on in this server, the step it is on and how far
    * that step has got (as its plugin reports it). */

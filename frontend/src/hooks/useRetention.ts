@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { retentionApi, type RetentionRequest } from '../api/retention'
 import { useToldAction } from './useAction'
 
-/** What a clean-up would remove, countOf without removing it. */
+/** What a clean-up would remove, counted without removing it. */
 export function useRetentionPreview(request: RetentionRequest) {
   return useQuery({
     queryKey: ['retention', 'preview', request],

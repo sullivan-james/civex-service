@@ -171,7 +171,7 @@ describe('a volume’s page', () => {
     const table = await screen.findByRole('table')
     const rows = within(table).getAllByRole('row').slice(1)
     expect(within(rows[0]).getByText('study')).toBeInTheDocument()
-    // Its own files only: the 2 it shares are countOf once, in their own row,
+    // Its own files only: the 2 it shares are counted once, in their own row,
     // so the rows add up to what the drive holds.
     expect(rows[0]).toHaveTextContent('7')
     expect(rows[0]).toHaveTextContent('180 MB')

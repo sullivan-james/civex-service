@@ -121,7 +121,7 @@ export interface ReleaseMetadata {
   descriptions?: boolean
 }
 
-/** What yanking would give up, countOf by the clean-up's own rule. */
+/** What yanking would give up, counted by the clean-up's own rule. */
 export interface YankPlan {
   name: string
   files: number

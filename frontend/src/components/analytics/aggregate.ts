@@ -17,7 +17,7 @@ export interface JobSuccessRateSummary {
 }
 
 /** Pivots per-bucket-per-status job counts into a per-bucket success-rate
- * series -- pending/running jobs aren't "settled" yet, so they're countOf
+ * series -- pending/running jobs aren't "settled" yet, so they're counted
  * toward neither a bucket's rate nor the totals. */
 export function jobSuccessRateSeries(
   items: JobStatusPoint[],

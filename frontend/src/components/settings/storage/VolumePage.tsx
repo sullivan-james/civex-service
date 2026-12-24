@@ -139,7 +139,7 @@ export default function VolumePage() {
   const homed = placements.filter((p) => p.volume === vol.name).length
 
   // Each collection's own files, then the copies several collections use,
-  // countOf once: so the rows add up to what the drive holds.
+  // counted once: so the rows add up to what the drive holds.
   const contents: ContentRow[] = [
     ...rows.map((r): ContentRow => ({
       key: r.id,
@@ -159,7 +159,7 @@ export default function VolumePage() {
             name: 'Shared by several collections',
             files: vol.shared_files,
             bytes: vol.shared_bytes,
-            note: "The records of more than one collection use these copies. Each collection's own size leaves them out; they're countOf once, here.",
+            note: "The records of more than one collection use these copies. Each collection's own size leaves them out; they're counted once, here.",
             kind: 'shared' as const,
           },
         ]
@@ -315,7 +315,7 @@ export default function VolumePage() {
                       Also uses {r.shared.toLocaleString()}{' '}
                       {r.shared === 1 ? 'file' : 'files'} (
                       {formatSize(r.sharedBytes ?? 0)}) that other collections
-                      use too, countOf under Shared by several collections.
+                      use too, counted under Shared by several collections.
                     </InfoTip>
                   )}
                 </>

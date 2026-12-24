@@ -288,7 +288,7 @@ function FlowRaw({ source, stepId }: { source: FlowSource; stepId: string }) {
 }
 
 /** The line between two steps: what the first passed to the next (its
- * results, files by name and size). From what the run countOf until the step's own record is read. */
+ * results, files by name and size). From what the run counted until the step's own record is read. */
 function Handoff({
   source,
   st,
@@ -591,7 +591,7 @@ export default function RunSteps({
   })()
   const anyEnv = steps.some(hasEnv)
 
-  /** "rows (8)": what it got, as the run countOf it. */
+  /** "rows (8)": what it got, as the run counted it. */
   const gotLines = (st: RunStepDetail) =>
     (st.got ?? []).map((g) =>
       g.count == null ? g.name : `${g.name} (${g.count.toLocaleString()})`,

@@ -74,7 +74,7 @@ export default function FileImportRunPage() {
               <span className="font-mono">{info.folder}</span> into{' '}
               {info.spec.collection}
             </p>
-            {info.countOf ? (
+            {info.counted ? (
               <>
                 <ProgressBar
                   label="Copied"

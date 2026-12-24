@@ -15,7 +15,7 @@ export function describeAmounts({
 }: {
   done: number
   total?: number | null
-  /** What is countOf, as it reads after the numbers: "files", "changes". */
+  /** What is counted, as it reads after the numbers: "files", "changes". */
   unit?: string
   bytesDone?: number
   bytesTotal?: number

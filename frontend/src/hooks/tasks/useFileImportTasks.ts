@@ -47,7 +47,7 @@ export function useFileImportTasks(): BackgroundTask[] {
           : []),
       ],
     }
-    if (run && !run.countOf)
+    if (run && !run.counted)
       task.detail = `Counting: ${run.total_files.toLocaleString()} files, ${formatSize(run.total_bytes)}`
     else if (run && run.total_bytes > 0)
       task.progress = {

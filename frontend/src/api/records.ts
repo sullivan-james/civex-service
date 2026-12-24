@@ -483,7 +483,7 @@ export const recordsApi = {
   get: (id: string) => api.get<CivexRecord>(url`/records/${id}`),
   sync: (id: string) => api.get<RecordSync>(url`/records/${id}/sync`),
 
-  /** What references this record, countOf per collection/schema/field. */
+  /** What references this record, counted per collection/schema/field. */
   referrers: (id: string) =>
     api.get<ReferrerGroup[]>(url`/records/${id}/referrers`),
 
