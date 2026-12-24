@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { SortEntry } from './query'
 
@@ -54,24 +54,17 @@ export const viewsApi = {
   listAll: () => api.get<View[]>('/views'),
 
   list: (schemaName: string) =>
-    api.get<View[]>(`/schemas/${encodeURIComponent(schemaName)}/views`),
+    api.get<View[]>(url`/schemas/${schemaName}/views`),
 
   get: (schemaName: string, viewName: string) =>
-    api.get<View>(
-      `/schemas/${encodeURIComponent(schemaName)}/views/${encodeURIComponent(viewName)}`,
-    ),
+    api.get<View>(url`/schemas/${schemaName}/views/${viewName}`),
 
   create: (schemaName: string, body: CreateViewBody) =>
-    api.post<View>(`/schemas/${encodeURIComponent(schemaName)}/views`, body),
+    api.post<View>(url`/schemas/${schemaName}/views`, body),
 
   update: (schemaName: string, viewName: string, body: UpdateViewBody) =>
-    api.patch<View>(
-      `/schemas/${encodeURIComponent(schemaName)}/views/${encodeURIComponent(viewName)}`,
-      body,
-    ),
+    api.patch<View>(url`/schemas/${schemaName}/views/${viewName}`, body),
 
   delete: (schemaName: string, viewName: string) =>
-    api.delete<void>(
-      `/schemas/${encodeURIComponent(schemaName)}/views/${encodeURIComponent(viewName)}`,
-    ),
+    api.delete<void>(url`/schemas/${schemaName}/views/${viewName}`),
 }

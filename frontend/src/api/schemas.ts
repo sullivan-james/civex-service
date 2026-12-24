@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 import { progressHeaders } from './fileAccess'
 import { auditUrl, type AuditView, type PaginatedAuditLog } from './audit'
 
@@ -208,7 +208,7 @@ export const schemasApi = {
     },
   ) =>
     api.post<FormulaPreview>(
-      `/schemas/${encodeURIComponent(name)}/fields/preview-formula`,
+      url`/schemas/${name}/fields/preview-formula`,
       body,
     ),
   create: (body: {
@@ -285,10 +285,7 @@ export const schemasApi = {
       deleting?: boolean
     },
   ) =>
-    api.post<FieldCheck>(
-      `/schemas/${encodeURIComponent(name)}/fields/${encodeURIComponent(fieldName)}/check`,
-      body,
-    ),
+    api.post<FieldCheck>(url`/schemas/${name}/fields/${fieldName}/check`, body),
   deleteField: (name: string, fieldName: string) =>
     api.delete<void>(`/schemas/${name}/fields/${fieldName}`),
   reorderFields: (name: string, order: string[]) =>

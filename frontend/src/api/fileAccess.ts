@@ -1,4 +1,4 @@
-import { api, ApiError } from './client'
+import { api, ApiError, url } from './client'
 import type { RecordQueryParams, SortEntry } from './query'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { FilesLayout } from './views'
@@ -403,17 +403,12 @@ export const fileAccessApi = {
 
   /** How far the request tagged with this id has got. 404 until it has begun. */
   progress: (progressId: string) =>
-    api.get<FileProgress>(
-      `/file-access/progress/${encodeURIComponent(progressId)}`,
-    ),
+    api.get<FileProgress>(url`/file-access/progress/${progressId}`),
 
   /** Ask the request tagged with this id to stop (work done a chunk at a
    * time stops before its next chunk and keeps what it has done). */
   stopProgress: (progressId: string) =>
-    api.post<void>(
-      `/file-access/progress/${encodeURIComponent(progressId)}/cancel`,
-      {},
-    ),
+    api.post<void>(url`/file-access/progress/${progressId}/cancel`, {}),
 
   /** The plan with its first `limit` files, so a person can see the folder it
    * would make before making it. */

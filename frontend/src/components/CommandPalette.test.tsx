@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { CommandPalette } from './CommandPalette'
-import { pinsKey, readPins } from '../utils/pins'
+import { parseTargets, pinsKey } from '../utils/pins'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -141,7 +141,9 @@ describe('CommandPalette', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Pin Whale song' }),
     )
-    expect(readPins(localStorage).map((p) => p.label)).toEqual(['Whale song'])
+    expect(
+      parseTargets(localStorage.getItem(pinsKey())).map((p) => p.label),
+    ).toEqual(['Whale song'])
     expect(screen.getByTestId('where')).toHaveTextContent('/')
     expect(
       screen.getByRole('button', { name: 'Unpin Whale song' }),

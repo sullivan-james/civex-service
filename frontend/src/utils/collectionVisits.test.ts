@@ -1,52 +1,32 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
-  readVisits,
+  parseVisits,
   recordVisit,
   topCollections,
   visitsKey,
 } from './collectionVisits'
 
-function memoryStorage(initial?: string) {
-  let value = initial ?? null
-  return {
-    getItem: () => value,
-    setItem: (_k: string, v: string) => {
-      value = v
-    },
-    raw: () => value,
-  }
-}
-
 describe('collection visits', () => {
   it('counts visits and remembers when', () => {
-    const s = memoryStorage()
-    recordVisit(s, 'a', 10)
-    const visits = recordVisit(s, 'a', 20)
-    expect(visits).toEqual({ a: { count: 2, last: 20 } })
-    expect(readVisits(s)).toEqual(visits)
+    vi.useFakeTimers({ now: 10 })
+    recordVisit('a')
+    vi.setSystemTime(20)
+    recordVisit('a')
+    vi.useRealTimers()
+    expect(parseVisits(localStorage.getItem(visitsKey()))).toEqual({
+      a: { count: 2, last: 20 },
+    })
   })
 
   it('shrugs off a corrupt or hostile store', () => {
-    expect(readVisits(memoryStorage('not json'))).toEqual({})
-    expect(readVisits(memoryStorage('[1,2]'))).toEqual({})
+    expect(parseVisits('not json')).toEqual({})
+    expect(parseVisits('[1,2]')).toEqual({})
     expect(
-      readVisits(
-        memoryStorage(
-          JSON.stringify({ a: { count: 'x' }, b: { count: 1, last: 2 } }),
-        ),
+      parseVisits(
+        JSON.stringify({ a: { count: 'x' }, b: { count: 1, last: 2 } }),
       ),
     ).toEqual({ b: { count: 1, last: 2 } })
     expect(visitsKey()).toBe('civex.collectionVisits')
-  })
-
-  it('survives storage that refuses writes', () => {
-    const s = {
-      getItem: () => null,
-      setItem: () => {
-        throw new Error('quota')
-      },
-    }
-    expect(recordVisit(s, 'a', 1)).toEqual({ a: { count: 1, last: 1 } })
   })
 
   it('ranks by visits, then recency, then fills with the rest in order', () => {

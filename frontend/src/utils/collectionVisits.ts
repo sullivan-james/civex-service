@@ -6,6 +6,7 @@
  */
 
 import { projectKey } from './host'
+import { keep, kept } from './kept'
 
 export const visitsKey = () => projectKey('civex.collectionVisits')
 
@@ -17,11 +18,10 @@ export interface CollectionVisit {
 
 export type CollectionVisits = Record<string, CollectionVisit>
 
-type ReadableStorage = Pick<Storage, 'getItem' | 'setItem'>
-
-export function readVisits(storage: ReadableStorage): CollectionVisits {
+/** The stored visits, dropping anything malformed. */
+export function parseVisits(raw: string | null): CollectionVisits {
   try {
-    const parsed = JSON.parse(storage.getItem(visitsKey()) ?? '{}')
+    const parsed = JSON.parse(raw ?? '{}')
     if (!parsed || typeof parsed !== 'object') return {}
     const visits: CollectionVisits = {}
     for (const [name, v] of Object.entries(parsed)) {
@@ -35,21 +35,11 @@ export function readVisits(storage: ReadableStorage): CollectionVisits {
   }
 }
 
-/** Counts one more visit to `name`; storage being unavailable (private
- * mode, quota) just means nothing is remembered. */
-export function recordVisit(
-  storage: ReadableStorage,
-  name: string,
-  now: number = Date.now(),
-): CollectionVisits {
-  const visits = readVisits(storage)
-  visits[name] = { count: (visits[name]?.count ?? 0) + 1, last: now }
-  try {
-    storage.setItem(visitsKey(), JSON.stringify(visits))
-  } catch {
-    /* not remembering is fine */
-  }
-  return visits
+/** Counts one more visit to `name`, for the nav's "most used" list. */
+export function recordVisit(name: string): void {
+  const visits = parseVisits(kept(visitsKey()))
+  visits[name] = { count: (visits[name]?.count ?? 0) + 1, last: Date.now() }
+  keep(visitsKey(), JSON.stringify(visits))
 }
 
 /** Up to `limit` of `names`, most-visited first (ties: most recent first).

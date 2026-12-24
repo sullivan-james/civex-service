@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 import { putToCivex, type UploadInfo } from './put'
 import { progressHeaders } from './fileAccess'
 import type { Field } from './schemas'
@@ -480,23 +480,17 @@ export const recordsApi = {
         : `/records/counts${recordQueryString(params)}`,
     ),
 
-  get: (id: string) =>
-    api.get<CivexRecord>(`/records/${encodeURIComponent(id)}`),
-  sync: (id: string) =>
-    api.get<RecordSync>(`/records/${encodeURIComponent(id)}/sync`),
+  get: (id: string) => api.get<CivexRecord>(url`/records/${id}`),
+  sync: (id: string) => api.get<RecordSync>(url`/records/${id}/sync`),
 
   /** What references this record, counted per collection/schema/field. */
   referrers: (id: string) =>
-    api.get<ReferrerGroup[]>(`/records/${encodeURIComponent(id)}/referrers`),
+    api.get<ReferrerGroup[]>(url`/records/${id}/referrers`),
 
   create: (
     datasetName: string,
     body: { schema_name: string; data: object; parent_record_id?: string },
-  ) =>
-    api.post<CivexRecord>(
-      `/collections/${encodeURIComponent(datasetName)}/records`,
-      body,
-    ),
+  ) => api.post<CivexRecord>(url`/collections/${datasetName}/records`, body),
 
   /** A record and the files chosen for it, created as one request: the
    * record is made only if every file could be stored and the record passes
@@ -510,7 +504,7 @@ export const recordsApi = {
     form.append('record', JSON.stringify(body))
     for (const { field, file } of files) form.append(field, file, file.name)
     return api.upload<CivexRecord>(
-      `/collections/${encodeURIComponent(datasetName)}/records/with-files`,
+      url`/collections/${datasetName}/records/with-files`,
       form,
     )
   },
@@ -523,7 +517,7 @@ export const recordsApi = {
     id: string,
     body: { data: Record<string, unknown>; base: Record<string, unknown> },
   ) =>
-    api.patch<CivexRecord>(`/records/${encodeURIComponent(id)}`, {
+    api.patch<CivexRecord>(url`/records/${id}`, {
       ...body,
       merge: true,
     }),
@@ -553,17 +547,14 @@ export const recordsApi = {
   /** A file already stored (sent straight to storage) into a record's file
    * field, and the record saved, as `attachFile` does with the bytes. */
   attachStored: (id: string, field: string, sha256: string, filename: string) =>
-    api.post<CivexRecord>(
-      `/records/${encodeURIComponent(id)}/files/${encodeURIComponent(field)}/stored`,
-      { sha256, filename },
-    ),
+    api.post<CivexRecord>(url`/records/${id}/files/${field}/stored`, {
+      sha256,
+      filename,
+    }),
 
   /** Tag the request with a progress id to follow it (as every one below). */
   delete: (id: string, progressId?: string) =>
-    api.delete<void>(
-      `/records/${encodeURIComponent(id)}`,
-      progressHeaders(progressId),
-    ),
+    api.delete<void>(url`/records/${id}`, progressHeaders(progressId)),
 
   deleteMany: (ids: string[], progressId?: string) =>
     api.post<DeleteManyResult>(
@@ -632,7 +623,7 @@ export const recordsApi = {
 
   /** The same summary as a table file (a last row of totals). */
   summaryFile: (body: SummaryRequest, format: string) =>
-    api.file(`/records/summary?format=${encodeURIComponent(format)}`, {
+    api.file(url`/records/summary?format=${format}`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -675,7 +666,7 @@ export const recordsApi = {
 
   restore: (id: string, progressId?: string) =>
     api.post<CivexRecord>(
-      `/records/${encodeURIComponent(id)}/restore`,
+      url`/records/${id}/restore`,
       {},
       progressHeaders(progressId),
     ),
@@ -687,7 +678,7 @@ export const recordsApi = {
   /** Bring back the deleted records a live record sits under, each by itself. */
   restoreAbove: (id: string, progressId?: string) =>
     api.post<CivexRecord[]>(
-      `/records/${encodeURIComponent(id)}/restore-above`,
+      url`/records/${id}/restore-above`,
       {},
       progressHeaders(progressId),
     ),
@@ -706,12 +697,12 @@ export const recordsApi = {
   purge: (id: string, progressId?: string) =>
     api.delete<
       { stopped: true; purged: number; problem?: string | null } | undefined
-    >(`/records/${encodeURIComponent(id)}/purge`, progressHeaders(progressId)),
+    >(url`/records/${id}/purge`, progressHeaders(progressId)),
 
   /** What a permanent delete would take (the record and those deleted with
    * it), and which releases keep files of theirs, so the files stay. */
   purgePlan: (id: string) =>
     api.get<{ records: number; kept_by_releases: Record<string, number> }>(
-      `/records/${encodeURIComponent(id)}/purge-plan`,
+      url`/records/${id}/purge-plan`,
     ),
 }

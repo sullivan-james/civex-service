@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { PinnedNav } from './PinnedNav'
-import { pinsKey, readPins } from '../utils/pins'
+import { parseTargets, pinsKey } from '../utils/pins'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -71,7 +71,7 @@ describe('PinnedNav', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Unpin Missing table' }),
     )
-    expect(readPins(localStorage)).toEqual([])
+    expect(parseTargets(localStorage.getItem(pinsKey()))).toEqual([])
     expect(screen.queryByText('Missing table')).toBeNull()
   })
 })

@@ -1,4 +1,4 @@
-import { api, respond } from './client'
+import { api, respond, url } from './client'
 import { readEvents } from '../lib/sse'
 
 export interface AiConfig {
@@ -115,7 +115,7 @@ export const aiApi = {
     baseUrl: string = 'http://localhost:11434/v1',
   ): Promise<OllamaModel[]> => {
     const { models } = await api.get<{ models: OllamaModel[] }>(
-      `/ai/ollama/models?base_url=${encodeURIComponent(baseUrl)}`,
+      url`/ai/ollama/models?base_url=${baseUrl}`,
     )
     return models
   },

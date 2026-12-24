@@ -1,6 +1,6 @@
 import type { AuditChange } from './audit'
 import type { Citation } from './citation'
-import { api } from './client'
+import { api, url } from './client'
 import {
   progressHeaders,
   type FileExportResult,
@@ -230,7 +230,7 @@ export interface ComparedRecord {
   live: boolean
 }
 
-const at = (name: string) => `/releases/${encodeURIComponent(name)}`
+const at = (name: string) => url`/releases/${name}`
 
 export const releasesApi = {
   list: () => api.get<Release[]>('/releases'),

@@ -134,6 +134,18 @@ export const NOT_THE_API =
   "The server didn't understand this request: it may be running an older " +
   'version of civex than this page. Restart civex, then reload the page.'
 
+/** A path with what is put in it escaped (a list as folders: `a/b`). */
+export function url(
+  text: TemplateStringsArray,
+  ...parts: (string | number | string[])[]
+): string {
+  const escaped = (part: string | number | string[]) =>
+    Array.isArray(part)
+      ? part.map(encodeURIComponent).join('/')
+      : encodeURIComponent(part)
+  return text.reduce((out, t, i) => out + escaped(parts[i - 1]) + t)
+}
+
 export const api = {
   get: <T>(path: string, headers?: Record<string, string>) =>
     request<T>(path, headers ? { headers } : undefined),

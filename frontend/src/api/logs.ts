@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 import { apiUrl } from '../utils/host'
 
 /** A log civex keeps on this computer (`GET /logs`). */
@@ -41,11 +41,10 @@ export const logsApi = {
     if (q) p.set('q', q)
     return api.get<LogRead>(`/logs/${encodeURIComponent(id)}?${p}`)
   },
-  downloadUrl: (id: string) =>
-    apiUrl(`/logs/${encodeURIComponent(id)}/download`),
+  downloadUrl: (id: string) => apiUrl(url`/logs/${id}/download`),
   /** Show the log's folder in the file manager (from this computer only). */
   open: (id: string) =>
-    api.post<{ opened: boolean }>(`/logs/${encodeURIComponent(id)}/open`, {}),
+    api.post<{ opened: boolean }>(url`/logs/${id}/open`, {}),
 }
 
 /** The Logs page, at one log (and filter): where every "see the log" goes. */

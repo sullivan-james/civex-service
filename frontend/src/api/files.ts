@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 import { putToCivex, type UploadInfo } from './put'
 
 /** Where a file is stored, stamped on file values in record responses. */
@@ -153,7 +153,7 @@ export const filesApi = {
       JSON.stringify(files.map((f) => ({ name: f.name, size: f.size }))) + '\n',
     )
     return putToCivex(
-      `/files/batch${collectionId ? `?collection=${encodeURIComponent(collectionId)}` : ''}`,
+      `/files/batch${collectionId ? url`?collection=${collectionId}` : ''}`,
       new Blob([list, ...files]),
       files.reduce((n, f) => n + f.size, 0),
       onProgress,

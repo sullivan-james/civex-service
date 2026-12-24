@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { updatesApi } from '../api/updates'
+import { keep, kept, onKept } from '../utils/kept'
 import { useAction } from './useAction'
 
 /** Per-browser conveniences about updates, in localStorage: whether to look
@@ -13,37 +14,11 @@ const KEYS = {
 } as const
 type Key = keyof typeof KEYS
 
-const CHANGE_EVENT = 'civex-update-prefs'
-
-function read(key: Key): string | null {
-  try {
-    return localStorage.getItem(KEYS[key])
-  } catch {
-    return null
-  }
-}
-
-export function writeUpdatePref(key: Key, value: string | null) {
-  try {
-    if (value === null) localStorage.removeItem(KEYS[key])
-    else localStorage.setItem(KEYS[key], value)
-  } catch {
-    // Private window or blocked storage: the choice lasts this page only.
-  }
-  window.dispatchEvent(new Event(CHANGE_EVENT))
-}
-
-function subscribe(onChange: () => void) {
-  window.addEventListener(CHANGE_EVENT, onChange)
-  window.addEventListener('storage', onChange)
-  return () => {
-    window.removeEventListener(CHANGE_EVENT, onChange)
-    window.removeEventListener('storage', onChange)
-  }
-}
+export const writeUpdatePref = (key: Key, value: string | null) =>
+  keep(KEYS[key], value)
 
 export function useUpdatePref(key: Key): string | null {
-  return useSyncExternalStore(subscribe, () => read(key))
+  return useSyncExternalStore(onKept, () => kept(KEYS[key]))
 }
 
 export function usePreReleases(): [boolean, (on: boolean) => void] {

@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 
 export interface VolumeStats {
   /** The volume's permanent key: what everything else refers to it by. */
@@ -156,7 +156,7 @@ export const storeApi = {
   createFolder: (parent: string, name: string) =>
     api.post<{ path: string }>('/store/browse/folder', { parent, name }),
   inspectPath: (path: string) =>
-    api.get<PathInspection>(`/store/inspect?path=${encodeURIComponent(path)}`),
+    api.get<PathInspection>(url`/store/inspect?path=${path}`),
   updateVolume: (
     name: string,
     body: {

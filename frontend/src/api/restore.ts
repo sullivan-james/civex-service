@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, url } from './client'
 import { progressHeaders } from './fileAccess'
 
 export type RestoreKind = 'record' | 'collection' | 'schema' | 'field'
@@ -76,8 +76,7 @@ const PATHS: Record<Exclude<RestoreKind, 'field'>, string> = {
 }
 
 function pathOf({ kind, ref, schema }: RestoreTarget): string {
-  if (kind === 'field')
-    return `/schemas/${encodeURIComponent(schema ?? '')}/fields/${encodeURIComponent(ref)}`
+  if (kind === 'field') return url`/schemas/${schema ?? ''}/fields/${ref}`
   return `${PATHS[kind]}/${encodeURIComponent(ref)}`
 }
 
