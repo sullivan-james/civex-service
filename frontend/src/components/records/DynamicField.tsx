@@ -1,18 +1,14 @@
 import { useState } from 'react'
-import { useUploadCollection } from '../../hooks/uploadCollection'
-import { useFileUploads } from '../../hooks/useFileUploads'
 import type { Field } from '../../api/schemas'
 import { utcToZonedLocal, datetimeInputToWire } from '../../utils/dates'
 import { useFieldTimeZone } from './timeZoneContext'
 import { precisionHelp } from '../../utils/partialDates'
-import { formatBytes, toInputProps } from '../../utils/restrictions'
+import { toInputProps } from '../../utils/restrictions'
 import {
   Button,
   Checkbox,
   DateInput,
   DateTimeInput,
-  FileDropZone,
-  IconButton,
   InfoTip,
   Input,
   Select,
@@ -36,16 +32,12 @@ import {
 import { LocatorMap } from '../ui/LocatorMap'
 import { GeoEditorModal } from '../geo/GeoEditorModal'
 import { useMapSettings } from '../../hooks/useMapSettings'
-import { Paperclip, X } from '../ui/icons'
 import {
   RecordSearchPicker,
   MultiRecordSearchPicker,
 } from './RecordSearchPicker'
 
 import type { FileRef } from '../../api/files'
-import { FileLink, FileLocationChip } from './FileLocation'
-import { acceptProblem } from '../../utils/fileChecks'
-import { fileListOf } from '../../utils/recordValues'
 
 export type { FileRef }
 
@@ -59,188 +51,6 @@ interface Props {
   /** Overrides the default "Required"/"Optional" hint on text and number
    * inputs, for callers (a filter) where neither word makes sense. */
   placeholder?: string
-}
-
-function validateFileSize(
-  file: File,
-  maxSize: number | undefined,
-): string | null {
-  if (maxSize !== undefined && file.size > maxSize) {
-    return `File too large (${(file.size / 1024).toFixed(0)} KB) — max ${formatBytes(maxSize)}`
-  }
-  return null
-}
-
-function FileField({
-  field,
-  value,
-  onChange,
-  id,
-  'aria-describedby': ariaDescribedby,
-  'aria-invalid': ariaInvalid,
-}: Props) {
-  const [error, setError] = useState<string | null>(null)
-  const collectionId = useUploadCollection()
-  const { uploading, run } = useFileUploads(collectionId)
-  const ref = value as FileRef | null | undefined
-  const { accept, maxSize } = toInputProps(field)
-
-  async function handleFiles(files: File[]) {
-    const file = files[0]
-    if (!file) return
-    const problem =
-      validateFileSize(file, maxSize) ??
-      acceptProblem(file.name, file.type, accept)
-    if (problem) {
-      setError(problem)
-      return
-    }
-    setError(null)
-    try {
-      // Cancelling just stops: there is nothing to say about what you chose.
-      const { refs } = await run([file], (rest) => void handleFiles(rest))
-      if (refs[0]) onChange(refs[0])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't add the file")
-    }
-  }
-
-  return (
-    <div className="space-y-1">
-      {ref && (
-        <div className="flex items-center gap-2 text-xs text-fg-muted">
-          <span
-            className="inline-flex items-center gap-1"
-            title={
-              ref.resolved_filename && ref.resolved_filename !== ref.filename
-                ? `Original: ${ref.filename}`
-                : undefined
-            }
-          >
-            <Paperclip size={12} /> {ref.resolved_filename ?? ref.filename}
-          </span>
-          <span>({(ref.size / 1024).toFixed(1)} KB)</span>
-          <FileLink
-            file={ref}
-            className="text-accent hover:underline"
-            whenUnavailable={
-              <span className="text-fg-subtle">Unavailable</span>
-            }
-          >
-            Download
-          </FileLink>
-          <FileLocationChip file={ref} />
-        </div>
-      )}
-      <FileDropZone
-        id={id}
-        aria-describedby={ariaDescribedby}
-        aria-invalid={ariaInvalid}
-        required={field.required && !ref}
-        accept={accept}
-        disabled={uploading}
-        onFiles={(files) => void handleFiles(files)}
-      >
-        {ref ? (
-          <span>
-            Drop a file here or <span className="text-accent">browse</span> to
-            replace it
-          </span>
-        ) : undefined}
-      </FileDropZone>
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
-    </div>
-  )
-}
-
-function FileListField({
-  field,
-  value,
-  onChange,
-  id,
-  'aria-describedby': ariaDescribedby,
-  'aria-invalid': ariaInvalid,
-}: Props) {
-  const [error, setError] = useState<string | null>(null)
-  const collectionId = useUploadCollection()
-  const { uploading, run } = useFileUploads(collectionId)
-  const existing = fileListOf<FileRef>(value)
-  const { accept, maxSize } = toInputProps(field)
-
-  async function handleFiles(files: File[]) {
-    if (!files.length) return
-    for (const file of files) {
-      const problem =
-        validateFileSize(file, maxSize) ??
-        acceptProblem(file.name, file.type, accept)
-      if (problem) {
-        setError(`${file.name}: ${problem}`)
-        return
-      }
-    }
-    setError(null)
-    try {
-      // Files that finished are kept, whether the batch was cancelled or
-      // stopped on one that couldn't be added (`UploadStopped` offers the rest).
-      const { refs } = await run(files, (rest) => void handleFiles(rest))
-      if (refs.length) onChange([...existing, ...refs])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't add the file")
-    }
-  }
-
-  function remove(sha256: string) {
-    onChange(existing.filter((r) => r.sha256 !== sha256))
-  }
-
-  return (
-    <div className="space-y-2">
-      {existing.map((ref) => (
-        <div
-          key={ref.sha256}
-          className="flex items-center gap-2 text-xs text-fg-muted"
-        >
-          <span
-            className="truncate"
-            title={
-              ref.resolved_filename && ref.resolved_filename !== ref.filename
-                ? `Original: ${ref.filename}`
-                : undefined
-            }
-          >
-            {ref.resolved_filename ?? ref.filename} (
-            {(ref.size / 1024).toFixed(1)} KB)
-          </span>
-          <FileLocationChip file={ref} />
-          <IconButton
-            icon={X}
-            variant="danger"
-            onClick={() => remove(ref.sha256)}
-            aria-label={`Remove ${ref.filename}`}
-          />
-        </div>
-      ))}
-      <FileDropZone
-        id={id}
-        aria-describedby={ariaDescribedby}
-        aria-invalid={ariaInvalid}
-        required={field.required && existing.length === 0}
-        multiple
-        accept={accept}
-        disabled={uploading}
-        onFiles={(files) => void handleFiles(files)}
-      />
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
-    </div>
-  )
 }
 
 interface InputBase {
@@ -752,18 +562,6 @@ export function DynamicField({
       )
     }
 
-    case 'file':
-      return (
-        <FileField
-          field={field}
-          value={value}
-          onChange={onChange}
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-        />
-      )
-
     case 'reference': {
       const targetSchema = toInputProps(field).targetSchema ?? ''
       return (
@@ -781,18 +579,6 @@ export function DynamicField({
         />
       )
     }
-
-    case 'file_list':
-      return (
-        <FileListField
-          field={field}
-          value={value}
-          onChange={onChange}
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-        />
-      )
 
     default:
       return (

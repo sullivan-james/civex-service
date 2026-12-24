@@ -492,9 +492,6 @@ export const remoteApi = {
   cancelConnect: () => api.post<RemoteStatus>('/remote/connect/cancel', {}),
   disconnect: () => api.post<RemoteStatus>('/remote/disconnect', {}),
   syncNow: () => api.post<{ requested: boolean }>('/remote/sync', {}),
-  /** Stop warning about every missing file (the records keep citing them). */
-  ignoreMissingFiles: () =>
-    api.post<{ count: number }>('/remote/files/missing/ignore', {}),
   /** Upload the files the authority lacks now: files go apart from syncing. */
   /** A cancelled upload stays cancelled unless named (`sha256`) or
    * `cancelled` (every one) is asked for. */

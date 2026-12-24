@@ -3,7 +3,6 @@ import { apiUrl, applyHostHeaders, hostFetch } from '../utils/host'
 import { UploadConnectionError, type UploadInfo } from './files'
 import { filenameOf, progressHeaders } from './fileAccess'
 import type { Field } from './schemas'
-import { auditUrl, type AuditView, type PaginatedAuditLog } from './audit'
 import {
   recordQueryString,
   type PageParams,
@@ -723,11 +722,6 @@ export const recordsApi = {
     return api.get<CivexRecord[]>(`/records/search?${qs}`)
   },
 
-  listDeleted: (datasetName?: string) => {
-    const qs = datasetName ? `?dataset=${encodeURIComponent(datasetName)}` : ''
-    return api.get<CivexRecord[]>(`/records/deleted${qs}`)
-  },
-
   restore: (id: string, progressId?: string) =>
     api.post<CivexRecord>(
       `/records/${encodeURIComponent(id)}/restore`,
@@ -768,10 +762,5 @@ export const recordsApi = {
   purgePlan: (id: string) =>
     api.get<{ records: number; kept_by_releases: Record<string, number> }>(
       `/records/${encodeURIComponent(id)}/purge-plan`,
-    ),
-
-  audit: (id: string, offset = 0, limit = 50, view?: AuditView) =>
-    api.get<PaginatedAuditLog>(
-      auditUrl(`/records/${encodeURIComponent(id)}`, offset, limit, view),
     ),
 }

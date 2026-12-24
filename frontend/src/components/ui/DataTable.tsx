@@ -1,9 +1,4 @@
-import {
-  useId,
-  type ComponentPropsWithRef,
-  type MouseEvent,
-  type ReactNode,
-} from 'react'
+import { useId, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { ChevronUp, ChevronDown } from './icons'
 import { Checkbox } from './Checkbox'
@@ -96,14 +91,6 @@ const thBase =
   'sticky top-0 z-10 bg-canvas-subtle border-b border-border p-0 text-xs font-medium text-fg-muted'
 const thPad = 'px-4 py-3'
 const INTERACTIVE = 'a, button, input, select, textarea, label, [role="button"]'
-
-/** A body cell with the table's standard padding, for `rawCell` columns. */
-export function DataTableCell({
-  className = '',
-  ...rest
-}: ComponentPropsWithRef<'td'>) {
-  return <td className={`px-4 py-3 text-fg ${className}`} {...rest} />
-}
 
 /** The one table. Header, sorting, selection, whole-row click targets,
  * loading / empty / error states, and an always-visible actions column. */

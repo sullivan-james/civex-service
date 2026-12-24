@@ -6,7 +6,6 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter as Router, Route, Routes } from 'react-router'
 import HostedRunsPage from './HostedRunsPage'
 import RunPage from './RunPage'
-import { countsText } from './hostedRuns'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -203,17 +202,6 @@ describe('HostedRunsPage', () => {
     const done = fetchMock.mock.calls.length
     await act(() => vi.advanceTimersByTimeAsync(30000))
     expect(fetchMock.mock.calls.length).toBe(done)
-  })
-})
-
-describe('countsText', () => {
-  it('says what a run was on and changed', () => {
-    expect(countsText({ records: 1, changed: 0 })).toBe('1 record, 0 changed')
-    expect(countsText({ records: 50, changed: 3 })).toBe(
-      '50 records, 3 changed',
-    )
-    expect(countsText({ runs: 2 })).toBe('2 runs')
-    expect(countsText(undefined)).toBe('')
   })
 })
 

@@ -236,8 +236,6 @@ export const workflowsApi = {
       .then((r) => r.secrets),
   setSecret: (name: string, value: string) =>
     api.put<void>(`/workflows/secrets/${encodeURIComponent(name)}`, { value }),
-  deleteSecret: (name: string) =>
-    api.delete<void>(`/workflows/secrets/${encodeURIComponent(name)}`),
   /** The host's rules for it (who may run it, whose runs wait for approval). */
   rules: (stem: string) =>
     api.get<WorkflowRules>(`/workflows/${encodeURIComponent(stem)}/rules`),
@@ -257,11 +255,6 @@ export const workflowsApi = {
     api.post<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}/use`, {
       version,
     }),
-  /** Source typing a record of `schema`, for completion in step code. */
-  types: (schema: string, language: 'python' | 'typescript' = 'python') =>
-    api.get<{ language: string; source: string }>(
-      `/workflows/types/${encodeURIComponent(schema)}?language=${language}`,
-    ),
   list: () => api.get<Workflow[]>('/workflows'),
   /** Let a workflow the host stopped (after repeated failures) start again. */
   startAgain: (stem: string) =>
@@ -1156,12 +1149,6 @@ export const runsApi = {
 }
 
 export const jobsApi = {
-  /** What runs flagged about one record (`civex warn --record`), newest run
-   * first: for showing beside the record. */
-  warningsFor: (recordId: string, limit = 50) =>
-    api.get<RecordRunWarning[]>(
-      `/jobs/warnings?record_id=${encodeURIComponent(recordId)}&limit=${limit}`,
-    ),
   list: (
     status?: string,
     recordId?: string,
@@ -1194,7 +1181,6 @@ export const jobsApi = {
     const qs = p.toString()
     return api.get<{ total: number }>(`/jobs/count${qs ? `?${qs}` : ''}`)
   },
-  get: (id: string) => api.get<WorkflowJob>(`/jobs/${id}`),
   rerun: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/rerun`, {}),
   cancel: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/cancel`, {}),
   /** Repeat several runs in one request. */

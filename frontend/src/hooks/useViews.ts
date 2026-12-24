@@ -1,14 +1,8 @@
-import {
-  useQuery,
-  useMutation,
-  useQueryClient,
-  keepPreviousData,
-} from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   viewsApi,
   type CreateViewBody,
   type UpdateViewBody,
-  type PreviewViewBody,
 } from '../api/views'
 import { useToast } from '../components/ui/ToastProvider'
 import { errorMessage } from '../lib/errors'
@@ -84,21 +78,5 @@ export function useDeleteView(schemaName: string) {
       toast.success(`View "${viewName}" deleted`)
     },
     onError: (err) => toast.error(errorMessage(err)),
-  })
-}
-
-/** Live preview for the current (possibly unsaved) column/filter/sort
- * selection. `keepPreviousData` avoids a loading flicker on every keystroke
- * while the caller debounces `request`. */
-export function useViewPreview(
-  schemaName: string,
-  request: PreviewViewBody,
-  enabled: boolean,
-) {
-  return useQuery({
-    queryKey: ['views', schemaName, 'preview', request],
-    queryFn: () => viewsApi.preview(schemaName, request),
-    enabled: enabled && !!schemaName,
-    placeholderData: keepPreviousData,
   })
 }

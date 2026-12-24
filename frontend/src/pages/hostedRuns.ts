@@ -37,20 +37,3 @@ export function fraction(run: RunRow): number | null {
   if (run.total == null || run.total <= 0 || run.done == null) return null
   return Math.min(1, run.done / run.total)
 }
-
-/** "1 record, 0 changed": what a run was on, and what it created or updated. */
-export function countsText(counts: Record<string, number> | undefined): string {
-  if (!counts) return ''
-  const plural = (n: number, word: string) =>
-    `${n} ${word}${n === 1 ? '' : 's'}`
-  const parts: string[] = []
-  if (counts.records !== undefined) parts.push(plural(counts.records, 'record'))
-  if (counts.changed !== undefined) parts.push(`${counts.changed} changed`)
-  if (
-    counts.records === undefined &&
-    counts.changed === undefined &&
-    counts.runs !== undefined
-  )
-    parts.push(plural(counts.runs, 'run'))
-  return parts.join(', ')
-}

@@ -242,7 +242,6 @@ export const schemasApi = {
     api.put<Schema>(`/schemas/${name}/charts`, { charts }),
   delete: (name: string, progressId?: string) =>
     api.delete<void>(`/schemas/${name}`, progressHeaders(progressId)),
-  listDeleted: () => api.get<Schema[]>('/schemas/deleted'),
   restore: (name: string) => api.post<Schema>(`/schemas/${name}/restore`, {}),
   purge: (name: string, progressId?: string) =>
     api.delete<void>(`/schemas/${name}/purge`, progressHeaders(progressId)),

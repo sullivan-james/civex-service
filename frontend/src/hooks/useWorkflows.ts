@@ -82,46 +82,6 @@ export function useSetWorkflowEnabled() {
   })
 }
 
-/** What the workflow on screen would do, tried on records and undone; asked
- * again whenever the YAML, the records or the files change, or `run` does
- * (pressing Try again). */
-export function useWorkflowPreview(
-  content: string,
-  recordIds: string[],
-  files: Record<string, File[]>,
-  enabled: boolean,
-  scripts: Record<string, string> = {},
-  onHost = false,
-  run = 0,
-) {
-  const fileKey = Object.entries(files).map(([k, list]) => [
-    k,
-    list.map((f) => `${f.name}:${f.size}:${f.lastModified}`),
-  ])
-  return useQuery({
-    queryKey: [
-      'workflow-preview',
-      content,
-      recordIds,
-      fileKey,
-      scripts,
-      onHost,
-      run,
-    ],
-    // Where a host runs the workflows the trial runs there and is polled; a
-    // newer ask (or leaving) stops the wait and the host's trial.
-    queryFn: ({ signal }) =>
-      onHost
-        ? workflowsApi.tryOnHost(content, recordIds, undefined, scripts, signal)
-        : workflowsApi.tryMany(content, recordIds, files, undefined, scripts),
-    enabled,
-    placeholderData: keepPreviousData,
-    retry: false,
-    staleTime: Infinity,
-    gcTime: 0,
-  })
-}
-
 export function useDeleteWorkflow() {
   const qc = useQueryClient()
   const toast = useToast()
@@ -287,20 +247,6 @@ export function useDrainJobs() {
   return useMutation({
     mutationFn: jobsApi.drain,
     onSuccess: () => refreshRuns(qc),
-  })
-}
-
-export function useJob(id: string) {
-  return useQuery({
-    queryKey: ['job', id],
-    queryFn: () => jobsApi.get(id),
-    enabled: !!id,
-    refetchInterval: (query) => {
-      const job = query.state.data as WorkflowJob | undefined
-      return job && (job.status === 'pending' || job.status === 'running')
-        ? livePoll(2000)
-        : false
-    },
   })
 }
 

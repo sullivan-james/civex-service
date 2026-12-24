@@ -235,15 +235,6 @@ const at = (name: string) => `/releases/${encodeURIComponent(name)}`
 
 export const releasesApi = {
   list: () => api.get<Release[]>('/releases'),
-  /** What a release of this scope and rules would hold; with `target` (or the
-   * limits) whether it fits and what to leave out if not. */
-  plan: (
-    body: ReleaseScopeBody & {
-      target?: string
-      max_bytes?: number
-      max_file_bytes?: number
-    },
-  ) => api.post<ReleasePlanResult>('/releases/plan', body),
   get: (name: string) => api.get<Release>(at(name)),
   correct: (name: string, body: ReleaseMetadata) =>
     api.patch<Release>(releaseWriteUrl(name), body),

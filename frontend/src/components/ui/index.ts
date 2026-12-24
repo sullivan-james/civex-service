@@ -3,7 +3,6 @@ export { IconButton } from './IconButton'
 export { Badge } from './Badge'
 export {
   DataTable,
-  DataTableCell,
   type DataTableSelection,
   type DataTableColumn,
   type DataTableSort,
@@ -66,7 +65,6 @@ export {
 export { type ControlSize } from './controlStyles'
 export {
   FormGrid,
-  FormSection,
   FormFooter,
   spanClassName,
   type FieldSpan,

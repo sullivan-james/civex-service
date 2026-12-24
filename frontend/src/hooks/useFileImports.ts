@@ -38,15 +38,6 @@ export function useImportRun(id: string) {
   })
 }
 
-export function useImportRuns(saved?: string) {
-  const offered = useCanImportFolders()
-  return useQuery({
-    queryKey: ['file-imports', 'runs', saved ?? ''],
-    queryFn: () => fileImportsApi.runs(saved),
-    enabled: offered,
-  })
-}
-
 /** The imports going on now, for the status bar: asked every few seconds
  * only where folders can be brought in. */
 export function useRunningImports() {

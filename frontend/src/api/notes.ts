@@ -1,5 +1,4 @@
 import { api } from './client'
-import type { RecordSelectionBody } from './records'
 
 /** A note left on a record, or a reply in a note's thread. */
 export interface Note {
@@ -26,9 +25,6 @@ export interface OpenNotes {
 }
 
 export const notesApi = {
-  openNotes: (body: RecordSelectionBody) =>
-    api.post<OpenNotes>('/records/open-notes', body),
-
   /** A record's threads, oldest first, each with its replies. */
   notes: (recordId: string) =>
     api.get<Note[]>(`/records/${encodeURIComponent(recordId)}/notes`),

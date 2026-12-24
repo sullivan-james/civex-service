@@ -84,22 +84,6 @@ export function useRecords(
   })
 }
 
-/** Whether *any* record of this schema exists, anywhere — not scoped to a
- * collection (schemas aren't dataset-scoped; the same schema's records can
- * live in different collections). Used for "is there a parent to pick from
- * yet" checks that need an answer before a collection is necessarily known
- * (e.g. the import wizard entered from a schema page). Mirrors
- * `RecordSearchPicker`'s own global `searchBySchema` call, just without a
- * search term and capped to 1 result. */
-export function useHasSchemaRecords(schemaName: string | null | undefined) {
-  const { data } = useQuery({
-    queryKey: ['records-exist', schemaName],
-    queryFn: () => recordsApi.searchBySchema(schemaName!, undefined, 1),
-    enabled: !!schemaName,
-  })
-  return (data?.length ?? 0) > 0
-}
-
 /** One page of records -- of a collection, or (no `datasetName`, a
  * `schemaName`) of a schema across every collection, or (`allKinds`, no
  * `schemaName`) of every kind. The same query either way, so the explorer
@@ -410,13 +394,6 @@ export function useDeleteRecord(datasetName: string) {
       refreshAfterFailure(qc)
       toast.error(errorMessage(err))
     },
-  })
-}
-
-export function useDeletedRecords(datasetName?: string) {
-  return useQuery({
-    queryKey: ['records-deleted', datasetName],
-    queryFn: () => recordsApi.listDeleted(datasetName),
   })
 }
 

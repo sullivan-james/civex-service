@@ -10,14 +10,6 @@ import type { FieldTypeDescriptor } from '../api/schemas'
 import type { FilterableField } from './hierarchy'
 import type { FilterTreeWire } from './filterTree'
 
-/** A comma-separated address value as a list (empty: none). */
-export function splitKeys(raw: string | null | undefined): string[] {
-  return (raw ?? '')
-    .split(',')
-    .map((k) => k.trim())
-    .filter(Boolean)
-}
-
 /** A field as a summary names it: its own name, or `kind.name` for a field
  * of a kind above the one listed. */
 export function fieldKey(f: FilterableField): string {

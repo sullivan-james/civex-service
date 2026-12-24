@@ -14,10 +14,6 @@ export const SLUG_RE = /^[a-z_][a-z0-9_]*$/
 
 export const MAX_NAME_LENGTH = 255
 
-export function isSlug(name: string): boolean {
-  return name.length > 0 && name.length <= MAX_NAME_LENGTH && SLUG_RE.test(name)
-}
-
 /** Best-effort machine key derived from a human label. */
 export function slugify(text: string): string {
   const asciiOnly = text

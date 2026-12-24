@@ -9,6 +9,4 @@ export interface Policy {
 export const legalApi = {
   getLicense: () => api.get<{ text: string }>('/legal/license'),
   listPolicies: () => api.get<Policy[]>('/legal/policies'),
-  getPolicy: (stem: string) =>
-    api.get<Policy>(`/legal/policies/${encodeURIComponent(stem)}`),
 }

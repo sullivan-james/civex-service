@@ -74,10 +74,4 @@ export const viewsApi = {
     api.delete<void>(
       `/schemas/${encodeURIComponent(schemaName)}/views/${encodeURIComponent(viewName)}`,
     ),
-
-  preview: (schemaName: string, body: PreviewViewBody) =>
-    api.post<ViewPreview>(
-      `/schemas/${encodeURIComponent(schemaName)}/views/preview`,
-      body,
-    ),
 }

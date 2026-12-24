@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { apiUrl, hostFetch } from '../utils/host'
 
@@ -76,20 +76,6 @@ function setConnected(value: boolean): void {
   if (connected === value) return
   connected = value
   for (const l of listeners) l()
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-/** Whether the page is being told of changes as they happen. */
-export function useLiveConnected(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => connected,
-    () => false,
-  )
 }
 
 /** How often to poll something: `fast` while the page is not told of changes,

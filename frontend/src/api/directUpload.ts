@@ -83,7 +83,6 @@ const keyOf = (file: File) => `${file.name}\n${file.size}\n${file.lastModified}`
 /** Set once storage refused the browser outright (it doesn't let this page
  * send to it): files then go through civex for the rest of the session. */
 let refusedHere = false
-export const directRefused = () => refusedHere
 /** Whether a file goes straight to storage (where the server offers it). */
 export const sendsDirect = (file: { size: number }) =>
   file.size >= DIRECT_MIN_BYTES && !refusedHere

@@ -265,13 +265,6 @@ export function useDeleteSchema() {
   })
 }
 
-export function useDeletedSchemas() {
-  return useQuery({
-    queryKey: ['schemas-deleted'],
-    queryFn: schemasApi.listDeleted,
-  })
-}
-
 export function usePurgeSchema() {
   const qc = useQueryClient()
   const toast = useToast()

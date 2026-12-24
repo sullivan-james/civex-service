@@ -33,11 +33,6 @@ export function isValidPartialDate(value: string): boolean {
   return day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
 }
 
-export function atLeast(value: string, least: Precision): boolean {
-  const kind = precisionOf(value)
-  return !!kind && PRECISIONS.indexOf(kind) >= PRECISIONS.indexOf(least)
-}
-
 /** What a `date` field with this least precision takes, in words. */
 export function precisionHelp(least: Precision): string {
   return {

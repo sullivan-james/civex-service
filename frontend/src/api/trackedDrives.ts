@@ -78,7 +78,6 @@ const base = '/tracked-drives'
 const one = (key: string) => `${base}/${encodeURIComponent(key)}`
 
 export const trackedDrivesApi = {
-  list: () => api.get<TrackedDrive[]>(base),
   get: (key: string) => api.get<TrackedDrive>(one(key)),
   files: (
     key: string,

@@ -64,13 +64,6 @@ export function useDeleteCollection() {
   })
 }
 
-export function useDeletedCollections() {
-  return useQuery({
-    queryKey: ['collections-deleted'],
-    queryFn: collectionsApi.listDeleted,
-  })
-}
-
 export function usePurgeCollection() {
   const qc = useQueryClient()
   const toast = useToast()
