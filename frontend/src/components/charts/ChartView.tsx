@@ -138,16 +138,11 @@ export function ChartView({
             label: f.name,
             onClick: () => download(f.id),
           }))}
-          trigger={({ open, toggle }) => (
-            <Button
-              size="sm"
-              aria-haspopup="menu"
-              aria-expanded={open}
-              onClick={toggle}
-            >
+          button={
+            <Button size="sm">
               <Download size={14} /> Download numbers
             </Button>
-          )}
+          }
         />
       )}
     </div>

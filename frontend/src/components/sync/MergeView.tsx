@@ -7,7 +7,6 @@ import {
   useResolveMany,
   useSyncConflicts,
 } from '../../hooks/useRemote'
-import { errorMessage } from '../../lib/errors'
 import { formatRecent } from '../../lib/utils'
 import {
   buildMerge,
@@ -45,24 +44,55 @@ function Headers({ left, right }: { left: string; right: string }) {
   )
 }
 
+const SIDE = {
+  left: 'border-accent-subtle-border bg-accent-subtle',
+  right: 'border-success-muted bg-success-subtle',
+}
+
+/** What one side has, with what the other lacks marked, and a way to take
+ * it. */
+function Side({
+  row,
+  side,
+  title,
+  children,
+}: {
+  row: MergeRow
+  side: 'left' | 'right'
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <div className={`min-w-0 space-y-2 rounded-md border p-2 ${SIDE[side]}`}>
+      <div className="md:hidden">
+        <Title>{title}</Title>
+      </div>
+      <div className="text-sm">
+        <DiffValue
+          value={row[side]}
+          other={row[side === 'left' ? 'right' : 'left']}
+          dtype={row.dtype}
+          side={side}
+        />
+      </div>
+      {children}
+    </div>
+  )
+}
+
 function Row({
   row,
   field,
-  value,
   leftTitle,
   rightTitle,
-  referenceLabels,
-  referenceCollections,
-  onSave,
+  edit,
 }: {
   row: MergeRow
   field: Field | undefined
-  value: unknown
   leftTitle: string
   rightTitle: string
-  referenceLabels?: Record<string, string | null> | null
-  referenceCollections?: Record<string, string> | null
-  onSave: (name: string, value: unknown | undefined, seen: unknown) => void
+  /** The field's value as the record has it now, edited in place. */
+  edit: (field: Field) => ReactNode
 }) {
   const resolve = useResolveConflict()
   const reopen = useReopenConflicts()
@@ -99,18 +129,7 @@ function Row({
         )}
       </div>
       <div className="grid gap-2 md:grid-cols-3">
-        <div className="min-w-0 space-y-2 rounded-md border border-accent-subtle-border bg-accent-subtle p-2">
-          <div className="md:hidden">
-            <Title>{leftTitle}</Title>
-          </div>
-          <div className="text-sm">
-            <DiffValue
-              value={row.left}
-              other={row.right}
-              dtype={row.dtype}
-              side="left"
-            />
-          </div>
+        <Side row={row} side="left" title={leftTitle}>
           {clash && open && (
             <Button
               size="sm"
@@ -120,7 +139,7 @@ function Row({
               Accept theirs
             </Button>
           )}
-        </div>
+        </Side>
 
         <div className="min-w-0 space-y-1 rounded-md border border-border bg-canvas-subtle p-2">
           <div className="md:hidden">
@@ -128,13 +147,7 @@ function Row({
           </div>
           <div className="text-sm">
             {field ? (
-              <EditableValue
-                field={field}
-                value={value}
-                referenceLabels={referenceLabels}
-                referenceCollections={referenceCollections}
-                onSave={(v, seen) => onSave(field.name, v, seen)}
-              />
+              edit(field)
             ) : (
               <span className="text-fg-muted">
                 That field has been removed, so there is nothing to edit.
@@ -148,18 +161,7 @@ function Row({
           )}
         </div>
 
-        <div className="min-w-0 space-y-2 rounded-md border border-success-muted bg-success-subtle p-2">
-          <div className="md:hidden">
-            <Title>{rightTitle}</Title>
-          </div>
-          <div className="text-sm">
-            <DiffValue
-              value={row.right}
-              other={row.left}
-              dtype={row.dtype}
-              side="right"
-            />
-          </div>
+        <Side row={row} side="right" title={rightTitle}>
           {clash && open && c.takes.includes('mine') && (
             <Button
               size="sm"
@@ -172,7 +174,7 @@ function Row({
               {c.stale ? 'Accept yours anyway' : 'Accept yours'}
             </Button>
           )}
-        </div>
+        </Side>
       </div>
       {clash && open && c.stale && (
         <p role="status" className="px-1 text-xs text-attention">
@@ -191,17 +193,12 @@ function Row({
 function RefusedFix({
   conflict: c,
   fields,
-  data,
-  referenceLabels,
-  referenceCollections,
-  onSave,
+  edit,
 }: {
   conflict: SyncConflict
   fields: Field[]
-  data: Record<string, unknown>
-  referenceLabels?: Record<string, string | null> | null
-  referenceCollections?: Record<string, string> | null
-  onSave: (name: string, value: unknown | undefined, seen: unknown) => void
+  /** The field's value as the record has it now, edited in place. */
+  edit: (field: Field) => ReactNode
 }) {
   const resolve = useResolveConflict()
   const open = c.status === 'open'
@@ -244,15 +241,7 @@ function RefusedFix({
                     </div>
                   )}
                 </div>
-                <div className="text-sm">
-                  <EditableValue
-                    field={f}
-                    value={data[f.name]}
-                    referenceLabels={referenceLabels}
-                    referenceCollections={referenceCollections}
-                    onSave={(v, seen) => onSave(f.name, v, seen)}
-                  />
-                </div>
+                <div className="text-sm">{edit(f)}</div>
               </div>
             )
           })}
@@ -372,11 +361,7 @@ function ClashBulk({ recordId, open }: { recordId: string; open: number }) {
           {bulk.data.failed.length} stay open: {bulk.data.failed[0].message}
         </span>
       )}
-      {bulk.error && (
-        <span role="alert" className="text-xs text-danger">
-          {errorMessage(bulk.error)}
-        </span>
-      )}
+      <Problem of={bulk.error} className="text-xs" />
     </div>
   )
 }
@@ -438,6 +423,15 @@ export function MergeView({
       />
     )
 
+  const edit = (field: Field) => (
+    <EditableValue
+      field={field}
+      value={data[field.name]}
+      referenceLabels={referenceLabels}
+      referenceCollections={referenceCollections}
+      onSave={(v, seen) => onSave(field.name, v, seen)}
+    />
+  )
   const section = (s: MergeSection, i: number) => {
     const attempt = s.kind === 'attempt'
     if (
@@ -451,14 +445,7 @@ export function MergeView({
           aria-label="Refused by the server"
           className="space-y-2"
         >
-          <RefusedFix
-            conflict={s.conflict}
-            fields={fields}
-            data={data}
-            referenceLabels={referenceLabels}
-            referenceCollections={referenceCollections}
-            onSave={onSave}
-          />
+          <RefusedFix conflict={s.conflict} fields={fields} edit={edit} />
           {i < merge.sections.length - 1 && <hr className="border-border" />}
         </section>
       )
@@ -494,12 +481,9 @@ export function MergeView({
               key={row.key}
               row={row}
               field={field}
-              value={field ? data[field.name] : undefined}
               leftTitle={left}
               rightTitle={right}
-              referenceLabels={referenceLabels}
-              referenceCollections={referenceCollections}
-              onSave={onSave}
+              edit={edit}
             />
           )
         })}

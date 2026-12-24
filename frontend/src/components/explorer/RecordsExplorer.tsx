@@ -643,17 +643,11 @@ export function RecordsExplorer({
     (mayWrite ? (
       <Menu
         items={newItems}
-        trigger={({ open, toggle }) => (
-          <Button
-            variant="primary"
-            size="sm"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onClick={toggle}
-          >
+        button={
+          <Button variant="primary" size="sm">
             <Plus size={14} /> New <ChevronDown size={14} />
           </Button>
-        )}
+        }
       />
     ) : (
       <Button variant="primary" size="sm" disabled title={why('write_records')}>

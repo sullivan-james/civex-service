@@ -684,19 +684,17 @@ export function SampleBar({
         <span className="text-fg-muted">Test on:</span>
         <Menu
           items={items}
-          trigger={({ open, toggle }) => (
+          button={
             <Button
               size="sm"
               variant="ghost"
-              aria-expanded={open}
-              aria-haspopup="menu"
+
               aria-label="Sample record"
-              onClick={toggle}
             >
               <b className="font-semibold">{name ?? `No ${s.kind} yet`}</b>
               <ChevronDown size={14} aria-hidden />
             </Button>
-          )}
+          }
         />
         {s.asks.map((a) => {
           const n = s.files[a.name]?.length ?? 0

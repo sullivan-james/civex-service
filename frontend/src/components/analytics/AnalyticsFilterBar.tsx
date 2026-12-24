@@ -28,42 +28,25 @@ const BUCKET_OPTIONS: AnalyticsFilterOption[] = [
   { value: 'month', label: 'Month' },
 ]
 
+type Dimension = (typeof DIMENSIONS)[number][1]
+
+const DIMENSIONS = [
+  ['Dataset', 'dataset'],
+  ['Schema', 'schema'],
+  ['Workflow', 'workflowId'],
+  ['Plugin', 'pluginId'],
+  ['Status', 'status'],
+  ['Trigger', 'trigger'],
+  ['Entity type', 'entityType'],
+  ['Action', 'action'],
+] as const satisfies [string, keyof AnalyticsFiltersState][]
+
 export interface AnalyticsFilterBarProps {
   filters: AnalyticsFiltersState
   onChange: (patch: Partial<AnalyticsFiltersState>) => void
   onReset?: () => void
-  datasetOptions?: AnalyticsFilterOption[]
-  schemaOptions?: AnalyticsFilterOption[]
-  workflowOptions?: AnalyticsFilterOption[]
-  pluginOptions?: AnalyticsFilterOption[]
-  statusOptions?: AnalyticsFilterOption[]
-  triggerOptions?: AnalyticsFilterOption[]
-  entityTypeOptions?: AnalyticsFilterOption[]
-  actionOptions?: AnalyticsFilterOption[]
-}
-
-function DimensionSelect({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string
-  value: string | null
-  options: AnalyticsFilterOption[]
-  onChange: (value: string | null) => void
-}) {
-  return (
-    <SelectField
-      label={label}
-      span={4}
-      value={value ?? ''}
-      onValue={(v) => onChange(v || null)}
-    >
-      <option value="">All</option>
-      <Options of={options} />
-    </SelectField>
-  )
+  /** What each dimension can be narrowed to. */
+  options: Partial<Record<Dimension, AnalyticsFilterOption[]>>
 }
 
 /** Presentational, page-agnostic filter bar for the analytics dashboard --
@@ -77,14 +60,7 @@ export function AnalyticsFilterBar({
   filters,
   onChange,
   onReset,
-  datasetOptions = [],
-  schemaOptions = [],
-  workflowOptions = [],
-  pluginOptions = [],
-  statusOptions = [],
-  triggerOptions = [],
-  entityTypeOptions = [],
-  actionOptions = [],
+  options,
 }: AnalyticsFilterBarProps) {
   return (
     <FormGrid className="p-4 border border-border rounded-md bg-canvas-subtle">
@@ -115,54 +91,18 @@ export function AnalyticsFilterBar({
         <Options of={BUCKET_OPTIONS} />
       </SelectField>
 
-      <DimensionSelect
-        label="Dataset"
-        value={filters.dataset}
-        options={datasetOptions}
-        onChange={(dataset) => onChange({ dataset })}
-      />
-      <DimensionSelect
-        label="Schema"
-        value={filters.schema}
-        options={schemaOptions}
-        onChange={(schema) => onChange({ schema })}
-      />
-      <DimensionSelect
-        label="Workflow"
-        value={filters.workflowId}
-        options={workflowOptions}
-        onChange={(workflowId) => onChange({ workflowId })}
-      />
-      <DimensionSelect
-        label="Plugin"
-        value={filters.pluginId}
-        options={pluginOptions}
-        onChange={(pluginId) => onChange({ pluginId })}
-      />
-      <DimensionSelect
-        label="Status"
-        value={filters.status}
-        options={statusOptions}
-        onChange={(status) => onChange({ status })}
-      />
-      <DimensionSelect
-        label="Trigger"
-        value={filters.trigger}
-        options={triggerOptions}
-        onChange={(trigger) => onChange({ trigger })}
-      />
-      <DimensionSelect
-        label="Entity type"
-        value={filters.entityType}
-        options={entityTypeOptions}
-        onChange={(entityType) => onChange({ entityType })}
-      />
-      <DimensionSelect
-        label="Action"
-        value={filters.action}
-        options={actionOptions}
-        onChange={(action) => onChange({ action })}
-      />
+      {DIMENSIONS.map(([label, dimension]) => (
+        <SelectField
+          key={dimension}
+          label={label}
+          span={4}
+          value={filters[dimension] ?? ''}
+          onValue={(v) => onChange({ [dimension]: v || null })}
+        >
+          <option value="">All</option>
+          <Options of={options[dimension] ?? []} />
+        </SelectField>
+      ))}
 
       {onReset && (
         <FormFooter>

@@ -475,15 +475,12 @@ export function PipelineView({
                     {(onMove || onRename || onRemove) && (
                       <Menu
                         items={moveItems(i)}
-                        trigger={({ open, toggle }) => (
+                        button={
                           <IconButton
                             icon={MoreVertical}
                             aria-label={`More for step ${i + 1}`}
-                            aria-expanded={open}
-                            aria-haspopup="menu"
-                            onClick={toggle}
                           />
-                        )}
+                        }
                       />
                     )}
                   </span>

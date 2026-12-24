@@ -84,11 +84,10 @@ export default function ReleasePage() {
   const { data: release, isLoading, error } = useRelease(name)
   const [tab, setTab, tabHref] = useTabParam(TABS, 'overview')
   const { can, why } = usePermissions()
-  const [editing, setEditing] = useState(false)
-  const [withdrawing, setWithdrawing] = useState(false)
-  const [yanking, setYanking] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [moving, setMoving] = useState(false)
+  const [open, setOpen] = useState<
+    'edit' | 'withdraw' | 'yank' | 'save' | 'move' | null
+  >(null)
+  const close = () => setOpen(null)
   const features = useFeatures()
   const hosted = useHostedFiles()
   const flow = useFlow()
@@ -112,14 +111,14 @@ export default function ReleasePage() {
                 : [
                     {
                       label: 'Copy to another project…',
-                      onClick: () => setSaving(true),
+                      onClick: () => setOpen('save'),
                     },
                     ...(hosted
                       ? []
                       : [
                           {
                             label: 'Change storage drive…',
-                            onClick: () => setMoving(true),
+                            onClick: () => setOpen('move'),
                             disabled: !features.has('volumes'),
                           },
                         ]),
@@ -128,18 +127,18 @@ export default function ReleasePage() {
                 label: allowed
                   ? 'Edit details…'
                   : `Edit details (${why('release')})`,
-                onClick: () => setEditing(true),
+                onClick: () => setOpen('edit'),
                 disabled: !allowed || yanked,
               },
               {
                 label: 'Withdraw…',
-                onClick: () => setWithdrawing(true),
+                onClick: () => setOpen('withdraw'),
                 variant: 'danger',
                 disabled: !allowed || !!release.withdrawn_at,
               },
               {
                 label: 'Yank…',
-                onClick: () => setYanking(true),
+                onClick: () => setOpen('yank'),
                 variant: 'danger',
                 disabled: !allowed || yanked,
               },
@@ -190,37 +189,28 @@ export default function ReleasePage() {
           <TabPanel id="changes" value={tab}>
             <Changes release={release} />
           </TabPanel>
-          {editing && (
-            <EditReleaseDialog
-              release={release}
-              onClose={() => setEditing(false)}
-            />
+          {open === 'edit' && (
+            <EditReleaseDialog release={release} onClose={close} />
           )}
-          {withdrawing && (
-            <WithdrawReleaseDialog
-              release={release}
-              onClose={() => setWithdrawing(false)}
-            />
+          {open === 'withdraw' && (
+            <WithdrawReleaseDialog release={release} onClose={close} />
           )}
-          {yanking && (
-            <YankReleaseDialog
-              release={release}
-              onClose={() => setYanking(false)}
-            />
+          {open === 'yank' && (
+            <YankReleaseDialog release={release} onClose={close} />
           )}
         </>
       )}
-      {moving && release && (
+      {open === 'move' && release && (
         <StorageDriveDialog
           release={release}
-          onClose={() => setMoving(false)}
+          onClose={close}
           onChosen={(volume) => {
-            setMoving(false)
+            close()
             void gatherRelease(flow, release.name, volume)
           }}
         />
       )}
-      {saving && release && (
+      {open === 'save' && release && (
         // Into a folder of this computer, where civex runs, or as a download.
         <SaveToDriveDialog
           title="Copy to another project"
@@ -231,7 +221,7 @@ export default function ReleasePage() {
             a.download = release.file_name
             a.click()
           }}
-          onClose={() => setSaving(false)}
+          onClose={close}
         />
       )}
     </Page>

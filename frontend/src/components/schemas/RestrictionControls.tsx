@@ -39,11 +39,7 @@ import {
 } from '../../utils/dates'
 import { ACCEPT_PRESETS, buildAccept, parseAccept } from '../../utils/accept'
 import { GEOMETRY_TYPES } from '../../utils/geo'
-import {
-  PRECISIONS,
-  isValidPartialDate,
-  type Precision,
-} from '../../utils/partialDates'
+import { PRECISIONS, isValidPartialDate } from '../../utils/partialDates'
 import { UNIT_GROUPS, canonicalUnit, dimensionOf } from '../../utils/units'
 import { displayLabel } from '../../utils/naming'
 import { FILENAME_FORMAT_TOKENS_HELP } from '../../utils/filenamePattern'
@@ -130,6 +126,38 @@ function Shell({
       {children}
       <Problem of={error} className="text-xs" />
     </fieldset>
+  )
+}
+
+/** One of a few: `unset` is the option for no rule, and `fallback` the one a
+ * field without the rule already has. */
+function PickOne({
+  desc,
+  rules,
+  set,
+  unset,
+  fallback = '',
+  className,
+  children,
+}: Pick<ControlProps, 'desc' | 'rules' | 'set'> & {
+  unset?: string
+  fallback?: string
+  className: string
+  children: ReactNode
+}) {
+  return (
+    <Shell label={desc.label} help={desc.help}>
+      <Select
+        size="sm"
+        value={textOf(rules, desc.key) || fallback}
+        aria-label={desc.label}
+        onValue={(v) => set(desc.key, v === fallback ? undefined : v)}
+        className={className}
+      >
+        {unset && <option value="">{unset}</option>}
+        {children}
+      </Select>
+    </Shell>
   )
 }
 
@@ -550,21 +578,16 @@ export function SchemaControl({
     value ? null : 'Pick the type of record this links to.',
   )
   return (
-    <Shell label={desc.label} help={desc.help}>
-      <Select
-        size="sm"
-        value={value}
-        aria-label={desc.label}
-        onValue={(v) => set(desc.key, v || undefined)}
-        className="max-w-xs"
-      >
-        <option value="">— choose a schema —</option>
-        <Options
-          of={ctx.schemas.filter((s) => s.name !== ctx.schemaName)}
-          by={(s) => [s.name, displayLabel(s.name, s.label)]}
-        />
-      </Select>
-    </Shell>
+    <PickOne
+      {...{ desc, rules, set }}
+      unset="— choose a schema —"
+      className="max-w-xs"
+    >
+      <Options
+        of={ctx.schemas.filter((s) => s.name !== ctx.schemaName)}
+        by={(s) => [s.name, displayLabel(s.name, s.label)]}
+      />
+    </PickOne>
   )
 }
 
@@ -740,20 +763,11 @@ export function UnitCodeControl({ desc, rules, set }: ControlProps) {
 }
 
 export function PrecisionControl({ desc, rules, set }: ControlProps) {
-  const value = (rules[desc.key] as Precision | undefined) ?? 'day'
   return (
-    <Shell label={desc.label} help={desc.help}>
-      <Select
-        size="sm"
-        value={value}
-        aria-label={desc.label}
-        // 'day' is what a field without the key already means.
-        onValue={(v) => set(desc.key, v === 'day' ? undefined : v)}
-        className="w-40"
-      >
-        <Options of={PRECISIONS} />
-      </Select>
-    </Shell>
+    // 'day' is what a field without the key already means.
+    <PickOne {...{ desc, rules, set }} fallback="day" className="w-40">
+      <Options of={PRECISIONS} />
+    </PickOne>
   )
 }
 
@@ -1006,20 +1020,14 @@ export function FormulaControl({
 
 /** What a formula gives; empty = worked out from the formula on save. */
 export function FormulaResultControl({ desc, rules, set }: ControlProps) {
-  const value = textOf(rules, desc.key)
   return (
-    <Shell label={desc.label} help={desc.help}>
-      <Select
-        size="sm"
-        value={value}
-        aria-label={desc.label}
-        onValue={(v) => set(desc.key, v || undefined)}
-        className="w-56"
-      >
-        <option value="">Worked out from the formula</option>
-        <Options of={FORMULA_RESULTS} />
-      </Select>
-    </Shell>
+    <PickOne
+      {...{ desc, rules, set }}
+      unset="Worked out from the formula"
+      className="w-56"
+    >
+      <Options of={FORMULA_RESULTS} />
+    </PickOne>
   )
 }
 

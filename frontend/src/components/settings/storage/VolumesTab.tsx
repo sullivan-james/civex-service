@@ -219,15 +219,12 @@ export function VolumesTab() {
           vol.kind === 'tracked' ? null : (
             <Menu
               items={menuItems(vol)}
-              trigger={({ open, toggle }) => (
+              button={
                 <IconButton
                   icon={MoreVertical}
                   aria-label={`Actions for ${driveName(vol)}`}
-                  aria-haspopup="menu"
-                  aria-expanded={open}
-                  onClick={toggle}
                 />
-              )}
+              }
             />
           )
         }

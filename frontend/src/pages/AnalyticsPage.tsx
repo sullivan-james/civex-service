@@ -85,6 +85,9 @@ const ACTION_OPTIONS = [
   { value: 'purge', label: 'Purge' },
 ]
 
+const byName = (things: { name: string }[] = []) =>
+  things.map(({ name }) => ({ value: name, label: name }))
+
 /** The built-in widgets by the key a card names (civex/domain/dashboard.py
  * `WIDGETS`): each draws itself over the page's filter bar. */
 const WIDGETS: Record<string, (f: AnalyticsFiltersState) => ReactNode> = {
@@ -249,26 +252,19 @@ export default function AnalyticsPage() {
           filters={filters}
           onChange={setFilters}
           onReset={resetFilters}
-          datasetOptions={(collections ?? []).map((c) => ({
-            value: c.name,
-            label: c.name,
-          }))}
-          schemaOptions={(schemas ?? []).map((s) => ({
-            value: s.name,
-            label: s.name,
-          }))}
-          workflowOptions={(workflows ?? []).map((w) => ({
-            value: w.name,
-            label: w.name,
-          }))}
-          pluginOptions={(plugins ?? []).map((p) => ({
-            value: p.id,
-            label: p.name,
-          }))}
-          statusOptions={STATUS_OPTIONS}
-          triggerOptions={TRIGGER_OPTIONS}
-          entityTypeOptions={ENTITY_TYPE_OPTIONS}
-          actionOptions={ACTION_OPTIONS}
+          options={{
+            dataset: byName(collections),
+            schema: byName(schemas),
+            workflowId: byName(workflows),
+            pluginId: (plugins ?? []).map((p) => ({
+              value: p.id,
+              label: p.name,
+            })),
+            status: STATUS_OPTIONS,
+            trigger: TRIGGER_OPTIONS,
+            entityType: ENTITY_TYPE_OPTIONS,
+            action: ACTION_OPTIONS,
+          }}
         />
       )}
 
@@ -484,16 +480,11 @@ function EditCards({
           align="left"
           wide
           items={items}
-          trigger={({ open, toggle }) => (
-            <Button
-              size="sm"
-              aria-haspopup="menu"
-              aria-expanded={open}
-              onClick={toggle}
-            >
+          button={
+            <Button size="sm">
               <Plus size={14} /> Add a card
             </Button>
-          )}
+          }
         />
       )}
     </div>

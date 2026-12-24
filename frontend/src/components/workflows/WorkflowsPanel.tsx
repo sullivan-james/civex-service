@@ -302,15 +302,12 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
             {menuFor(r).length > 0 && (
               <Menu
                 items={menuFor(r)}
-                trigger={({ open, toggle }) => (
+                button={
                   <IconButton
                     icon={MoreVertical}
                     aria-label={`More for ${r.name}`}
-                    onClick={toggle}
-                    aria-expanded={open}
-                    aria-haspopup="menu"
                   />
-                )}
+                }
               />
             )}
           </span>
