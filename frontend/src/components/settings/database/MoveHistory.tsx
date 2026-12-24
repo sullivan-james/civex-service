@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Badge, Button, ConfirmDialog } from '../../ui'
 import { useDbMoves, useRevertMove } from '../../../hooks/useDb'
 import type { MoveRecord } from '../../../api/db'
-import { errorMessage } from '../../../lib/errors'
 import { formatTimestamp } from '../../../utils/dates'
 
 const BADGE = {
@@ -68,7 +67,7 @@ export function MoveHistory() {
           }
           confirmLabel="Switch back"
           isPending={revert.isPending}
-          warning={revert.error ? errorMessage(revert.error) : undefined}
+          error={revert.error}
           onConfirm={() =>
             revert.mutate(confirming.id, {
               onSuccess: () => setConfirming(null),

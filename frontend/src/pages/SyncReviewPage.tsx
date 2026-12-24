@@ -393,7 +393,7 @@ export default function SyncReviewPage() {
           }
           confirmDisabled={!count.data || count.data.done === 0}
           isPending={bulk.isPending}
-          warning={bulk.error ? errorMessage(bulk.error) : undefined}
+          error={bulk.error}
           onConfirm={() =>
             bulk.mutate(
               { take: 'theirs', ...scope },

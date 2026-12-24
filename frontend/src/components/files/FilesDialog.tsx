@@ -15,9 +15,9 @@ import {
 import { DrivePicker } from './DrivePicker'
 import { ToDownloadNotice } from './ToDownloadNotice'
 import {
+  openAsFolder,
   copyToDrive,
   downloadZip,
-  openAvailable,
   type FlowContext,
   type Problem,
 } from './fileFlows'
@@ -76,7 +76,7 @@ export function FilesDialog({
   function go() {
     onClose()
     if (zip) return void downloadZip(ctx, selection, folderName, true)
-    if (!onDrive) return void openAvailable(ctx, selection, folderName)
+    if (!onDrive) return void openAsFolder(ctx, selection, folderName, true)
     void copyToDrive(
       ctx,
       selection,

@@ -201,19 +201,23 @@ async function planFor(
 
 /** Open the selection as a folder of links. One request: when it can't just be
  * done, the answer says what is in the way and the dialog opens; nothing was
- * built. */
+ * built. `available`: link what can be reached (the person has seen what
+ * can't); the dialog opens again if something changed since they looked (a
+ * drive went, files moved drives). */
 export function openAsFolder(
   ctx: FlowContext,
   selection: FileSelection,
   name: string,
+  available = false,
 ) {
-  return job(ctx, 'Finding files…', async (j) => {
+  const title = available ? 'Opening folder…' : 'Finding files…'
+  return job(ctx, title, async (j) => {
     const out = await tracked(ctx, j, (progressId) =>
       fileAccessApi.tryExport(selection, {
         name,
         dest: exportDest(name),
         mode: folderMode(),
-        allowPartial: false,
+        allowPartial: available,
         open: true,
         progressId,
       }),
@@ -265,35 +269,6 @@ export function saveBlob(blob: Blob, filename: string): void {
   link.download = filename
   link.click()
   URL.revokeObjectURL(url)
-}
-
-/** Link what can be reached (the person has seen what can't). */
-export function openAvailable(
-  ctx: FlowContext,
-  selection: FileSelection,
-  name: string,
-) {
-  return job(ctx, 'Opening folder…', async (j) => {
-    const out = await tracked(ctx, j, (progressId) =>
-      fileAccessApi.tryExport(selection, {
-        name,
-        dest: exportDest(name),
-        mode: folderMode(),
-        allowPartial: true,
-        open: true,
-        progressId,
-      }),
-    )
-    if (out.kind === 'done') return reportExport(ctx.toast, out.result)
-    // Something changed since they looked (a drive went, files moved drives).
-    ctx.problem({
-      kind: 'open',
-      selection,
-      name,
-      plan: await planFor(selection, out.plan),
-      message: out.plan ? undefined : out.message,
-    })
-  })
 }
 
 /** Copy everything that can be reached onto one drive, and open it. */

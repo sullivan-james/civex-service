@@ -212,7 +212,7 @@ export function SavedViewBar({
           confirmLabel="Delete"
           variant="danger"
           isPending={pending}
-          warning={error != null ? errorMessage(error) : undefined}
+          error={error}
           onConfirm={() => onDelete(close)}
           onClose={close}
         />

@@ -325,11 +325,7 @@ export default function SchemaDetailPage() {
               }
               variant="danger"
               confirmDisabled={!impactReady}
-              warning={
-                deleteSchema.error
-                  ? errorMessage(deleteSchema.error)
-                  : undefined
-              }
+              error={deleteSchema.error}
               isPending={deleteSchema.isPending}
               onConfirm={() =>
                 deleteSchema.mutate(

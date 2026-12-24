@@ -111,18 +111,13 @@ export function FileAccessActions({
                 },
               ]),
         ]}
-        trigger={({ toggle, open }) => (
-          <Button
-            size={size}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onClick={toggle}
-          >
+        button={
+          <Button size={size}>
             <Upload size={16} aria-hidden="true" />
             {label}
             <ChevronDown size={16} aria-hidden="true" />
           </Button>
-        )}
+        }
       />
       {dialogs}
     </>

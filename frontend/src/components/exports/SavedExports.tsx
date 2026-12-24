@@ -195,7 +195,7 @@ export function SavedExports({ schemas }: { schemas: Schema[] }) {
           confirmLabel="Delete export"
           variant="danger"
           isPending={remove.isPending}
-          warning={remove.error ? errorMessage(remove.error) : undefined}
+          error={remove.error}
           onConfirm={() =>
             remove.mutate(
               { schema: deleting.schema_name, name: deleting.name },

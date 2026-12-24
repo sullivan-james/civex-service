@@ -277,11 +277,7 @@ export function NotesPanel({
           confirmLabel={deleting.thread_id ? 'Delete reply' : 'Delete note'}
           variant="danger"
           isPending={actions.remove.isPending}
-          warning={
-            actions.remove.error
-              ? errorMessage(actions.remove.error)
-              : undefined
-          }
+          error={actions.remove.error}
           onConfirm={() =>
             actions.remove.mutate(deleting.id, {
               onSuccess: () => setDeleting(null),

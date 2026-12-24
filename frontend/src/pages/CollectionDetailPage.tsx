@@ -320,11 +320,7 @@ export default function CollectionDetailPage() {
                   : 'Delete collection'
               }
               variant="danger"
-              warning={
-                deleteCollection.error
-                  ? errorMessage(deleteCollection.error)
-                  : undefined
-              }
+              error={deleteCollection.error}
               isPending={deleteCollection.isPending}
               onConfirm={() =>
                 deleteCollection.mutate(collection.name, {

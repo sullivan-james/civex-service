@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Modal, ModalHeader, ModalBody, ModalFooter } from './Modal'
 import { Button } from './Button'
 import { Input } from './Input'
+import { errorMessage } from '../../lib/errors'
 
 interface ConfirmDialogProps {
   title: string
@@ -13,6 +14,8 @@ interface ConfirmDialogProps {
    * here (instead of a second stacked confirm) keeps the escalation to one
    * dialog. */
   warning?: ReactNode
+  /** Why the last try failed, said in the same place. */
+  error?: unknown
   isPending?: boolean
   /** Disable confirm for a reason other than isPending -- e.g. impact data
    * that's still loading and would otherwise let the button fire early. */
@@ -31,6 +34,7 @@ export function ConfirmDialog({
   confirmLabel = 'Confirm',
   variant = 'default',
   warning,
+  error,
   isPending = false,
   confirmDisabled = false,
   typedConfirmationValue,
@@ -49,9 +53,9 @@ export function ConfirmDialog({
       </ModalHeader>
       <ModalBody className="space-y-3">
         <div className="text-sm text-fg">{body}</div>
-        {warning && (
+        {!!(warning || error) && (
           <div className="text-xs bg-danger-subtle border border-danger-subtle-border rounded-md p-2 text-danger">
-            {warning}
+            {warning || errorMessage(error)}
           </div>
         )}
         {typedConfirmationValue != null && (

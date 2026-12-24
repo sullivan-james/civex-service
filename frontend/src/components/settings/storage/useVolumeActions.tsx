@@ -6,7 +6,6 @@ import {
   useSetQueue,
   useVolumes,
 } from '../../../hooks/useStore'
-import { errorMessage } from '../../../lib/errors'
 import { ConfirmDialog } from '../../ui'
 import { EditVolumeModal } from './EditVolumeModal'
 import { RemoveVolumeDialog } from './RemoveVolumeDialog'
@@ -66,7 +65,7 @@ export function useVolumeActions(onRemoved?: () => void) {
           title={`Treat this drive as “${driveName(adopting)}”?`}
           confirmLabel="Yes, this is the drive"
           isPending={adopt.isPending}
-          warning={adopt.isError ? errorMessage(adopt.error) : undefined}
+          error={adopt.error}
           body={
             <p className="text-sm text-fg">
               {adopting.reason} If it is the right drive, Civex marks it as{' '}

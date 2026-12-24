@@ -575,9 +575,7 @@ export default function RecordDetailPage() {
                 : 'Delete record'
             }
             variant="danger"
-            warning={
-              deleteRecord.error ? errorMessage(deleteRecord.error) : undefined
-            }
+            error={deleteRecord.error}
             isPending={deleteRecord.isPending}
             onConfirm={() =>
               deleteRecord.mutate(
