@@ -20,7 +20,7 @@ from rich.table import Table
 from civex import keys
 from civex.cli.db import _size
 from civex.cli.library import app as library_app
-from civex.cli.utils import fail, cli_load_config, get_ctx as _ctx
+from civex.cli.utils import cli_load_config, counting_bar, fail, get_ctx as _ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError
 from civex.domain.rates import Meter, eta_seconds
@@ -118,14 +118,7 @@ def _connect_showing_progress(
     the history from before joining with a bar of its own. Stopping that part
     (Ctrl+C) loses nothing: the project is already usable, and whatever syncs
     it next (the server, `civex sync watch`) carries on from where it got to."""
-    from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
-
-    columns = (
-        TextColumn("{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-    )
-    with Progress(*columns, console=console, transient=True) as bar:
+    with counting_bar() as bar:
         task = bar.add_task("Connecting", total=None)
 
         def show(p: SyncProgress) -> None:
@@ -193,17 +186,9 @@ def _default(ctx: typer.Context) -> None:
 
 
 def _sync_showing_progress(c):  # noqa: ANN001, ANN202 - AppContext, SyncReport
-    from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
-
     # A bar with a count where the total is known, a moving one with a
     # running count where it is not.
-    with Progress(
-        TextColumn("{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        console=console,
-        transient=True,
-    ) as bar:
+    with counting_bar() as bar:
         task = bar.add_task("Syncing", total=None)
 
         def show(p: SyncProgress) -> None:
@@ -295,7 +280,7 @@ def send(
     now, with a progress bar. Uploads cancelled with `civex sync cancel`
     stay cancelled unless named, or --cancelled is given. Records sync separately (`civex sync now`); stopping (Ctrl+C)
     keeps what has gone up, and the rest goes later."""
-    from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
+    from rich.progress import TextColumn
 
     from civex.cli.utils import format_bytes
 
@@ -303,14 +288,7 @@ def send(
     if not c.sync_svc.fetches_files:
         fail("This project doesn't follow an authority.")
     _lifted(c.sync_svc.send_again(None if cancelled else list(shas or [])))
-    with Progress(
-        TextColumn("Sending files"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        TextColumn("{task.fields[sent]}"),
-        console=console,
-        transient=True,
-    ) as bar:
+    with counting_bar("Sending files", TextColumn("{task.fields[sent]}")) as bar:
         task = bar.add_task("files", total=None, sent="")
 
         def told(p) -> None:  # noqa: ANN001 — SyncProgress
@@ -506,7 +484,6 @@ def fetch(
     computer yet, now, with a progress bar. Downloads cancelled with `civex
     sync cancel` stay cancelled unless named, or --cancelled is given. Stopping (Ctrl+C) keeps what has arrived; the
     rest comes later."""
-    from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
     c = _ctx()
     if not c.sync_svc.fetches_files:
@@ -533,13 +510,7 @@ def fetch(
             )
         console.print(" ".join(parts))
         return
-    with Progress(
-        TextColumn("{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        console=console,
-        transient=True,
-    ) as bar:
+    with counting_bar() as bar:
         task = bar.add_task("Downloading files", total=total)
         meter = Meter()
 

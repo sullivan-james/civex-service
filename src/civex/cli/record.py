@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 from rich.table import Table
@@ -56,34 +56,13 @@ def record_add(
     if not fields:
         console.print("[warning]Schema has no own fields.[/warning]")
 
-    collection_timezone = dataset.timezone
     data: dict = {}
     for rf in fields:
         if rf.field.dtype in COMPUTED_DTYPES:
             continue  # a formula is worked out, never typed in
-        dtype_label = rf.field.dtype
-        if rf.field.dtype == "reference" and rf.field.restrictions.get("schema"):
-            dtype_label = f"reference → {rf.field.restrictions['schema']}"
-        label = f"  {rf.field.name} ({dtype_label})"
-        if rf.field.required:
-            label += " [required]"
-
-        while True:
-            raw = typer.prompt(label, default="" if not rf.field.required else ...)
-            if raw == "" and not rf.field.required:
-                break
-            try:
-                data[rf.field.name] = ctx.record_svc.coerce_value(
-                    raw,
-                    rf.field.dtype,
-                    rf.field.name,
-                    rf.field.restrictions,
-                    timezone=collection_timezone,
-                    collection_id=str(dataset.id),
-                )
-                break
-            except CoercionError as e:
-                console.print(f"[error]  {e}[/error]")
+        value = _ask(ctx, rf, dataset.id, dataset.timezone)
+        if value is not None:
+            data[rf.field.name] = value
 
     record = ctx.record_svc.add(
         dataset_name, schema_name, data, parent_record_id=parent_record_id
@@ -91,6 +70,34 @@ def record_add(
     ctx.commit()
     console.print(f"[success]Added record {record.id}.[/success]")
     drain_jobs(ctx)
+
+
+def _ask(ctx, rf, collection_id, timezone, current: str | None = None):  # noqa: ANN001, ANN202
+    """What a person types for a field, asked again until it can be read; None
+    for nothing. `current`: what it holds, and what Enter keeps."""
+    field = rf.field
+    kind = field.dtype
+    if kind == "reference" and field.restrictions.get("schema"):
+        kind = f"reference → {field.restrictions['schema']}"
+    label = f"  {field.name} ({kind})" + (" [required]" if field.required else "")
+    default: Any = ... if field.required else ""
+    if current is not None:
+        label, default = f"{label} [current: {current}]", current
+    while True:
+        raw = typer.prompt(label, default=default)
+        if raw == "" and not field.required:
+            return None
+        try:
+            return ctx.record_svc.coerce_value(
+                raw,
+                field.dtype,
+                field.name,
+                field.restrictions,
+                timezone=timezone,
+                collection_id=str(collection_id),
+            )
+        except CoercionError as e:
+            console.print(f"[error]  {e}[/error]")
 
 
 def _sync_line(ctx, record_id) -> str | None:
@@ -169,7 +176,7 @@ def record_update(
     record = ctx.record_svc.get(record_id)
     fields = ctx.record_svc.get_resolved_fields(record.schema_name)
 
-    collection_timezone = (
+    timezone = (
         ctx.collection_svc.get_by_id(record.dataset_id).timezone
         if record.dataset_id
         else None
@@ -178,31 +185,12 @@ def record_update(
     for rf in fields:
         if rf.field.dtype in COMPUTED_DTYPES:
             continue  # a formula is worked out, never typed in
-        current = data.get(rf.field.name, "")
-        dtype_label = rf.field.dtype
-        if rf.field.dtype == "reference" and rf.field.restrictions.get("schema"):
-            dtype_label = f"reference → {rf.field.restrictions['schema']}"
-        label = f"  {rf.field.name} ({dtype_label})"
-        if rf.field.required:
-            label += " [required]"
-
-        while True:
-            raw = typer.prompt(f"{label} [current: {current}]", default=str(current))
-            if raw == "" and not rf.field.required:
-                data.pop(rf.field.name, None)
-                break
-            try:
-                data[rf.field.name] = ctx.record_svc.coerce_value(
-                    raw,
-                    rf.field.dtype,
-                    rf.field.name,
-                    rf.field.restrictions,
-                    timezone=collection_timezone,
-                    collection_id=str(record.dataset_id),
-                )
-                break
-            except CoercionError as e:
-                console.print(f"[error]  {e}[/error]")
+        name = rf.field.name
+        value = _ask(ctx, rf, record.dataset_id, timezone, str(data.get(name, "")))
+        if value is None:
+            data.pop(name, None)
+        else:
+            data[name] = value
 
     ctx.record_svc.update(record_id, data)
     ctx.commit()

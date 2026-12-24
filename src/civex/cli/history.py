@@ -287,21 +287,13 @@ def compact(
     background; this does it now, with a progress bar. Each entry is checked to
     read the same before it is rewritten, and stopping (Ctrl+C) loses nothing:
     running it again carries on."""
-    from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
-
-    from civex.cli.utils import format_bytes
+    from civex.cli.utils import counting_bar, format_bytes
 
     c = _ctx()
     total = c.compaction_svc.remaining()
     converted = kept = 0
     if total:
-        with Progress(
-            TextColumn("Converting history"),
-            BarColumn(),
-            MofNCompleteColumn(),
-            console=console,
-            transient=True,
-        ) as bar:
+        with counting_bar("Converting history") as bar:
             task = bar.add_task("history", total=total)
             while True:
                 step = c.compaction_svc.step()

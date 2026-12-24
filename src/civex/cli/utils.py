@@ -14,6 +14,8 @@ from civex.domain.dtos import WorkflowJobDTO
 from civex.domain.exceptions import CivexError
 
 if TYPE_CHECKING:
+    from rich.progress import Progress, ProgressColumn
+
     from civex.context import AppContext
 
 
@@ -221,6 +223,20 @@ def drain_jobs(ctx: AppContext) -> None:
     while (job := ctx.job_svc.claim_pending()) is not None:
         if not work_job(ctx, job):
             break
+
+
+def counting_bar(what: str = "{task.description}", *more: ProgressColumn) -> Progress:
+    """A bar with how many of how many, gone from the screen once done."""
+    from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
+
+    return Progress(
+        TextColumn(what),
+        BarColumn(),
+        MofNCompleteColumn(),
+        *more,
+        console=console,
+        transient=True,
+    )
 
 
 def format_bytes(b: float | None) -> str:
