@@ -552,8 +552,8 @@ def setup_docker(config: Config, project_name: str | None = None) -> DbStatus:
     return get_status(config)
 
 
-def teardown_docker(config: Config, project_name: str | None = None) -> None:
-    name = container_name(project_name or config.project_root.name)
+def teardown_docker(config: Config) -> None:
+    name = container_name(config.project_root.name)
     ok, err = teardown_docker_container(name)
     if not ok:
         raise ValidationError(f"Failed to remove container: {err}")

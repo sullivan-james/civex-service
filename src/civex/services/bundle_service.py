@@ -43,6 +43,7 @@ from civex.domain.bundle import (
     Manifest,
     RecordLine,
 )
+from civex.domain.design import schemas_written
 from civex.domain.exceptions import (
     AlreadyExistsError,
     CivexError,
@@ -590,38 +591,7 @@ class BundleService:
         return [by_name[n] for n in options.collections]
 
     def _export_schemas(self) -> list[dict[str, Any]]:
-        schemas = self._schemas.list_all()
-        names = {s.id: s.name for s in schemas}
-        return spec.sort_schemas(
-            [
-                {
-                    "id": str(s.id),
-                    "name": s.name,
-                    "label": s.label,
-                    "description": s.description,
-                    "term": s.term,
-                    "parent": names.get(s.parent_id) if s.parent_id else None,
-                    "display_template": s.display_template,
-                    "unique_keys": s.unique_key_names,
-                    "charts": s.charts,
-                    "fields": [
-                        {
-                            "id": str(f.id),
-                            "name": f.name,
-                            "label": f.label,
-                            "description": f.description,
-                            "term": f.term,
-                            "type": f.dtype,
-                            "required": f.required,
-                            "restrictions": f.restrictions,
-                            "default_value": f.default_value,
-                        }
-                        for f in s.fields
-                    ],
-                }
-                for s in schemas
-            ]
-        )
+        return spec.sort_schemas(schemas_written(self._schemas.list_all()))
 
     def stream_file(self, sha: str) -> Iterator[bytes] | None:
         """A stored file's bytes in chunks (an empty file is one empty chunk),
