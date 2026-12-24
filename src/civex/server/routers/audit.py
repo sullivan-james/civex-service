@@ -11,6 +11,7 @@ from civex.domain.audit_filters import AUDIT_FIELDS
 from civex.domain.dtos import BatchRevertDTO
 from civex.domain.permissions import MANAGE_MEMBERS
 from civex.domain.sync import SyncError
+from civex.server.deps import parse_id
 from civex.server.deps import allows, get_ctx, reads_whole_project
 from civex.server.routers.file_access import report_progress
 from civex.services.progress import Progress
@@ -105,10 +106,7 @@ def list_audit(
     """General-purpose audit search, filterable by entity type and/or id.
     Prefer `/records/{id}/audit` or `/schemas/{name}/audit` when scoping to a
     single known resource — this endpoint is for cross-entity queries."""
-    try:
-        uid = uuid.UUID(entity_id) if entity_id else None
-    except ValueError:
-        raise HTTPException(400, detail="Invalid entity ID")
+    uid = parse_id(entity_id, "entity") if entity_id else None
     return audit_page(ctx, view, offset, limit, entity_id=uid, entity_type=entity_type)
 
 
@@ -337,10 +335,7 @@ def revert_audit_after(
 
 
 def _audit_id(audit_id: str) -> uuid.UUID:
-    try:
-        return uuid.UUID(audit_id)
-    except ValueError:
-        raise HTTPException(400, detail="Invalid history entry ID")
+    return parse_id(audit_id, "history entry")
 
 
 # -- how history is stored ------------------------------------------------------

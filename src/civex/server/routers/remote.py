@@ -904,10 +904,7 @@ def resolve(conflict_id: str, body: ResolveRequest, ctx: AppContext = Depends(ge
     """Settle a conflict. Putting a value back is an ordinary edit (checked, in the
     history, synced); it answers 409 with what is there now when the record's value
     changed since the conflict was recorded, unless `force`."""
-    try:
-        cid = uuid.UUID(conflict_id)
-    except ValueError:
-        raise HTTPException(422, detail="Not a conflict id")
+    [cid] = _uuids([conflict_id])
     ctx.sync_svc.resolve_conflict(cid, body.take, body.value, body.force)
     ctx.commit()
     if body.take == "retry":

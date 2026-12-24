@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from civex.context import AppContext, context_factory
 from civex.domain.exceptions import NotFoundError
 from civex.domain.features import LOCAL_WORKFLOWS
+from civex.server.deps import parse_id
 from civex.server.background import run_pending_jobs
 from civex.server.deps import get_ctx, reads_whole_project
 from civex.domain.run_filters import RUN_FIELDS
@@ -191,10 +192,7 @@ def cancel_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
     """Cancel one run. A waiting run never starts; a running one stops before
     its next step (a step already in progress finishes or times out first). A
     run that has already finished is returned unchanged."""
-    try:
-        job = ctx.job_svc.cancel_job(uuid.UUID(job_id))
-    except ValueError:
-        raise HTTPException(400, detail="Invalid job ID")
+    job = ctx.job_svc.cancel_job(parse_id(job_id, "job"))
     ctx.commit()
     return WorkflowJobResponse.from_dto(job)
 
@@ -285,10 +283,7 @@ def delete_jobs(body: DeleteJobsRequest, ctx: AppContext = Depends(get_ctx)):
 @router.delete("/{job_id}", status_code=204)
 def delete_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
     """Delete one run, whatever its state (see POST /jobs/delete)."""
-    try:
-        run = uuid.UUID(job_id)
-    except ValueError:
-        raise HTTPException(400, detail="Invalid job ID")
+    run = parse_id(job_id, "job")
     if not ctx.job_svc.delete_runs([run]):
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
     ctx.commit()
@@ -301,10 +296,7 @@ def rerun_job(
     ctx: AppContext = Depends(get_ctx),
 ):
     """Enqueue a new job using the same workflow and record as an existing job."""
-    try:
-        original = ctx.job_svc.get_job(uuid.UUID(job_id))
-    except ValueError:
-        raise HTTPException(400, detail="Invalid job ID")
+    original = ctx.job_svc.get_job(parse_id(job_id, "job"))
     if original is None:
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
 
@@ -336,10 +328,7 @@ def record_warnings(
 
 @read_router.get("/{job_id}", response_model=WorkflowJobResponse)
 def get_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
-    try:
-        job = ctx.job_svc.get_job(uuid.UUID(job_id))
-    except ValueError:
-        raise HTTPException(400, detail="Invalid job ID")
+    job = ctx.job_svc.get_job(parse_id(job_id, "job"))
     if job is None:
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
     return _shown(ctx, WorkflowJobResponse.from_dto(job))

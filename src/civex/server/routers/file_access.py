@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from civex import fs_open
 from civex.domain.features import OPEN_FOLDER, SERVER_PATH_EXPORT, VOLUMES
 from civex.context import AppContext
-from civex.domain.exceptions import CivexError, NotFoundError
+from civex.domain.exceptions import CivexError
 from civex.domain.hosts import is_loopback
 from civex.domain.file_access import (
     copy_key,
@@ -23,6 +23,7 @@ from civex.domain.naming import safe_filename
 from civex.domain.query import RecordQuery
 from civex.domain.sync import SyncError
 from civex.domain.tables import TableSpec
+from civex.server.errors import unprocessable
 from civex.server.deps import current_project, get_ctx, requires
 from civex.server.downloads import new_temp_dir, serve, temp_paths
 from civex.server.models import (
@@ -240,10 +241,8 @@ def plan_files(
             plan = svc.preview(selection, shown)
             return plan.to_dict(body.include_items, body.offset, body.limit)
         plan = svc.plan(selection, progress=progress)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     return plan.to_dict(body.include_items, body.offset, body.limit)
 
 
@@ -289,10 +288,8 @@ def export_files(
         return JSONResponse(
             status_code=409, content={"detail": str(e), "code": "links_not_possible"}
         )
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     opened = (
         body.open
         and OPEN_FOLDER in ctx.features
@@ -330,10 +327,8 @@ def gather_files(
         return JSONResponse({"plan": vars(plan)}, status_code=200)
     try:
         shas, downloaded, _ = svc.to_move(items, volume, progress)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     ctx.commit()
     if not shas:
         if downloaded:  # those only on the server came straight there
@@ -566,10 +561,8 @@ def zip_files(
     selection = _selection(body, ctx)
     try:
         plan = svc.plan(selection, progress=progress, fetch=True)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(422, detail=str(e))
+        raise unprocessable(e)
     if not plan.complete and not body.allow_partial:
         return _unreachable(FilesUnavailableError(plan))
     with temp_paths() as tmp:
