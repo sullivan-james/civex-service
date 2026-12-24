@@ -76,6 +76,11 @@ class FromDTO(BaseModel):
         return cls.model_validate(dto, from_attributes=True)
 
 
+def _same(model: type[BaseModel], source: Any) -> dict[str, Any]:
+    """What `source` (a dataclass) holds under the names of `model`'s fields."""
+    return {k: v for k, v in vars(source).items() if k in model.model_fields}
+
+
 # --- Schemas ---
 
 
@@ -2923,40 +2928,21 @@ class StepBuiltResponse(BaseModel):
             return v[:MAX_FACT_CHARS] if isinstance(v, str) else None
 
         packages = [str(p)[:MAX_FACT_CHARS] for p in e.packages]
-        return cls(
-            image=cut(e.image),
-            digest=cut(e.digest),
-            image_pulled=e.image_pulled,
-            image_seconds=e.image_seconds,
-            setup=[
+        changed = {
+            "setup": [
                 SetupCommandResponse(
-                    command=c.command[:MAX_FACT_CHARS],
-                    seconds=c.seconds,
-                    exit_code=c.exit_code,
-                    reused=c.reused,
-                    built_at=c.built_at,
+                    **{**vars(c), "command": c.command[:MAX_FACT_CHARS]}
                 )
                 for c in e.setup[:MAX_SETUP_COMMANDS]
             ],
-            setup_seconds=e.setup_seconds,
-            setup_reused_from=e.setup_reused_from,
-            packages=packages[:MAX_PACKAGES],
-            packages_more=e.packages_more + max(0, len(packages) - MAX_PACKAGES),
-            cache_restored=e.cache_restored,
-            cache_saved=e.cache_saved,
-            cache_detail=cut(e.cache_detail),
-            cpu=e.cpu,
-            memory_mb=e.memory_mb,
-            scratch_mb=e.scratch_mb,
-            peak_memory_mb=e.peak_memory_mb,
-            cpu_seconds=e.cpu_seconds,
-            scratch_used_mb=e.scratch_used_mb,
-            scratch_peak_mb=e.scratch_peak_mb,
-            runner=cut(e.runner),
-            sandbox=cut(e.sandbox),
-            sandbox_reused=e.sandbox_reused,
-            sandbox_seconds=e.sandbox_seconds,
-        )
+            "packages": packages[:MAX_PACKAGES],
+            "packages_more": e.packages_more + max(0, len(packages) - MAX_PACKAGES),
+            **{
+                k: cut(getattr(e, k))
+                for k in ("image", "digest", "cache_detail", "runner", "sandbox")
+            },
+        }
+        return cls(**{**_same(cls, e), **changed})
 
 
 class StepGotResponse(BaseModel):
@@ -3222,27 +3208,23 @@ class WorkflowRunResponse(BaseModel):
         log: list[str] | None = None,
         detail: HostRunDetail | None = None,
     ) -> WorkflowRunResponse:
-        now = datetime.now(UTC)
-        created = run.created_at or run.started_at or now
-        duration = (
-            (run.finished_at - run.started_at).total_seconds()
-            if run.finished_at and run.started_at
-            else None
-        )
-        return cls(
-            id=run.id,
-            workflow=run.workflow,
-            status=run.status,
-            trigger=run.trigger,
-            record_id=None,
-            batch_size=run.record_count,
-            created_at=created,
-            started_at=run.started_at,
-            finished_at=run.finished_at,
-            duration_seconds=duration,
-            records_touched=run.counts.get("changed"),
-            error=run.error,
-            steps=[
+        more = detail or HostRunDetail(run=run)
+        steps = more.steps or []
+        began, ended = run.started_at, run.finished_at
+        staged = run.stage in STAGES
+        changed: dict[str, Any] = {
+            "created_at": run.created_at or run.started_at or datetime.now(UTC),
+            "stage": run.stage if staged else None,
+            "stage_since": run.stage_since if staged else None,
+            "minutes": run.minutes or None,
+            "approval": RunApprovalResponse(**vars(run.approval))
+            if run.approval is not None
+            else None,
+            "saving_progress": SavingProgressResponse.of(run.saving_progress)
+            if run.status in ("pending", "running")
+            else None,
+            "flow_kept": more.flow_kept if more.flow_hours is not None else True,
+            "steps": [
                 WorkflowRunStepResponse(
                     step_id=x.id,
                     plugin="",
@@ -3262,94 +3244,46 @@ class WorkflowRunResponse(BaseModel):
                     name=x.name,
                     started_at=x.started_at,
                 )
-                for x in detail.steps
+                for x in steps
             ]
-            if detail is not None and detail.steps is not None
+            if more.steps is not None
             else None,
-            steps_run=sum(
-                1
-                for x in (detail.steps or [] if detail is not None else [])
-                if x.status in ("completed", "failed", "running")
-            ),
-            log="\n".join(
-                in_step_order(
-                    log,
-                    [x.id for x in (detail.steps or [] if detail is not None else [])],
-                )
-            )
-            if log is not None
-            else None,
-            url=run.url,
-            counts=dict(run.counts),
-            stage=run.stage if run.stage in STAGES else None,
-            preparing_done=run.preparing_done,
-            preparing_total=run.preparing_total,
-            mine=run.mine,
-            failed=run.failed,
-            chunks_done=run.chunks_done,
-            chunks_total=run.chunks_total,
-            can_cancel=detail.can_cancel if detail is not None else False,
-            can_rerun=detail.can_rerun if detail is not None else False,
-            rerun_options=list(detail.rerun_options) if detail is not None else [],
-            failed_records=[
+            "failed_records": [
                 RunFailedRecordResponse(record_id=f.record_id, error=f.error)
-                for f in detail.failed_records
+                for f in more.failed_records
             ]
-            if detail is not None and detail.failed_records is not None
+            if more.failed_records is not None
             else None,
-            outcome="completed_with_warnings"
-            if run.status == "completed" and run.warning_count > 0
-            else run.status,
-            warning_count=run.warning_count,
-            warnings=[
+            "warnings": [
                 RunNoteResponse(
                     level="warn", step=w.step, message=w.message, record=w.record_id
                 )
-                for w in detail.warnings[:MAX_WARNINGS]
+                for w in more.warnings[:MAX_WARNINGS]
             ]
-            if detail is not None and detail.warnings is not None
+            if more.warnings is not None
             else None,
-            step=run.step,
-            done=run.done,
-            total=run.total,
-            steps_done=run.steps_done,
-            steps_total=run.steps_total,
-            started_by=run.started_by,
-            minutes=run.minutes or None,
-            runner_class=run.runner_class,
-            workflow_version=run.version,
-            can_undo=detail.can_undo if detail is not None else False,
-            may_see_details=detail.may_see_details if detail is not None else False,
-            rerun_of=run.rerun_of,
-            flow_hours=detail.flow_hours if detail is not None else None,
-            flow_kept=detail.flow_kept
-            if detail is not None and detail.flow_hours is not None
-            else True,
-            not_allowed_count=run.not_allowed_count,
-            held_count=run.held_count,
-            held_until=run.held_until,
-            can_review=detail.can_review if detail is not None else False,
-            approval=RunApprovalResponse(
-                caused_by=list(run.approval.caused_by),
-                secrets=list(run.approval.secrets),
-                network=run.approval.network,
-                until=run.approval.until,
-            )
-            if run.approval is not None
+            "after": RunChainLinkResponse.from_host(more.after)
+            if more.after is not None
             else None,
-            saving_seconds=run.saving_seconds,
-            saving_progress=SavingProgressResponse.of(run.saving_progress)
-            if run.status in ("pending", "running")
+            "then": [RunChainLinkResponse.from_host(x) for x in more.then],
+            "record_id": None,
+            "batch_size": run.record_count,
+            "duration_seconds": (ended - began).total_seconds()
+            if ended and began
             else None,
-            has_setup=run.has_setup,
-            stage_since=run.stage_since if run.stage in STAGES else None,
-            after=RunChainLinkResponse.from_host(detail.after)
-            if detail is not None and detail.after is not None
+            "records_touched": run.counts.get("changed"),
+            "steps_run": sum(
+                x.status in ("completed", "failed", "running") for x in steps
+            ),
+            "log": "\n".join(in_step_order(log, [x.id for x in steps]))
+            if log is not None
             else None,
-            then=[RunChainLinkResponse.from_host(x) for x in detail.then]
-            if detail is not None
-            else [],
-        )
+            "outcome": "completed_with_warnings"
+            if run.status == "completed" and run.warning_count > 0
+            else run.status,
+            "workflow_version": run.version,
+        }
+        return cls(**{**_same(cls, more), **_same(cls, run), **changed})
 
     @classmethod
     def from_dto(cls, dto: WorkflowJobDTO, detail: bool = False) -> WorkflowRunResponse:
