@@ -5,6 +5,7 @@ import { setFieldTypesForTest } from '../../hooks/useFieldTypes'
 import type { FieldTypes, Schema } from '../../api/schemas'
 import { SchemaFieldsSection } from './SchemaFieldsSection'
 import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const R = (key: string, label: string, control: string) => ({
   key,
@@ -113,12 +114,6 @@ const SCHEMA: Schema = {
   ],
 }
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-
 let calls: { method: string; path: string; body: unknown }[]
 // What the field editor asked before saving (`/fields/{f}/check`), and what
 // the stored values make of the rules asked about.
@@ -129,41 +124,37 @@ beforeEach(() => {
   checks = []
   breaking = 0
   setFieldTypesForTest(DESCRIPTORS)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      if (url.pathname.endsWith('/check')) {
-        checks.push(body)
-        return json({
-          schema_name: 'deployment',
-          field: 'depth',
-          breaks_rule: breaking,
-          blank: 0,
-          examples: breaking
-            ? [
-                {
-                  record_id: 'rec1',
-                  record_name: 'Deployment 7',
-                  message: "Field 'depth': -3 is below minimum (0)",
-                },
-              ]
-            : [],
-        })
-      }
-      if (method !== 'GET') calls.push({ method, path: url.pathname, body })
-      if (method === 'POST' && url.pathname.endsWith('/fields'))
-        return json(
-          { ...field('new', body.name, body.type, body.restrictions ?? {}) },
-          201,
-        )
-      if (method === 'PATCH')
-        return json(field('f2', 'depth', 'float', body.restrictions ?? {}))
-      return json([SCHEMA])
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    if (url.pathname.endsWith('/check')) {
+      checks.push(body)
+      return json({
+        schema_name: 'deployment',
+        field: 'depth',
+        breaks_rule: breaking,
+        blank: 0,
+        examples: breaking
+          ? [
+              {
+                record_id: 'rec1',
+                record_name: 'Deployment 7',
+                message: "Field 'depth': -3 is below minimum (0)",
+              },
+            ]
+          : [],
+      })
+    }
+    if (method !== 'GET') calls.push({ method, path: url.pathname, body })
+    if (method === 'POST' && url.pathname.endsWith('/fields'))
+      return json(
+        { ...field('new', body.name, body.type, body.restrictions ?? {}) },
+        201,
+      )
+    if (method === 'PATCH')
+      return json(field('f2', 'depth', 'float', body.restrictions ?? {}))
+    return json([SCHEMA])
+  })
 })
 afterEach(() => {
   setFieldTypesForTest(null)

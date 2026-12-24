@@ -4,6 +4,7 @@ import { fakeServer } from '../files/testSupport'
 import type { Release } from '../../api/releases'
 import { YankReleaseDialog } from './ReleaseDialogs'
 import { renderIn } from '../../test/render'
+import { json } from '../../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -11,13 +12,10 @@ describe('YankReleaseDialog', () => {
   it('yanks only once the release name is typed, and says so', async () => {
     fakeServer({
       '/api/releases/v1/yank': (_b: unknown, m: string) =>
-        new Response(
-          JSON.stringify(
-            m === 'GET'
-              ? { files: 1, unused_files: 0, unused_bytes: 0, kept_files: 1 }
-              : { name: 'v1' },
-          ),
-          { headers: { 'content-type': 'application/json' } },
+        json(
+          m === 'GET'
+            ? { files: 1, unused_files: 0, unused_bytes: 0, kept_files: 1 }
+            : { name: 'v1' },
         ),
     } as never)
     renderIn(

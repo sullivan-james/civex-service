@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { SHOW_AFTER_MS } from '../../hooks/tasks/useAutomationTasks'
 import { TaskStatusBar } from './TaskStatusBar'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 interface State {
   paused: boolean
@@ -57,29 +52,25 @@ beforeEach(() => {
   calls = []
   outcome = { total: 0, failed: 0 }
   state = work(0, 0)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({ method, path: url.pathname, search: url.search })
-      if (url.pathname === '/api/automation/stop') {
-        state = { ...work(0, 0), paused: true, cancelled: 3 }
-        return json(state)
-      }
-      if (url.pathname === '/api/automation/resume') {
-        state = { ...state, paused: false }
-        return json(state)
-      }
-      if (url.pathname === '/api/automation') return json(state)
-      if (url.pathname === '/api/jobs/count')
-        return json({
-          total: url.search.includes('failed') ? outcome.failed : outcome.total,
-        })
-      if (url.pathname === '/api/store/transfers') return json([])
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({ method, path: url.pathname, search: url.search })
+    if (url.pathname === '/api/automation/stop') {
+      state = { ...work(0, 0), paused: true, cancelled: 3 }
+      return json(state)
+    }
+    if (url.pathname === '/api/automation/resume') {
+      state = { ...state, paused: false }
+      return json(state)
+    }
+    if (url.pathname === '/api/automation') return json(state)
+    if (url.pathname === '/api/jobs/count')
+      return json({
+        total: url.search.includes('failed') ? outcome.failed : outcome.total,
+      })
+    if (url.pathname === '/api/store/transfers') return json([])
+    return json({})
+  })
 })
 afterEach(() => {
   vi.useRealTimers()

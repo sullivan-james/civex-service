@@ -5,12 +5,7 @@ import type { AuditEvent, AuditLogEntry } from '../../api/audit'
 import { underRecord } from '../../utils/auditFilter'
 import { ActivityFeed } from './ActivityFeed'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const FIELDS = [
   {
@@ -112,68 +107,62 @@ beforeEach(() => {
     blocked: 0,
   }
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push({
-        method: init?.method ?? 'GET',
-        path: url.pathname,
-        params: url.searchParams,
+  onFetch((url, init) => {
+    calls.push({
+      method: init?.method ?? 'GET',
+      path: url.pathname,
+      params: url.searchParams,
+    })
+    if (url.pathname === '/api/records/restore-selected') {
+      restoreSelectedBody = JSON.parse(String(init?.body))
+      return json({ restored: 1, came_back: 1, left: 0 })
+    }
+    if (url.pathname === '/api/audit/restore-all')
+      return init?.method === 'POST'
+        ? json({ restored: 3, records: 1206, blocked: 1 })
+        : json(restoreAll)
+    if (url.pathname === '/api/audit/batches/e1/revert')
+      return json({
+        batch_id: 'e1',
+        entries: 40,
+        applied: init?.method === 'POST' ? 39 : 38,
+        conflicts: 1,
+        same: 0,
+        left: 1,
+        reasons: [{ record_id: 'r9', reason: 'This record no longer exists.' }],
       })
-      if (url.pathname === '/api/records/restore-selected') {
-        restoreSelectedBody = JSON.parse(String(init?.body))
-        return json({ restored: 1, came_back: 1, left: 0 })
-      }
-      if (url.pathname === '/api/audit/restore-all')
-        return init?.method === 'POST'
-          ? json({ restored: 3, records: 1206, blocked: 1 })
-          : json(restoreAll)
-      if (url.pathname === '/api/audit/batches/e1/revert')
-        return json({
-          batch_id: 'e1',
-          entries: 40,
-          applied: init?.method === 'POST' ? 39 : 38,
-          conflicts: 1,
-          same: 0,
-          left: 1,
-          reasons: [
-            { record_id: 'r9', reason: 'This record no longer exists.' },
-          ],
-        })
-      if (url.pathname === '/api/audit/revert-after')
-        return json({
-          batch_id: 'e1',
-          entries: 12,
-          applied: 11,
-          conflicts: 3,
-          same: 0,
-          left: 0,
-          reasons: [],
-          records: 7,
-          fields: 9,
-          not_undone: [{ kind: 'field', action: 'create', count: 2 }],
-        })
-      if (url.pathname === '/api/audit/filter-fields') return json(FIELDS)
-      if (url.pathname === '/api/collections') return json([])
-      if (url.pathname === '/api/schemas') return json([])
-      if (url.pathname === '/api/audit/events')
-        return json({
-          items: events,
-          total: events.length,
-          offset: 0,
-          limit: 25,
-        })
-      if (url.pathname === '/api/audit/batches/b1/entries')
-        return json({
-          items: [entry({ id: 'm1' })],
-          total: 1,
-          offset: 0,
-          limit: 25,
-        })
-      return json({})
-    }),
-  )
+    if (url.pathname === '/api/audit/revert-after')
+      return json({
+        batch_id: 'e1',
+        entries: 12,
+        applied: 11,
+        conflicts: 3,
+        same: 0,
+        left: 0,
+        reasons: [],
+        records: 7,
+        fields: 9,
+        not_undone: [{ kind: 'field', action: 'create', count: 2 }],
+      })
+    if (url.pathname === '/api/audit/filter-fields') return json(FIELDS)
+    if (url.pathname === '/api/collections') return json([])
+    if (url.pathname === '/api/schemas') return json([])
+    if (url.pathname === '/api/audit/events')
+      return json({
+        items: events,
+        total: events.length,
+        offset: 0,
+        limit: 25,
+      })
+    if (url.pathname === '/api/audit/batches/b1/entries')
+      return json({
+        items: [entry({ id: 'm1' })],
+        total: 1,
+        offset: 0,
+        limit: 25,
+      })
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

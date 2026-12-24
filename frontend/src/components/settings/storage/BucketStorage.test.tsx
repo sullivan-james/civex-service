@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import StorageSettings from './StorageSettings'
 import { TasksTab } from './TasksTab'
 import { renderIn } from '../../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../../test/server'
 
 const status = (over: Record<string, unknown> = {}) => ({
   bucket: null,
@@ -35,31 +30,27 @@ let bucket: ReturnType<typeof status>
 
 beforeEach(() => {
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method, path: url.pathname, body })
-      const p = url.pathname
-      if (p === '/api/status/features') return json({ features, all: {} })
-      if (p === '/api/store/bucket' && method === 'GET') return json(bucket)
-      if (p === '/api/store/bucket/check')
-        return json({
-          ok: true,
-          problems: [],
-          warnings: ['The endpoint is plain http://'],
-        })
-      if (p === '/api/store/bucket' && method === 'PUT') {
-        bucket = status({ bucket: body.bucket, endpoint: body.endpoint })
-        return json(bucket)
-      }
-      if (p === '/api/store/volumes' || p === '/api/store/transfers')
-        return json([])
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method, path: url.pathname, body })
+    const p = url.pathname
+    if (p === '/api/status/features') return json({ features, all: {} })
+    if (p === '/api/store/bucket' && method === 'GET') return json(bucket)
+    if (p === '/api/store/bucket/check')
+      return json({
+        ok: true,
+        problems: [],
+        warnings: ['The endpoint is plain http://'],
+      })
+    if (p === '/api/store/bucket' && method === 'PUT') {
+      bucket = status({ bucket: body.bucket, endpoint: body.endpoint })
+      return json(bucket)
+    }
+    if (p === '/api/store/volumes' || p === '/api/store/transfers')
       return json([])
-    }),
-  )
+    return json([])
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

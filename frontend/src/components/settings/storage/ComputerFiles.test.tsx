@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ComputerFilesCell, ComputerFilesDefault } from './ComputerFiles'
 import { renderIn } from '../../../test/render'
+import { json, onFetch } from '../../../test/server'
 
 let calls: { method: string; path: string; body: unknown }[]
 let status: Record<string, unknown>
@@ -18,12 +19,6 @@ const files = [
   },
 ]
 
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
-
 beforeEach(() => {
   calls = []
   status = {
@@ -32,26 +27,22 @@ beforeEach(() => {
     download_files: 'all',
     files_to_fetch: 7,
   }
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
-      if (url.pathname === '/api/remote') return json(status)
-      if (url.pathname === '/api/remote/files') return json(files)
-      if (url.pathname === '/api/remote/files/c1/free-up')
-        return json({
-          files: 3,
-          bytes: 3 * 1024 * 1024,
-          kept_shared: 1,
-          not_on_server: 0,
-          done: url.searchParams.get('dry_run') === 'false',
-        })
-      if (url.pathname === '/api/remote/files/c1') return json(files)
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
+    if (url.pathname === '/api/remote') return json(status)
+    if (url.pathname === '/api/remote/files') return json(files)
+    if (url.pathname === '/api/remote/files/c1/free-up')
+      return json({
+        files: 3,
+        bytes: 3 * 1024 * 1024,
+        kept_shared: 1,
+        not_on_server: 0,
+        done: url.searchParams.get('dry_run') === 'false',
+      })
+    if (url.pathname === '/api/remote/files/c1') return json(files)
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

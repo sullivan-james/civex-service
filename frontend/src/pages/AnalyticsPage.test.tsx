@@ -5,11 +5,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { Route, Routes } from 'react-router'
 import AnalyticsPage from './AnalyticsPage'
 import { renderIn } from '../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../test/server'
 
 const SAMPLE = {
   id: 'id-sample',
@@ -105,34 +101,30 @@ beforeEach(() => {
   puts = []
   asked = []
   me = undefined
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      if (url.pathname === '/api/dashboard') {
-        if (method === 'PUT') {
-          const body = JSON.parse(String(init!.body))
-          puts.push(body)
-          cards = body.cards
-        }
-        return json({ cards, edited: true, widgets: { storage: 'Storage' } })
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/dashboard') {
+      if (method === 'PUT') {
+        const body = JSON.parse(String(init!.body))
+        puts.push(body)
+        cards = body.cards
       }
-      if (url.pathname === '/api/schemas') return json([SAMPLE])
-      if (url.pathname === '/api/collections')
-        return json([
-          { id: 'c1', name: 'survey' },
-          { id: 'c2', name: 'other' },
-        ])
-      if (url.pathname === '/api/records/summary') {
-        asked.push(JSON.parse(String(init!.body)))
-        return json(SUMMARY)
-      }
-      if (url.pathname === '/api/me')
-        return me ? json(me) : new Response(null, { status: 404 })
-      return json([])
-    }),
-  )
+      return json({ cards, edited: true, widgets: { storage: 'Storage' } })
+    }
+    if (url.pathname === '/api/schemas') return json([SAMPLE])
+    if (url.pathname === '/api/collections')
+      return json([
+        { id: 'c1', name: 'survey' },
+        { id: 'c2', name: 'other' },
+      ])
+    if (url.pathname === '/api/records/summary') {
+      asked.push(JSON.parse(String(init!.body)))
+      return json(SUMMARY)
+    }
+    if (url.pathname === '/api/me')
+      return me ? json(me) : new Response(null, { status: 404 })
+    return json([])
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

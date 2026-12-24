@@ -3,12 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CleanUpDialog } from './CleanUpDialog'
 import { renderIn } from '../../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../../test/server'
 
 const MB = 1024 ** 2
 const obj = (volume: string, size: number, i: number) => ({
@@ -45,16 +40,12 @@ beforeEach(() => {
     body.apply
       ? json(report({ dry_run: false }))
       : json(report({ volume: body.volume ?? null }))
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const body = init?.body ? JSON.parse(String(init.body)) : {}
-      calls.push({ path: url.pathname, body })
-      if (url.pathname === '/api/store/gc') return answer(body)
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : {}
+    calls.push({ path: url.pathname, body })
+    if (url.pathname === '/api/store/gc') return answer(body)
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

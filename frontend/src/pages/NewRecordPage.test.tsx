@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { ToastProvider } from '../components/ui'
 import NewRecordPage from './NewRecordPage'
 import { renderIn } from '../test/render'
+import { json, onFetch } from '../test/server'
 
 const field = (name: string, type: string, required = false) => ({
   id: `f-${name}`,
@@ -30,54 +31,45 @@ const SCHEMAS = [
     fields: [field('site', 'string', true), field('depth', 'integer')],
   },
 ]
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 let posted: unknown
 let posts: unknown[]
 beforeEach(() => {
   posted = null
   posts = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      if (init?.method === 'POST' && url.pathname.endsWith('/records')) {
-        posted = JSON.parse(String(init.body))
-        posts.push(posted)
-        return json({ id: 'new1', natural_name: 'N', data: {} })
-      }
-      if (url.pathname === '/api/records/p1')
-        return json({
-          id: 'p1',
-          dataset_id: 'c',
-          schema_name: 'encounter',
-          natural_name: 'Parent',
-          data: {},
-          ancestors: [],
-        })
-      if (url.pathname === '/api/schemas/field-types')
-        return json({
-          types: [],
-          kinds: [
-            {
-              key: 'text',
-              label: 'Text',
-              type: 'string',
-              description: 'Words',
-              focus: null,
-            },
-          ],
-        })
-      if (url.pathname === '/api/schemas') return json(SCHEMAS)
-      if (url.pathname === '/api/collections/hb')
-        return json({ id: 'c', name: 'hb', description: null, record_count: 0 })
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    if (init?.method === 'POST' && url.pathname.endsWith('/records')) {
+      posted = JSON.parse(String(init.body))
+      posts.push(posted)
+      return json({ id: 'new1', natural_name: 'N', data: {} })
+    }
+    if (url.pathname === '/api/records/p1')
+      return json({
+        id: 'p1',
+        dataset_id: 'c',
+        schema_name: 'encounter',
+        natural_name: 'Parent',
+        data: {},
+        ancestors: [],
+      })
+    if (url.pathname === '/api/schemas/field-types')
+      return json({
+        types: [],
+        kinds: [
+          {
+            key: 'text',
+            label: 'Text',
+            type: 'string',
+            description: 'Words',
+            focus: null,
+          },
+        ],
+      })
+    if (url.pathname === '/api/schemas') return json(SCHEMAS)
+    if (url.pathname === '/api/collections/hb')
+      return json({ id: 'c', name: 'hb', description: null, record_count: 0 })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -211,29 +203,19 @@ describe('NewRecordPage', () => {
 
     it('does not stay on the form when it could not save', async () => {
       const user = userEvent.setup()
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = new URL(String(input), 'http://x')
-          if (init?.method === 'POST' && url.pathname.endsWith('/records'))
-            return new Response(
-              JSON.stringify({ detail: 'site is required' }),
-              {
-                status: 422,
-                headers: { 'Content-Type': 'application/json' },
-              },
-            )
-          if (url.pathname === '/api/schemas') return json(SCHEMAS)
-          if (url.pathname === '/api/collections/hb')
-            return json({
-              id: 'c',
-              name: 'hb',
-              description: null,
-              record_count: 0,
-            })
-          return json({})
-        }),
-      )
+      onFetch((url, init) => {
+        if (init?.method === 'POST' && url.pathname.endsWith('/records'))
+          return json({ detail: 'site is required' }, 422)
+        if (url.pathname === '/api/schemas') return json(SCHEMAS)
+        if (url.pathname === '/api/collections/hb')
+          return json({
+            id: 'c',
+            name: 'hb',
+            description: null,
+            record_count: 0,
+          })
+        return json({})
+      })
       renderAt(['/collections/hb/new?schema=encounter'])
       await screen.findByText('0 – 10')
 
@@ -273,27 +255,23 @@ describe('NewRecordPage', () => {
             finish = () => resolve({ files: [REF], stopped: null })
           }),
       )
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = new URL(String(input), 'http://x')
-          if (url.pathname.endsWith('/records/with-files'))
-            throw new Error('files go in when chosen, not with the record')
-          if (url.pathname === '/api/collections/hb/records') {
-            sent = JSON.parse(String(init?.body))
-            return answer
-          }
-          if (url.pathname === '/api/schemas') return json(WITH_FILE)
-          if (url.pathname === '/api/collections/hb')
-            return json({
-              id: 'c',
-              name: 'hb',
-              description: null,
-              record_count: 0,
-            })
-          return json({})
-        }),
-      )
+      onFetch((url, init) => {
+        if (url.pathname.endsWith('/records/with-files'))
+          throw new Error('files go in when chosen, not with the record')
+        if (url.pathname === '/api/collections/hb/records') {
+          sent = JSON.parse(String(init?.body))
+          return answer
+        }
+        if (url.pathname === '/api/schemas') return json(WITH_FILE)
+        if (url.pathname === '/api/collections/hb')
+          return json({
+            id: 'c',
+            name: 'hb',
+            description: null,
+            record_count: 0,
+          })
+        return json({})
+      })
     })
 
     it('adds the file as soon as it is chosen; the record points at it', async () => {
@@ -320,12 +298,12 @@ describe('NewRecordPage', () => {
 
     it('shows a refusal under the field, keeping the file for another try', async () => {
       const user = userEvent.setup()
-      answer = new Response(
-        JSON.stringify({
+      answer = json(
+        {
           detail:
             "Field 'reading': 'a.csv' type '.csv' not allowed — accepted: .wav",
-        }),
-        { status: 422, headers: { 'Content-Type': 'application/json' } },
+        },
+        422,
       )
       renderAt(['/collections/hb/new?schema=encounter'])
       await screen.findByLabelText('Add Reading')

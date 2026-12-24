@@ -6,12 +6,7 @@ import type { Workflow } from '../../api/workflows'
 import { RunWorkflowButton } from './RunWorkflowButton'
 import StartRunPage from '../../pages/StartRunPage'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const RID = '3f2b8c1e-0000-4000-8000-123456789abc'
 
@@ -37,37 +32,33 @@ beforeEach(() => {
   calls = []
   runStatus = 200
   runBody = { id: 'j1' }
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push({
-        method: init?.method ?? 'GET',
-        path: url.pathname,
-        body:
-          init?.body instanceof FormData
-            ? 'form'
-            : init?.body
-              ? JSON.parse(String(init.body))
-              : undefined,
+  onFetch((url, init) => {
+    calls.push({
+      method: init?.method ?? 'GET',
+      path: url.pathname,
+      body:
+        init?.body instanceof FormData
+          ? 'form'
+          : init?.body
+            ? JSON.parse(String(init.body))
+            : undefined,
+    })
+    if (url.pathname.endsWith('/workflows')) return json(listed)
+    if (url.pathname.endsWith(`/records/${RID}`))
+      return json({
+        id: RID,
+        dataset_id: null,
+        schema_name: 'doc',
+        data: {},
+        natural_name: 'Scan 1',
+        ancestors: [],
       })
-      if (url.pathname.endsWith('/workflows')) return json(listed)
-      if (url.pathname.endsWith(`/records/${RID}`))
-        return json({
-          id: RID,
-          dataset_id: null,
-          schema_name: 'doc',
-          data: {},
-          natural_name: 'Scan 1',
-          ancestors: [],
-        })
-      if (url.pathname.endsWith('/run'))
-        return runStatus === 200
-          ? json(runBody, 202)
-          : json({ detail: 'The queue is full' }, runStatus)
-      return json({})
-    }),
-  )
+    if (url.pathname.endsWith('/run'))
+      return runStatus === 200
+        ? json(runBody, 202)
+        : json({ detail: 'The queue is full' }, runStatus)
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

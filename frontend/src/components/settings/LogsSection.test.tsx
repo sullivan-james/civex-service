@@ -3,11 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import LogsSection from './LogsSection'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const source = (id: string, name: string) => ({
   id,
@@ -25,40 +21,36 @@ let paths: string[]
 beforeEach(() => {
   reads = []
   paths = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/logs')
-        return json([
-          source('project', 'This project’s server'),
-          source('launcher', 'Desktop app launcher'),
-        ])
-      paths.push(url.pathname)
-      reads.push(url.searchParams)
-      const id = url.pathname.split('/').pop()!
-      return json({
-        source: source(
-          id,
-          id === 'launcher' ? 'Desktop app launcher' : 'This project’s server',
-        ),
-        lines: [
-          {
-            time: '2026-10-08T10:00:00Z',
-            level: 'info',
-            message: 'started',
-            fields: {},
-          },
-          {
-            time: '2026-10-08T10:00:02Z',
-            level: 'error',
-            message: 'push failed',
-            fields: { request_id: 'r1' },
-          },
-        ],
-      })
-    }),
-  )
+  onFetch((url) => {
+    if (url.pathname === '/api/logs')
+      return json([
+        source('project', 'This project’s server'),
+        source('launcher', 'Desktop app launcher'),
+      ])
+    paths.push(url.pathname)
+    reads.push(url.searchParams)
+    const id = url.pathname.split('/').pop()!
+    return json({
+      source: source(
+        id,
+        id === 'launcher' ? 'Desktop app launcher' : 'This project’s server',
+      ),
+      lines: [
+        {
+          time: '2026-10-08T10:00:00Z',
+          level: 'info',
+          message: 'started',
+          fields: {},
+        },
+        {
+          time: '2026-10-08T10:00:02Z',
+          level: 'error',
+          message: 'push failed',
+          fields: { request_id: 'r1' },
+        },
+      ],
+    })
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

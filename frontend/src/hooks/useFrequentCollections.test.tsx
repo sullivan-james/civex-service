@@ -7,6 +7,7 @@ import {
   useFrequentCollections,
 } from './useFrequentCollections'
 import { Providers } from '../test/render'
+import { onFetch } from '../test/server'
 
 const COLLECTIONS = ['alpha', 'beta', 'gamma', 'delta'].map((name) => ({
   id: `id-${name}`,
@@ -24,11 +25,8 @@ function wrapper({ children }: { children: ReactNode }) {
 
 beforeEach(() => {
   localStorage.clear()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () => new Response(JSON.stringify(COLLECTIONS), { status: 200 }),
-    ),
+  onFetch(
+    async () => new Response(JSON.stringify(COLLECTIONS), { status: 200 }),
   )
 })
 afterEach(() => vi.unstubAllGlobals())

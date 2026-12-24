@@ -3,12 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import RetentionSection from './RetentionSection'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 let settings: Record<string, unknown>
 let report: Record<string, unknown>
@@ -45,23 +40,19 @@ beforeEach(() => {
   report = emptyReport
   purged = 0
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
-      if (url.pathname === '/api/settings/retention') {
-        if (init?.method === 'PATCH') settings = { ...settings, ...body }
-        return json(settings)
-      }
-      if (url.pathname === '/api/retention/purged-history')
-        return json({ dry_run: body.dry_run, entries: purged })
-      if (url.pathname === '/api/retention/run')
-        return json({ ...report, dry_run: body.dry_run })
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
+    if (url.pathname === '/api/settings/retention') {
+      if (init?.method === 'PATCH') settings = { ...settings, ...body }
+      return json(settings)
+    }
+    if (url.pathname === '/api/retention/purged-history')
+      return json({ dry_run: body.dry_run, entries: purged })
+    if (url.pathname === '/api/retention/run')
+      return json({ ...report, dry_run: body.dry_run })
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { keysFor, livePoll, useLiveUpdates } from './useLiveUpdates'
 import { Providers } from '../test/render'
+import { onFetch } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -36,14 +37,11 @@ describe('useLiveUpdates', () => {
         controller.close()
       },
     })
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(body, {
-            headers: { 'content-type': 'text/event-stream' },
-          }),
-      ),
+    onFetch(
+      async () =>
+        new Response(body, {
+          headers: { 'content-type': 'text/event-stream' },
+        }),
     )
     const qc = new QueryClient()
     const refresh = vi.spyOn(qc, 'invalidateQueries')
@@ -62,10 +60,7 @@ describe('useLiveUpdates', () => {
   })
 
   it('keeps polling where the server offers no stream', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('{}', { status: 404 })),
-    )
+    onFetch(async () => new Response('{}', { status: 404 }))
     const qc = new QueryClient()
     const wrapper = ({ children }: { children: ReactNode }) => (
       <Providers client={qc}>{children}</Providers>

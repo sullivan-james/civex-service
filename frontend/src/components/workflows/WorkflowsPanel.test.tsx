@@ -3,12 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { WorkflowsPanel } from './WorkflowsPanel'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const local = (stem: string, runs_on: string[] = []) => ({
   name: stem,
@@ -51,55 +46,51 @@ let restarted = false
 beforeEach(() => {
   sharing = true
   publishes = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/workflows')
-        return json([
-          local('tidy-sites', ['record_created on encounter']),
-          local('older-one'),
-          { ...local('stuck'), stopped: 'Stopped after 5 failures' },
-          {
-            ...local('old-format'),
-            description: null,
-            steps: 0,
-            enabled: false,
-            cant_read: "'runs_on' isn't a workflow setting any more",
-          },
-        ])
-      if (url.pathname === '/api/remote')
-        return json({
-          serving: false,
-          remote: sharing ? 'https://hub.test' : null,
-        })
-      if (url.pathname === '/api/remote/library')
-        return json(
-          sharing
-            ? [
-                shared('older-one', { here: 'older', local_version: 1 }),
-                shared('from-elsewhere', {
-                  triggers: ['record_updated on sample'],
-                }),
-              ]
-            : [],
-        )
-      if (url.pathname === '/api/remote/library/publish') {
-        publishes.push(JSON.parse(String(init?.body)))
-        return json({
-          items: [shared('tidy-sites', { version: 1 })],
-          warnings: [],
-        })
-      }
-      if (url.pathname === '/api/jobs') return json([])
-      if (url.pathname === '/api/schemas') return json([])
-      if (url.pathname === '/api/workflows/stuck/start-again') {
-        restarted = true
-        return new Response(null, { status: 204 })
-      }
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    if (url.pathname === '/api/workflows')
+      return json([
+        local('tidy-sites', ['record_created on encounter']),
+        local('older-one'),
+        { ...local('stuck'), stopped: 'Stopped after 5 failures' },
+        {
+          ...local('old-format'),
+          description: null,
+          steps: 0,
+          enabled: false,
+          cant_read: "'runs_on' isn't a workflow setting any more",
+        },
+      ])
+    if (url.pathname === '/api/remote')
+      return json({
+        serving: false,
+        remote: sharing ? 'https://hub.test' : null,
+      })
+    if (url.pathname === '/api/remote/library')
+      return json(
+        sharing
+          ? [
+              shared('older-one', { here: 'older', local_version: 1 }),
+              shared('from-elsewhere', {
+                triggers: ['record_updated on sample'],
+              }),
+            ]
+          : [],
+      )
+    if (url.pathname === '/api/remote/library/publish') {
+      publishes.push(JSON.parse(String(init?.body)))
+      return json({
+        items: [shared('tidy-sites', { version: 1 })],
+        warnings: [],
+      })
+    }
+    if (url.pathname === '/api/jobs') return json([])
+    if (url.pathname === '/api/schemas') return json([])
+    if (url.pathname === '/api/workflows/stuck/start-again') {
+      restarted = true
+      return new Response(null, { status: 204 })
+    }
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

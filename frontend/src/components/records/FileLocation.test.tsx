@@ -6,12 +6,7 @@ import type { FileRef } from '../../api/files'
 import { FileLink, FileLocationChip } from './FileLocation'
 import { FieldValue } from './FieldValue'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const SHA = 'ab'.repeat(32)
 
@@ -38,37 +33,33 @@ beforeEach(() => {
   advanced = false
   volumeCount = 1
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push(url.pathname)
-      if (url.pathname === '/api/settings/ui')
-        return json({ show_advanced: advanced })
-      if (url.pathname === '/api/store/volumes')
-        return json(
-          Array.from({ length: volumeCount }, (_, i) => ({ name: `v${i}` })),
-        )
-      if (url.pathname === `/api/files/${SHA}/info`)
-        return json({
-          sha256: SHA,
-          size: 2048,
-          copies: [
-            {
-              volume: 'archive',
-              path: `/media/archive/ab/${SHA.slice(2)}`,
-              present: true,
-              state: 'online',
-              network: true,
-            },
-          ],
-          records: 3,
-          jobs: 0,
-          collections: [{ id: 'c1', name: 'study', records: 3 }],
-        })
-      return json({})
-    }),
-  )
+  onFetch((url) => {
+    calls.push(url.pathname)
+    if (url.pathname === '/api/settings/ui')
+      return json({ show_advanced: advanced })
+    if (url.pathname === '/api/store/volumes')
+      return json(
+        Array.from({ length: volumeCount }, (_, i) => ({ name: `v${i}` })),
+      )
+    if (url.pathname === `/api/files/${SHA}/info`)
+      return json({
+        sha256: SHA,
+        size: 2048,
+        copies: [
+          {
+            volume: 'archive',
+            path: `/media/archive/ab/${SHA.slice(2)}`,
+            present: true,
+            state: 'online',
+            network: true,
+          },
+        ],
+        records: 3,
+        jobs: 0,
+        collections: [{ id: 'c1', name: 'study', records: 3 }],
+      })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -355,10 +346,7 @@ describe('FileLink download check', () => {
     const clicked = vi
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => {})
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('bytes', { status: 200 })),
-    )
+    onFetch(async () => new Response('bytes', { status: 200 }))
     const user = userEvent.setup()
     renderIt(<FileLink file={file()}>Download</FileLink>)
 

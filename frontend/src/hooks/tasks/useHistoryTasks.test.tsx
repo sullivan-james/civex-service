@@ -3,17 +3,10 @@ import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { useHistoryTasks } from './useHistoryTasks'
 import { Providers } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 function tasksFor(storage: Record<string, unknown>) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify(storage), {
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    ),
-  )
+  onFetch(async () => json(storage))
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Providers>{children}</Providers>
   )

@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HistoryStorageCard } from './HistoryStorageCard'
 import { renderIn } from '../../../test/render'
+import { json, onFetch } from '../../../test/server'
 
 const MB = 1024 * 1024
 let storage: Record<string, unknown>
@@ -11,19 +12,13 @@ let reclaimed = 0
 function renderCard(start: Record<string, unknown>) {
   storage = start
   reclaimed = 0
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), 'http://x').pathname
-      if (path === '/api/audit/storage/reclaim' && init?.method === 'POST') {
-        reclaimed += 1
-        storage = { ...storage, size_bytes: 10 * MB, free_bytes: 0 }
-      }
-      return new Response(JSON.stringify(storage), {
-        headers: { 'Content-Type': 'application/json' },
-      })
-    }),
-  )
+  onFetch(({ pathname: path }, init) => {
+    if (path === '/api/audit/storage/reclaim' && init?.method === 'POST') {
+      reclaimed += 1
+      storage = { ...storage, size_bytes: 10 * MB, free_bytes: 0 }
+    }
+    return json(storage)
+  })
   return renderIn(<HistoryStorageCard />)
 }
 

@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import type { FieldIndex } from '../../api/indexes'
 import { FieldIndexRow } from './FieldIndexRow'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const state = (over: Partial<FieldIndex> = {}): FieldIndex => ({
   field_id: 'f1',
@@ -27,22 +22,18 @@ let puts: unknown[]
 beforeEach(() => {
   puts = []
   current = state()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      if (!url.pathname.endsWith('/fields/depth/index')) return json({}, 404)
-      if (init?.method === 'PUT') {
-        const body = JSON.parse(String(init.body))
-        puts.push(body)
-        current = state({
-          indexed: body.indexed,
-          reasons: body.indexed ? ['chosen'] : [],
-        })
-      }
-      return json(current)
-    }),
-  )
+  onFetch((url, init) => {
+    if (!url.pathname.endsWith('/fields/depth/index')) return json({}, 404)
+    if (init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body))
+      puts.push(body)
+      current = state({
+        indexed: body.indexed,
+        reasons: body.indexed ? ['chosen'] : [],
+      })
+    }
+    return json(current)
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

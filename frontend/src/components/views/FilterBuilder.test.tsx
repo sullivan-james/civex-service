@@ -10,12 +10,7 @@ import {
   type FilterGroupNode,
 } from '../../utils/filterTree'
 import type { FilterableField } from '../../utils/hierarchy'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const field = (
   name: string,
@@ -44,30 +39,26 @@ const FIELDS = [
 let searchCalls: URLSearchParams[]
 beforeEach(() => {
   searchCalls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/records') {
-        searchCalls.push(url.searchParams)
-        return json([
-          {
-            id: 'abcdef12-0000-0000-0000-000000000000',
-            dataset_id: 'd',
-            schema_name: 'patient',
-            parent_record_id: null,
-            data: {},
-            natural_name: 'Ada',
-            created_at: '2026-01-01T00:00:00Z',
-            updated_at: '2026-01-01T00:00:00Z',
-            deleted_at: null,
-            reference_labels: null,
-          },
-        ])
-      }
-      return json([])
-    }),
-  )
+  onFetch((url) => {
+    if (url.pathname === '/api/records') {
+      searchCalls.push(url.searchParams)
+      return json([
+        {
+          id: 'abcdef12-0000-0000-0000-000000000000',
+          dataset_id: 'd',
+          schema_name: 'patient',
+          parent_record_id: null,
+          data: {},
+          natural_name: 'Ada',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+          deleted_at: null,
+          reference_labels: null,
+        },
+      ])
+    }
+    return json([])
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

@@ -3,6 +3,7 @@ import { screen, within } from '@testing-library/react'
 import { Outcome } from './Outcome'
 import type { TrialResult } from '../../api/workflows'
 import { renderIn } from '../../test/render'
+import { onFetch } from '../../test/server'
 
 const result: TrialResult = {
   ok: true,
@@ -58,10 +59,7 @@ describe('a trial’s steps', () => {
         } as TrialResult['steps'][number],
       ],
     }
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('[]', { status: 200 })),
-    )
+    onFetch(async () => new Response('[]', { status: 200 }))
     renderIn(<Outcome result={trial} plugins={[]} />)
     const setup = screen.getByRole('region', { name: 'Setting up' })
     expect(setup).toHaveTextContent('python:3.12')

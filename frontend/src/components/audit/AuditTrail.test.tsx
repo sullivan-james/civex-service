@@ -5,12 +5,7 @@ import type { AuditLogEntry, RevertPlan } from '../../api/audit'
 import { describeAuditEntry } from '../../utils/recordAudit'
 import { AuditTrail } from './AuditTrail'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const ENTRY_ID = '11111111-0000-4000-8000-000000000001'
 
@@ -81,30 +76,26 @@ function renderTrail(entry: AuditLogEntry = update) {
 beforeEach(() => {
   calls = []
   currentPlan = plan()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/records/rec-9/restore-plan')
+      return json(restorePlan)
+    if (url.pathname === `/api/audit/${ENTRY_ID}/revert`) {
+      if (method === 'GET') return json(currentPlan)
+      return json({
+        audit_id: ENTRY_ID,
+        entity_id: update.entity_id,
+        kind: 'update',
+        applied: ['count'],
       })
-      if (url.pathname === '/api/records/rec-9/restore-plan')
-        return json(restorePlan)
-      if (url.pathname === `/api/audit/${ENTRY_ID}/revert`) {
-        if (method === 'GET') return json(currentPlan)
-        return json({
-          audit_id: ENTRY_ID,
-          entity_id: update.entity_id,
-          kind: 'update',
-          applied: ['count'],
-        })
-      }
-      return json({})
-    }),
-  )
+    }
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

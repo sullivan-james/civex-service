@@ -5,12 +5,7 @@ import type { RecordMovePlan } from '../../api/records'
 import type { Schema } from '../../api/schemas'
 import { MoveRecordsDialog, type MoveSelection } from './MoveRecordsDialog'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 function schema(name: string, parent: Schema | null): Schema {
   return {
@@ -76,43 +71,39 @@ beforeEach(() => {
   calls = []
   onClose.mockReset()
   onMoved.mockReset()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/collections')
+      return json([collection('survey'), collection('archive')])
+    if (url.pathname === '/api/records/move/plan') return json(plans)
+    if (url.pathname === '/api/records/move')
+      return json({ roots: 2, records: 5, collection: 'archive' })
+    if (url.pathname.endsWith('/records'))
+      return json({
+        items: [
+          {
+            id: 'p1',
+            dataset_id: 'c-archive',
+            schema_name: 'site',
+            parent_record_id: null,
+            data: {},
+            natural_name: 'North',
+            created_at: '',
+            updated_at: '',
+            deleted_at: null,
+          },
+        ],
+        total: 1,
+        offset: 0,
+        limit: 20,
       })
-      if (url.pathname === '/api/collections')
-        return json([collection('survey'), collection('archive')])
-      if (url.pathname === '/api/records/move/plan') return json(plans)
-      if (url.pathname === '/api/records/move')
-        return json({ roots: 2, records: 5, collection: 'archive' })
-      if (url.pathname.endsWith('/records'))
-        return json({
-          items: [
-            {
-              id: 'p1',
-              dataset_id: 'c-archive',
-              schema_name: 'site',
-              parent_record_id: null,
-              data: {},
-              natural_name: 'North',
-              created_at: '',
-              updated_at: '',
-              deleted_at: null,
-            },
-          ],
-          total: 1,
-          offset: 0,
-          limit: 20,
-        })
-      return json({})
-    }),
-  )
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import type { RunNote } from '../../api/workflows'
 import JobStatusBadge from './JobStatusBadge'
 import RunWarnings, { groupNotes } from './RunWarnings'
 import { renderIn } from '../../test/render'
+import { onFetch } from '../../test/server'
 
 const note = (over: Partial<RunNote> = {}): RunNote => ({
   level: 'warn',
@@ -44,10 +45,7 @@ describe('JobStatusBadge', () => {
 
 describe('RunWarnings', () => {
   beforeEach(() => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })),
-    )
+    onFetch(async () => new Response(JSON.stringify([]), { status: 200 }))
   })
   it('shows each message with its step, and a failure as failed', () => {
     renderIn(

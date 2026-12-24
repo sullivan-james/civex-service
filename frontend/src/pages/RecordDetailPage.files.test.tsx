@@ -5,14 +5,9 @@ import { Route, Routes } from 'react-router'
 import RecordDetailPage from './RecordDetailPage'
 import { finishExport } from '../components/files/testSupport'
 import { renderIn } from '../test/render'
+import { json, onFetch } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 const field = (name: string, type: string) => ({
   id: name,
@@ -70,43 +65,39 @@ function renderPage(
   presets: unknown[] = [],
 ) {
   const requests: { path: string; body: Record<string, unknown> }[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), 'http://x').pathname
-      requests.push({ path, body: JSON.parse(String(init?.body ?? '{}')) })
-      if (path === '/api/records/e7') return json(record(schemaName, 'e7'))
-      if (path === '/api/records/e7/sync')
-        return json({
-          state: 'synced',
-          remote: 'https://example.org/a/b/data',
-          synced_at: null,
-          pending: 0,
-          files: 0,
-          files_waiting: 0,
-        })
-      if (path === '/api/collections/c1')
-        return json({ id: 'c1', name: 'hb', timezone: null, scope: 'local' })
-      if (path === '/api/schemas') return json(schemas)
-      if (path === '/api/store/volumes') return json([])
-      if (path.endsWith('/record-counts')) return json({})
-      if (path === '/api/workflows' || path === '/api/jobs') return json([])
-      if (path === '/api/file-access/definitions') return json(presets)
-      if (path === '/api/file-access/export')
-        return json({
-          dest: '/p',
-          location: 'project',
-          linked: 2,
-          copied: 0,
-          unchanged: 0,
-          removed: 0,
-          missing: [],
-          complete: true,
-          opened: true,
-        })
-      return json({})
-    }),
-  )
+  onFetch(({ pathname: path }, init) => {
+    requests.push({ path, body: JSON.parse(String(init?.body ?? '{}')) })
+    if (path === '/api/records/e7') return json(record(schemaName, 'e7'))
+    if (path === '/api/records/e7/sync')
+      return json({
+        state: 'synced',
+        remote: 'https://example.org/a/b/data',
+        synced_at: null,
+        pending: 0,
+        files: 0,
+        files_waiting: 0,
+      })
+    if (path === '/api/collections/c1')
+      return json({ id: 'c1', name: 'hb', timezone: null, scope: 'local' })
+    if (path === '/api/schemas') return json(schemas)
+    if (path === '/api/store/volumes') return json([])
+    if (path.endsWith('/record-counts')) return json({})
+    if (path === '/api/workflows' || path === '/api/jobs') return json([])
+    if (path === '/api/file-access/definitions') return json(presets)
+    if (path === '/api/file-access/export')
+      return json({
+        dest: '/p',
+        location: 'project',
+        linked: 2,
+        copied: 0,
+        unchanged: 0,
+        removed: 0,
+        missing: [],
+        complete: true,
+        opened: true,
+      })
+    return json({})
+  })
   renderIn(
     <Routes>
       <Route path="/records/:id" element={<RecordDetailPage />} />

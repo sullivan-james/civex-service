@@ -5,12 +5,7 @@ import type { BulkEditPlan, RecordSelection } from '../../api/records'
 import type { Field, Schema } from '../../api/schemas'
 import { BulkEditDialog } from './BulkEditDialog'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const field = (
   name: string,
@@ -79,30 +74,26 @@ beforeEach(() => {
   calls = []
   onClose.mockReset()
   onDone.mockReset()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/records/bulk-edit/plan') return json(plans)
+    if (url.pathname === '/api/records/bulk-edit')
+      return json({
+        changed: 3,
+        unchanged: 1,
+        skipped: 1,
+        skipped_records: [],
+        runs: 3,
       })
-      if (url.pathname === '/api/records/bulk-edit/plan') return json(plans)
-      if (url.pathname === '/api/records/bulk-edit')
-        return json({
-          changed: 3,
-          unchanged: 1,
-          skipped: 1,
-          skipped_records: [],
-          runs: 3,
-        })
-      if (url.pathname.startsWith('/api/file-access/progress'))
-        return json({}, 404)
-      return json({})
-    }),
-  )
+    if (url.pathname.startsWith('/api/file-access/progress'))
+      return json({}, 404)
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

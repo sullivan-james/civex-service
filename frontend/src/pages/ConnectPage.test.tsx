@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import ConnectPage from './ConnectPage'
 import { renderIn } from '../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../test/server'
 
 const idle = {
   configured: false,
@@ -36,36 +31,32 @@ beforeEach(() => {
   calls = []
   open.mockReset()
   vi.stubGlobal('open', open)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      if (init?.method === 'POST') calls.push({ path: url.pathname, body })
-      if (url.pathname === '/api/remote/connect') {
-        if (answer.mode === 'approval')
-          status = {
-            ...idle,
-            connecting: true,
-            awaiting_approval: {
-              code: answer.code,
-              expires_at: 2_000_000_000,
-              verify_url: answer.verify_url,
-            },
-          }
-        else status = { ...idle, connecting: true }
-        return json(answer, 202)
-      }
-      if (url.pathname === '/api/remote/connect/cancel') {
-        status = { ...idle }
-        return json(status)
-      }
-      if (url.pathname === '/api/remote/known') return json({ joined })
-      if (url.pathname === '/api/remote') return json(status)
-      if (url.pathname === '/api/collections') return json(collections)
-      return json([])
-    }),
-  )
+  onFetch((url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    if (init?.method === 'POST') calls.push({ path: url.pathname, body })
+    if (url.pathname === '/api/remote/connect') {
+      if (answer.mode === 'approval')
+        status = {
+          ...idle,
+          connecting: true,
+          awaiting_approval: {
+            code: answer.code,
+            expires_at: 2_000_000_000,
+            verify_url: answer.verify_url,
+          },
+        }
+      else status = { ...idle, connecting: true }
+      return json(answer, 202)
+    }
+    if (url.pathname === '/api/remote/connect/cancel') {
+      status = { ...idle }
+      return json(status)
+    }
+    if (url.pathname === '/api/remote/known') return json({ joined })
+    if (url.pathname === '/api/remote') return json(status)
+    if (url.pathname === '/api/collections') return json(collections)
+    return json([])
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

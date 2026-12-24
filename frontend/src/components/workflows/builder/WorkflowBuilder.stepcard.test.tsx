@@ -20,6 +20,7 @@ import {
 import { checkDraft } from '../../../utils/workflowChecks'
 import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
 import { renderIn } from '../../../test/render'
+import { onFetch } from '../../../test/server'
 
 const code = (id: string): DraftStep => ({
   id,
@@ -39,12 +40,9 @@ beforeAll(() => {
   })) as unknown as typeof window.matchMedia
 })
 beforeEach(() => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response('[]', { headers: { 'Content-Type': 'application/json' } }),
-    ),
+  onFetch(
+    async () =>
+      new Response('[]', { headers: { 'Content-Type': 'application/json' } }),
   )
 })
 afterEach(() => vi.unstubAllGlobals())

@@ -3,12 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TasksTab } from './TasksTab'
 import { renderIn } from '../../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../../test/server'
 
 const GB = 1024 ** 3
 const volume = (name: string) => ({
@@ -78,40 +73,34 @@ let calls: { method: string; path: string; body?: unknown }[]
 beforeEach(() => {
   calls = []
   transfers = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method, path: url.pathname, body })
-      const p = url.pathname
-      // The Tasks tab also lists exports and the saved filters they start from.
-      if (p === '/api/file-access/exports' || p === '/api/views')
-        return json([])
-      if (p === '/api/store/volumes') return json([volume('a'), volume('b')])
-      if (p === '/api/collections') return json([])
-      if (p === '/api/settings/ui') return json({ show_advanced: false })
-      if (p === '/api/store/transfers/preview')
-        return json({
-          files: 12,
-          bytes: 3 * GB,
-          already_there: 0,
-          copied: 0,
-          copied_bytes: 0,
-          targets: [],
-          problems: [],
-          warnings: [],
-          can_proceed: true,
-        })
-      if (p === '/api/store/transfers' && method === 'GET')
-        return json(transfers)
-      if (p === '/api/store/transfers' && method === 'POST')
-        return json(transfer(), 202)
-      if (p.endsWith('/pause')) return json(transfer({ control: 'pause' }))
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method, path: url.pathname, body })
+    const p = url.pathname
+    // The Tasks tab also lists exports and the saved filters they start from.
+    if (p === '/api/file-access/exports' || p === '/api/views') return json([])
+    if (p === '/api/store/volumes') return json([volume('a'), volume('b')])
+    if (p === '/api/collections') return json([])
+    if (p === '/api/settings/ui') return json({ show_advanced: false })
+    if (p === '/api/store/transfers/preview')
+      return json({
+        files: 12,
+        bytes: 3 * GB,
+        already_there: 0,
+        copied: 0,
+        copied_bytes: 0,
+        targets: [],
+        problems: [],
+        warnings: [],
+        can_proceed: true,
+      })
+    if (p === '/api/store/transfers' && method === 'GET') return json(transfers)
+    if (p === '/api/store/transfers' && method === 'POST')
+      return json(transfer(), 202)
+    if (p.endsWith('/pause')) return json(transfer({ control: 'pause' }))
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

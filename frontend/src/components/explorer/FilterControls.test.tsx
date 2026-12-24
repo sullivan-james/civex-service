@@ -6,13 +6,9 @@ import { FilterControls } from './FilterControls'
 import type { FilterTreeWire } from '../../utils/filterTree'
 import type { FilterableField } from '../../utils/hierarchy'
 import { Providers, renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const ADA = 'abcdef12-0000-0000-0000-000000000000'
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 const field = (
   name: string,
@@ -39,26 +35,22 @@ const FIELDS = [
 ]
 
 beforeEach(() => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === `/api/records/${ADA}`)
-        return json({
-          id: ADA,
-          dataset_id: 'd',
-          schema_name: 'patient',
-          parent_record_id: null,
-          data: {},
-          natural_name: 'Ada',
-          created_at: '2026-01-01T00:00:00Z',
-          updated_at: '2026-01-01T00:00:00Z',
-          deleted_at: null,
-          reference_labels: null,
-        })
-      return json([])
-    }),
-  )
+  onFetch((url) => {
+    if (url.pathname === `/api/records/${ADA}`)
+      return json({
+        id: ADA,
+        dataset_id: 'd',
+        schema_name: 'patient',
+        parent_record_id: null,
+        data: {},
+        natural_name: 'Ada',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        deleted_at: null,
+        reference_labels: null,
+      })
+    return json([])
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -181,52 +173,48 @@ describe('values to pick from', () => {
   it('shows how many of the listed records hold each value, and picks one', async () => {
     const user = userEvent.setup()
     const asked: Record<string, unknown>[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(String(input), 'http://x')
-        if (url.pathname !== '/api/records/summary') return json([])
-        asked.push(JSON.parse(String(init!.body)))
-        const row = (value: string, n: number) => ({
-          groups: [
-            { value, label: value, lower: null, upper: null, precision: null },
-          ],
-          values: [n],
-          where: { field: 'ward', schema: 'visit', op: 'eq', value },
-        })
-        return json({
-          schema_name: 'visit',
-          group_columns: [
-            {
-              key: 'ward',
-              field: 'ward',
-              schema_name: 'visit',
-              label: 'Ward',
-              type: 'string',
-              bucket: null,
-              bin: null,
-              unit: null,
-            },
-          ],
-          measure_columns: [
-            {
-              key: 'count',
-              measure: 'count',
-              label: 'Records',
-              field: null,
-              schema_name: null,
-              type: null,
-              unit: null,
-            },
-          ],
-          rows: [row('north', 12), row('south', 30)],
-          total: [42],
-          truncated: false,
-          limit: 1000,
-          timezone: null,
-        })
-      }),
-    )
+    onFetch((url, init) => {
+      if (url.pathname !== '/api/records/summary') return json([])
+      asked.push(JSON.parse(String(init!.body)))
+      const row = (value: string, n: number) => ({
+        groups: [
+          { value, label: value, lower: null, upper: null, precision: null },
+        ],
+        values: [n],
+        where: { field: 'ward', schema: 'visit', op: 'eq', value },
+      })
+      return json({
+        schema_name: 'visit',
+        group_columns: [
+          {
+            key: 'ward',
+            field: 'ward',
+            schema_name: 'visit',
+            label: 'Ward',
+            type: 'string',
+            bucket: null,
+            bin: null,
+            unit: null,
+          },
+        ],
+        measure_columns: [
+          {
+            key: 'count',
+            measure: 'count',
+            label: 'Records',
+            field: null,
+            schema_name: null,
+            type: null,
+            unit: null,
+          },
+        ],
+        rows: [row('north', 12), row('south', 30)],
+        total: [42],
+        truncated: false,
+        limit: 1000,
+        timezone: null,
+      })
+    })
     const onChange = vi.fn()
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },

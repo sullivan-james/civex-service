@@ -2,20 +2,12 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { screen } from '@testing-library/react'
 import RecordSyncBadge from './RecordSyncBadge'
 import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
 function show(body: unknown) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify(body), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    ),
-  )
+  onFetch(async () => json(body))
   renderIn(<RecordSyncBadge recordId="r1" />)
 }
 

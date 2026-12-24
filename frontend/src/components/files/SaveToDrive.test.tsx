@@ -3,30 +3,22 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SaveToDriveDialog } from './SaveToDrive'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 beforeEach(() => {
   localStorage.clear()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      // The app's own folder browser: any folder of this computer.
-      if (url.pathname === '/api/store/browse')
-        return json({
-          path: '/media/usb',
-          parent: '/media',
-          entries: [],
-          places: [],
-          truncated: false,
-        })
-      return json({})
-    }),
-  )
+  onFetch((url) => {
+    // The app's own folder browser: any folder of this computer.
+    if (url.pathname === '/api/store/browse')
+      return json({
+        path: '/media/usb',
+        parent: '/media',
+        entries: [],
+        places: [],
+        truncated: false,
+      })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

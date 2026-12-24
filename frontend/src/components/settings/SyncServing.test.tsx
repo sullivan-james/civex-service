@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SyncServing } from './SyncServing'
 import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 let authority: {
   serving: boolean
@@ -17,32 +18,24 @@ let features: string[] | null = null
 
 function renderCard() {
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), 'http://x').pathname
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method: init?.method ?? 'GET', path, body })
-      if (path === '/api/remote/authority' && init?.method === 'PATCH')
-        authority = { ...authority, ...body }
-      let answer: unknown = authority
-      if (path === '/api/status/features')
-        answer = features ? { features } : authority
-      if (path === '/api/remote/authority/invites') {
-        authority = {
-          ...authority,
-          fingerprint: 'K7QM-29XD',
-          invites: [
-            { name: body.name, created_at: 'now', expires_at: 'later' },
-          ],
-        }
-        answer = { ...authority, invite: 'civex_inv_secret' }
+  onFetch(({ pathname: path }, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method: init?.method ?? 'GET', path, body })
+    if (path === '/api/remote/authority' && init?.method === 'PATCH')
+      authority = { ...authority, ...body }
+    let answer: unknown = authority
+    if (path === '/api/status/features')
+      answer = features ? { features } : authority
+    if (path === '/api/remote/authority/invites') {
+      authority = {
+        ...authority,
+        fingerprint: 'K7QM-29XD',
+        invites: [{ name: body.name, created_at: 'now', expires_at: 'later' }],
       }
-      return new Response(JSON.stringify(answer), {
-        headers: { 'Content-Type': 'application/json' },
-      })
-    }),
-  )
+      answer = { ...authority, invite: 'civex_inv_secret' }
+    }
+    return json(answer)
+  })
   return renderIn(<SyncServing />)
 }
 

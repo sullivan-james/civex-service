@@ -3,11 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { LibraryInstallDialog } from './LibraryInstallDialog'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const item = (over: Record<string, unknown>) => ({
   kind: 'workflow',
@@ -48,45 +44,41 @@ beforeEach(() => {
   plans = []
   installs = []
   breaks = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      if (url.pathname.endsWith('/install') && method === 'GET') {
-        plans.push(url.searchParams)
-        const force = url.searchParams.get('force') === 'true'
-        return json({
-          steps: [
-            {
-              item: plugin,
-              path: '_civex/plugins/shared_step.py',
-              here: 'older',
-              local_version: 2,
-            },
-          ],
-          blocked:
-            breaks.length && !force ? ['It would break workflows here.'] : [],
-          warnings: [],
-          breaks,
-          runs_code: true,
-        })
-      }
-      if (url.pathname.endsWith('/install') && method === 'POST') {
-        installs.push(JSON.parse(String(init?.body)))
-        return json({
-          steps: [],
-          blocked: [],
-          warnings: [],
-          breaks: [],
-          runs_code: true,
-        })
-      }
-      if (url.pathname === '/api/remote/library/plugin/shared_step')
-        return json({ ...plugin, content: 'class Plugin: ...' })
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    if (url.pathname.endsWith('/install') && method === 'GET') {
+      plans.push(url.searchParams)
+      const force = url.searchParams.get('force') === 'true'
+      return json({
+        steps: [
+          {
+            item: plugin,
+            path: '_civex/plugins/shared_step.py',
+            here: 'older',
+            local_version: 2,
+          },
+        ],
+        blocked:
+          breaks.length && !force ? ['It would break workflows here.'] : [],
+        warnings: [],
+        breaks,
+        runs_code: true,
+      })
+    }
+    if (url.pathname.endsWith('/install') && method === 'POST') {
+      installs.push(JSON.parse(String(init?.body)))
+      return json({
+        steps: [],
+        blocked: [],
+        warnings: [],
+        breaks: [],
+        runs_code: true,
+      })
+    }
+    if (url.pathname === '/api/remote/library/plugin/shared_step')
+      return json({ ...plugin, content: 'class Plugin: ...' })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

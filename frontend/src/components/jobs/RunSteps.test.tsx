@@ -4,12 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import RunSteps from './RunSteps'
 import type { RunStepDetail } from '../../api/workflows'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const built = (image: string) => ({
   image,
@@ -134,10 +129,7 @@ describe('RunSteps', () => {
   })
 
   it('shows a local run’s environment under Setting up', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => json([])),
-    )
+    onFetch(async () => json([]))
     renderIn(
       <RunSteps
         steps={[

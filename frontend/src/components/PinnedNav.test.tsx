@@ -4,34 +4,25 @@ import userEvent from '@testing-library/user-event'
 import { PinnedNav } from './PinnedNav'
 import { parseTargets, pinsKey } from '../utils/pins'
 import { renderIn } from '../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../test/server'
 
 beforeEach(() => {
   localStorage.clear()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const path = new URL(String(input), 'http://x').pathname
-      if (path.endsWith('/views/Missing%20table'))
-        return json({
-          id: 'v',
-          schema_id: 's',
-          schema_name: 'selection',
-          name: 'Missing table',
-          columns: [],
-          filter_tree: null,
-          sort: [],
-        })
-      if (path === '/api/schemas/selection/records')
-        return json({ items: [], total: 14, offset: 0, limit: 1 })
-      return json({})
-    }),
-  )
+  onFetch(({ pathname: path }) => {
+    if (path.endsWith('/views/Missing%20table'))
+      return json({
+        id: 'v',
+        schema_id: 's',
+        schema_name: 'selection',
+        name: 'Missing table',
+        columns: [],
+        filter_tree: null,
+        sort: [],
+      })
+    if (path === '/api/schemas/selection/records')
+      return json({ items: [], total: 14, offset: 0, limit: 1 })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

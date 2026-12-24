@@ -4,14 +4,9 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import RecordDetailPage from './RecordDetailPage'
 import { renderIn } from '../test/render'
+import { json, onFetch } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 const field = (name: string) => ({
   id: name,
@@ -54,32 +49,28 @@ function renderPage(
   after: Record<string, unknown> = { title: 'Dune', status: 'on shelf' },
 ) {
   const saves: Record<string, unknown>[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), 'http://x').pathname
-      if (path === '/api/records/b1' && init?.method === 'PATCH') {
-        saves.push(JSON.parse(String(init.body)))
-        return patch.shift() ?? json(record({}))
-      }
-      if (path === '/api/records/b1')
-        return json(
-          record(saves.length ? after : { title: 'Dune', status: 'on shelf' }),
-        )
-      if (path === '/api/collections/c1')
-        return json({
-          id: 'c1',
-          name: 'library',
-          timezone: null,
-          scope: 'local',
-        })
-      if (path === '/api/schemas') return json([BOOK])
-      if (path === '/api/store/volumes') return json([])
-      if (path.endsWith('/record-counts')) return json({})
-      if (path === '/api/workflows' || path === '/api/jobs') return json([])
-      return json({})
-    }),
-  )
+  onFetch(({ pathname: path }, init) => {
+    if (path === '/api/records/b1' && init?.method === 'PATCH') {
+      saves.push(JSON.parse(String(init.body)))
+      return patch.shift() ?? json(record({}))
+    }
+    if (path === '/api/records/b1')
+      return json(
+        record(saves.length ? after : { title: 'Dune', status: 'on shelf' }),
+      )
+    if (path === '/api/collections/c1')
+      return json({
+        id: 'c1',
+        name: 'library',
+        timezone: null,
+        scope: 'local',
+      })
+    if (path === '/api/schemas') return json([BOOK])
+    if (path === '/api/store/volumes') return json([])
+    if (path.endsWith('/record-counts')) return json({})
+    if (path === '/api/workflows' || path === '/api/jobs') return json([])
+    return json({})
+  })
   renderIn(
     <Routes>
       <Route path="/records/:id" element={<RecordDetailPage />} />

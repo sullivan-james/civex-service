@@ -3,12 +3,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import DatabaseSection from './DatabaseSection'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const STATUS = {
   url: 'sqlite:////p/_civex/civex.db',
@@ -85,27 +80,23 @@ let overrides: Handler[]
 beforeEach(() => {
   calls = []
   overrides = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
-      })
-      for (const h of overrides) {
-        const r = h(url, init)
-        if (r) return r
-      }
-      if (url.pathname === '/api/db/status') return json(STATUS)
-      if (url.pathname === '/api/db/summary') return json(SQLITE)
-      if (url.pathname === '/api/db/moves') return json([])
-      if (url.pathname === '/api/db/move/preflight') return json(preflight())
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    for (const h of overrides) {
+      const r = h(url, init)
+      if (r) return r
+    }
+    if (url.pathname === '/api/db/status') return json(STATUS)
+    if (url.pathname === '/api/db/summary') return json(SQLITE)
+    if (url.pathname === '/api/db/moves') return json([])
+    if (url.pathname === '/api/db/move/preflight') return json(preflight())
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

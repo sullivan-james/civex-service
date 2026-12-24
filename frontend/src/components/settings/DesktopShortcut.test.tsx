@@ -3,28 +3,19 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DesktopShortcut } from './DesktopShortcut'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 function stub(initial: { exists: boolean; path: string | null }) {
   let state = initial
   const calls: string[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/settings/shortcut') {
-        calls.push(init?.method ?? 'GET')
-        if (init?.method === 'POST') state = { exists: true, path: state.path }
-        return json(state)
-      }
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    if (url.pathname === '/api/settings/shortcut') {
+      calls.push(init?.method ?? 'GET')
+      if (init?.method === 'POST') state = { exists: true, path: state.path }
+      return json(state)
+    }
+    return json({})
+  })
   return calls
 }
 const renderIt = (prompt = false) =>

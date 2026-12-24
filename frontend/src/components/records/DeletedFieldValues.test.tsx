@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient } from '@tanstack/react-query'
 import { DeletedFieldValues } from './DeletedFieldValues'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const FIELD = 'f1f1f1f1-0000-4000-8000-000000000001'
 
@@ -34,15 +29,11 @@ let planBody: Record<string, unknown>
 beforeEach(() => {
   calls = []
   planBody = plan()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push({ method: init?.method ?? 'GET', path: url.pathname })
-      if (url.pathname.endsWith('/restore-plan')) return json(planBody)
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    calls.push({ method: init?.method ?? 'GET', path: url.pathname })
+    if (url.pathname.endsWith('/restore-plan')) return json(planBody)
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

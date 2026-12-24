@@ -23,6 +23,7 @@ import { checkDraft } from '../../../utils/workflowChecks'
 import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
 import { workflowsApi, type Workflow } from '../../../api/workflows'
 import { renderIn } from '../../../test/render'
+import { onFetch } from '../../../test/server'
 
 const uses = (id: string, name: string, more: Partial<DraftStep> = {}) => ({
   id,
@@ -69,12 +70,9 @@ const SCHEMAS: Schema[] = [
 ]
 
 beforeEach(() => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response('[]', { headers: { 'Content-Type': 'application/json' } }),
-    ),
+  onFetch(
+    async () =>
+      new Response('[]', { headers: { 'Content-Type': 'application/json' } }),
   )
 })
 afterEach(() => vi.unstubAllGlobals())

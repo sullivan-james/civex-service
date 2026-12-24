@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes, useLocation } from 'react-router'
 import { ReferencedBy, referrersHref } from './ReferencedBy'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const GROUPS = [
   {
@@ -33,18 +28,14 @@ const GROUPS = [
 let referrerCalls: string[]
 beforeEach(() => {
   referrerCalls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/records/p1/referrers') {
-        referrerCalls.push(url.pathname)
-        return json(GROUPS)
-      }
-      if (url.pathname === '/api/records/none/referrers') return json([])
-      return json([])
-    }),
-  )
+  onFetch((url) => {
+    if (url.pathname === '/api/records/p1/referrers') {
+      referrerCalls.push(url.pathname)
+      return json(GROUPS)
+    }
+    if (url.pathname === '/api/records/none/referrers') return json([])
+    return json([])
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

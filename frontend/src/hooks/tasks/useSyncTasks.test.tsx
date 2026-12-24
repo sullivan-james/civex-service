@@ -3,6 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { useSyncTasks } from './useSyncTasks'
 import { Providers } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const base = {
   configured: true,
@@ -27,15 +28,7 @@ const base = {
 }
 
 function tasksFor(status: Record<string, unknown>) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify(status), {
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    ),
-  )
+  onFetch(async () => json(status))
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Providers>{children}</Providers>
   )

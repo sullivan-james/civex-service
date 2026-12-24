@@ -4,17 +4,12 @@ import userEvent from '@testing-library/user-event'
 import type { AuditEvent } from '../../api/audit'
 import { EarlierActivity } from './EarlierActivity'
 import { renderIn } from '../../test/render'
+import { json } from '../../test/server'
 
 let earlier: boolean
 vi.mock('../../hooks/useRemote', () => ({
   useRemoteStatus: () => ({ data: { earlier_history: earlier } }),
 }))
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 const event = (id: string): AuditEvent => ({
   id,

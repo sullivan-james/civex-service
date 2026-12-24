@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import type { RestorePlan } from '../../api/restore'
 import { RestoreDialog } from './RestoreDialog'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const plan = (over: Partial<RestorePlan> = {}): RestorePlan => ({
   kind: 'record',
@@ -37,23 +32,19 @@ beforeEach(() => {
   plans = {}
   calls = []
   onClose.mockReset()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push(
-        url.search
-          ? { method, path: url.pathname, search: url.search }
-          : { method, path: url.pathname },
-      )
-      if (method === 'GET' && url.pathname.endsWith('/restore-plan')) {
-        const found = plans[url.pathname]
-        return found ? json(found) : json({ detail: 'not found' }, 404)
-      }
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push(
+      url.search
+        ? { method, path: url.pathname, search: url.search }
+        : { method, path: url.pathname },
+    )
+    if (method === 'GET' && url.pathname.endsWith('/restore-plan')) {
+      const found = plans[url.pathname]
+      return found ? json(found) : json({ detail: 'not found' }, 404)
+    }
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

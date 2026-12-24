@@ -5,12 +5,7 @@ import { Route, Routes, useLocation } from 'react-router'
 import { CommandPalette } from './CommandPalette'
 import { parseTargets, pinsKey } from '../utils/pins'
 import { renderIn } from '../test/render'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json } from '../test/server'
 
 const COLLECTIONS = [
   {

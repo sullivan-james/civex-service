@@ -5,12 +5,7 @@ import type { ReactNode } from 'react'
 import type { Note } from '../../api/notes'
 import { NotesPanel } from './NotesPanel'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const note = (over: Partial<Note>): Note => ({
   id: 'n1',
@@ -51,31 +46,27 @@ beforeEach(() => {
     note({ id: 'n2', author: 'ben', body: 'calibrated on the 3rd' }),
   ]
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/me')
+      return json({
+        account: { name: 'ana', kind: 'local', manage_url: null },
+        permissions: {
+          actions: writer
+            ? { read: ['project'], notes: ['project'] }
+            : { read: ['project'] },
+          all: { notes: 'add and change notes' },
+        },
       })
-      if (url.pathname === '/api/me')
-        return json({
-          account: { name: 'ana', kind: 'local', manage_url: null },
-          permissions: {
-            actions: writer
-              ? { read: ['project'], notes: ['project'] }
-              : { read: ['project'] },
-            all: { notes: 'add and change notes' },
-          },
-        })
-      if (url.pathname === '/api/records/r1/notes' && method === 'GET')
-        return json(notes)
-      return json(note({}))
-    }),
-  )
+    if (url.pathname === '/api/records/r1/notes' && method === 'GET')
+      return json(notes)
+    return json(note({}))
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import type { RunChanges, RunRow } from '../../api/workflows'
 import { SavePane } from './RunSavePane'
 import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -50,19 +51,10 @@ describe('SavePane', () => {
   })
 
   it('lists what approving it could not save', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              not_allowed: [
-                { name: 'A1', kind: 'sample', reason: 'was deleted' },
-              ],
-            }),
-            { headers: { 'Content-Type': 'application/json' } },
-          ),
-      ),
+    onFetch(async () =>
+      json({
+        not_allowed: [{ name: 'A1', kind: 'sample', reason: 'was deleted' }],
+      }),
     )
     show({ status: 'completed', save: save(1), not_allowed_count: 1 })
     await userEvent.click(screen.getByText('Not saved: 1 change'))

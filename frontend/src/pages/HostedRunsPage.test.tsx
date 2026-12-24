@@ -5,6 +5,7 @@ import { Route, Routes } from 'react-router'
 import HostedRunsPage from './HostedRunsPage'
 import RunPage from './RunPage'
 import { Providers, renderIn } from '../test/render'
+import { json, onFetch } from '../test/server'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -22,10 +23,7 @@ const base = {
   log: null,
   url: null,
 }
-const json = (b: unknown) =>
-  new Response(JSON.stringify(b), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+
 /** A finished run's page also asks what it changed: answer "nothing". */
 const noChanges = {
   kinds: [],
@@ -67,30 +65,23 @@ const wrap = (ui: React.ReactNode, path = '/') => (
 
 describe('HostedRunsPage', () => {
   it("lists the host's runs, each linking to its page", async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify([
-              {
-                id: 'r1',
-                workflow: 'ingest',
-                status: 'completed',
-                trigger: 'manual',
-                batch_size: 3,
-                created_at: '2026-01-01T00:00:00Z',
-                started_at: null,
-                finished_at: null,
-                duration_seconds: null,
-                error: null,
-                log: null,
-                url: 'https://host.example/runs/r1',
-              },
-            ]),
-            { headers: { 'Content-Type': 'application/json' } },
-          ),
-      ),
+    onFetch(async () =>
+      json([
+        {
+          id: 'r1',
+          workflow: 'ingest',
+          status: 'completed',
+          trigger: 'manual',
+          batch_size: 3,
+          created_at: '2026-01-01T00:00:00Z',
+          started_at: null,
+          finished_at: null,
+          duration_seconds: null,
+          error: null,
+          log: null,
+          url: 'https://host.example/runs/r1',
+        },
+      ]),
     )
     renderIn(<HostedRunsPage />)
     expect(await screen.findByText('ingest')).toBeInTheDocument()
@@ -99,25 +90,22 @@ describe('HostedRunsPage', () => {
   })
 
   it('counts runs by state and shows progress on the running one', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        json([
-          {
-            ...base,
-            id: 'a',
-            workflow: 'live',
-            status: 'running',
-            step: 'fit',
-            done: 3,
-            total: 12,
-            steps_done: 1,
-            steps_total: 4,
-          },
-          { ...base, id: 'b', workflow: 'ok', status: 'completed' },
-          { ...base, id: 'c', workflow: 'bad', status: 'failed' },
-        ]),
-      ),
+    onFetch(async () =>
+      json([
+        {
+          ...base,
+          id: 'a',
+          workflow: 'live',
+          status: 'running',
+          step: 'fit',
+          done: 3,
+          total: 12,
+          steps_done: 1,
+          steps_total: 4,
+        },
+        { ...base, id: 'b', workflow: 'ok', status: 'completed' },
+        { ...base, id: 'c', workflow: 'bad', status: 'failed' },
+      ]),
     )
     render(wrap(<HostedRunsPage />))
     await screen.findByText('live')
@@ -282,17 +270,14 @@ describe('RunPage with what the host offers', () => {
   })
 
   it('offers only what the host lists, and Stop while it runs', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        json({
-          ...finished,
-          status: 'running',
-          finished_at: null,
-          rerun_options: [],
-          failed_records: null,
-        }),
-      ),
+    onFetch(async () =>
+      json({
+        ...finished,
+        status: 'running',
+        finished_at: null,
+        rerun_options: [],
+        failed_records: null,
+      }),
     )
     page()
     expect(
@@ -302,11 +287,8 @@ describe('RunPage with what the host offers', () => {
   })
 
   it('offers no Run again on failed without failed records or the option', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        json({ ...finished, failed_records: [], rerun_options: ['fresh'] }),
-      ),
+    onFetch(async () =>
+      json({ ...finished, failed_records: [], rerun_options: ['fresh'] }),
     )
     page()
     await screen.findByRole('button', { name: 'Run again' })
@@ -329,11 +311,8 @@ describe('warnings on a host run', () => {
   }
 
   it('shows completed with warnings as its own badge in the list', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        json([warned, { ...warned, id: 'w2', warning_count: 0 }]),
-      ),
+    onFetch(async () =>
+      json([warned, { ...warned, id: 'w2', warning_count: 0 }]),
     )
     render(wrap(<HostedRunsPage />))
     expect(

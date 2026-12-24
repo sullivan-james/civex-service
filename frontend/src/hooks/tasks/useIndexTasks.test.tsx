@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import type { FieldIndexReport } from '../../api/indexes'
 import { useIndexTasks } from './useIndexTasks'
 import { Providers } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const idle: FieldIndexReport = {
   fields: [],
@@ -16,20 +17,14 @@ const idle: FieldIndexReport = {
 }
 
 function tasksFor(report: FieldIndexReport, features?: string[]) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      const body = url.pathname.endsWith('/status/features')
-        ? features
-          ? { features }
-          : {}
-        : report
-      return new Response(JSON.stringify(body), {
-        headers: { 'Content-Type': 'application/json' },
-      })
-    }),
-  )
+  onFetch((url) => {
+    const body = url.pathname.endsWith('/status/features')
+      ? features
+        ? { features }
+        : {}
+      : report
+    return json(body)
+  })
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Providers>{children}</Providers>
   )

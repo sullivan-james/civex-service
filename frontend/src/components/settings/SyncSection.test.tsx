@@ -3,12 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SyncSection from './SyncSection'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 let status: Record<string, unknown>
 let conflicts: Record<string, unknown>[]
@@ -54,56 +49,52 @@ beforeEach(() => {
   conflicts = []
   identity = { name: 'sulli', chosen: null, default: 'sulli' }
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
-      if (url.pathname === '/api/remote/connect/cancel') {
-        status = { ...base }
-        return json(status)
-      }
-      if (url.pathname === '/api/remote/connect') {
-        status = { ...status, configured: true, remote: body.url }
-        return json({ mode: 'joined' })
-      }
-      if (url.pathname === '/api/settings/identity') {
-        if (init?.method === 'PATCH')
-          identity = { ...identity, chosen: body.name }
-        return json(identity)
-      }
-      if (url.pathname === '/api/remote/conflicts') return json(conflicts)
-      if (url.pathname === '/api/remote/files') return json(files)
-      if (url.pathname === '/api/remote/files/c1/free-up')
-        return json({
-          files: 3,
-          bytes: 3 * 1024 * 1024,
-          kept_shared: 1,
-          not_on_server: 0,
-          done: url.searchParams.get('dry_run') === 'false',
-        })
-      if (url.pathname === '/api/remote/files/c1') return json(files)
-      if (url.pathname === '/api/remote/authority')
-        return json({
-          serving: false,
-          fingerprint: null,
-          devices: [],
-          invites: [],
-        })
-      if (url.pathname.endsWith('/resolve')) {
-        conflicts = []
-        status = { ...status, open_conflicts: 0 }
-        return json(status)
-      }
-      if (url.pathname === '/api/remote' && init?.method === 'PATCH') {
-        status = { ...status, ...body }
-        return json(status)
-      }
-      if (url.pathname === '/api/remote') return json(status)
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
+    if (url.pathname === '/api/remote/connect/cancel') {
+      status = { ...base }
+      return json(status)
+    }
+    if (url.pathname === '/api/remote/connect') {
+      status = { ...status, configured: true, remote: body.url }
+      return json({ mode: 'joined' })
+    }
+    if (url.pathname === '/api/settings/identity') {
+      if (init?.method === 'PATCH')
+        identity = { ...identity, chosen: body.name }
+      return json(identity)
+    }
+    if (url.pathname === '/api/remote/conflicts') return json(conflicts)
+    if (url.pathname === '/api/remote/files') return json(files)
+    if (url.pathname === '/api/remote/files/c1/free-up')
+      return json({
+        files: 3,
+        bytes: 3 * 1024 * 1024,
+        kept_shared: 1,
+        not_on_server: 0,
+        done: url.searchParams.get('dry_run') === 'false',
+      })
+    if (url.pathname === '/api/remote/files/c1') return json(files)
+    if (url.pathname === '/api/remote/authority')
+      return json({
+        serving: false,
+        fingerprint: null,
+        devices: [],
+        invites: [],
+      })
+    if (url.pathname.endsWith('/resolve')) {
+      conflicts = []
+      status = { ...status, open_conflicts: 0 }
+      return json(status)
+    }
+    if (url.pathname === '/api/remote' && init?.method === 'PATCH') {
+      status = { ...status, ...body }
+      return json(status)
+    }
+    if (url.pathname === '/api/remote') return json(status)
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

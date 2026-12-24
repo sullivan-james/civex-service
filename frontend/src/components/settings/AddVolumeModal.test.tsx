@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient } from '@tanstack/react-query'
 import { AddVolumeModal } from './AddVolumeModal'
 import { renderIn } from '../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../test/server'
 
 const inspection = (path: string, over: Record<string, unknown> = {}) => ({
   path,
@@ -38,34 +33,30 @@ beforeEach(() => {
   inspections = {}
   calls = []
   addResponse = () => json({ name: 'x' }, 201)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/store/inspect') {
+      const path = url.searchParams.get('path') ?? ''
+      return json(inspections[path] ?? inspection(path))
+    }
+    if (url.pathname === '/api/store/volumes' && method === 'POST')
+      return addResponse()
+    if (url.pathname === '/api/store/browse')
+      return json({
+        path: '/media/usb',
+        parent: '/media',
+        entries: [{ name: 'civex', path: '/media/usb/civex' }],
+        truncated: false,
+        locations: [],
+        hint: null,
       })
-      if (url.pathname === '/api/store/inspect') {
-        const path = url.searchParams.get('path') ?? ''
-        return json(inspections[path] ?? inspection(path))
-      }
-      if (url.pathname === '/api/store/volumes' && method === 'POST')
-        return addResponse()
-      if (url.pathname === '/api/store/browse')
-        return json({
-          path: '/media/usb',
-          parent: '/media',
-          entries: [{ name: 'civex', path: '/media/usb/civex' }],
-          truncated: false,
-          locations: [],
-          hint: null,
-        })
-      return json({})
-    }),
-  )
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

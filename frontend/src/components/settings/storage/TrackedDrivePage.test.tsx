@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import TrackedDrivePage from './TrackedDrivePage'
 import { renderIn } from '../../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../../test/server'
 
 const drive = (over: Record<string, unknown> = {}) => ({
   key: 'tracked-usb',
@@ -33,66 +28,62 @@ let calls: { method: string; path: string; body?: unknown }[]
 beforeEach(() => {
   calls = []
   current = drive()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const p = url.pathname
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: p,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
-      })
-      const base = '/api/tracked-drives/tracked-usb'
-      if (p === base) return json(current)
-      if (p === `${base}/files`)
-        return json([
-          {
-            path: 'survey/a.tif',
-            sha256: 'ab',
-            size: 2000,
-            state: url.searchParams.get('state'),
-          },
-        ])
-      if (p === `${base}/candidates`)
-        return json([
-          {
-            path: '/media/usb2',
-            label: 'usb2',
-            folders_found: 1,
-            marker: null,
-          },
-        ])
-      if (
-        p === `${base}/pick` ||
-        p === `${base}/check` ||
-        p === `${base}/untrack`
+  onFetch((url, init) => {
+    const p = url.pathname
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: p,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    const base = '/api/tracked-drives/tracked-usb'
+    if (p === base) return json(current)
+    if (p === `${base}/files`)
+      return json([
+        {
+          path: 'survey/a.tif',
+          sha256: 'ab',
+          size: 2000,
+          state: url.searchParams.get('state'),
+        },
+      ])
+    if (p === `${base}/candidates`)
+      return json([
+        {
+          path: '/media/usb2',
+          label: 'usb2',
+          folders_found: 1,
+          marker: null,
+        },
+      ])
+    if (
+      p === `${base}/pick` ||
+      p === `${base}/check` ||
+      p === `${base}/untrack`
+    )
+      return json(
+        { id: 'j1', kind: 'pick_drive', status: 'running', run_id: null },
+        202,
       )
-        return json(
-          { id: 'j1', kind: 'pick_drive', status: 'running', run_id: null },
-          202,
-        )
-      if (p === `${base}/untrack/preview`)
-        return json({
-          folder: 'survey',
-          files: 3,
-          bytes: 6000,
-          records_only_here: 3,
-          records_removed: 0,
-          done: false,
-          examples: [],
-        })
-      if (p === `${base}/accept`)
-        return json(
-          { id: 'j1', kind: 'accept_changes', status: 'running', run_id: null },
-          202,
-        )
-      if (p === '/api/file-imports/jobs/j1')
-        return json({ id: 'j1', kind: 'pick_drive', status: 'running' })
-      return json({})
-    }),
-  )
+    if (p === `${base}/untrack/preview`)
+      return json({
+        folder: 'survey',
+        files: 3,
+        bytes: 6000,
+        records_only_here: 3,
+        records_removed: 0,
+        done: false,
+        examples: [],
+      })
+    if (p === `${base}/accept`)
+      return json(
+        { id: 'j1', kind: 'accept_changes', status: 'running', run_id: null },
+        202,
+      )
+    if (p === '/api/file-imports/jobs/j1')
+      return json({ id: 'j1', kind: 'pick_drive', status: 'running' })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

@@ -4,12 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import VolumePage from './VolumePage'
 import { renderIn } from '../../../test/render'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { json, onFetch } from '../../../test/server'
 
 const MB = 1024 ** 2
 const volume = (name: string, over: Record<string, unknown> = {}) => ({
@@ -92,56 +87,50 @@ beforeEach(() => {
   ]
   placements = []
   transfers = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const p = new URL(String(input), 'http://x').pathname
-      // The Tasks tab also lists exports and the saved filters they start from.
-      if (p === '/api/file-access/exports' || p === '/api/views')
-        return json([])
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: p,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch(({ pathname: p }, init) => {
+    // The Tasks tab also lists exports and the saved filters they start from.
+    if (p === '/api/file-access/exports' || p === '/api/views') return json([])
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: p,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (p === '/api/store/volumes') return json(volumes)
+    if (p === '/api/store/placement') return json(placements)
+    if (p === '/api/store/collections') return json(spreads)
+    if (p === '/api/store/transfers' && method === 'GET') return json(transfers)
+    if (p === '/api/collections')
+      return json(
+        [
+          ['c1', 'study'],
+          ['c2', 'field-notes'],
+        ].map(([id, name]) => ({
+          id,
+          name,
+          description: null,
+          timezone: null,
+          record_count: 1,
+          deleted_at: null,
+          scope: 'local',
+          schemas: [],
+        })),
+      )
+    if (p === '/api/settings/ui') return json({ show_advanced: false })
+    if (p === '/api/store/gc')
+      return json({
+        dry_run: true,
+        grace_days: 14,
+        scanned: 0,
+        referenced: 0,
+        protected_by_grace: 0,
+        deleted_count: 0,
+        deleted_bytes: 0,
+        deleted: [],
+        stale_scratch_removed: 0,
       })
-      if (p === '/api/store/volumes') return json(volumes)
-      if (p === '/api/store/placement') return json(placements)
-      if (p === '/api/store/collections') return json(spreads)
-      if (p === '/api/store/transfers' && method === 'GET')
-        return json(transfers)
-      if (p === '/api/collections')
-        return json(
-          [
-            ['c1', 'study'],
-            ['c2', 'field-notes'],
-          ].map(([id, name]) => ({
-            id,
-            name,
-            description: null,
-            timezone: null,
-            record_count: 1,
-            deleted_at: null,
-            scope: 'local',
-            schemas: [],
-          })),
-        )
-      if (p === '/api/settings/ui') return json({ show_advanced: false })
-      if (p === '/api/store/gc')
-        return json({
-          dry_run: true,
-          grace_days: 14,
-          scanned: 0,
-          referenced: 0,
-          protected_by_grace: 0,
-          deleted_count: 0,
-          deleted_bytes: 0,
-          deleted: [],
-          stale_scratch_removed: 0,
-        })
-      return json({})
-    }),
-  )
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

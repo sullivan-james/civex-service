@@ -4,13 +4,9 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import RunPage from './RunPage'
 import { renderIn } from '../test/render'
+import { json } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
-
-const json = (b: unknown) =>
-  new Response(JSON.stringify(b), {
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 const run = {
   id: 'run-1',

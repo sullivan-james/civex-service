@@ -4,6 +4,7 @@ import { fakeServer } from '../components/files/testSupport'
 import type { Citation } from '../api/citation'
 import CitationPage from './CitationPage'
 import { renderIn } from '../test/render'
+import { json } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -36,12 +37,7 @@ function renderPage() {
   const calls = fakeServer({
     '/api/citation/lists': LISTS,
     '/api/citation': (body: Record<string, unknown>, method: string) =>
-      new Response(
-        JSON.stringify(method === 'PATCH' ? { ...CITED, ...body } : CITED),
-        {
-          headers: { 'content-type': 'application/json' },
-        },
-      ),
+      json(method === 'PATCH' ? { ...CITED, ...body } : CITED),
   })
   renderIn(<CitationPage />)
   return calls

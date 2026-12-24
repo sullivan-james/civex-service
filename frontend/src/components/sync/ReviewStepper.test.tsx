@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveReview } from '../../utils/reviewSession'
 import { ReviewStepper } from './ReviewStepper'
 import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 function open(ids: string[]) {
   return ids.map((id) => ({
@@ -16,16 +17,7 @@ function open(ids: string[]) {
 }
 
 function show(openIds: string[], recordId: string, active = false) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify(open(openIds)), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    ),
-  )
+  onFetch(async () => json(open(openIds)))
   return renderIn(<ReviewStepper recordId={recordId} active={active} />)
 }
 

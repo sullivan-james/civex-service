@@ -5,6 +5,7 @@ import { fakeServer } from '../components/files/testSupport'
 import type { Citation } from '../api/citation'
 import ReleaseCitationPage from './ReleaseCitationPage'
 import { renderIn } from '../test/render'
+import { json } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -44,12 +45,7 @@ function renderAt(url: string) {
       licences: {},
     },
     '/api/releases/v1': (_b: Record<string, unknown>, m: string) =>
-      new Response(
-        JSON.stringify(release('v1', m === 'PATCH' ? 'Saved' : 'One')),
-        {
-          headers: { 'content-type': 'application/json' },
-        },
-      ),
+      json(release('v1', m === 'PATCH' ? 'Saved' : 'One')),
     '/api/releases/v2': release('v2', 'Two'),
   })
   renderIn(

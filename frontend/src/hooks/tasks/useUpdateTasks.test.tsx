@@ -5,6 +5,7 @@ import type { UpdateStatus } from '../../api/updates'
 import { restartForUpdate } from '../../utils/updateRestart'
 import { useUpdateTasks } from './useUpdateTasks'
 import { Providers } from '../../test/render'
+import { json } from '../../test/server'
 
 const upToDate: UpdateStatus = {
   current: '1.2.0',
@@ -17,13 +18,6 @@ const upToDate: UpdateStatus = {
   error: '',
   last: null,
   running: [],
-}
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
 }
 
 function tasksFor(
