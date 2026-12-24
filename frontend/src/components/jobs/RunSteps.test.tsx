@@ -1,10 +1,9 @@
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import RunSteps from './RunSteps'
 import type { RunStepDetail } from '../../api/workflows'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -71,20 +70,12 @@ function show() {
       return json([])
     }),
   )
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <MemoryRouter>
-        <RunSteps
-          steps={steps}
-          runId="run-1"
-          save={{ rows: [], more_rows: 0, saved: 2, unchanged: 0 }}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>,
+  renderIn(
+    <RunSteps
+      steps={steps}
+      runId="run-1"
+      save={{ rows: [], more_rows: 0, saved: 2, unchanged: 0 }}
+    />,
   )
 }
 
@@ -147,19 +138,15 @@ describe('RunSteps', () => {
       'fetch',
       vi.fn(async () => json([])),
     )
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <RunSteps
-            steps={[
-              step('mark', {
-                plugin: 'run',
-                environment: { where: 'this machine', python: '3.12' },
-              }),
-            ]}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
+    renderIn(
+      <RunSteps
+        steps={[
+          step('mark', {
+            plugin: 'run',
+            environment: { where: 'this machine', python: '3.12' },
+          }),
+        ]}
+      />,
     )
     const setup = screen.getByRole('region', { name: 'Setting up' })
     await userEvent.click(within(setup).getByText('Environment'))

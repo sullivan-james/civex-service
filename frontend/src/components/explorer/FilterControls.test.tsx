@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import { FilterControls } from './FilterControls'
-import { ToastProvider } from '../ui/ToastProvider'
 import type { FilterTreeWire } from '../../utils/filterTree'
 import type { FilterableField } from '../../utils/hierarchy'
+import { Providers, renderIn } from '../../test/render'
 
 const ADA = 'abcdef12-0000-0000-0000-000000000000'
 const json = (body: unknown) =>
@@ -67,14 +67,14 @@ function renderControls(
   onChange: (w: FilterTreeWire | null) => void = () => {},
 ) {
   const ui = (w: FilterTreeWire | null) => (
-    <QueryClientProvider client={client}>
+    <Providers client={client}>
       <FilterControls
         wire={w}
         fields={FIELDS}
         listedSchema="visit"
         onChange={onChange}
       />
-    </QueryClientProvider>
+    </Providers>
   )
   const client = new QueryClient()
   const view = render(ui(wire))
@@ -237,21 +237,18 @@ describe('values to pick from', () => {
       op: 'eq',
       value: 'north',
     }
-    render(
-      <QueryClientProvider client={client}>
-        <ToastProvider>
-          <FilterControls
-            wire={wire}
-            fields={[
-              ...FIELDS,
-              field('ward', 'string', { choices: ['north', 'south'] }),
-            ]}
-            listedSchema="visit"
-            records={{ collection: 'c', schema_name: 'visit', filter: wire }}
-            onChange={onChange}
-          />
-        </ToastProvider>
-      </QueryClientProvider>,
+    renderIn(
+      <FilterControls
+        wire={wire}
+        fields={[
+          ...FIELDS,
+          field('ward', 'string', { choices: ['north', 'south'] }),
+        ]}
+        listedSchema="visit"
+        records={{ collection: 'c', schema_name: 'visit', filter: wire }}
+        onChange={onChange}
+      />,
+      { client },
     )
     await user.click(screen.getByRole('button', { name: /Filter$/ }))
     // Nothing is asked until the values are opened.

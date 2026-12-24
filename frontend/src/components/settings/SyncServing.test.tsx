@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SyncServing } from './SyncServing'
+import { renderIn } from '../../test/render'
 
 let authority: {
   serving: boolean
@@ -43,12 +43,7 @@ function renderCard() {
       })
     }),
   )
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <SyncServing />
-    </QueryClientProvider>,
-  )
+  return renderIn(<SyncServing />)
 }
 
 afterEach(() => {

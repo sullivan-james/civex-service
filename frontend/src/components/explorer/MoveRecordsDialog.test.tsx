@@ -1,12 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { RecordMovePlan } from '../../api/records'
 import type { Schema } from '../../api/schemas'
-import { ToastProvider } from '../ui/ToastProvider'
 import { MoveRecordsDialog, type MoveSelection } from './MoveRecordsDialog'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -60,23 +58,16 @@ const onClose = vi.fn()
 const onMoved = vi.fn()
 
 function renderDialog(selection: MoveSelection, listed: Schema = site) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <MoveRecordsDialog
-            selection={selection}
-            count={2}
-            listed={listed}
-            schemas={SCHEMAS}
-            from="survey"
-            onClose={onClose}
-            onMoved={onMoved}
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <MoveRecordsDialog
+      selection={selection}
+      count={2}
+      listed={listed}
+      schemas={SCHEMAS}
+      from="survey"
+      onClose={onClose}
+      onMoved={onMoved}
+    />,
   )
 }
 

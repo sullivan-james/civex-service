@@ -1,12 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../ui'
 import { setFieldTypesForTest } from '../../hooks/useFieldTypes'
 import type { FieldTypes, Schema } from '../../api/schemas'
 import { SchemaFieldsSection } from './SchemaFieldsSection'
+import { renderIn } from '../../test/render'
 
 const R = (key: string, label: string, control: string) => ({
   key,
@@ -173,16 +171,7 @@ afterEach(() => {
 })
 
 function renderSection() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <SchemaFieldsSection schema={SCHEMA} allSchemas={[SCHEMA]} />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<SchemaFieldsSection schema={SCHEMA} allSchemas={[SCHEMA]} />)
 }
 
 describe('schema fields section', () => {

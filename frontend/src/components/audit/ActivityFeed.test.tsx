@@ -1,12 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { AuditEvent, AuditLogEntry } from '../../api/audit'
-import { ToastProvider } from '../ui/ToastProvider'
 import { underRecord } from '../../utils/auditFilter'
 import { ActivityFeed } from './ActivityFeed'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -94,16 +92,9 @@ let calls: { method: string; path: string; params: URLSearchParams }[]
 let restoreSelectedBody: unknown
 
 function renderFeed(scope?: ReturnType<typeof underRecord>, initial = '/') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[initial]}>
-          <ActivityFeed scope={scope} emptyMessage="Nothing yet." />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<ActivityFeed scope={scope} emptyMessage="Nothing yet." />, {
+    at: initial,
+  })
 }
 
 const lastEventsCall = () =>

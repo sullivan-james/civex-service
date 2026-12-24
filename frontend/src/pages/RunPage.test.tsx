@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Route, Routes } from 'react-router'
 import RunPage from './RunPage'
+import { renderIn } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -72,18 +72,11 @@ const revert = (applied: number) => ({
 
 function page(fetchMock: ReturnType<typeof vi.fn>, hosted = false) {
   vi.stubGlobal('fetch', fetchMock)
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <MemoryRouter initialEntries={['/runs/run-1']}>
-        <Routes>
-          <Route path="/runs/:id" element={<RunPage hosted={hosted} />} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+  renderIn(
+    <Routes>
+      <Route path="/runs/:id" element={<RunPage hosted={hosted} />} />
+    </Routes>,
+    { at: '/runs/run-1' },
   )
 }
 

@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import {
   recordCollectionVisit,
   useFrequentCollections,
 } from './useFrequentCollections'
+import { Providers } from '../test/render'
 
 const COLLECTIONS = ['alpha', 'beta', 'gamma', 'delta'].map((name) => ({
   id: `id-${name}`,
@@ -18,7 +19,7 @@ function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  return <Providers client={client}>{children}</Providers>
 }
 
 beforeEach(() => {

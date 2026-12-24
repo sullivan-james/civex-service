@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { RunNote } from '../../api/workflows'
 import JobStatusBadge from './JobStatusBadge'
 import RunWarnings, { groupNotes } from './RunWarnings'
+import { renderIn } from '../../test/render'
 
 const note = (over: Partial<RunNote> = {}): RunNote => ({
   level: 'warn',
@@ -51,14 +50,10 @@ describe('RunWarnings', () => {
     )
   })
   it('shows each message with its step, and a failure as failed', () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <RunWarnings
-            notes={[note(), note({ level: 'fail', message: 'bad audio' })]}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
+    renderIn(
+      <RunWarnings
+        notes={[note(), note({ level: 'fail', message: 'bad audio' })]}
+      />,
     )
     expect(screen.getByText('This run')).toBeTruthy()
     expect(screen.getByText(/low volume/)).toBeTruthy()

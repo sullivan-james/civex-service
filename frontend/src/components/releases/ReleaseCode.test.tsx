@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastProvider } from '../ui/ToastProvider'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { fakeServer } from '../files/testSupport'
 import type { Release } from '../../api/releases'
-import { MemoryRouter } from 'react-router'
 import { ReleaseCode } from './ReleaseCode'
+import { renderIn } from '../../test/render'
 
 function release(over: Partial<Release> = {}): Release {
   return {
@@ -41,16 +39,7 @@ function release(over: Partial<Release> = {}): Release {
 
 function show(r: Release, routes: Record<string, unknown> = {}) {
   const calls = fakeServer(routes as never)
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <ToastProvider>
-          <ReleaseCode release={r} />
-        </ToastProvider>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  renderIn(<ReleaseCode release={r} />)
   return calls
 }
 

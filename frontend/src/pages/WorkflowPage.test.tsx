@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui'
+import { screen, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router'
 import WorkflowPage from './WorkflowPage'
+import { renderIn } from '../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -97,17 +96,11 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderAt(url: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <Routes>
-            <Route path="/workflows/:stem" element={<WorkflowPage />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route path="/workflows/:stem" element={<WorkflowPage />} />
+    </Routes>,
+    { at: url },
   )
 }
 

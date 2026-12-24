@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { screen } from '@testing-library/react'
 import { RecordLink } from './RecordLink'
 import { RecordMissing } from './RecordMissing'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -56,15 +55,6 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
-
-function renderIn(ui: React.ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>{ui}</MemoryRouter>
-    </QueryClientProvider>,
-  )
-}
 
 describe('RecordLink', () => {
   it('links a record that exists to its page', async () => {

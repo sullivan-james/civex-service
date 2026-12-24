@@ -1,8 +1,9 @@
 import { renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { keysFor, livePoll, useLiveUpdates } from './useLiveUpdates'
+import { Providers } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -47,7 +48,7 @@ describe('useLiveUpdates', () => {
     const qc = new QueryClient()
     const refresh = vi.spyOn(qc, 'invalidateQueries')
     const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      <Providers client={qc}>{children}</Providers>
     )
     const { unmount } = renderHook(() => useLiveUpdates(), { wrapper })
     await waitFor(() =>
@@ -67,7 +68,7 @@ describe('useLiveUpdates', () => {
     )
     const qc = new QueryClient()
     const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      <Providers client={qc}>{children}</Providers>
     )
     const { unmount } = renderHook(() => useLiveUpdates(), { wrapper })
     await waitFor(() => expect(fetch).toHaveBeenCalled())

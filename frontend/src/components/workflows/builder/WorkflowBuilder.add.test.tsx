@@ -1,13 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { STEP_INFOS } from '../../../test/stepInfos'
 import { emptyDraft, type DraftStep } from '../../../utils/workflowModel'
-import { ThemeProvider } from '../../../hooks/useTheme'
 import { WorkflowBuilder } from './WorkflowBuilder'
+import { renderIn } from '../../../test/render'
 
 vi.mock('../../../api/records', async (original) => ({
   ...(await original<typeof import('../../../api/records')>()),
@@ -24,26 +22,21 @@ describe('Add a step', () => {
     })) as unknown as typeof window.matchMedia
     const onAdded = vi.fn()
     const onChange = vi.fn()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ThemeProvider>
-          <MemoryRouter>
-            <WorkflowBuilder
-              draft={{ ...emptyDraft(), name: 'W', schema: 'recording' }}
-              onChange={onChange}
-              plugins={[]}
-              schemas={[]}
-              collections={[]}
-              errors={new Map()}
-              problems={{}}
-              showMissing={false}
-              view="pipeline"
-              base="/workflows/w/edit"
-              onAdded={onAdded}
-            />
-          </MemoryRouter>
-        </ThemeProvider>
-      </QueryClientProvider>,
+    renderIn(
+      <WorkflowBuilder
+        draft={{ ...emptyDraft(), name: 'W', schema: 'recording' }}
+        onChange={onChange}
+        plugins={[]}
+        schemas={[]}
+        collections={[]}
+        errors={new Map()}
+        problems={{}}
+        showMissing={false}
+        view="pipeline"
+        base="/workflows/w/edit"
+        onAdded={onAdded}
+      />,
+      { theme: true },
     )
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /^Add a step/ }))
@@ -76,26 +69,21 @@ function mount(steps: ReturnType<typeof step>[]) {
   })) as unknown as typeof window.matchMedia
   const onAdded = vi.fn()
   const onChange = vi.fn()
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ThemeProvider>
-        <MemoryRouter>
-          <WorkflowBuilder
-            draft={{ ...emptyDraft(), name: 'W', schema: 'recording', steps }}
-            onChange={onChange}
-            plugins={STEP_INFOS}
-            schemas={[]}
-            collections={[]}
-            errors={new Map()}
-            problems={{}}
-            showMissing={false}
-            view="pipeline"
-            base="/workflows/w/edit"
-            onAdded={onAdded}
-          />
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <WorkflowBuilder
+      draft={{ ...emptyDraft(), name: 'W', schema: 'recording', steps }}
+      onChange={onChange}
+      plugins={STEP_INFOS}
+      schemas={[]}
+      collections={[]}
+      errors={new Map()}
+      problems={{}}
+      showMissing={false}
+      view="pipeline"
+      base="/workflows/w/edit"
+      onAdded={onAdded}
+    />,
+    { theme: true },
   )
   return { onAdded, onChange, user: userEvent.setup() }
 }

@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../../ui/ToastProvider'
 import StorageSettings from './StorageSettings'
 import { TasksTab } from './TasksTab'
+import { renderIn } from '../../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -67,14 +65,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function show(ui: React.ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>{ui}</MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(ui)
 }
 
 describe('a project keeping its files in a bucket', () => {

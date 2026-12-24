@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { QueryClient } from '@tanstack/react-query'
 import { filesApi } from '../../api/files'
-import { ToastProvider } from '../ui'
 import { ImportWizard } from './ImportWizard'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -94,19 +93,14 @@ function renderWizard(project = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <MemoryRouter>
-          <ImportWizard
-            collection={project ? undefined : 'study'}
-            collectionId={project ? undefined : 'c1'}
-            collections={project ? [] : undefined}
-            recordsHref={(kind, name) => `/collections/${name}?schema=${kind}`}
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <ImportWizard
+      collection={project ? undefined : 'study'}
+      collectionId={project ? undefined : 'c1'}
+      collections={project ? [] : undefined}
+      recordsHref={(kind, name) => `/collections/${name}?schema=${kind}`}
+    />,
+    { client },
   )
 }
 

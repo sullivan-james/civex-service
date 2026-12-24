@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { screen, within } from '@testing-library/react'
 import { Outcome } from './Outcome'
 import type { TrialResult } from '../../api/workflows'
+import { renderIn } from '../../test/render'
 
 const result: TrialResult = {
   ok: true,
@@ -63,13 +62,7 @@ describe('a trial’s steps', () => {
       'fetch',
       vi.fn(async () => new Response('[]', { status: 200 })),
     )
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <Outcome result={trial} plugins={[]} />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+    renderIn(<Outcome result={trial} plugins={[]} />)
     const setup = screen.getByRole('region', { name: 'Setting up' })
     expect(setup).toHaveTextContent('python:3.12')
     const mark = screen.getByRole('region', { name: 'Step 1' })

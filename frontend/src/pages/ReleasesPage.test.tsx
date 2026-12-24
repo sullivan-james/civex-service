@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui/ToastProvider'
+import { fireEvent, screen } from '@testing-library/react'
+import { Route, Routes } from 'react-router'
 import { fakeServer } from '../components/files/testSupport'
 import type { Release } from '../api/releases'
 import ReleasesPage from './ReleasesPage'
 import ReleasePage from './ReleasePage'
+import { renderIn } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -69,18 +68,12 @@ const CITATION = {
 
 function renderAt(url: string, routes: Record<string, unknown>) {
   const calls = fakeServer(routes as never)
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <Routes>
-            <Route path="/releases" element={<ReleasesPage />} />
-            <Route path="/releases/:name" element={<ReleasePage />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <Routes>
+      <Route path="/releases" element={<ReleasesPage />} />
+      <Route path="/releases/:name" element={<ReleasePage />} />
+    </Routes>,
+    { at: url },
   )
   return calls
 }

@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import type { RunRow } from '../../api/workflows'
 import {
   RunsBar,
@@ -10,6 +9,7 @@ import {
   runProgressText,
   runStateText,
 } from './RunsBar'
+import { renderIn } from '../../test/render'
 
 vi.mock('../../hooks/useFeatures', () => ({
   useHasFeature: () => () => true,
@@ -41,13 +41,7 @@ const run = (over: Partial<RunRow>): RunRow =>
 function show() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const invalidate = vi.spyOn(qc, 'invalidateQueries')
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <RunsBar />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  renderIn(<RunsBar />, { client: qc })
   return { qc, invalidate }
 }
 

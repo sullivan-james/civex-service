@@ -1,12 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../ui/ToastProvider'
+import { QueryClient } from '@tanstack/react-query'
 import { setFieldTypesForTest } from '../../hooks/useFieldTypes'
 import type { Schema } from '../../api/schemas'
 import { KindCharts } from './KindCharts'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -115,15 +114,7 @@ function show(schema: Schema) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <MemoryRouter>
-          <KindCharts schema={schema} schemas={[schema]} />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  renderIn(<KindCharts schema={schema} schemas={[schema]} />, { client })
 }
 
 describe('a kind’s charts', () => {

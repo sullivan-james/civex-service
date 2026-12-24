@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { CleanUpDialog } from './CleanUpDialog'
+import { renderIn } from '../../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -60,14 +59,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderIt(volume?: string, onClose = () => {}) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <CleanUpDialog volume={volume} onClose={onClose} />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderIn(<CleanUpDialog volume={volume} onClose={onClose} />)
 }
 
 const gcCalls = () => calls.filter((c) => c.path === '/api/store/gc')

@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui'
+import { QueryClient } from '@tanstack/react-query'
+import { Route, Routes } from 'react-router'
 import AnalyticsPage from './AnalyticsPage'
+import { renderIn } from '../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -140,16 +140,11 @@ function renderPage(url = '/analytics') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   })
-  return render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <Routes>
-            <Route path="/analytics" element={<AnalyticsPage />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route path="/analytics" element={<AnalyticsPage />} />
+    </Routes>,
+    { at: url, client },
   )
 }
 

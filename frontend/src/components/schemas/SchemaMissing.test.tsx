@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../ui/ToastProvider'
+import { screen } from '@testing-library/react'
 import { SchemaMissing } from './SchemaMissing'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -44,16 +42,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderIt() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <SchemaMissing id={ID} message="Schema not found" />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<SchemaMissing id={ID} message="Schema not found" />)
 }
 
 describe('SchemaMissing', () => {

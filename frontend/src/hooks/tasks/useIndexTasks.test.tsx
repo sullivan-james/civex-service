@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { FieldIndexReport } from '../../api/indexes'
 import { useIndexTasks } from './useIndexTasks'
+import { Providers } from '../../test/render'
 
 const idle: FieldIndexReport = {
   fields: [],
@@ -30,9 +30,8 @@ function tasksFor(report: FieldIndexReport, features?: string[]) {
       })
     }),
   )
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    <Providers>{children}</Providers>
   )
   return renderHook(() => useIndexTasks(), { wrapper })
 }

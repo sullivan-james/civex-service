@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within, act } from '@testing-library/react'
+import { screen, waitFor, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { SHOW_AFTER_MS } from '../../hooks/tasks/useAutomationTasks'
 import { TaskStatusBar } from './TaskStatusBar'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -88,14 +87,7 @@ afterEach(() => {
 })
 
 function renderIt() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <TaskStatusBar />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderIn(<TaskStatusBar />, { toasts: false })
 }
 
 describe('the status bar, for workflow runs', () => {

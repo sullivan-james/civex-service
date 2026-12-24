@@ -1,14 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ComponentProps } from 'react'
 import { RecordFieldGrid } from './RecordFieldGrid'
 import { UploadPanel } from '../uploads/UploadPanel'
@@ -17,6 +9,7 @@ import { filesApi, type FileRef } from '../../api/files'
 import { ApiError } from '../../api/client'
 import type { CivexRecord, FileSaver } from '../../api/records'
 import type { Field } from '../../api/schemas'
+import { renderIn } from '../../test/render'
 
 vi.mock('../../api/files', async (original) => ({
   ...(await original<typeof import('../../api/files')>()),
@@ -50,22 +43,16 @@ function renderGrid(
   extra: Partial<ComponentProps<typeof RecordFieldGrid>> = {},
 ) {
   const onSave = vi.fn()
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <MemoryRouter>
-        <UploadPanel />
-        <RecordFieldGrid
-          fields={[fileField(type, restrictions)]}
-          data={data}
-          onSave={onSave}
-          {...extra}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>,
+  renderIn(
+    <>
+      <UploadPanel />
+      <RecordFieldGrid
+        fields={[fileField(type, restrictions)]}
+        data={data}
+        onSave={onSave}
+        {...extra}
+      />
+    </>,
   )
   return onSave
 }

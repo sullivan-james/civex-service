@@ -7,12 +7,9 @@ import {
   it,
   vi,
 } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { useState } from 'react'
-import { ThemeProvider } from '../../../hooks/useTheme'
 import {
   emptyDraft,
   readDraft,
@@ -22,6 +19,7 @@ import {
 } from '../../../utils/workflowModel'
 import { checkDraft } from '../../../utils/workflowChecks'
 import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
+import { renderIn } from '../../../test/render'
 
 const code = (id: string): DraftStep => ({
   id,
@@ -90,19 +88,7 @@ function renderIt(view: BuilderView = 'pipeline') {
     steps: [code('ctr'), code('tidy')],
   }
   latest = initial
-  return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <ThemeProvider>
-        <MemoryRouter>
-          <Harness initial={initial} view={view} />
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<Harness initial={initial} view={view} />, { theme: true })
 }
 
 describe('a step card', () => {

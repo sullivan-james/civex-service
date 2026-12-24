@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Route, Routes } from 'react-router'
 import ConnectPage from './ConnectPage'
+import { renderIn } from '../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -71,16 +71,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderPage(search = '?url=https://hub.example/ada/notes') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/connect${search}`]}>
-        <Routes>
-          <Route path="/connect" element={<ConnectPage />} />
-          <Route path="/" element={<p>Home reached</p>} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route path="/connect" element={<ConnectPage />} />
+      <Route path="/" element={<p>Home reached</p>} />
+    </Routes>,
+    { at: `/connect${search}` },
   )
 }
 

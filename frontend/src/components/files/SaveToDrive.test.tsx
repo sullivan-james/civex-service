@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastProvider } from '../ui/ToastProvider'
 import { SaveToDriveDialog } from './SaveToDrive'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -36,21 +35,13 @@ function show(
 ) {
   const onDownload = vi.fn()
   const onClose = vi.fn()
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <ToastProvider>
-        <SaveToDriveDialog
-          title="Copy to another project"
-          onSave={onSave}
-          onDownload={onDownload}
-          onClose={onClose}
-        />
-      </ToastProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <SaveToDriveDialog
+      title="Copy to another project"
+      onSave={onSave}
+      onDownload={onDownload}
+      onClose={onClose}
+    />,
   )
   return { onSave, onDownload, onClose }
 }

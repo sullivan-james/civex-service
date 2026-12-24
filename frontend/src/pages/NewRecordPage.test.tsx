@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { ToastProvider } from '../components/ui'
 import NewRecordPage from './NewRecordPage'
+import { renderIn } from '../test/render'
 
 const field = (name: string, type: string, required = false) => ({
   id: `f-${name}`,
@@ -83,19 +84,12 @@ afterEach(() => vi.unstubAllGlobals())
 describe('NewRecordPage', () => {
   it('shows blank rows with their rules, and adds what was filled in', async () => {
     const user = userEvent.setup()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ToastProvider>
-          <MemoryRouter
-            initialEntries={['/collections/hb/new?schema=encounter']}
-          >
-            <Routes>
-              <Route path="/collections/:id/new" element={<NewRecordPage />} />
-              <Route path="/records/:id" element={<p>created</p>} />
-            </Routes>
-          </MemoryRouter>
-        </ToastProvider>
-      </QueryClientProvider>,
+    renderIn(
+      <Routes>
+        <Route path="/collections/:id/new" element={<NewRecordPage />} />
+        <Route path="/records/:id" element={<p>created</p>} />
+      </Routes>,
+      { at: '/collections/hb/new?schema=encounter' },
     )
     expect(await screen.findByText('0 – 10')).toBeInTheDocument()
 

@@ -1,9 +1,8 @@
-import { render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveReview } from '../../utils/reviewSession'
 import { ReviewStepper } from './ReviewStepper'
+import { renderIn } from '../../test/render'
 
 function open(ids: string[]) {
   return ids.map((id) => ({
@@ -27,13 +26,7 @@ function show(openIds: string[], recordId: string, active = false) {
         }),
     ),
   )
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <ReviewStepper recordId={recordId} active={active} />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderIn(<ReviewStepper recordId={recordId} active={active} />)
 }
 
 beforeEach(() => sessionStorage.clear())

@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { WorkflowHistory } from './WorkflowHistory'
+import { renderIn } from '../../test/render'
 
 vi.mock('../../api/workflows', async (original) => {
   const row = (version: number) => ({
@@ -31,13 +30,7 @@ vi.mock('../../api/workflows', async (original) => {
 
 describe('WorkflowHistory', () => {
   it('opens a version beside the one before it, or beside the running one', async () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <WorkflowHistory stem="w" />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+    renderIn(<WorkflowHistory stem="w" />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Version 3' }))
     expect(await screen.findByText('Version 2 → 3')).toBeInTheDocument()

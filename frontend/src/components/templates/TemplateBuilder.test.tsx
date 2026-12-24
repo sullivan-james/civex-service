@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useState } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { schemasApi } from '../../api/schemas'
 import { TemplateBuilder, type TemplateField } from './TemplateBuilder'
+import { Providers } from '../../test/render'
 
 const FIELDS: TemplateField[] = [
   { name: 'site', label: 'Site', dtype: 'string' },
@@ -15,11 +15,7 @@ const FIELDS: TemplateField[] = [
 function Harness({ initial = '' }: { initial?: string }) {
   const [value, setValue] = useState(initial)
   return (
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <Providers>
       <TemplateBuilder
         schemaName="trial"
         kind="record"
@@ -29,7 +25,7 @@ function Harness({ initial = '' }: { initial?: string }) {
         label="Record name"
       />
       <div data-testid="value">{value}</div>
-    </QueryClientProvider>
+    </Providers>
   )
 }
 
@@ -98,7 +94,7 @@ describe('TemplateBuilder', () => {
     function Reach({ kind }: { kind: 'record' | 'file' }) {
       const [value, setValue] = useState('')
       return (
-        <QueryClientProvider client={new QueryClient()}>
+        <Providers>
           <TemplateBuilder
             schemaName="trial"
             kind={kind}
@@ -108,7 +104,7 @@ describe('TemplateBuilder', () => {
             label="Name"
           />
           <div data-testid="value">{value}</div>
-        </QueryClientProvider>
+        </Providers>
       )
     }
     const { unmount } = render(<Reach kind="record" />)
@@ -153,7 +149,7 @@ describe('TemplateBuilder', () => {
     function Many() {
       const [value, setValue] = useState('{f0}_')
       return (
-        <QueryClientProvider client={new QueryClient()}>
+        <Providers>
           <TemplateBuilder
             schemaName="selection"
             kind="file"
@@ -163,7 +159,7 @@ describe('TemplateBuilder', () => {
             label="Download name"
           />
           <div data-testid="value">{value}</div>
-        </QueryClientProvider>
+        </Providers>
       )
     }
     render(<Many />)

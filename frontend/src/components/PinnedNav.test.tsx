@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { PinnedNav } from './PinnedNav'
 import { parseTargets, pinsKey } from '../utils/pins'
+import { renderIn } from '../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -37,13 +36,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderNav() {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <PinnedNav collapsed={false} />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  renderIn(<PinnedNav collapsed={false} />)
 }
 
 describe('PinnedNav', () => {

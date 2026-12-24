@@ -1,18 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { RunKept as Kept } from '../../api/workflows'
 import RunKept from './RunKept'
+import { renderIn } from '../../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
 const show = (kept: Kept[]) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RunKept runId="r 1" kept={kept} />
-    </QueryClientProvider>,
-  )
+  renderIn(<RunKept runId="r 1" kept={kept} />, { toasts: false })
 
 describe('RunKept', () => {
   it('shows nothing when nothing is kept', () => {

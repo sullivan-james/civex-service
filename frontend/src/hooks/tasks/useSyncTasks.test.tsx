@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useSyncTasks } from './useSyncTasks'
+import { Providers } from '../../test/render'
 
 const base = {
   configured: true,
@@ -36,9 +36,8 @@ function tasksFor(status: Record<string, unknown>) {
         }),
     ),
   )
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    <Providers>{children}</Providers>
   )
   return renderHook(() => useSyncTasks(), { wrapper })
 }

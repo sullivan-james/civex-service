@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, act, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter as Router, Route, Routes } from 'react-router'
+import { Route, Routes } from 'react-router'
 import HostedRunsPage from './HostedRunsPage'
 import RunPage from './RunPage'
+import { Providers, renderIn } from '../test/render'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -63,11 +62,7 @@ const failedRecords = {
 const isRecords = (input: RequestInfo | URL) =>
   String(input).includes('/records')
 const wrap = (ui: React.ReactNode, path = '/') => (
-  <QueryClientProvider
-    client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-  >
-    <Router initialEntries={[path]}>{ui}</Router>
-  </QueryClientProvider>
+  <Providers at={path}>{ui}</Providers>
 )
 
 describe('HostedRunsPage', () => {
@@ -97,16 +92,7 @@ describe('HostedRunsPage', () => {
           ),
       ),
     )
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <HostedRunsPage />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+    renderIn(<HostedRunsPage />)
     expect(await screen.findByText('ingest')).toBeInTheDocument()
     // The run has one page, here: no second page to hop to.
     expect(screen.queryByRole('link', { name: 'View run' })).toBeNull()

@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import { act, renderHook, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
-import { ToastProvider } from '../components/ui/ToastProvider'
 import { useAction, useToldAction, useUndo } from './useAction'
+import { Providers } from '../test/render'
 
 function setup<T>(hook: () => T) {
   const qc = new QueryClient()
@@ -12,9 +12,7 @@ function setup<T>(hook: () => T) {
     .spyOn(qc, 'invalidateQueries')
     .mockImplementation(() => new Promise((r) => (answer = r)))
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>
-      <ToastProvider>{children}</ToastProvider>
-    </QueryClientProvider>
+    <Providers client={qc}>{children}</Providers>
   )
   return {
     qc,

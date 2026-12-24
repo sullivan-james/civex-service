@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, useLocation } from 'react-router'
+import { QueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router'
 import type { WorkflowJob } from '../../api/workflows'
 import JobsTable from './JobsTable'
+import { Providers, renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -150,13 +151,12 @@ function Loc() {
 
 function renderIt(recordId?: string, url = '/') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[url]}>
-        <JobsTable recordId={recordId} />
-        <Loc />
-      </MemoryRouter>
-    </QueryClientProvider>,
+  return renderIn(
+    <>
+      <JobsTable recordId={recordId} />
+      <Loc />
+    </>,
+    { at: url, client: qc },
   )
 }
 
@@ -776,11 +776,9 @@ describe("Runs table on a record: counts and bulk actions are that record's", ()
       defaultOptions: { queries: { retry: false } },
     })
     const page = (recordId?: string) => (
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <JobsTable recordId={recordId} />
-        </MemoryRouter>
-      </QueryClientProvider>
+      <Providers client={qc}>
+        <JobsTable recordId={recordId} />
+      </Providers>
     )
     const first = render(page())
     expect(await screen.findByText('448 failed runs')).toBeInTheDocument()

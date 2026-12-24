@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, useLocation } from 'react-router'
-import { ToastProvider } from '../ui/ToastProvider'
+import { QueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router'
 import { FileAccessActions } from './FileAccessActions'
 import { selectionFor } from '../../api/fileAccess'
 import {
@@ -16,6 +15,7 @@ import {
   transfer,
   volume,
 } from './testSupport'
+import { renderIn } from '../../test/render'
 
 const SELECTION = { collection: 'hb', schema_name: 'selection' }
 const GB = 1024 ** 3
@@ -65,15 +65,12 @@ function Where() {
 
 function renderIt(selection: Record<string, unknown> = SELECTION) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <FileAccessActions selection={selection} folderName="hb-selection" />
-          <Where />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <>
+      <FileAccessActions selection={selection} folderName="hb-selection" />
+      <Where />
+    </>,
+    { client: qc },
   )
 }
 
@@ -156,20 +153,17 @@ describe('exports saved for the schema', () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    render(
-      <QueryClientProvider client={qc}>
-        <ToastProvider>
-          <MemoryRouter>
-            <FileAccessActions
-              selection={{ within: 'e7' }}
-              folderName="Encounter 7"
-              presets={PRESETS}
-              builderTo="/exports?schema=s1"
-            />
-            <Where />
-          </MemoryRouter>
-        </ToastProvider>
-      </QueryClientProvider>,
+    renderIn(
+      <>
+        <FileAccessActions
+          selection={{ within: 'e7' }}
+          folderName="Encounter 7"
+          presets={PRESETS}
+          builderTo="/exports?schema=s1"
+        />
+        <Where />
+      </>,
+      { client: qc },
     )
   }
 
@@ -233,26 +227,20 @@ describe('exports saved for the schema', () => {
 describe('the menu is organised by what you want', () => {
   it('groups the actions under headings, with the saved exports first', async () => {
     serve()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ToastProvider>
-          <MemoryRouter>
-            <FileAccessActions
-              selection={{ within: 'e7' }}
-              folderName="Encounter 7"
-              presets={[
-                {
-                  label: 'Contour files',
-                  hint: 'contour of Selection · all in one folder',
-                  selection: { export: 'encounter/Contours', within: 'e7' },
-                  folderName: 'x',
-                },
-              ]}
-              builderTo="/exports?schema=s1"
-            />
-          </MemoryRouter>
-        </ToastProvider>
-      </QueryClientProvider>,
+    renderIn(
+      <FileAccessActions
+        selection={{ within: 'e7' }}
+        folderName="Encounter 7"
+        presets={[
+          {
+            label: 'Contour files',
+            hint: 'contour of Selection · all in one folder',
+            selection: { export: 'encounter/Contours', within: 'e7' },
+            folderName: 'x',
+          },
+        ]}
+        builderTo="/exports?schema=s1"
+      />,
     )
 
     await userEvent.click(screen.getByRole('button', { name: /^export$/i }))

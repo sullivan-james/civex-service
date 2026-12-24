@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { DesktopShortcut } from './DesktopShortcut'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -28,11 +28,7 @@ function stub(initial: { exists: boolean; path: string | null }) {
   return calls
 }
 const renderIt = (prompt = false) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <DesktopShortcut prompt={prompt} />
-    </QueryClientProvider>,
-  )
+  renderIn(<DesktopShortcut prompt={prompt} />, { toasts: false })
 afterEach(() => vi.unstubAllGlobals())
 
 describe('DesktopShortcut', () => {

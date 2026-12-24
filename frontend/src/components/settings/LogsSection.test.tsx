@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import LogsSection from './LogsSection'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -64,14 +63,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderAt(url = '/settings/logs') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[url]}>
-        <LogsSection />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderIn(<LogsSection />, { at: url })
 }
 
 describe('LogsSection', () => {

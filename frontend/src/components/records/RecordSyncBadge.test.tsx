@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { screen } from '@testing-library/react'
 import RecordSyncBadge from './RecordSyncBadge'
+import { renderIn } from '../../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -17,13 +16,7 @@ function show(body: unknown) {
         }),
     ),
   )
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <RecordSyncBadge recordId="r1" />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  renderIn(<RecordSyncBadge recordId="r1" />)
 }
 
 const base = {

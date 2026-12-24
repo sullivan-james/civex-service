@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import DatabaseSection from './DatabaseSection'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -111,13 +110,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderIt() {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <DatabaseSection />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderIn(<DatabaseSection />)
 }
 
 async function openWizard(user: ReturnType<typeof userEvent.setup>) {

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { WorkflowRules } from './WorkflowRules'
 import { workflowsApi, type WorkflowRules as Rules } from '../../api/workflows'
+import { renderIn } from '../../test/render'
 
 const rules = (chosen: string[]): Rules => ({
   rules: [
@@ -22,11 +22,7 @@ vi.mock('../../api/workflows', async (original) => ({
 describe('WorkflowRules', () => {
   it('says what nothing chosen means and saves a tick', async () => {
     vi.mocked(workflowsApi.setRules).mockResolvedValue(rules(['l1']))
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <WorkflowRules stem="w" rules={rules([])} />
-      </QueryClientProvider>,
-    )
+    renderIn(<WorkflowRules stem="w" rules={rules([])} />)
     expect(screen.getByText('Anyone who can edit')).toBeInTheDocument()
     await userEvent
       .setup()

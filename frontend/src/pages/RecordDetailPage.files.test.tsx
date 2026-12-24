@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui/ToastProvider'
+import { Route, Routes } from 'react-router'
 import RecordDetailPage from './RecordDetailPage'
 import { finishExport } from '../components/files/testSupport'
+import { renderIn } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -108,17 +107,11 @@ function renderPage(
       return json({})
     }),
   )
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={['/records/e7']}>
-          <Routes>
-            <Route path="/records/:id" element={<RecordDetailPage />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <Routes>
+      <Route path="/records/:id" element={<RecordDetailPage />} />
+    </Routes>,
+    { at: '/records/e7' },
   )
   return requests
 }

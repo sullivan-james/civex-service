@@ -1,8 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { render } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Route, Routes } from 'react-router'
+import { QueryClient } from '@tanstack/react-query'
 import SettingsLayout from './SettingsLayout'
+import { renderIn } from '../../test/render'
 
 afterEach(() => {
   document.title = 'civex'
@@ -12,16 +12,13 @@ function at(path: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/settings" element={<SettingsLayout />}>
-            <Route path="*" element={<p>section</p>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route path="/settings" element={<SettingsLayout />}>
+        <Route path="*" element={<p>section</p>} />
+      </Route>
+    </Routes>,
+    { at: path, client },
   )
 }
 

@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastProvider } from '../ui/ToastProvider'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { fakeServer } from '../files/testSupport'
 import type { Release } from '../../api/releases'
 import { ReleaseViews } from './ReleaseViews'
+import { renderIn } from '../../test/render'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -49,14 +48,7 @@ function release(over: Partial<Release> = {}): Release {
 
 function show(r: Release, routes: Record<string, unknown> = {}) {
   const calls = fakeServer(routes as never)
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <ReleaseViews release={r} />
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  renderIn(<ReleaseViews release={r} />)
   return calls
 }
 

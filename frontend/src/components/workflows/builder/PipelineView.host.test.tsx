@@ -1,14 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { emptyDraft, type DraftStep } from '../../../utils/workflowModel'
 import { flowOf } from '../../../utils/workflowFlow'
-import { ThemeProvider } from '../../../hooks/useTheme'
 import type { TrialStage } from '../../../api/workflows'
 import { SampleBar, SampleProvider } from '../Sample'
 import { PipelineView } from './PipelineView'
+import { Providers } from '../../../test/render'
 
 const tryOnHost = vi.hoisted(() => vi.fn())
 vi.mock('../../../api/workflows', async (original) => ({
@@ -46,30 +44,26 @@ function show() {
     steps: [run('read'), run('clean')],
   }
   return (
-    <QueryClientProvider client={new QueryClient()}>
-      <ThemeProvider>
-        <MemoryRouter>
-          <SampleProvider stem="w" schema="r" kind="Recording" asks={[]}>
-            <SampleBar base="/w" content="v1" scripts={{}} />
-            <PipelineView
-              draft={draft}
-              kind="Recording"
-              plugins={[]}
-              flows={flowOf(draft, [])}
-              needs={() => false}
-              startNeeds={false}
-              focus={null}
-              onFocus={() => {}}
-              base="/w"
-              content="v1"
-              scripts={{}}
-              schemas={[]}
-              onMove={() => {}}
-            />
-          </SampleProvider>
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>
+    <Providers theme>
+      <SampleProvider stem="w" schema="r" kind="Recording" asks={[]}>
+        <SampleBar base="/w" content="v1" scripts={{}} />
+        <PipelineView
+          draft={draft}
+          kind="Recording"
+          plugins={[]}
+          flows={flowOf(draft, [])}
+          needs={() => false}
+          startNeeds={false}
+          focus={null}
+          onFocus={() => {}}
+          base="/w"
+          content="v1"
+          scripts={{}}
+          schemas={[]}
+          onMove={() => {}}
+        />
+      </SampleProvider>
+    </Providers>
   )
 }
 

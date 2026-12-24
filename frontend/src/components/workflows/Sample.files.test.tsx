@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ThemeProvider } from '../../hooks/useTheme'
 import { SampleBar, SampleProvider, useSample } from './Sample'
+import { renderIn } from '../../test/render'
 
 const tryIt = vi.hoisted(() => vi.fn())
 const download = vi.hoisted(() => vi.fn())
@@ -71,17 +69,12 @@ function show() {
     addEventListener: () => {},
     removeEventListener: () => {},
   })) as unknown as typeof window.matchMedia
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ThemeProvider>
-        <MemoryRouter>
-          <SampleProvider stem="w" schema="sel" kind="Selection" asks={[]}>
-            <SampleBar base="/w" content="v1" scripts={{}} />
-            <Peek />
-          </SampleProvider>
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <SampleProvider stem="w" schema="sel" kind="Selection" asks={[]}>
+      <SampleBar base="/w" content="v1" scripts={{}} />
+      <Peek />
+    </SampleProvider>,
+    { theme: true },
   )
 }
 

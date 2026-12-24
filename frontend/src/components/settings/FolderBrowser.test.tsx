@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import { FolderBrowser } from './FolderBrowser'
 import { breadcrumbs } from '../../utils/storage'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -111,10 +112,9 @@ function renderIt(props: Partial<Parameters<typeof FolderBrowser>[0]> = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
-    <QueryClientProvider client={client}>
-      <FolderBrowser onSelect={onSelect} onCancel={onCancel} {...props} />
-    </QueryClientProvider>,
+  renderIn(
+    <FolderBrowser onSelect={onSelect} onCancel={onCancel} {...props} />,
+    { client },
   )
   return { onSelect, onCancel }
 }

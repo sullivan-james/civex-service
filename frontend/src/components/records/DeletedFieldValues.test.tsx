@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../ui/ToastProvider'
+import { QueryClient } from '@tanstack/react-query'
 import { DeletedFieldValues } from './DeletedFieldValues'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -50,26 +49,21 @@ afterEach(() => vi.unstubAllGlobals())
 
 function renderIt() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <DeletedFieldValues
-            fields={[
-              {
-                id: FIELD,
-                name: 'note',
-                label: 'Note',
-                dtype: 'string',
-                schema_name: 'thing',
-                deleted_at: '2026-03-04T10:00:00Z',
-                value: 'keep me',
-              },
-            ]}
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <DeletedFieldValues
+      fields={[
+        {
+          id: FIELD,
+          name: 'note',
+          label: 'Note',
+          dtype: 'string',
+          schema_name: 'thing',
+          deleted_at: '2026-03-04T10:00:00Z',
+          value: 'keep me',
+        },
+      ]}
+    />,
+    { client: qc },
   )
 }
 
@@ -83,11 +77,10 @@ describe('DeletedFieldValues', () => {
 
   it('shows nothing when no field was deleted', () => {
     const qc = new QueryClient()
-    const { container } = render(
-      <QueryClientProvider client={qc}>
-        <DeletedFieldValues fields={[]} />
-      </QueryClientProvider>,
-    )
+    const { container } = renderIn(<DeletedFieldValues fields={[]} />, {
+      toasts: false,
+      client: qc,
+    })
     expect(container).toBeEmptyDOMElement()
   })
 

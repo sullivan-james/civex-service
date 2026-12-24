@@ -1,12 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { AuditLogEntry, RevertPlan } from '../../api/audit'
-import { ToastProvider } from '../ui/ToastProvider'
 import { describeAuditEntry } from '../../utils/recordAudit'
 import { AuditTrail } from './AuditTrail'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -65,25 +63,18 @@ let currentPlan: RevertPlan
 let restorePlan: Record<string, unknown>
 
 function renderTrail(entry: AuditLogEntry = update) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <AuditTrail
-            queryKey={['records', 'r1', 'audit']}
-            fetchPage={async () => ({
-              items: [entry],
-              total: 1,
-              offset: 0,
-              limit: 50,
-            })}
-            describeEntry={describeAuditEntry}
-            emptyMessage="Nothing yet."
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <AuditTrail
+      queryKey={['records', 'r1', 'audit']}
+      fetchPage={async () => ({
+        items: [entry],
+        total: 1,
+        offset: 0,
+        limit: 50,
+      })}
+      describeEntry={describeAuditEntry}
+      emptyMessage="Nothing yet."
+    />,
   )
 }
 

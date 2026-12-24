@@ -1,10 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
-import { ToastProvider } from '../components/ui'
-import { ThemeProvider } from '../hooks/useTheme'
+import { Route, Routes } from 'react-router'
 import { fakeServer } from '../components/files/testSupport'
 import {
   emptyDraft,
@@ -13,6 +10,7 @@ import {
   type WorkflowDraft,
 } from '../utils/workflowModel'
 import WorkflowPage from './WorkflowPage'
+import { renderIn } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 beforeAll(() => {
@@ -98,19 +96,11 @@ function open(content: string, url = '/workflows/tidy') {
     '/api/collections': [],
     '/api/remote': { serving: false, remote: null },
   })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ThemeProvider>
-        <ToastProvider>
-          <MemoryRouter initialEntries={[url]}>
-            <Routes>
-              <Route path="/workflows/:stem/*" element={<WorkflowPage />} />
-            </Routes>
-          </MemoryRouter>
-        </ToastProvider>
-      </ThemeProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <Routes>
+      <Route path="/workflows/:stem/*" element={<WorkflowPage />} />
+    </Routes>,
+    { at: url, theme: true },
   )
   return {
     calls,

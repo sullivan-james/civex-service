@@ -1,12 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { BulkEditPlan, RecordSelection } from '../../api/records'
 import type { Field, Schema } from '../../api/schemas'
-import { ToastProvider } from '../ui/ToastProvider'
 import { BulkEditDialog } from './BulkEditDialog'
+import { renderIn } from '../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -65,21 +63,14 @@ const onClose = vi.fn()
 const onDone = vi.fn()
 
 function renderDialog(selection: RecordSelection) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <BulkEditDialog
-            selection={selection}
-            count={5}
-            listed={sample}
-            onClose={onClose}
-            onDone={onDone}
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <BulkEditDialog
+      selection={selection}
+      count={5}
+      listed={sample}
+      onClose={onClose}
+      onDone={onDone}
+    />,
   )
 }
 

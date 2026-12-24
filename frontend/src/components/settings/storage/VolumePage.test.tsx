@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Route, Routes } from 'react-router'
 import VolumePage from './VolumePage'
+import { renderIn } from '../../../test/render'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -146,19 +146,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderAt(name: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/settings/storage/volumes/${name}`]}>
-        <Routes>
-          <Route
-            path="/settings/storage/volumes/:name"
-            element={<VolumePage />}
-          />
-          <Route path="/settings/storage" element={<p>the storage page</p>} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route path="/settings/storage/volumes/:name" element={<VolumePage />} />
+      <Route path="/settings/storage" element={<p>the storage page</p>} />
+    </Routes>,
+    { at: `/settings/storage/volumes/${name}` },
   )
 }
 

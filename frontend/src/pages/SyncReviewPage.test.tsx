@@ -1,10 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, useLocation } from 'react-router'
+import { useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SyncConflict } from '../api/remote'
 import SyncReviewPage from './SyncReviewPage'
+import { renderIn } from '../test/render'
 
 function conflict(n: number, extra: Partial<SyncConflict> = {}): SyncConflict {
   return {
@@ -123,13 +123,12 @@ function Where() {
 }
 
 function page(at = '/sync/review') {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter initialEntries={[at]}>
-        <SyncReviewPage />
-        <Where />
-      </MemoryRouter>
-    </QueryClientProvider>,
+  return renderIn(
+    <>
+      <SyncReviewPage />
+      <Where />
+    </>,
+    { at },
   )
 }
 

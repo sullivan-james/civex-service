@@ -7,11 +7,8 @@ import {
   beforeEach,
   afterEach,
 } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
-import { ThemeProvider } from '../../../hooks/useTheme'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { useState } from 'react'
 import { STEP_INFOS } from '../../../test/stepInfos'
 import type { Schema } from '../../../api/schemas'
@@ -25,6 +22,7 @@ import {
 import { checkDraft } from '../../../utils/workflowChecks'
 import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
 import { workflowsApi, type Workflow } from '../../../api/workflows'
+import { renderIn } from '../../../test/render'
 
 const uses = (id: string, name: string, more: Partial<DraftStep> = {}) => ({
   id,
@@ -131,16 +129,9 @@ function renderIt(
   stem?: string,
   more: { view?: BuilderView; test?: { canRun: boolean }; yaml?: boolean } = {},
 ) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ThemeProvider>
-        <MemoryRouter>
-          <Harness initial={initial} stem={stem} {...more} />
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<Harness initial={initial} stem={stem} {...more} />, {
+    theme: true,
+  })
 }
 
 beforeAll(() => {

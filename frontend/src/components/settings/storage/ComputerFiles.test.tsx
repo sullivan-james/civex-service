@@ -1,9 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ComputerFilesCell, ComputerFilesDefault } from './ComputerFiles'
+import { renderIn } from '../../../test/render'
 
 let calls: { method: string; path: string; body: unknown }[]
 let status: Record<string, unknown>
@@ -57,11 +56,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function show(ui: React.ReactNode) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>{ui}</MemoryRouter>
-    </QueryClientProvider>,
-  )
+  renderIn(ui)
 }
 
 describe('files on this computer', () => {
