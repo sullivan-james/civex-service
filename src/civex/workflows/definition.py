@@ -701,6 +701,11 @@ def name_in_text(text: str, default: str) -> str:
     return name.strip() if isinstance(name, str) and name.strip() else default
 
 
+def workflow_files(folder: Path) -> list[Path]:
+    """The workflow files in `folder`, which may not exist."""
+    return sorted(folder.glob("*.yaml")) + sorted(folder.glob("*.yml"))
+
+
 def load_workflow(path: Path) -> WorkflowDef:
     """The workflow in a file (`parse_workflow`)."""
     return parse_workflow(path.read_text(encoding="utf-8"))

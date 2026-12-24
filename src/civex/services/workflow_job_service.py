@@ -18,6 +18,7 @@ from civex.workflows.definition import (
     WorkflowDef,
     can_run_in,
     load_workflow,
+    workflow_files,
     record_kind,
 )
 from civex.workflows.progress import RUNS
@@ -118,10 +119,7 @@ class WorkflowJobService:
         """Every parseable workflow. Every record write asks, so the files are
         only re-read when one has changed (name, size or mtime) -- a stat per
         file, not a YAML parse per file, per record."""
-        wf_dir = self._civex_dir / "workflows"
-        if not wf_dir.exists():
-            return []
-        paths = sorted(wf_dir.glob("*.yaml")) + sorted(wf_dir.glob("*.yml"))
+        paths = workflow_files(self._civex_dir / "workflows")
         stamp = tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in paths)
         if self._loaded is not None and self._loaded[0] == stamp:
             return self._loaded[1]
@@ -137,19 +135,13 @@ class WorkflowJobService:
     def find_workflow(self, name: str) -> WorkflowDef | None:
         """Match by workflow name or filename stem (with or without .yaml/.yml extension)."""
         stem = name.removesuffix(".yml").removesuffix(".yaml")
-        wf_dir = self._civex_dir / "workflows"
-        for path in sorted(wf_dir.glob("*.yaml")) + sorted(wf_dir.glob("*.yml")):
+        for path in workflow_files(self._civex_dir / "workflows"):
             try:
                 wf = load_workflow(path)
             except Exception as e:
                 log.warning("Skipping unparseable workflow file %s: %s", path, e)
                 continue
-            if (
-                wf.name == name
-                or wf.name == stem
-                or path.stem == name
-                or path.stem == stem
-            ):
+            if {wf.name, path.stem} & {name, stem}:
                 return wf
         return None
 
@@ -340,45 +332,6 @@ class WorkflowJobService:
             )
             jobs.append(job)
         return jobs
-
-    def trigger_for_batch(
-        self,
-        records: list[RecordDTO],
-        event: str,
-        depth: int = 0,
-        place: str = "device",
-        cause: dict | None = None,
-    ) -> list[WorkflowDef]:
-        """Enqueue the runs for many records that changed together (a push,
-        an import, a bulk edit): each workflow gets one run holding every
-        matching record (`trigger_detail["record_ids"]`, the first as its
-        anchor). Returns
-        the workflows that were started."""
-        if self.is_paused() or depth >= MAX_JOB_DEPTH or not records:
-            return []
-        started: dict[str, WorkflowDef] = {}
-        by_schema: dict[str, list[RecordDTO]] = {}
-        for r in records:
-            by_schema.setdefault(r.schema_name, []).append(r)
-        for schema_name, group in by_schema.items():
-            for wf in self.triggered_by(schema_name, event, place=place):
-                passed = set(self._passes(wf, [r.id for r in group]))
-                chosen = [r for r in group if r.id in passed]
-                if not chosen:
-                    continue
-                started[wf.name] = wf
-                for part in chunks(chosen, MAX_RUN_RECORDS):
-                    self._repo.enqueue(
-                        wf.name,
-                        part[0].id,
-                        event,
-                        depth=depth,
-                        trigger_detail={
-                            "record_ids": [str(r.id) for r in part],
-                            "caused_by": cause,
-                        },
-                    )
-        return list(started.values())
 
     def triggered_by(
         self,

@@ -57,11 +57,3 @@ def test_a_deleted_record_is_skipped_and_ids_are_capped(ctx, recs, monkeypatch) 
 
     with pytest.raises(ValidationError, match="at most 2"):
         ctx.job_svc.enqueue_run(wf, recs)
-    d = ctx.config.civex_dir / "workflows"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "w.yaml").write_text(
-        "format: 2\nname: w\ntriggers:\n  record_created: {schema: doc}\nsteps: []\n"
-    )
-    before = ctx.job_svc.count_jobs(workflow="w")
-    ctx.job_svc.trigger_for_batch(recs, "record_created")
-    assert ctx.job_svc.count_jobs(workflow="w") - before == 2  # 3 records, 2 a run

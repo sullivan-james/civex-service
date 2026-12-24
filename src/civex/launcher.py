@@ -119,13 +119,6 @@ def shortcut_path(project_root: Path) -> Path:
     return desktop_dir() / _filename(project_root)
 
 
-def shortcut_exists(project_root: Path) -> bool:
-    try:
-        return shortcut_path(project_root).exists()
-    except ConfigError:
-        return False
-
-
 def _command() -> list[str]:
     """How to run civex serve from this installation."""
     if getattr(sys, "frozen", False):  # a packaged app: its own executable

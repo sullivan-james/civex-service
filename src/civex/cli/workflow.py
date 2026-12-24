@@ -11,29 +11,13 @@ from rich.table import Table
 from civex.cli.utils import fail, cli_load_config, drain_jobs, get_ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError, WorkflowValidationError
-from civex.workflows.definition import WorkflowDef, load_workflow
+from civex.workflows.definition import WorkflowDef, load_workflow, workflow_files
 
 log = logging.getLogger(__name__)
 
 app = typer.Typer(help="Manage and run data processing workflows")
 
 _INPUT_STEP = "__input__"
-
-
-def _find_workflow(name: str, workflows_dir: Path) -> WorkflowDef | None:
-    if not workflows_dir.exists():
-        return None
-    for path in sorted(workflows_dir.glob("*.yaml")) + sorted(
-        workflows_dir.glob("*.yml")
-    ):
-        try:
-            candidate = load_workflow(path)
-            if candidate.name == name or path.stem == name:
-                return candidate
-        except Exception as e:
-            log.warning("Skipping unparseable workflow file %s: %s", path, e)
-            continue
-    return None
 
 
 def _resolve_inputs(
@@ -94,7 +78,7 @@ def workflow_list() -> None:
         console.print("[info]No workflows directory. Run `civex init` first.[/info]")
         return
 
-    yamls = sorted(workflows_dir.glob("*.yaml")) + sorted(workflows_dir.glob("*.yml"))
+    yamls = workflow_files(workflows_dir)
     if not yamls:
         console.print(
             "[info]No workflows defined. Add a YAML file to _civex/workflows/.[/info]"
@@ -152,12 +136,10 @@ def workflow_run(
     What the workflow asks for (`inputs:`) is given with --input name=value;
     for files, the value is a glob pattern (e.g. --input "scans=*.tif").
     """
-    config = cli_load_config()
-    wf_def = _find_workflow(name, config.civex_dir / "workflows")
-    if wf_def is None:
-        fail(f"Workflow '{name}' not found in {config.civex_dir / 'workflows'}")
-
     app_ctx = get_ctx()
+    wf_def = app_ctx.job_svc.find_workflow(name)
+    if wf_def is None:
+        fail(f"Workflow '{name}' not found in {app_ctx.config.civex_dir / 'workflows'}")
 
     if (record_id is None) == (sample is None):
         fail("Give either --record or --sample.")
@@ -270,14 +252,13 @@ def workflow_try(
     """
     from civex.workflows.trial import try_workflow
 
-    config = cli_load_config()
     app_ctx = get_ctx()
     try:
         as_path = Path(name)
         if as_path.suffix in (".yaml", ".yml") and as_path.exists():
             wf_def = app_ctx.workflow_svc.check(as_path.read_text(encoding="utf-8"))
         else:
-            found = _find_workflow(name, config.civex_dir / "workflows")
+            found = app_ctx.job_svc.find_workflow(name)
             if found is None:
                 fail(f"Workflow '{name}' not found")
             wf_def = found
