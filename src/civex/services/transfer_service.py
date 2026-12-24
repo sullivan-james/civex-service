@@ -109,7 +109,7 @@ class TransferService:
         datasets: DatasetRepository,
         store_svc: StoreService,
         commit: Callable[[], None],
-        rollback: Callable[[], None] | None = None,
+        rollback: Callable[[], None],
     ) -> None:
         self._rollback = rollback
         self._config = config
@@ -609,13 +609,10 @@ class TransferService:
             log.warning("Could not save transfer progress", exc_info=True)
             # A failed commit leaves the session unusable until it is rolled
             # back; without this every later progress save would fail too.
-            if self._rollback is not None:
-                try:
-                    self._rollback()
-                except Exception:
-                    log.warning(
-                        "Could not roll back after a failed save", exc_info=True
-                    )
+            try:
+                self._rollback()
+            except Exception:
+                log.warning("Could not roll back after a failed save", exc_info=True)
 
     # -- freezing the sources ------------------------------------------------------
 

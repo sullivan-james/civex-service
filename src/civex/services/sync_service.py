@@ -13,6 +13,7 @@ point leaves the project as it was or one step further, never between.
 
 from __future__ import annotations
 
+import dataclasses
 import bisect
 import contextlib
 import itertools
@@ -446,12 +447,7 @@ class MissingFilesReport:
     server_checked: bool = True
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "shas": self.shas,
-            "ignored": self.ignored,
-            "groups": [g.to_dict() for g in self.groups],
-            "server_checked": self.server_checked,
-        }
+        return dataclasses.asdict(self)
 
 
 @dataclass(frozen=True)

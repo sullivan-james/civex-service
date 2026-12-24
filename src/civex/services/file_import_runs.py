@@ -256,30 +256,25 @@ class RunRows:
 
     def vkeys_holding(self, shas: Iterable[str]) -> dict[str, list[str | None]]:
         """For each content, the value keys of the files that brought it in."""
-        out: dict[str, list[str | None]] = {}
-        wanted = list(dict.fromkeys(shas))
-        for part in chunks(wanted, 500):
-            marks = ",".join("?" * len(part))
-            for sha, vkey in self.db.execute(
-                f"SELECT sha256, vkey FROM files WHERE sha256 IN ({marks}) "
-                f"AND state IN {SAVED}",
-                part,
-            ):
-                out.setdefault(sha, []).append(vkey)
-        return out
+        return self._saved_by("sha256", "vkey", shas)
 
     def shas_holding(self, vkeys: Iterable[str]) -> dict[str, list[str]]:
         """For each value key, the contents brought in with it."""
-        out: dict[str, list[str]] = {}
-        wanted = list(dict.fromkeys(vkeys))
-        for part in chunks(wanted, 500):
+        return self._saved_by("vkey", "sha256", vkeys)
+
+    def _saved_by(
+        self, by: str, column: str, wanted: Iterable[str]
+    ) -> dict[str, list[Any]]:
+        """`column` of the files brought in, for each of these values of `by`."""
+        out: dict[str, list[Any]] = {}
+        for part in chunks(list(dict.fromkeys(wanted)), 500):
             marks = ",".join("?" * len(part))
-            for vkey, sha in self.db.execute(
-                f"SELECT vkey, sha256 FROM files WHERE vkey IN ({marks}) "
+            for key, value in self.db.execute(
+                f"SELECT {by}, {column} FROM files WHERE {by} IN ({marks}) "
                 f"AND state IN {SAVED}",
                 part,
             ):
-                out.setdefault(vkey, []).append(sha)
+                out.setdefault(key, []).append(value)
         return out
 
     def page(

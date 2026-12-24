@@ -431,12 +431,11 @@ class Wire:
         parts: urllib.parse.SplitResult,
         conn: http.client.HTTPConnection,
         response: http.client.HTTPResponse,
-        reuse: bool = True,
     ) -> None:
         """Keep a connection whose answer was read to its end, for the next
         call; close one the server closed, or past MAX_IDLE for the host."""
         key = (parts.scheme, parts.hostname or "", parts.port)
-        if reuse and not response.will_close and response.isclosed():
+        if not response.will_close and response.isclosed():
             self._sweep()
             with self._lock:
                 stack = self._idle.setdefault(key, [])
@@ -563,7 +562,7 @@ class Wire:
                     response.msg,
                     b"",
                     response,
-                    lambda: self._checkin(parts, conn, response, True),
+                    lambda: self._checkin(parts, conn, response),
                     counted=self._count_in,
                 )
             data = response.read()
@@ -572,7 +571,7 @@ class Wire:
                 timer.cancel()
             if expired.is_set():
                 raise socket.timeout("deadline")
-            self._checkin(parts, conn, response, True)
+            self._checkin(parts, conn, response)
             if response.getheader("Content-Encoding", "").lower() == "gzip" and data:
                 data = gzip.decompress(data)
             return Reply(response.status, response.msg, data)

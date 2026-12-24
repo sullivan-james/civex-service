@@ -279,11 +279,12 @@ class ReleaseService:
         bundles: BundleService,
         store: ObjectStore,
         audit_repo: AuditRepository,
+        *,
+        collections: Callable[[], dict[uuid.UUID, str]],
+        refs: FileReferenceRepository,
+        captures: Any,
         permissions: Permissions = EVERYTHING,
         actor: str | None = None,
-        collections: Callable[[], dict[uuid.UUID, str]] | None = None,
-        refs: FileReferenceRepository | None = None,
-        captures: Any = None,
     ) -> None:
         self._repo = repo
         # Captures (`LocalReleaseCaptureRepository`): what a release asked for
@@ -296,19 +297,19 @@ class ReleaseService:
         self._actor = actor
         self._refs = refs
         # Live collections by id, for naming what changed since.
-        self._collections = collections or (lambda: {})
+        self._collections = collections
         # Where history is on the authority, and how many changes here it
         # hasn't got: (feed number or None, unsent). Injected from sync.
         self.position: Callable[[], tuple[int | None, int]] = lambda: (None, 0)
         # Fetch a file from the authority (a bundle made on another copy).
-        self.fetch: Callable[[str], bool] | None = None
+        self.fetch: Callable[[str], bool]
         # Whether this copy keeps everyone's files (it serves devices, or
         # syncs with nobody). Injected from sync.
         self.keeps_files: Callable[[], bool] = lambda: True
         # FileAccessService, to lay a release's files out; and where a file is
         # for an owner that isn't a record (`RecordService.locate_pointed`).
-        self.files: Any = None
-        self.locate: Locate | None = None
+        self.files: Any
+        self.locate: Locate
         # Where its records are copied while laid out (`file_access`,
         # `frozen`): a folder on real disk. None: the temporary folder.
         self.scratch: Path | None = None
@@ -317,29 +318,26 @@ class ReleaseService:
         self.views_budget: int = package.DEFAULT_BUDGET
         # A SAVEPOINT (`AppContext.all_or_nothing`), to count a yank's effect
         # by doing it and taking it back.
-        self.savepoint: Callable[[], Any] | None = None
+        self.savepoint: Callable[[], Any]
         # Read back exactly these files' copies (`ObjectStore.verify`).
-        self.read_back: Callable[..., list[str]] | None = None
+        self.read_back: Callable[..., list[str]]
         # The project's schemas and collections now, as `rules.structure_of`.
-        self.structure: Callable[[], dict[str, Any]] = lambda: {
-            "schemas": [],
-            "collections": [],
-        }
+        self.structure: Callable[[], dict[str, Any]]
         # The records the explorer's list is about, by id (for names).
-        self.records_by_id: Callable[[list[str]], list[Any]] | None = None
+        self.records_by_id: Callable[[list[str]], list[Any]]
         # A query's records for an estimate: (how many, the first n as
         # stored). Injected from the record service.
-        self.query_sample: Callable[[Any, int], tuple[int, list[Any]]] | None = None
+        self.query_sample: Callable[[Any, int], tuple[int, list[Any]]]
         # A context of its own on one snapshot of the database
         # (`build_context(snapshot=True)`), where a capture is taken.
-        self.snapshot: Callable[[], Any] | None = None
+        self.snapshot: Callable[[], Any]
         # Ends the caller's transaction (`capture` reads the feed position
         # on it, which may number waiting entries: a write that must not be
         # held while the capture runs).
-        self.commit: Callable[[], None] = lambda: None
+        self.commit: Callable[[], None]
         # Each of these kinds as a capture keeps it for naming its records
         # (`release_capture.shape_of`), by schema id.
-        self.shapes: Callable[[list[uuid.UUID]], dict[str, Any]] = lambda ids: {}
+        self.shapes: Callable[[list[uuid.UUID]], dict[str, Any]]
 
     # -- reading ---------------------------------------------------------------
 
@@ -355,10 +353,9 @@ class ReleaseService:
         it before deleting a project (its cache is not in the project)."""
         package.purge(self.scratch, (str(r.id) for r in self._repo.list_all()))
 
-    def _project_id(self) -> str | None:
+    def _project_id(self) -> str:
         """This project's id, as its bundles carry it."""
-        found = self._bundles.project_id
-        return str(found()) if found is not None else None
+        return str(self._bundles.project_id())
 
     def get(self, name: str) -> ReleaseDTO:
         """A release by its name, its id, or the start of its id."""
@@ -565,8 +562,6 @@ class ReleaseService:
             raise NotAllowedError(
                 "Taking a release needs the right to read every collection"
             )
-        if self.snapshot is None or self._captures is None:
-            raise ValidationError("This project can't take a release's capture")
         scope = scope or ReleaseScope()
         # Where the feed is, read here and not in the snapshot: on a project
         # that serves sync, reading it numbers waiting entries (a write the
@@ -629,21 +624,16 @@ class ReleaseService:
         """Give up a capture no release will be made from (the request was
         cancelled or failed): what it holds is freed."""
         self._permissions.require(permissions.RELEASE)
-        if self._captures is None or not self._captures.delete(
-            self._capture_row(capture_id).id
-        ):
+        if not self._captures.delete(self._capture_row(capture_id).id):
             raise NotFoundError("That capture is gone")
 
     def discard_captures(self, before: datetime) -> int:
         """Give up every capture taken before `before` (abandoned: a host calls
         this on its own schedule). Returns how many."""
         self._permissions.require(permissions.RELEASE)
-        if self._captures is None:
-            return 0
-        gone = 0
-        for capture_id in self._captures.ids_before(before):
-            gone += int(self._captures.delete(capture_id))
-        return gone
+        return sum(
+            int(self._captures.delete(i)) for i in self._captures.ids_before(before)
+        )
 
     def _capture_row(self, capture_id: str | uuid.UUID, lock: bool = False) -> Any:
         try:
@@ -654,11 +644,7 @@ class ReleaseService:
             )
         except ValueError:
             raise NotFoundError("That capture is gone") from None
-        row = (
-            self._captures.get(wanted, lock=lock)
-            if self._captures is not None
-            else None
-        )
+        row = self._captures.get(wanted, lock=lock)
         if row is None:
             raise NotFoundError(
                 "That capture is gone (already made into a release, or discarded)"
@@ -979,10 +965,8 @@ class ReleaseService:
         catalog: no drive is read."""
         release = self.get(name)
         plan = YankPlan(release.name)
-        if release.yanked_at is not None or self._refs is None:
+        if release.yanked_at is not None:
             return plan
-        if self.savepoint is None:
-            raise ValidationError("Yanking needs the project's database")
         refs = self._refs
         try:
             with self.savepoint():
@@ -1118,7 +1102,7 @@ class ReleaseService:
                 out.problems.append(
                     f"{len(missing)} of its files are recorded on no drive here"
                 )
-        if deep and self.read_back is not None:
+        if deep:
             here = [s for s in hashed.cited if s not in missing]
             if progress:
                 progress.phase(f"Reading back {len(here)} files", len(here))
@@ -1214,12 +1198,19 @@ class ReleaseService:
         if release.yanked_at is not None:
             return release, False
         self.require_published(release)
-        if not self._store.exists(release.bundle_sha256) and self.fetch is not None:
-            try:
-                self.fetch(release.bundle_sha256)
-            except Exception:  # the server can't be reached
-                pass
-        return release, self._store.exists(release.bundle_sha256)
+        return release, self._bundle_fetched(release)
+
+    def _bundle_fetched(self, release: ReleaseDTO) -> bool:
+        """Whether the release's bundle is on this computer, once it has been
+        asked of the server when it wasn't."""
+        sha = release.bundle_sha256
+        if self._store.exists(sha):
+            return True
+        try:
+            self.fetch(sha)
+        except Exception:  # the server can't be reached: it isn't here
+            pass
+        return self._store.exists(sha)
 
     # -- getting the data out --------------------------------------------------
 
@@ -1268,8 +1259,6 @@ class ReleaseService:
         is held to name it."""
         from civex.services.release_records import FrozenRecords
 
-        if self.files is None or self.locate is None:
-            raise ValidationError("Files can't be laid out here")
         release = self.get(name)
         self._not_yanked(release)
         if inventory and release.published_at is None:
@@ -1785,7 +1774,7 @@ class ReleaseService:
             with self.frozen(name) as frozen:
                 found = frozen.get_many(ids)
         else:
-            found = self.records_by_id(ids) if self.records_by_id else []
+            found = self.records_by_id(ids)
         return len(chosen), [
             {
                 "id": str(r.id),
@@ -1868,8 +1857,6 @@ class ReleaseService:
         """Of the files these records cite, how many each release keeps (by
         name): what a permanent delete of them leaves on the drives, and
         which release to yank to give it up."""
-        if self._refs is None:
-            return {}
         return self._refs.releases_keeping(record_ids)
 
     # -- helpers ---------------------------------------------------------------
@@ -1912,13 +1899,8 @@ class ReleaseService:
 
     @contextmanager
     def _bundle(self, release: ReleaseDTO) -> Iterator[Any]:
-        sha = release.bundle_sha256
-        if not self._store.exists(sha) and self.fetch is not None:
-            try:
-                self.fetch(sha)
-            except Exception:  # the server can't be reached: say it isn't here
-                pass
-        with self._store.open(sha) as f:
+        self._bundle_fetched(release)
+        with self._store.open(release.bundle_sha256) as f:
             yield f
 
     def _log(self, action: str, before: ReleaseDTO | None, after: ReleaseDTO) -> None:

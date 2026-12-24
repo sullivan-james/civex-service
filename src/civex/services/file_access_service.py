@@ -41,7 +41,6 @@ from civex.domain import tables as table_rules
 from civex.domain import templating
 from civex.domain.naming import display_label
 from civex.domain.query import RecordQuery, RecordSet
-from civex.domain.rates import Meter
 from civex.domain.placement import STEP_COPY, STEP_MOVE, STEP_THERE
 from civex.domain.transfers import KIND_FILES, TransferSpec
 from civex.services.transfer_engine import Step, plan_steps
@@ -139,33 +138,18 @@ class FileAccessService:
         self._civex_dir = civex_dir
         # Which live records use a file (for files shared with records not
         # picked); set by `build_local_context`.
-        self.refs: FileReferenceRepository | None = None
+        self.refs: FileReferenceRepository
         # Downloads files another device added (they are cited here but on no
         # drive here) from the authority, given their hashes and a callable told
-        # how many have arrived; None when the project follows none. Injected
-        # so this service doesn't know sync.
-        self.fetch_missing: (
-            Callable[
-                [
-                    list[str],
-                    Callable[[int], None] | None,
-                    str | None,
-                    Meter | None,
-                ],
-                Any,
-            ]
-            | None
-        ) = None
+        # how many have arrived (`on_file`), the drive they go to (`volume`) and
+        # a `meter`. Injected so this service doesn't know sync.
+        self.fetch_missing: Callable[..., Any]
         # Removes this computer's copies of content the server holds (given the
-        # hashes and whether only to count); None when the project follows no
-        # server. Injected like `fetch_missing`.
-        self.free_files: Callable[[list[str], bool], object] | None = None
+        # hashes and whether only to count). Injected like `fetch_missing`.
+        self.free_files: Callable[[list[str], bool], object]
         # Where files nobody can fetch yet still are, and what brings them
-        # (`SyncService.not_here_reasons`); None when the project follows no
-        # server. Injected like the others.
-        self.why_not_here: Callable[[list[str]], dict[str, tuple[str, str]]] | None = (
-            None
-        )
+        # (`SyncService.not_here_reasons`). Injected like the others.
+        self.why_not_here: Callable[[list[str]], dict[str, tuple[str, str]]]
 
     def with_records(self, records: Any) -> "FileAccessService":
         """This service reading its records from `records` instead of the live
@@ -225,7 +209,7 @@ class FileAccessService:
         and the plan is of what is here then."""
         found = self._plan(selection, with_sources, progress)
         remote = [i.sha256 for i in found.to_fetch]
-        if not (fetch and remote and self.fetch_missing):
+        if not (fetch and remote):
             return found
         self._fetch(remote, progress, sizes=_sizes(found.to_fetch))
         return self._absent_now(self._plan(selection, with_sources, progress))
@@ -306,13 +290,13 @@ class FileAccessService:
             raise ValidationError(f"layout must be one of: {', '.join(LAYOUTS)}")
         found = lay_out()
         remote = [i.sha256 for i in found.to_fetch]
-        if fetch and remote and self.fetch_missing:
+        if fetch and remote:
             self._fetch(remote, progress, sizes=_sizes(found.to_fetch))
             self.close_plan(found)
             found = lay_out()
             gone = [i.sha256 for i in found.to_fetch]
             if gone:
-                why = self.why_not_here(gone) if self.why_not_here else {}
+                why = self.why_not_here(gone)
                 cast(Any, found.items).mark_absent(
                     lambda sha: why.get(sha, not_on_server_yet(None))
                 )
@@ -427,7 +411,7 @@ class FileAccessService:
         gone = [i.sha256 for i in plan.items if i.state == "remote"]
         if not gone:
             return plan
-        why = self.why_not_here(gone) if self.why_not_here else {}
+        why = self.why_not_here(gone)
         for n, item in enumerate(plan.items):
             if item.state == "remote":
                 reason, fix = why.get(item.sha256, not_on_server_yet(None))
@@ -450,7 +434,7 @@ class FileAccessService:
         are being fetched to go there. `sizes` are the files' sizes as their
         records say, for the bytes to expect."""
         shas = list(dict.fromkeys(shas))
-        if not shas or not self.fetch_missing:
+        if not shas:
             return None
         if progress:
             progress.phase(
@@ -1596,12 +1580,7 @@ class FileAccessService:
         `copy` puts real copies on `volume` (or in the project if none is
         named), wherever the files are. Both can be cleaned up with
         `list_exports` / `remove_export`."""
-        if mode not in EXPORT_MODES:
-            raise ValidationError(f"mode must be one of: {', '.join(EXPORT_MODES)}")
-        self._drives()  # folders of links or copies need drives
-        plan = plan or self.plan(selection, progress=progress, fetch=True)
-        if not plan.complete and not allow_partial:
-            raise FilesUnavailableError(plan)
+        plan = self._ready(selection, mode, allow_partial, plan, progress)
         if mode == "link":
             # Never a folder of links on a tracked drive: Civex only reads it.
             location = (
@@ -1625,6 +1604,23 @@ class FileAccessService:
             progress=progress,
             prefix=prefix,
         )
+
+    def _ready(
+        self,
+        selection: FileSelection,
+        mode: str,
+        allow_partial: bool,
+        plan: FilePlan | None,
+        progress: Progress | None,
+    ) -> FilePlan:
+        """The plan of an export that can be made in this `mode`."""
+        if mode not in EXPORT_MODES:
+            raise ValidationError(f"mode must be one of: {', '.join(EXPORT_MODES)}")
+        self._drives()  # folders of links or copies need drives
+        plan = plan or self.plan(selection, progress=progress, fetch=True)
+        if not plan.complete and not allow_partial:
+            raise FilesUnavailableError(plan)
+        return plan
 
     def export(
         self,
@@ -1653,12 +1649,7 @@ class FileAccessService:
         in a folder an earlier export made, never one that holds other files. A
         link *is* the stored file, so it is made read-only
         (`file_modes.make_read_only`); a copy is yours to change."""
-        if mode not in EXPORT_MODES:
-            raise ValidationError(f"mode must be one of: {', '.join(EXPORT_MODES)}")
-        self._drives()  # folders of links or copies need drives
-        plan = plan or self.plan(selection, progress=progress, fetch=True)
-        if not plan.complete and not allow_partial:
-            raise FilesUnavailableError(plan)
+        plan = self._ready(selection, mode, allow_partial, plan, progress)
 
         dest = Path(dest)
         self._drives().refuse_tracked_place(dest)
@@ -2041,94 +2032,41 @@ class FileAccessService:
                     (v for v in known if status(v).reachable),
                     known[0] if known else None,
                 )
+            sent = h.on_server if following else None
+            # Volume, state, whether it can be read, why not and what to do.
+            where: tuple[str | None, str, bool, str, str] = (
+                None,
+                "unknown",
+                False,
+                "",
+                "",
+            )
             if volume is not None:
                 st = status(volume)
-                item = FileItem(
-                    "",
-                    h.sha256,
-                    h.filename,
-                    h.size,
-                    record_id,
-                    "",
-                    h.field,
-                    volume,
-                    st.state,
-                    st.reachable,
-                    st.reason,
-                    st.fix,
-                    None,
-                    h.on_server if following else None,
-                )
+                where = (volume, st.state, st.reachable, st.reason, st.fix)
             elif h.kept or not (h.on_server or rule.takes(h.filename)):
-                kept_here = kept_location(None if h.kept else kind_of(h.filename))
-                item = FileItem(
-                    "",
-                    h.sha256,
-                    h.filename,
-                    h.size,
-                    record_id,
-                    "",
-                    h.field,
-                    None,
-                    kept_here["state"],
-                    False,
-                    kept_here["reason"],
-                    kept_here["fix"],
-                )
+                here = kept_location(None if h.kept else kind_of(h.filename))
+                where = (None, here["state"], False, here["reason"], here["fix"])
+                sent = None
             elif following and h.server_lacks and not h.on_server:
-                item = FileItem(
-                    "",
-                    h.sha256,
-                    h.filename,
-                    h.size,
-                    record_id,
-                    "",
-                    h.field,
-                    None,
-                    "absent",
-                    False,
-                    lost,
-                    lost_fix,
-                    None,
-                    False,
-                )
+                where = (None, "absent", False, lost, lost_fix)
             elif following:
-                item = FileItem(
-                    "",
-                    h.sha256,
-                    h.filename,
-                    h.size,
-                    record_id,
-                    "",
-                    h.field,
-                    None,
-                    "remote",
-                    False,
-                    waiting,
-                    waiting_fix,
-                    None,
-                    h.on_server,
-                )
+                where = (None, "remote", False, waiting, waiting_fix)
             elif (record_id, h.sha256) in arriving:
                 here = arriving_location()
-                item = FileItem(
-                    "",
-                    h.sha256,
-                    h.filename,
-                    h.size,
-                    record_id,
-                    "",
-                    h.field,
-                    None,
-                    here["state"],
-                    False,
-                    here["reason"],
-                    here["fix"],
-                )
-            else:
-                item = FileItem(
-                    "", h.sha256, h.filename, h.size, record_id, "", h.field
-                )
+                where = (None, here["state"], False, here["reason"], here["fix"])
+            item = FileItem(
+                "",
+                h.sha256,
+                h.filename,
+                h.size,
+                record_id,
+                "",
+                h.field,
+                *where,
+                None,
+                sent,
+            )
             out.append((item, h.found, (h.created_at, h.record_id, h.dataset_id)))
         return out
 
@@ -2170,34 +2108,35 @@ class FileAccessService:
         server: str | None,
         used_by: list[int] | None = None,
     ) -> list[FileItem]:
-        if server is not None and server not in SERVER_STATES:
-            raise ValidationError(f"server must be one of: {', '.join(SERVER_STATES)}")
-        place = self._place_key(place)
-        kinds = set(selection.fields) if selection.fields else None
+        picked = self._picker(selection, place, server)
         wanted = set(shas) if shas is not None else None
         items = [
             i
             for i, found, _ in held
-            if found
-            and (kinds is None or i.field in kinds)
-            and (place is None or in_place(i, place))
-            and (server is None or server_state(i) == server)
-            and (wanted is None or i.sha256 in wanted)
+            if found and picked(i) and (wanted is None or i.sha256 in wanted)
         ]
         if used_by:
-            counts = self.use_counts(items)
+            uses: dict[str, list[FileItem]] = {}
+            for i in items:
+                uses.setdefault(copy_key(i), []).append(i)
+            counts = self._use_counts(uses)
             items = [i for i in items if counts[copy_key(i)] in set(used_by)]
         return items
 
-    def use_counts(self, items: list[FileItem]) -> dict[str, int]:
-        """How many live records use each of these files as stored (by
-        `copy_key`: the copy they point at), anywhere (at least the records
-        among these that do). A duplicate on another drive is another file.
-        One statement, whatever the number of files."""
-        uses: dict[str, list[FileItem]] = {}
-        for i in items:
-            uses.setdefault(copy_key(i), []).append(i)
-        return self._use_counts(uses)
+    def _picker(
+        self, selection: FileSelection, place: str | None, server: str | None
+    ) -> Callable[[FileItem], bool]:
+        """Whether a file is among those a person narrowed the selection to: of
+        the chosen kinds, in this place, with this standing on the server."""
+        if server is not None and server not in SERVER_STATES:
+            raise ValidationError(f"server must be one of: {', '.join(SERVER_STATES)}")
+        place = self._place_key(place)
+        kinds = set(selection.fields or ())
+        return lambda i: (
+            (not kinds or i.field in kinds)
+            and (place is None or in_place(i, place))
+            and (server is None or server_state(i) == server)
+        )
 
     def _use_counts(self, uses: dict[str, list[FileItem]]) -> dict[str, int]:
         users = self._records.shared_copies()
@@ -2233,9 +2172,7 @@ class FileAccessService:
         is stored: `path` and `record` by the order records are listed in
         (when each was added), `name` by the name a file was added under,
         `size`, `place`; a leading "-" reverses it."""
-        place = self._place_key(place)
-        if server is not None and server not in SERVER_STATES:
-            raise ValidationError(f"server must be one of: {', '.join(SERVER_STATES)}")
+        picked = self._picker(selection, place, server)
         held = self._held(selection, name)
         chosen_kinds = set(selection.fields) if selection.fields else None
         every = [i for i, _, _ in held]
@@ -2248,12 +2185,7 @@ class FileAccessService:
         uses: dict[str, list[FileItem]] = {}
         first: dict[str, tuple[Any, ...]] = {}
         for item, found, (made, record, _) in held:
-            if not (
-                found
-                and (chosen_kinds is None or item.field in chosen_kinds)
-                and (place is None or in_place(item, place))
-                and (server is None or server_state(item) == server)
-            ):
+            if not (found and picked(item)):
                 continue
             key = copy_key(item)
             at = (made, record, item.filename.casefold(), item.sha256)
@@ -2390,8 +2322,6 @@ class FileAccessService:
     ) -> Iterator[Step]:
         """What gathering these records' files onto `volume` does with each
         (the transfer's own rule)."""
-        if self.refs is None:
-            return iter(())
         return plan_steps(
             self._drives(), self.refs, self.move_spec(shas, volume, records)
         )
@@ -2443,7 +2373,7 @@ class FileAccessService:
         report = self._fetch(wanted, progress, sizes=_sizes(remote))
         here = self._store.locate_volumes(wanted)
         absent = report.absent if report else []
-        why = self.why_not_here(absent) if (absent and self.why_not_here) else {}
+        why = self.why_not_here(absent) if absent else {}
         groups: dict[tuple[str, str], int] = {}
         for sha in absent:
             key = why.get(sha, not_on_server_yet(None))
@@ -2460,11 +2390,6 @@ class FileAccessService:
     def free_up(self, items: list[FileItem], dry_run: bool = True) -> Any:
         """Remove this computer's copies of these files, where the server holds
         them (see `SyncService.free_up_files` for what is kept and why)."""
-        if not self.free_files:
-            raise ValidationError(
-                "This project doesn't follow a server, so its files have nowhere "
-                "else to come from: they can't be removed to free space."
-            )
         here = list(dict.fromkeys(i.sha256 for i in items if place_of(i)[1] == "drive"))
         return self.free_files(here, dry_run)
 
