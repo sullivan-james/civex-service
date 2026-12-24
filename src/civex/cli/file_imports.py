@@ -123,10 +123,18 @@ def new(
     ),
     drop: list[str] = typer.Option([], "--drop", help="Leave out a proposed field."),
     rename: list[str] = typer.Option(
-        [], "--rename", help="Fill another field: OLD=NEW."
+        [],
+        "--rename",
+        help="Fill another field: OLD=NEW (KIND.FIELD for a record above).",
     ),
     type_: list[str] = typer.Option(
         [], "--type", help="Read a field as another type: FIELD=integer."
+    ),
+    set_: list[str] = typer.Option(
+        [],
+        "--set",
+        help="Give every new record a value: FIELD=VALUE, or KIND.FIELD=VALUE "
+        "for a record above.",
     ),
     same_file: str = typer.Option(
         fi.SKIP, "--same-file", help=_CHOICE_HELP[fi.SAME_FILE_SAME_VALUES]
@@ -173,7 +181,13 @@ def new(
                 dtype=types.get(r.field, r.dtype),
             )
             rules.append(r)
+        given: dict[str, dict[str, dict[str, Any]]] = {}
+        for name_, value in _parse_pairs(set_, "--set").items():
+            above, field = fi.split_field(name_)
+            of = given.setdefault(above or kind, {}).setdefault(fi.ALL, {"values": {}})
+            of["values"][field] = value
         spec = fi.FileImportSpec(
+            given=given,
             name=name,
             collection=collection,
             kind=kind,
@@ -270,6 +284,7 @@ def check(
     try:
         c = ctx.file_import_svc.check(ctx.file_import_svc.get_saved(key), folder)
         _say_check(c)
+        _say_levels(ctx, key, c)
         if c.problems:
             raise typer.Exit(1)
     except CivexError as e:
@@ -303,6 +318,18 @@ def _say_check(c: Any) -> None:
         console.print(f"[warning]{escape(w)}[/warning]")
     for p in c.problems:
         console.print(f"[error]{escape(p)}[/error]")
+
+
+def _say_levels(ctx: Any, key: str, c: Any) -> None:
+    spec = ctx.file_import_svc.get_saved(key)
+    for level in c.levels:
+        if level.records:
+            console.print(f"{level.kind}: {level.new:,} new, {level.there:,} there")
+        needs = ctx.file_import_svc.still_needs(spec, level)
+        if needs:
+            console.print(
+                f"[warning]New {level.kind} records need: {', '.join(needs)}[/warning]"
+            )
 
 
 def _duration(seconds: float) -> str:

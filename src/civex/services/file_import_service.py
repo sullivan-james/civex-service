@@ -41,7 +41,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from civex.domain import features, file_import as fi, path_fields, permissions
+from civex.domain import (
+    features,
+    file_import as fi,
+    filename_extract,
+    path_fields,
+    permissions,
+)
 from civex.domain.dtos import FileRef, RoomSummary
 from civex.domain.exceptions import (
     AllVolumesFull,
@@ -52,19 +58,27 @@ from civex.domain.exceptions import (
     ValidationError,
 )
 from civex.domain.field_descriptors import UPLOAD_KEY
-from civex.domain.naming import slugify, validate_name
+from civex.domain.naming import display_label, slugify, validate_name
 from civex.pid_lock import LockBusy, pid_lock
 from civex.pid_lock import held as pid_lock_held
 from civex.services import folder_scan
 from civex.services.tracking_service import FileChangedWhileRead
+from civex.services.file_import_levels import (
+    Levels,
+    keying,
+    kinds_above,
+    records_with,
+)
 from civex.services.file_import_runs import (
     ADDED,
     DONE,
     FAILED,
     FAILED_RUN,
+    FILLED,
     LEFT,
     REPLACED,
     RUNNING,
+    SAVED,
     SKIPPED,
     STOPPED,
     UNFIT,
@@ -89,6 +103,8 @@ UNFIT_EXAMPLES = 5
 _RATE_SECONDS = 1.5
 _RATE_BYTES = 256 * 1024**2
 _FILE_DTYPES = ("file", "file_list")
+#: Records of a level a check lists.
+LISTED = 500
 
 
 @dataclass
@@ -96,6 +112,34 @@ class UnfitGroup:
     reason: str
     files: int = 0
     examples: list[str] = field(default_factory=list)
+
+
+@dataclass
+class LevelRecord:
+    """One record above the files' own, as a check finds it."""
+
+    key: str  # which one (`fi.path_key`): what `given` calls it
+    name: str  # the values read for it
+    inside: str  # the key of the one above it ("" at the top)
+    record_id: str | None  # None: a new one
+
+
+@dataclass
+class LevelCheck:
+    kind: str
+    new: int = 0
+    there: int = 0
+    records: list[LevelRecord] = field(default_factory=list)  # at most LISTED
+    needs: list[str] = field(default_factory=list)  # required, in no path
+
+
+@dataclass
+class Sorted:
+    """One sort of file an import takes, with the kinds above its own."""
+
+    spec: fi.FileImportSpec  # of this sort alone
+    above: list[str]  # top first
+    dtype: str = "file"  # its file field's type
 
 
 @dataclass
@@ -116,6 +160,7 @@ class ImportCheck:
     warnings: list[str]
     stopped: bool = False
     track: bool = False  # the files are read where they are, not copied
+    levels: list[LevelCheck] = field(default_factory=list)  # top first
 
 
 @dataclass
@@ -239,47 +284,108 @@ class FileImportService:
             self._root(folder), should_stop=should_stop, progress=progress
         )
 
-    def propose(
-        self, samples: list[str], spec: fi.FileImportSpec | None = None
-    ) -> list[path_fields.Proposal]:
-        """The shapes of the sample paths and the fields that vary in them.
-        With `spec`, only the samples its rules don't read yet (a shape to
-        add); a proposed field is named like a field of the kind when it
-        names one, so it fills that field."""
+    def propose(self, samples: list[str]) -> list[path_fields.Proposal]:
+        """The shapes of the sample paths and the fields that vary in them."""
         self.offered()
-        paths = [path_fields.normalise(p) for p in samples]
-        if spec is not None:
-            paths = [
-                p
-                for p in paths
-                if folder_scan.matches(p, spec.extensions, spec.folders)
-                and path_fields.apply(p, spec.rules).problem is not None
-            ]
-        return path_fields.propose(paths)
+        return path_fields.propose(map(path_fields.normalise, samples))
 
-    def teach(self, spec: fi.FileImportSpec, samples: list[str]) -> fi.FileImportSpec:
-        """`spec` with the most common shape of the sample paths its rules
-        don't read yet added (`path_fields.merge`): a field it already fills
-        gets another pattern, a new one is added."""
-        shapes = self.propose(samples, spec)
-        if not shapes:
-            return spec
-        return replace(spec, rules=path_fields.merge(spec.rules, shapes[0]))
+    def layout(
+        self, samples: list[str], extensions: list[str], folders: list[str]
+    ) -> path_fields.Layout:
+        """The folder levels and file shapes of the samples chosen."""
+        self.offered()
+        return path_fields.layout(
+            p
+            for p in map(path_fields.normalise, samples)
+            if folder_scan.matches(p, extensions, folders)
+        )
 
     def preview(
         self, spec: fi.FileImportSpec, samples: list[str]
     ) -> list[tuple[str, path_fields.Reading]]:
         """What the rules read from each sample path of the chosen types."""
         self.offered()
-        problems = path_fields.check(spec.rules)
+        sorts = self._sorts(spec)
+        problems = [p for s in sorts for p in path_fields.check(s.spec.rules)]
         if problems:
             raise ValidationError(" ".join(problems))
         out = []
         for p in samples:
             p = path_fields.normalise(p)
-            if folder_scan.matches(p, spec.extensions, spec.folders):
-                out.append((p, path_fields.apply(p, spec.rules)))
+            if hit := self._read(sorts, p):
+                out.append((p, hit[1]))
         return out
+
+    def _sorts(self, spec: fi.FileImportSpec) -> list[Sorted]:
+        """The sorts of file `spec` takes. A rule for a field that is there
+        reads it as the field's own type."""
+        svc = self._ctx.schema_svc
+        out = []
+        for one in spec.sorts():
+            above = kinds_above(self._ctx, one)
+            types: dict[str, str] = {}
+            dtype = "file"
+            for kind in [*above, one.kind]:
+                try:
+                    schema = svc.get(kind)
+                except NotFoundError:
+                    continue
+                prefix = "" if kind == one.kind else f"{kind}."
+                for rf in svc.collect_fields(schema):
+                    types[prefix + rf.field.name] = rf.field.dtype
+            if types.get(one.file_field) in _FILE_DTYPES:
+                dtype = types[one.file_field]
+            rules = [
+                replace(r, dtype=types[r.field], create=False)
+                if types.get(r.field) in filename_extract.KINDS
+                else r
+                for r in one.rules
+            ]
+            out.append(Sorted(replace(one, rules=rules), above, dtype))
+        return out
+
+    def _read(
+        self, sorts: list[Sorted], path: str
+    ) -> tuple[Sorted, path_fields.Reading] | None:
+        """The sort `path` is of and what its rules read; the first that takes
+        its extension, with why, when none reads it; None: no sort takes it."""
+        first = None
+        for s in sorts:
+            if not folder_scan.matches(path, s.spec.extensions, s.spec.folders):
+                continue
+            reading = path_fields.apply(path, s.spec.rules)
+            if s.spec.pattern and not re.search(s.spec.pattern, path):
+                reading = path_fields.Reading(problem="another shape of path")
+            if reading.problem is None:
+                for r in s.spec.rules:
+                    kind, _ = fi.split_field(r.field)
+                    if kind in s.above and r.field not in reading.values:
+                        reading = replace(
+                            reading, problem=f"nothing in its path for {r.field}"
+                        )
+                        break
+            if reading.problem is None:
+                return s, reading
+            first = first or (s, reading)
+        return first
+
+    def _sort_problems(self, sorts: list[Sorted]) -> list[str]:
+        """The levels nothing says which record it is for."""
+        out = []
+        for s in sorts:
+            for kind in s.above:
+                if not s.spec.fields_of(kind) and not s.spec.given_for(kind).get("id"):
+                    schema = self._ctx.schema_svc.get(kind)
+                    out.append(
+                        f"Say which {display_label(schema.name, schema.label)} the "
+                        "files are in."
+                    )
+            known = {*s.above, s.spec.kind}
+            for r in s.spec.rules:
+                above, _ = fi.split_field(r.field)
+                if above is not None and above not in known:
+                    out.append(f"'{r.field}' isn't above {s.spec.kind}.")
+        return list(dict.fromkeys(out))
 
     def _walk_fitting(
         self,
@@ -289,9 +395,10 @@ class FileImportService:
         *,
         on_error: Callable[[str, OSError], None] | None = None,
         stop: Callable[[], bool] | None = None,
-    ) -> Iterator[tuple[folder_scan.ScannedFile, path_fields.Reading]]:
+    ) -> Iterator[tuple[folder_scan.ScannedFile, Sorted, path_fields.Reading]]:
         """The files of `root` the import takes, with what their paths read;
         never the project's own folders (its drives may be on the same disk)."""
+        sorts = self._sorts(spec)
         for n, f in enumerate(
             folder_scan.walk(
                 root, after=after, on_error=on_error, exclude=self._own_folders()
@@ -299,8 +406,8 @@ class FileImportService:
         ):
             if stop is not None and n % 500 == 0 and stop():
                 raise CopyStopped("Stopped.")
-            if folder_scan.matches(f.path, spec.extensions, spec.folders):
-                yield f, path_fields.apply(f.path, spec.rules)
+            if hit := self._read(sorts, f.path):
+                yield f, *hit
 
     def _own_folders(self) -> set[str]:
         """The project folder and every storage drive's, as real paths (not
@@ -313,26 +420,6 @@ class FileImportService:
                 out.add(os.path.realpath(root / Path(v.path).expanduser()))
         return out
 
-    def _keying(self, spec: fi.FileImportSpec) -> tuple[dict[str, str], str | None]:
-        """How values are compared: the rules' fields and types, and the
-        collection's zone (an offset-less datetime is read in it)."""
-        dtypes = {r.field: r.dtype for r in spec.rules}
-        try:
-            tz = self._ctx.collection_svc.get(spec.collection).timezone
-        except NotFoundError:
-            tz = None
-        # A datetime field's own zone comes first, as the record service
-        # reads it (one zone for all: the import's datetime fields share it).
-        try:
-            schema = self._ctx.schema_svc.get(spec.kind)
-        except NotFoundError:
-            return dtypes, tz
-        for rf in self._ctx.schema_svc.collect_fields(schema):
-            zone = (rf.field.restrictions or {}).get("timezone")
-            if rf.field.name in dtypes and dtypes[rf.field.name] == "datetime" and zone:
-                return dtypes, zone
-        return dtypes, tz
-
     def check(
         self,
         spec: fi.FileImportSpec,
@@ -344,6 +431,9 @@ class FileImportService:
         the whole folder is walked once, names only."""
         root = self._root(folder)
         problems = fi.problems(spec)
+        sorts = self._sorts(spec)
+        problems += self._sort_problems(sorts)
+        places: dict[int, dict[str, dict[str, Any]]] = {}
         warnings: list[str] = []
         fits = bytes_ = unfit = left_out = 0
         groups: dict[str, UnfitGroup] = {}
@@ -364,10 +454,11 @@ class FileImportService:
                     break
                 if progress is not None:
                     progress(fits, bytes_)
-            if not folder_scan.matches(f.path, spec.extensions, spec.folders):
+            hit = self._read(sorts, f.path)
+            if hit is None:
                 left_out += 1
                 continue
-            reading = path_fields.apply(f.path, spec.rules)
+            sort, reading = hit
             if reading.problem is not None:
                 unfit += 1
                 reason = _reason(reading.problem)
@@ -381,6 +472,15 @@ class FileImportService:
                 continue
             fits += 1
             bytes_ += f.size
+            if sort.above:
+                above = {
+                    n: v
+                    for n, v in reading.values.items()
+                    if fi.split_field(n)[0] is not None
+                }
+                places.setdefault(id(sort), {}).setdefault(
+                    fi.path_key(sorted(above.items())), above
+                )
             if biggest is None or f.size > biggest[0]:
                 biggest = (f.size, f.path)
         if unreadable:
@@ -398,6 +498,9 @@ class FileImportService:
                 f"now have room for {_size(room.connected_bytes)}. Files already "
                 "in Civex are not copied again; a run stops when the room runs out."
             )
+        levels: list[LevelCheck] = []
+        if not problems:
+            levels = self._levels(sorts, places)
         if fits == 0:
             problems.append("No file fits the import.")
         rate = _read_rate(root / biggest[1]) if biggest else None
@@ -417,7 +520,67 @@ class FileImportService:
             warnings=warnings,
             stopped=stopped,
             track=spec.keep == fi.TRACK,
+            levels=levels,
         )
+
+    def _levels(
+        self, sorts: list[Sorted], places: dict[int, dict[str, dict[str, Any]]]
+    ) -> list[LevelCheck]:
+        """The records above the files' own: which are there, which are new
+        and what those still need."""
+        out: dict[str, LevelCheck] = {}
+        seen: set[tuple[str, str]] = set()
+        for s in sorts:
+            values = list(places.get(id(s), {}).values())
+            if not values:
+                continue
+            levels = Levels(self._ctx, self._wctx(), s.spec)
+            levels.look(values)
+            for v in values:
+                inside = ""
+                for kind in levels.kinds:
+                    key = levels.key(kind, v)
+                    if (kind, key) not in seen:
+                        seen.add((kind, key))
+                        level = out.setdefault(kind, LevelCheck(kind))
+                        rid = levels.ids[(kind, key)]
+                        if rid is None:
+                            level.new += 1
+                            level.needs += [
+                                n for n in levels.needs(kind, v) if n not in level.needs
+                            ]
+                        else:
+                            level.there += 1
+                        if len(level.records) < LISTED:
+                            level.records.append(
+                                LevelRecord(key, levels.named(kind, v), inside, rid)
+                            )
+                    inside = key
+        for s in sorts:  # the files' own records, not counted
+            needs = Levels(self._ctx, self._wctx(), s.spec).needs(s.spec.kind, {})
+            read = {r.field for r in s.spec.rules}
+            needs = [n for n in needs if n not in read]
+            if needs and s.spec.kind not in out:
+                out[s.spec.kind] = LevelCheck(s.spec.kind, needs=needs)
+        return list(out.values())
+
+    @staticmethod
+    def still_needs(spec: fi.FileImportSpec, level: LevelCheck) -> list[str]:
+        """The required fields nothing gives some new record of a level."""
+        every = spec.given_for(level.kind).get("values") or {}
+        new = [r for r in level.records if r.record_id is None]
+        return [
+            n
+            for n in level.needs
+            if n not in every
+            and not (
+                new
+                and all(
+                    n in (spec.given_for(level.kind, r.key).get("values") or {})
+                    for r in new
+                )
+            )
+        ]
 
     def _tracking_problems(self, root: Path) -> list[str]:
         """Why the folder can't be tracked where it is, if it can't."""
@@ -442,15 +605,16 @@ class FileImportService:
         devices (`upload_to_host` off). The setting is never changed here."""
         if not self._ctx.config.sync.remote:
             return 0
-        try:
-            schema = self._ctx.schema_svc.get(spec.kind)
-        except NotFoundError:
-            return size
-        for rf in self._ctx.schema_svc.collect_fields(schema):
-            if rf.field.name == spec.file_field:
-                if (rf.field.restrictions or {}).get(UPLOAD_KEY) is False:
-                    return 0
-        return size
+        for one in spec.sorts():
+            try:
+                schema = self._ctx.schema_svc.get(one.kind)
+            except NotFoundError:
+                return size
+            for rf in self._ctx.schema_svc.collect_fields(schema):
+                if rf.field.name == one.file_field:
+                    if (rf.field.restrictions or {}).get(UPLOAD_KEY) is not False:
+                        return size
+        return 0
 
     # -- running ------------------------------------------------------------
 
@@ -473,7 +637,7 @@ class FileImportService:
         files kept where they are are read at most this many bytes a second
         (None: as fast as the drive gives them)."""
         root = self._root(folder)
-        problems = fi.problems(spec)
+        problems = fi.problems(spec) or self._sort_problems(self._sorts(spec))
         if problems:
             raise ValidationError(" ".join(problems))
         self._may_run(spec)
@@ -534,61 +698,65 @@ class FileImportService:
             perms.require(permissions.CHANGE_STRUCTURE)
 
     def _makes_structure(self, spec: fi.FileImportSpec) -> bool:
-        try:
-            schema = self._ctx.schema_svc.get(spec.kind)
-        except NotFoundError:
-            return True
-        have = {rf.field.name for rf in self._ctx.schema_svc.collect_fields(schema)}
-        wanted = [r.field for r in spec.rules] + [spec.file_field]
-        return any(name not in have for name in wanted)
+        schemas = self._ctx.schema_svc
+        for s in self._sorts(spec):
+            try:
+                own = schemas.get(s.spec.kind)
+            except NotFoundError:
+                return True
+            for schema in [*map(schemas.get, s.above), own]:
+                have = {rf.field.name for rf in schemas.collect_fields(schema)}
+                wanted = {r.field for r in s.spec.fields_of(schema.name)}
+                if schema is own:
+                    wanted.add(s.spec.file_field)
+                if wanted - have:
+                    return True
+        return False
 
-    def _prepare(self, spec: fi.FileImportSpec) -> str:
+    def _prepare(self, spec: fi.FileImportSpec) -> None:
         """Make what the import asks for and isn't there yet (the collection
-        only when the person asked for it, the kind, the fields), and say the
-        file field's type. Asking again changes nothing."""
-        ctx = self._ctx
+        only when the person asked for it, the kinds, the fields). Asking
+        again changes nothing."""
         try:
-            ctx.collection_svc.get(spec.collection)
+            self._ctx.collection_svc.get(spec.collection)
         except NotFoundError:
             if not spec.new_collection:
                 raise
-            ctx.collection_svc.create(spec.collection.strip())
-        schemas = ctx.schema_svc
+            self._ctx.collection_svc.create(spec.collection.strip())
+        for s in self._sorts(spec):
+            self._prepare_sort(s)
+
+    def _prepare_sort(self, sort: Sorted) -> None:
+        spec, schemas = sort.spec, self._ctx.schema_svc
         try:
-            schema = schemas.get(spec.kind)
+            schemas.get(spec.kind)
         except NotFoundError:
             if not spec.kind_label:
                 raise
             validate_name(spec.kind, "key")
             schemas.create(spec.kind, label=spec.kind_label)
-            schema = schemas.get(spec.kind)
-        if schema.parent_id:
-            raise ValidationError(
-                f"'{schema.name}' records belong inside another record, so "
-                "files can't be brought in as them on their own."
-            )
-        have = {rf.field.name: rf.field for rf in schemas.collect_fields(schema)}
+        for kind in [*sort.above, spec.kind]:
+            have = {
+                rf.field.name: rf.field
+                for rf in schemas.collect_fields(schemas.get(kind))
+            }
+            for rule in spec.fields_of(kind):
+                if rule.field in have:
+                    continue
+                if not rule.create:
+                    raise ValidationError(f"There is no field '{rule.field}'.")
+                validate_name(rule.field, "key")
+                schemas.add_field(
+                    kind, rule.field, rule.dtype, label=rule.label or rule.field
+                )
         file_field = have.get(spec.file_field)
         if file_field is None:
             if not spec.create_file_field:
                 raise ValidationError(f"There is no field '{spec.file_field}'.")
             validate_name(spec.file_field, "key")
             schemas.add_field(spec.kind, spec.file_field, "file", label="File")
-            dtype = "file"
         elif file_field.dtype not in _FILE_DTYPES:
             raise ValidationError(f"'{spec.file_field}' is not a file field.")
-        else:
-            dtype = file_field.dtype
-        for rule in spec.rules:
-            if rule.field in have:
-                continue
-            if not rule.create:
-                raise ValidationError(f"There is no field '{rule.field}'.")
-            validate_name(rule.field, "key")
-            schemas.add_field(
-                spec.kind, rule.field, rule.dtype, label=rule.label or rule.field
-            )
-        return dtype
 
     def run(
         self,
@@ -637,7 +805,7 @@ class FileImportService:
                 root = self._place_tracked(info, root)
                 device = root.stat().st_dev
             self._may_run(spec)
-            file_dtype = self._prepare(spec)
+            self._prepare(spec)
             self._ctx.commit()
             with self.runs.rows(run_id) as rows:
                 self._settle(rows, spec)
@@ -649,9 +817,11 @@ class FileImportService:
                         raise FolderGone(info.folder)
                     rows.write([FileRow(path, 0, 0, FAILED, reason=_why_unreadable(e))])
 
-                batch: list[tuple[folder_scan.ScannedFile, path_fields.Reading]] = []
+                batch: list[
+                    tuple[folder_scan.ScannedFile, Sorted, path_fields.Reading]
+                ] = []
                 size = fitting = 0
-                for f, reading in self._walk_fitting(
+                for f, sort, reading in self._walk_fitting(
                     root, spec, after=info.checkpoint, on_error=unreadable, stop=stop
                 ):
                     if reading.problem is None:
@@ -662,18 +832,16 @@ class FileImportService:
                             break
                         fitting += 1
                         size += f.size
-                    batch.append((f, reading))
+                    batch.append((f, sort, reading))
                     if len(batch) >= BATCH_FILES or size >= BATCH_BYTES:
-                        self._batch(
-                            info, spec, root, file_dtype, batch, rows, stop, device
-                        )
+                        self._batch(info, spec, root, batch, rows, stop, device)
                         batch, size, fitting = [], 0, 0
                         if progress is not None:
                             progress(info)
                     if stop():
                         raise CopyStopped("Stopped.")
                 if batch:
-                    self._batch(info, spec, root, file_dtype, batch, rows, stop, device)
+                    self._batch(info, spec, root, batch, rows, stop, device)
             info.status = DONE
         except CopyStopped:
             self._ctx.rollback()
@@ -750,7 +918,7 @@ class FileImportService:
         counts again)."""
         info.total_files = info.total_bytes = 0
         told = time.monotonic()
-        for f, reading in self._walk_fitting(root, spec, stop=stop):
+        for f, _, reading in self._walk_fitting(root, spec, stop=stop):
             if reading.problem is not None:
                 continue
             info.total_files += 1
@@ -775,11 +943,14 @@ class FileImportService:
         or failure between the two): kept when the record holds the file,
         else back to how they were. So a batch done again never makes a
         record twice."""
+        fields = {s.file_field for s in spec.sorts()}
         while pending := rows.pending():
             ids = sorted({r.record_id for r in pending if r.record_id})
             held: dict[str, set[str]] = {}
             for rec in self._ctx.record_svc.get_many(ids, as_stored=True):
-                held[str(rec.id)] = set(_shas_in(rec.data.get(spec.file_field)))
+                held[str(rec.id)] = {
+                    sha for f in fields for sha in _shas_in(rec.data.get(f))
+                }
             saved = [
                 r.path
                 for r in pending
@@ -793,8 +964,7 @@ class FileImportService:
         info: RunInfo,
         spec: fi.FileImportSpec,
         root: Path,
-        file_dtype: str,
-        batch: list[tuple[folder_scan.ScannedFile, path_fields.Reading]],
+        batch: list[tuple[folder_scan.ScannedFile, Sorted, path_fields.Reading]],
         rows: Any,
         stop: Callable[[], bool],
         device: int,
@@ -803,18 +973,17 @@ class FileImportService:
         checkpoint past it. A stop in the middle keeps nothing of the batch
         (the files copied stay in the store, so the next try finds them)."""
         collection_id = self._collection_id(spec)
-        names = [r.field for r in spec.rules]
-        keying = self._keying(spec)
         out: list[FileRow] = []
         copied: list[tuple[FileRow, FileRef]] = []
+        by_sort: dict[int, tuple[Sorted, list[tuple[FileRow, FileRef]]]] = {}
         # A batch done again (its checkpoint never saved): what it brought in
         # already stays as it is.
         done = {
             p: r
-            for p, r in rows.get([f.path for f, _ in batch]).items()
-            if r.state in (ADDED, REPLACED)
+            for p, r in rows.get([f.path for f, _, _ in batch]).items()
+            if r.state in SAVED
         }
-        for f, reading in batch:
+        for f, sort, reading in batch:
             if f.path in done:
                 out.append(done[f.path])
                 continue
@@ -835,19 +1004,19 @@ class FileImportService:
                     FileRow(f.path, f.size, f.mtime, FAILED, reason=_why_unreadable(e))
                 )
                 continue
-            key = fi.values_key(reading.values, *keying)
             row = FileRow(
                 f.path,
                 f.size,
                 f.mtime,
                 state=ADDED,
                 sha256=ref.sha256,
-                vkey=None if key is None else json.dumps(key),
                 values=reading.values,
             )
             copied.append((row, ref))
+            by_sort.setdefault(id(sort), (sort, []))[1].append((row, ref))
             out.append(row)
-        self._sort_and_save(spec, file_dtype, names, copied, rows)
+        for sort, files in by_sort.values():
+            self._sort_and_save(sort, files, rows)
         self._commit_rows(rows, out, {id(r) for r, _ in copied}, "")
         info.checkpoint = batch[-1][0].path
         for row in out:
@@ -918,7 +1087,7 @@ class FileImportService:
         rows of records made or changed are written as pending first (going
         back to `undo`, with the reason they had (`reasons`, by path), if the
         commit never happens, see `_settle`)."""
-        pending = [r for r in out if id(r) in changed and r.state in (ADDED, REPLACED)]
+        pending = [r for r in out if id(r) in changed and r.state in SAVED]
         for r in pending:
             r.undo = undo_to(undo, (reasons or {}).get(r.path))
         rows.write(out)
@@ -938,27 +1107,31 @@ class FileImportService:
         return WorkflowContext(record=None, dataset=None, _app_ctx=self._ctx)
 
     def _sort_and_save(
-        self,
-        spec: fi.FileImportSpec,
-        file_dtype: str,
-        names: list[str],
-        copied: list[tuple[FileRow, FileRef]],
-        rows: Any,
+        self, sort: Sorted, copied: list[tuple[FileRow, FileRef]], rows: Any
     ) -> None:
         """Which case each copied file is (against the collection and the
         files of the run before it), and what becomes of it."""
-        if not copied:
-            return
-        wctx = self._wctx()
-        shas = [ref.sha256 for _, ref in copied]
-        content = self._content_holders(spec, names, shas)
-        for sha, vkeys in rows.vkeys_holding(shas).items():
-            content.setdefault(sha, []).extend(
-                None if v is None else tuple(json.loads(v)) for v in vkeys
+        spec, wctx = sort.spec, self._wctx()
+        levels = Levels(self._ctx, wctx, spec)
+        levels.look([row.values or {} for row, _ in copied])
+        how = keying(self._ctx, spec, spec.kind)
+        # A file is compared by its sort, the record above and its values.
+        kind_of = (spec.kind, spec.file_field)
+        for row, _ in copied:
+            own = fi.values_key(row.values or {}, *how)
+            row.vkey = (
+                None
+                if own is None
+                else json.dumps([*kind_of, _placed(levels, row), *own])
             )
-        by_values = self._value_holders(
-            wctx, spec, names, [row.values or {} for row, _ in copied]
-        )
+        content = self._content_holders(sort, levels, copied, how)
+        shas = [ref.sha256 for _, ref in copied]
+        for sha, vkeys in rows.vkeys_holding(shas).items():
+            for v in vkeys:
+                key = None if v is None else tuple(json.loads(v))
+                if key is None or key[:2] == kind_of:
+                    content.setdefault(sha, []).append(key)
+        by_values = self._value_holders(sort, levels, copied, how, wctx)
         for vkey, run_shas in rows.shas_holding(
             [row.vkey for row, _ in copied if row.vkey]
         ).items():
@@ -967,18 +1140,25 @@ class FileImportService:
         for row, ref in copied:
             key = None if row.vkey is None else tuple(json.loads(row.vkey))
             holders = by_values.get(key, []) if key is not None else []
+            empty = len(holders) == 1 and holders[0][0] and not holders[0][1]
             row.case = fi.classify(
-                key, content.get(ref.sha256, []), [s for _, s in holders], ref.sha256
+                key,
+                content.get(ref.sha256, []),
+                [] if empty else [s for _, s in holders],
+                ref.sha256,
             )
-            what = fi.action(spec, row.case)
-            file_value: Any = ref.to_dict()
-            if file_dtype == "file_list":
-                file_value = [file_value]
+            what = (
+                fi.FILL if empty and row.case == fi.NEW else fi.action(spec, row.case)
+            )
+            file_value = _file_value(sort, ref)
             try:
                 if what == fi.ADD:
-                    data = {**(row.values or {}), spec.file_field: file_value}
-                    made = wctx.create_record(spec.collection, spec.kind, data)
-                    row.state, row.record_id = ADDED, str(made.id)
+                    self._add(wctx, sort, levels, row, file_value)
+                elif what == fi.FILL:
+                    target = str(holders[0][0])
+                    wctx.patch_record(target, {spec.file_field: file_value})
+                    row.state, row.record_id = FILLED, target
+                    holders.clear()
                 elif what == fi.REPLACE:
                     targets = {rid for rid, _ in holders if rid is not None}
                     if any(rid is None for rid, _ in holders) or len(targets) != 1:
@@ -1000,79 +1180,99 @@ class FileImportService:
             except CivexError as e:
                 row.state, row.reason = FAILED, str(e)
                 continue
-            if row.state in (ADDED, REPLACED):
+            if row.state in SAVED:
                 # Later files of the batch see it as later batches would: a
                 # file of this import (no record to replace).
                 content.setdefault(ref.sha256, []).append(key)
                 if key is not None:
                     by_values.setdefault(key, []).append((None, ref.sha256))
 
+    def _add(
+        self,
+        wctx: WorkflowContext,
+        sort: Sorted,
+        levels: Levels,
+        row: FileRow,
+        file_value: Any,
+    ) -> None:
+        """A new record for the file, inside the one its path names."""
+        spec, values = sort.spec, row.values or {}
+        made = wctx.create_record(
+            spec.collection,
+            spec.kind,
+            {**levels.data(spec.kind, values), spec.file_field: file_value},
+            levels.make(values),
+        )
+        row.state, row.record_id = ADDED, str(made.id)
+
     def _content_holders(
-        self, spec: fi.FileImportSpec, names: list[str], shas: list[str]
+        self,
+        sort: Sorted,
+        levels: Levels,
+        copied: list[tuple[FileRow, FileRef]],
+        how: tuple[dict[str, str], str | None],
     ) -> dict[str, list[tuple | None]]:
-        """For each content, the value keys of the records of the import's
-        kind in its collection that hold it."""
-        using = self._ctx.file_info_svc.records_using(shas)
+        """For each content, the keys of the records of the sort's kind in its
+        collection that hold it in its file field."""
+        spec = sort.spec
+        using = self._ctx.file_info_svc.records_using([r.sha256 for _, r in copied])
         ids = sorted({rid for rids in using.values() for rid in rids})
         if not ids:
             return {}
+        collection = self._collection_id(spec)
         records = {
             str(r.id): r
             for r in self._ctx.record_svc.get_many(ids, as_stored=True)
-            if r.schema_name == spec.kind
+            if r.schema_name == spec.kind and str(r.dataset_id) == collection
         }
-        collection = self._collection_id(spec)
-        keying = self._keying(spec)
+        # The paths' names for the records above, as far as this batch has them.
+        names = {
+            levels.parent_id(row.values or {}): _placed(levels, row)
+            for row, _ in copied
+        }
         out: dict[str, list[tuple | None]] = {}
         for sha, rids in using.items():
-            for rid in rids:
-                r = records.get(rid)
-                if r is None or str(r.dataset_id) != collection:
+            for r in (records[i] for i in rids if i in records):
+                if sha not in _shas_in(r.data.get(spec.file_field)):
                     continue
-                out.setdefault(sha, []).append(fi.values_key(r.data, *keying))
+                own = fi.values_key(r.data, *how)
+                parent = str(r.parent_record_id or "")
+                out.setdefault(sha, []).append(
+                    None
+                    if own is None
+                    else (spec.kind, spec.file_field, names.get(parent, parent), *own)
+                )
         return out
 
     def _value_holders(
         self,
+        sort: Sorted,
+        levels: Levels,
+        copied: list[tuple[FileRow, FileRef]],
+        how: tuple[dict[str, str], str | None],
         wctx: WorkflowContext,
-        spec: fi.FileImportSpec,
-        names: list[str],
-        values: list[dict[str, Any]],
     ) -> dict[tuple, list[tuple[str | None, str]]]:
-        """For each value key, the (record id, content) of the records of the
-        kind in the collection with those values, asked a batch at a time the
-        way Save as records matches rows."""
-        if not names:
-            return {}
-        from civex.workflows.builtins.rows import found_by_key
-
-        dtypes, tz = self._keying(spec)
-        # Dates and datetimes are asked for as stored (a datetime as its UTC
-        # instant), so one read without an offset finds its record.
-        asks = [
-            [
-                fi.same(v[n], dtypes[n], tz)
-                if dtypes[n] in ("date", "datetime")
-                else v[n]
-                for n in names
-            ]
-            for v in values
-            if all(v.get(n) is not None for n in names)
-        ]
-        if not asks:
-            return {}
-        found = found_by_key(wctx, spec.collection, spec.kind, "", names, asks)
+        """For each key, the (record id, content) of the records there with
+        those values, inside the record above."""
+        spec = sort.spec
+        inside: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+        for row, _ in copied:
+            parent = levels.parent_id(row.values or {})
+            if parent is not None:
+                inside.setdefault(parent, (_placed(levels, row), []))[1].append(
+                    row.values or {}
+                )
         out: dict[tuple, list[tuple[str | None, str]]] = {}
-        for records in found.values():
-            for record in records:
-                data = record.data or {}
-                key = fi.values_key(data, dtypes, tz)
-                if key is None:
-                    continue
-                # A record with these values and no file is one too: its
-                # file is "another" (none), to be filled or left.
-                for sha in _shas_in(data.get(spec.file_field)) or [""]:
-                    out.setdefault(key, []).append((str(record.id), sha))
+        for parent, (place, values) in inside.items():
+            for own, records in records_with(
+                wctx, spec, spec.kind, parent, values, how
+            ).items():
+                for r in records:
+                    # A record with these values and no file has an empty one.
+                    for sha in _shas_in(r.data.get(spec.file_field)) or [""]:
+                        out.setdefault(
+                            (spec.kind, spec.file_field, place, *own), []
+                        ).append((str(r.id), sha))
         return out
 
     # -- deciding later -------------------------------------------------------
@@ -1112,8 +1312,8 @@ class FileImportService:
             },
         )
         self._may_run(spec)
-        file_dtype = self._prepare(spec)
-        names = [r.field for r in spec.rules]
+        self._prepare(spec)
+        sorts = self._sorts(spec)
         counts: dict[str, int] = {}
         try:
             root = self._run_root(info)
@@ -1149,7 +1349,15 @@ class FileImportService:
                     self._ctx.rollback()
                     break
                 try:
-                    self._decided(spec, file_dtype, names, copied, rows, case, choice)
+                    by_sort: dict[int, tuple[Sorted, list]] = {}
+                    for row, ref in copied:
+                        hit = self._read(sorts, row.path)
+                        if hit is not None:
+                            by_sort.setdefault(id(hit[0]), (hit[0], []))[1].append(
+                                (row, ref)
+                            )
+                    for sort, files in by_sort.values():
+                        self._decided(sort, files, choice)
                 except Exception:
                     self._ctx.rollback()
                     raise
@@ -1162,46 +1370,32 @@ class FileImportService:
         return counts
 
     def _decided(
-        self,
-        spec: fi.FileImportSpec,
-        file_dtype: str,
-        names: list[str],
-        copied: list[tuple[FileRow, FileRef]],
-        rows: Any,
-        case: str,
-        choice: str,
+        self, sort: Sorted, copied: list[tuple[FileRow, FileRef]], choice: str
     ) -> None:
-        # The case was decided when the run looked; what is done now is the
-        # person's choice for it, whatever the collection holds meanwhile.
-        _ = case
-        wctx = self._wctx()
-        by_values = self._value_holders(
-            wctx, spec, names, [row.values or {} for row, _ in copied]
-        )
+        """The case was decided when the run looked; what is done now is the
+        person's choice for it, whatever the collection holds meanwhile."""
+        spec, wctx = sort.spec, self._wctx()
+        levels = Levels(self._ctx, wctx, spec)
+        levels.look([row.values or {} for row, _ in copied])
+        how = keying(self._ctx, spec, spec.kind)
+        by_values = self._value_holders(sort, levels, copied, how, wctx)
         for row, ref in copied:
             key = None if row.vkey is None else tuple(json.loads(row.vkey))
-            file_value: Any = ref.to_dict()
-            if file_dtype == "file_list":
-                file_value = [file_value]
             try:
                 if choice == fi.ADD:
-                    made = wctx.create_record(
-                        spec.collection,
-                        spec.kind,
-                        {**(row.values or {}), spec.file_field: file_value},
-                    )
-                    row.state, row.record_id, row.reason = ADDED, str(made.id), None
+                    self._add(wctx, sort, levels, row, _file_value(sort, ref))
+                    row.reason = None
                 else:  # replace
                     targets = {
-                        rid
-                        for rid, _ in (by_values.get(key, []) if key else [])
-                        if rid is not None
+                        rid for rid, _ in (by_values.get(key, []) if key else [])
                     }
                     if len(targets) != 1:
                         row.reason = "no single record has these values now"
                         continue
                     (target,) = targets
-                    wctx.patch_record(target, {spec.file_field: file_value})
+                    wctx.patch_record(
+                        str(target), {spec.file_field: _file_value(sort, ref)}
+                    )
                     row.state, row.record_id, row.reason = REPLACED, target, None
             except CivexError as e:
                 row.state, row.reason = FAILED, str(e)
@@ -1233,6 +1427,16 @@ class FileImportService:
         with self.runs.rows(run_id) as rows:
             states = [LEFT] if case else [LEFT, UNFIT, FAILED]
             return rows.page(states, case, after, limit)
+
+
+def _placed(levels: Levels, row: FileRow) -> str:
+    """The record above a file, as its path names it ("" at the top)."""
+    at = levels.place(row.values or {})
+    return "" if at is None else at[1]
+
+
+def _file_value(sort: Sorted, ref: FileRef) -> Any:
+    return [ref.to_dict()] if sort.dtype == "file_list" else ref.to_dict()
 
 
 def _shas_in(value: Any) -> list[str]:

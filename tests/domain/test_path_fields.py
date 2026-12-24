@@ -74,15 +74,6 @@ def test_dates_without_separators_and_with_times():
     assert pf.read_one("x/20240316_120001.wav", rule) == "2024-03-16T12:00:01"
 
 
-def test_merge_teaches_another_shape():
-    shapes = pf.propose(PATHS)
-    rules = pf.merge([f.rule for f in shapes[0].fields], shapes[2])
-    by_field = {r.field: r for r in rules}
-    assert len(by_field["date"].patterns) == 2
-    reading = pf.apply("site_A/2024-03-20/notes.txt", rules)
-    assert reading.problem is None and reading.values == {"date": "2024-03-20"}
-
-
 def test_check_names_bad_rules():
     bad = pf.FieldRule("when", "date", ("(\\d+)",))
     assert pf.check([bad])
@@ -128,3 +119,29 @@ def test_the_step_and_key_reader_hold_no_parsing_of_their_own():
                 )
     src = inspect.getsource(value_from_filename.step)
     assert "filename_extract.read(" in src
+
+
+def test_a_layout_is_the_folder_levels_and_the_shapes_of_name():
+    paths = [
+        f"{s}/{d}/{f}/sel_{n}_{d}.wav"
+        for s, d in (("s125", "20020814_115747"), ("s167", "20020820_101010"))
+        for f in ("all Raven wav clips", "only traced")
+        for n in ("01", "02")
+    ] + ["s125/20020814_115747/wav file/HICEAS020814-115747.wav"]
+    got = pf.layout(paths)
+    folders = [
+        {r.rule.dtype: r.examples[0] for r in part.readings} for part in got.folders
+    ]
+    assert folders == [
+        {"integer": 125, "string": "s125"},
+        {"datetime": "2002-08-14T11:57:47", "string": "20020814_115747"},
+        {"string": "all Raven wav clips"},
+    ]
+    clip, whole = got.files
+    assert (clip.samples, clip.shape) == (8, "sel_*_<date>.wav")
+    assert [p.name for p in clip.parts] == ["sel", "datetime"]
+    number, text = clip.parts[0].readings
+    assert (number.examples, text.examples) == ([1, 2], ["01", "02"])
+    # A name's rule reads no file of another shape; a folder's reads them all.
+    assert pf.read_one(whole.example, number.rule) is None
+    assert pf.read_one(whole.example, got.folders[0].readings[1].rule) == "s125"

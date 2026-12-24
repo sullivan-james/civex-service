@@ -1,35 +1,35 @@
-import { useState } from 'react'
-import { DTYPES, type PreviewRow, type Proposal } from '../../api/fileImports'
+import type { FileShape, Layout, PathPart } from '../../api/fileImports'
 import type { Schema } from '../../api/schemas'
+import { displayLabel } from '../../utils/naming'
+import { RecordSearchPicker } from '../records/RecordSearchPicker'
+import { Button, Field, FormError, Input, Select, Subheading } from '../ui'
 import {
-  Button,
-  Checkbox,
-  DataTable,
-  Field,
-  FormError,
-  IconButton,
-  Input,
-  Select,
-  Subheading,
-} from '../ui'
-import { Pencil } from '../ui/icons'
-import { fileFields, shown, toKey, type Plan, type RuleRow } from './plan'
+  ALL,
+  chooseKind,
+  fileFields,
+  giveRecord,
+  kindsOf,
+  reading,
+  readingFor,
+  shapeKey,
+  shown,
+  toKey,
+  unplaced,
+  type FileGoes,
+  type Goes,
+  type Plan,
+} from './plan'
 
-const NEW_KIND = '__new__'
+const NEW = '__new__'
 
-/** Step 2: confirm what was found. Each place in the paths that varies is a
- * field, typed and named from what it holds; the person keeps, renames or
- * retypes it. Editing the pattern itself is there, but only as a fallback. */
+/** Step 2: which kind and field each shape of file goes in, and what each
+ * level of folder is. */
 export function FieldsStep({
   plan,
   onPlan,
   collections,
-  kinds,
-  schema,
-  preview,
-  otherShapes,
-  onTeach,
-  teaching,
+  schemas,
+  layout,
   problem,
   error,
   onBack,
@@ -38,290 +38,343 @@ export function FieldsStep({
   plan: Plan
   onPlan: (next: Plan) => void
   collections: string[]
-  kinds: Schema[]
-  schema: Schema | undefined
-  preview: PreviewRow[]
-  /** Shapes of sample paths the rules don't read yet. */
-  otherShapes: Proposal[]
-  onTeach: () => void
-  teaching: boolean
+  schemas: Schema[]
+  layout: Layout
   problem: string | null
   error: string | null
   onBack: () => void
   onNext: () => void
 }) {
-  const [editing, setEditing] = useState<number | null>(null)
-  const files = fileFields(schema)
-  const setRow = (i: number, row: Partial<RuleRow>) =>
-    onPlan({
-      ...plan,
-      rows: plan.rows.map((r, n) => (n === i ? { ...r, ...row } : r)),
-    })
-  const setRule = (i: number, rule: Partial<RuleRow['rule']>) =>
-    setRow(i, { rule: { ...plan.rows[i].rule, ...rule } })
-  const isNewKind = plan.kindLabel !== null
-  const fieldNames = (schema?.fields ?? []).map((f) => f.name)
-  const fitting = preview.filter((p) => !p.problem).length
-  const kept = plan.rows.filter((r) => r.keep)
+  const kinds = kindsOf(plan, schemas)
+  const label = (kind: string) =>
+    displayLabel(kind, schemas.find((s) => s.name === kind)?.label ?? null)
 
   return (
     <div className="space-y-6">
-      <section className="grid gap-4 sm:grid-cols-3">
-        <Field label="Collection">
-          <Select
-            value={plan.collection}
-            onChange={(e) => onPlan({ ...plan, collection: e.target.value })}
-          >
-            <option value="">Choose…</option>
-            {collections.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Each file becomes a">
-          <Select
-            value={isNewKind ? NEW_KIND : plan.kind}
-            onChange={(e) => {
-              const v = e.target.value
-              if (v === NEW_KIND)
-                onPlan({
-                  ...plan,
-                  kind: '',
-                  kindLabel: '',
-                  newFileField: true,
-                  fileField: 'file',
-                })
-              else {
-                const s = kinds.find((k) => k.name === v)
-                const fields = fileFields(s)
-                onPlan({
-                  ...plan,
-                  kind: v,
-                  kindLabel: null,
-                  fileField: fields[0] ?? 'file',
-                  newFileField: fields.length === 0,
-                })
+      {(collections.length > 1 || !plan.collection) && (
+        <div className="max-w-xs">
+          <Field label="Collection">
+            <Select
+              value={plan.collection}
+              onChange={(e) => onPlan({ ...plan, collection: e.target.value })}
+            >
+              <option value="">Choose…</option>
+              {collections.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+      )}
+
+      <section className="space-y-2">
+        <Subheading>Files</Subheading>
+        <Rows>
+          {layout.files.map((shape) => (
+            <FileRow
+              key={shapeKey(shape)}
+              shape={shape}
+              goes={plan.files[shapeKey(shape)]}
+              schemas={schemas}
+              onKind={(kind) =>
+                onPlan(chooseKind(plan, shape, kind, layout, schemas))
               }
-            }}
-          >
-            <option value="">Choose…</option>
-            {kinds.map((k) => (
-              <option key={k.name} value={k.name}>
-                {k.label || k.name}
-              </option>
-            ))}
-            <option value={NEW_KIND}>New kind…</option>
-          </Select>
-        </Field>
-        {isNewKind && (
-          <Field label="Name of the new kind">
-            <Input
-              value={plan.kindLabel ?? ''}
-              onChange={(e) =>
+              onGoes={(goes) =>
                 onPlan({
                   ...plan,
-                  kindLabel: e.target.value,
-                  kind: toKey(e.target.value),
+                  files: { ...plan.files, [shapeKey(shape)]: goes },
                 })
               }
             />
-          </Field>
-        )}
-        <Field label="The file goes in">
-          {files.length > 0 ? (
-            <Select
-              value={plan.newFileField ? '' : plan.fileField}
-              onChange={(e) =>
-                onPlan({
-                  ...plan,
-                  fileField: e.target.value || 'file',
-                  newFileField: !e.target.value,
+          ))}
+        </Rows>
+      </section>
+
+      {kinds.length > 0 && layout.folders.length > 0 && (
+        <section className="space-y-2">
+          <Subheading>Folders</Subheading>
+          <Rows>
+            {layout.folders.map((part, i) => (
+              <PartRow
+                key={part.name}
+                part={part}
+                folder
+                goes={plan.levels[i]}
+                kinds={kinds}
+                schemas={schemas}
+                onGoes={(goes) => {
+                  const { [i]: _, ...levels } = plan.levels
+                  onPlan({
+                    ...plan,
+                    levels: goes ? { ...levels, [i]: goes } : levels,
+                  })
+                }}
+              />
+            ))}
+          </Rows>
+        </section>
+      )}
+
+      {plan.collection &&
+        unplaced(plan, layout, schemas).map((kind) => (
+          <div key={kind} className="max-w-md">
+            <Field label={`${label(kind)} they are all in`}>
+              <RecordSearchPicker
+                schemaName={kind}
+                collection={plan.collection}
+                placeholder="Search…"
+                value={plan.given[kind]?.[ALL]?.id}
+                onChange={(id) =>
+                  onPlan({
+                    ...plan,
+                    given: giveRecord(plan.given, kind, ALL, id),
+                  })
+                }
+              />
+            </Field>
+          </div>
+        ))}
+
+      <FormError message={error} />
+      <div className="flex items-center gap-2">
+        <Button onClick={onBack}>Back</Button>
+        <Button variant="primary" disabled={!!problem} onClick={onNext}>
+          Next: check
+        </Button>
+        {problem && <span className="text-sm text-fg-muted">{problem}</span>}
+      </div>
+    </div>
+  )
+}
+
+function Rows({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="divide-y divide-border rounded-md border border-border">
+      {children}
+    </div>
+  )
+}
+
+const ROW =
+  'grid items-center gap-3 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_11rem_13rem]'
+
+function FileRow({
+  shape,
+  goes,
+  schemas,
+  onKind,
+  onGoes,
+}: {
+  shape: FileShape
+  goes: FileGoes | undefined
+  schemas: Schema[]
+  onKind: (kind: string) => void
+  onGoes: (goes: FileGoes) => void
+}) {
+  const live = schemas.filter((s) => !s.deleted_at)
+  const schema = schemas.find((s) => s.name === goes?.kind)
+  const fields = fileFields(schema)
+  const isNew = goes ? goes.kindLabel !== null : false
+  return (
+    <div>
+      <div className={ROW}>
+        <div className="min-w-0 text-sm" title={shape.example}>
+          <span className="block truncate font-mono text-fg">
+            {shape.example.split('/').pop()}
+          </span>
+          <span className="block truncate text-xs text-fg-muted">
+            {shape.example.split('/').slice(0, -1).join(' / ')}
+          </span>
+        </div>
+        <Select
+          size="sm"
+          aria-label={`What ${shape.shape} is`}
+          value={isNew ? NEW : (goes?.kind ?? '')}
+          onChange={(e) =>
+            e.target.value === NEW
+              ? onGoes({
+                  kind: '',
+                  kindLabel: '',
+                  field: 'file',
+                  newField: true,
+                  parts: {},
                 })
-              }
-            >
-              {files.map((f) => (
-                <option key={f}>{f}</option>
-              ))}
-              <option value="">A new field</option>
-            </Select>
-          ) : (
+              : onKind(e.target.value)
+          }
+        >
+          <option value="">Leave out</option>
+          {live.map((s) => (
+            <option key={s.name} value={s.name}>
+              {displayLabel(s.name, s.label)}
+            </option>
+          ))}
+          <option value={NEW}>New kind…</option>
+        </Select>
+        {goes && isNew ? (
+          <Input
+            size="sm"
+            aria-label="Name of the new kind"
+            placeholder="Name"
+            value={goes.kindLabel ?? ''}
+            onChange={(e) =>
+              onGoes({
+                ...goes,
+                kindLabel: e.target.value,
+                kind: toKey(e.target.value),
+                parts: Object.fromEntries(
+                  Object.entries(goes.parts).map(([i, g]) => [
+                    i,
+                    { ...g, kind: toKey(e.target.value) },
+                  ]),
+                ),
+              })
+            }
+          />
+        ) : goes ? (
+          <Select
+            size="sm"
+            aria-label="File field"
+            value={goes.newField ? NEW : goes.field}
+            onChange={(e) =>
+              onGoes({
+                ...goes,
+                field: e.target.value === NEW ? 'file' : e.target.value,
+                newField: e.target.value === NEW,
+              })
+            }
+          >
+            {fields.map((f) => (
+              <option key={f} value={f}>
+                {displayLabel(
+                  f,
+                  schema?.fields.find((x) => x.name === f)?.label ?? null,
+                )}
+              </option>
+            ))}
+            {!fields.includes('file') && (
+              <option value={NEW}>New field “File”</option>
+            )}
+          </Select>
+        ) : null}
+      </div>
+      {goes?.kind &&
+        shape.parts.map((part, i) => (
+          <PartRow
+            key={i}
+            part={part}
+            goes={goes.parts[i]}
+            kinds={[goes.kind]}
+            schemas={schemas}
+            onGoes={(g) => {
+              const { [i]: _, ...parts } = goes.parts
+              onGoes({ ...goes, parts: g ? { ...parts, [i]: g } : parts })
+            }}
+          />
+        ))}
+    </div>
+  )
+}
+
+/** A part of the paths, and the field it goes in: of the one kind there is,
+ * or of a kind chosen first. */
+function PartRow({
+  part,
+  goes,
+  kinds,
+  schemas,
+  folder = false,
+  onGoes,
+}: {
+  part: PathPart
+  goes: Goes | undefined
+  kinds: string[]
+  schemas: Schema[]
+  folder?: boolean
+  onGoes: (goes: Goes | undefined) => void
+}) {
+  const kind = goes?.kind ?? (folder ? '' : kinds[0])
+  const schema = schemas.find((s) => s.name === kind)
+  const takes = (schema?.fields ?? []).filter((f) => readingFor(part, f.type))
+  const examples = reading(part, goes, schemas, folder).examples
+  return (
+    <div className={`${ROW} ${folder ? '' : 'pt-0'}`}>
+      <span
+        className={`min-w-0 truncate text-sm text-fg-muted ${folder ? '' : 'pl-6'}`}
+      >
+        {examples.slice(0, 3).map(shown).join(', ')}
+        {examples.length > 3 && '…'}
+      </span>
+      {folder ? (
+        <Select
+          size="sm"
+          aria-label={`What ${part.name} is`}
+          value={kind}
+          onChange={(e) => {
+            const s = schemas.find((x) => x.name === e.target.value)
+            const f = s?.fields.find((x) => readingFor(part, x.type))
+            onGoes(
+              e.target.value
+                ? {
+                    kind: e.target.value,
+                    field: f?.name ?? toKey(part.name),
+                    create: !f,
+                  }
+                : undefined,
+            )
+          }}
+        >
+          <option value="">Ignore</option>
+          {kinds.map((k) => (
+            <option key={k} value={k}>
+              {displayLabel(
+                k,
+                schemas.find((s) => s.name === k)?.label ?? null,
+              )}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        <span />
+      )}
+      {(!folder || goes) && (
+        <div className="flex gap-2">
+          <Select
+            size="sm"
+            className="w-full min-w-0"
+            aria-label={`Field for ${part.name}`}
+            value={goes ? (goes.create ? NEW : goes.field) : ''}
+            onChange={(e) => {
+              const v = e.target.value
+              onGoes(
+                v === NEW
+                  ? { kind, field: toKey(part.name), create: true }
+                  : v
+                    ? { kind, field: v }
+                    : undefined,
+              )
+            }}
+          >
+            {!folder && <option value="">Ignore</option>}
+            {takes.map((f) => (
+              <option key={f.name} value={f.name}>
+                {displayLabel(f.name, f.label)}
+              </option>
+            ))}
+            <option value={NEW}>New field…</option>
+          </Select>
+          {goes?.create && (
             <Input
-              value={plan.fileField}
+              size="sm"
+              className="w-full min-w-0"
+              aria-label="Name of the new field"
+              value={goes.field}
               onChange={(e) =>
-                onPlan({
-                  ...plan,
-                  fileField: toKey(e.target.value),
-                  newFileField: true,
-                })
+                onGoes({ ...goes, field: toKey(e.target.value) })
               }
             />
           )}
-        </Field>
-      </section>
-
-      <section className="space-y-2">
-        <Subheading>What we found</Subheading>
-        <DataTable
-          rows={plan.rows.map((r, i) => ({ ...r, i }))}
-          getRowId={(r) => String(r.i)}
-          emptyTitle="Nothing in the names varies"
-          emptyMessage="Each file still comes in, with its file."
-          columns={[
-            {
-              key: 'keep',
-              header: 'Keep',
-              width: '4rem',
-              render: (r) => (
-                <Checkbox
-                  checked={r.keep}
-                  aria-label={`Keep ${r.rule.field}`}
-                  onChange={(e) => setRow(r.i, { keep: e.target.checked })}
-                />
-              ),
-            },
-            {
-              key: 'field',
-              header: 'Field',
-              render: (r) => (
-                <Input
-                  size="sm"
-                  list="file-import-fields"
-                  aria-label="Field"
-                  value={r.rule.field}
-                  disabled={!r.keep}
-                  onChange={(e) =>
-                    setRule(r.i, { field: toKey(e.target.value) })
-                  }
-                />
-              ),
-            },
-            {
-              key: 'type',
-              header: 'Read as',
-              render: (r) => (
-                <Select
-                  size="sm"
-                  aria-label="Read as"
-                  value={r.rule.dtype}
-                  disabled={!r.keep}
-                  onChange={(e) => setRule(r.i, { dtype: e.target.value })}
-                >
-                  {DTYPES.map((d) => (
-                    <option key={d.value} value={d.value}>
-                      {d.label}
-                    </option>
-                  ))}
-                </Select>
-              ),
-            },
-            {
-              key: 'from',
-              header: 'From',
-              render: (r) =>
-                editing === r.i ? (
-                  <Input
-                    size="sm"
-                    className="font-mono"
-                    aria-label="Pattern"
-                    value={r.rule.patterns[0] ?? ''}
-                    onChange={(e) =>
-                      setRule(r.i, {
-                        patterns: [e.target.value, ...r.rule.patterns.slice(1)],
-                      })
-                    }
-                    onBlur={() => setEditing(null)}
-                    autoFocus
-                  />
-                ) : (
-                  <span className="inline-flex items-center gap-1">
-                    {r.rule.where || 'Pattern'}
-                    <IconButton
-                      icon={Pencil}
-                      aria-label="Edit the pattern"
-                      size="sm"
-                      onClick={() => setEditing(r.i)}
-                    />
-                  </span>
-                ),
-            },
-            {
-              key: 'examples',
-              header: 'Examples',
-              render: (r) => r.examples.map(shown).join(', '),
-            },
-          ]}
-        />
-        <datalist id="file-import-fields">
-          {fieldNames.map((f) => (
-            <option key={f} value={f} />
-          ))}
-        </datalist>
-      </section>
-
-      {otherShapes.length > 0 && (
-        <section className="space-y-2">
-          <Subheading>Other shapes of path</Subheading>
-          {otherShapes.map((s) => (
-            <p key={s.shape} className="text-sm text-fg">
-              <span className="font-mono">{s.example}</span>{' '}
-              <span className="text-fg-muted">
-                ({s.samples} of the samples)
-              </span>
-            </p>
-          ))}
-          <Button onClick={onTeach} disabled={teaching}>
-            Read the most common one too
-          </Button>
-        </section>
+        </div>
       )}
-
-      {preview.length > 0 && (
-        <section className="space-y-2">
-          <Subheading>
-            Preview · {fitting} of {preview.length} sample files fit
-          </Subheading>
-          <DataTable
-            rows={preview.slice(0, 20)}
-            getRowId={(p) => p.path}
-            columns={[
-              {
-                key: 'path',
-                header: 'File',
-                render: (p) => (
-                  <span className="font-mono text-xs">{p.path}</span>
-                ),
-              },
-              ...kept.map((r) => ({
-                key: r.rule.field,
-                header: r.rule.field,
-                render: (p: PreviewRow) =>
-                  p.problem ? '' : shown(p.values[r.rule.field]),
-              })),
-              {
-                key: 'problem',
-                header: '',
-                render: (p) =>
-                  p.problem ? (
-                    <span className="text-fg-muted">{p.problem}</span>
-                  ) : null,
-              },
-            ]}
-          />
-        </section>
-      )}
-
-      <FormError message={error} />
-      <div className="flex gap-2">
-        <Button onClick={onBack}>Back</Button>
-        <Button
-          variant="primary"
-          disabled={!!problem}
-          title={problem ?? undefined}
-          onClick={onNext}
-        >
-          Next: check
-        </Button>
-      </div>
     </div>
   )
 }

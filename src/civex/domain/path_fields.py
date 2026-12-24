@@ -17,8 +17,8 @@ One engine, in two halves:
 
 No guessing beyond that: a path is split into dates, digits, letters and the
 characters between them; samples with the same split ("shape") are compared
-position by position. Paths of another shape do not fit a rule until that
-shape is added (`merge`).
+position by position. Paths of another shape do not fit its rules. `layout` says the same samples as a person sees them:
+the levels of folder, and the shapes of file name.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -357,6 +357,122 @@ def propose(paths: Iterable[str], taken: Iterable[str] = ()) -> list[Proposal]:
     return out
 
 
+@dataclass(frozen=True)
+class Part:
+    """One place in the paths a value can be read from, and each way to read
+    it (one a type: a date, a number, the text)."""
+
+    name: str  # "Folder 1", or a name part's own name
+    readings: list[ProposedField]
+
+
+@dataclass(frozen=True)
+class FileShape:
+    """Files named alike, at one depth, with one extension."""
+
+    shape: str
+    example: str
+    samples: int
+    extension: str
+    depth: int  # folders above it
+    pattern: str  # every path of this shape, and no other, matches it
+    parts: list[Part]  # of its name
+
+
+@dataclass(frozen=True)
+class Layout:
+    folders: list[Part]  # by level, top first
+    files: list[FileShape]  # most common first
+
+
+#: Shapes of file a layout offers at most.
+MAX_FILES = 20
+
+
+def _reading(dtype: str, pattern: str, paths: Iterable[str]) -> ProposedField | None:
+    """A way to read a part, with examples; None when it doesn't read every
+    path that has the part."""
+    rule = FieldRule("", dtype, (pattern,))
+    shown: list[Any] = []
+    for path in paths:
+        try:
+            value = read_one(path, rule)
+        except ValueError:
+            return None
+        if value is None:
+            return None
+        if value not in shown and len(shown) < MAX_EXAMPLES:
+            shown.append(value)
+    return ProposedField(rule, shown) if shown else None
+
+
+def _ways(before: str, segments: list[str], after: str, paths: list[str]) -> list:
+    """How the part of `paths` between two patterns can be read: as a date
+    when all of them are one, as a number when each holds just one, as text."""
+    first = tokens(segments[0])
+    ways = []
+    dates = [t for t in first if t.kind == DATE]
+    if len(first) == 1 and dates:
+        dtype = "datetime" if "HH" in dates[0].fmt else "date"
+        ways.append((dtype, _date_regex(dates[0].fmt, named=True)))
+    if not dates and sum(t.kind == NUMBER for t in first) == 1:
+        ways.append(("integer", r"[^/\d]*(\d+)[^/\d]*"))
+    ways.append(("string", r"([^/]+)"))
+    out = (_reading(d, f"{before}{r}{after}", paths) for d, r in ways)
+    return [w for w in out if w is not None]
+
+
+def layout(paths: Iterable[str]) -> Layout:
+    """What the sample `paths` are made of: each level of folder, whatever
+    the files in it, and each shape of file name with the parts that vary."""
+    split = [(p, p.split("/")) for p in map(normalise, paths) if p]
+    folders = []
+    for i in range(max((len(s) - 1 for _, s in split), default=0)):
+        inside = [(p, s[i]) for p, s in split if len(s) - 1 > i]
+        ways = _ways(
+            f"^(?:[^/]+/){{{i}}}", [s for _, s in inside], "/", [p for p, _ in inside]
+        )
+        folders.append(Part(f"Folder {i + 1}", ways))
+    groups: dict[tuple, list[str]] = {}
+    for p, s in split:
+        name = tokens(s[-1])
+        at = _extension_at([name])
+        ext = "." + name[at[1]].text.lower() if at else ""
+        groups.setdefault((len(s) - 1, ext, _signature([name])), []).append(p)
+    files = []
+    most = sorted(groups.items(), key=lambda g: -len(g[1]))[:MAX_FILES]
+    for (depth, ext, _), of in most:
+        names = [[tokens(p.rsplit("/", 1)[-1])] for p in of]
+        first = names[0]
+        last = _extension_at(first)
+        varying = {
+            (0, j)
+            for j, t in enumerate(first[0])
+            if t.kind != SEP
+            and (
+                len({n[0][j].text for n in names}) > 1
+                or (len(of) == 1 and t.kind in (NUMBER, DATE))
+            )
+        }
+        parts = []
+        for at in sorted(varying - {last}):
+            t = first[0][at[1]]
+            pattern = f"^(?:[^/]+/){{{depth}}}" + pattern_for(first, varying, at)[1:]
+            kinds = ["string"]
+            if t.kind == NUMBER:
+                kinds = ["integer", "string"]
+            elif t.kind == DATE:
+                kinds = ["datetime" if "HH" in t.fmt else "date"]
+            ways = [w for k in kinds if (w := _reading(k, pattern, of)) is not None]
+            if ways:
+                parts.append(Part(_name_for(first, varying, at), ways))
+        whole = f"^(?:[^/]+/){{{depth}}}" + pattern_for(first, varying, (-1, -1))[1:]
+        files.append(
+            FileShape(_shown(first, varying), of[0], len(of), ext, depth, whole, parts)
+        )
+    return Layout(folders, files)
+
+
 def _joined(split: list[list[Token]]) -> str:
     return "/".join("".join(t.text for t in segment) for segment in split)
 
@@ -401,22 +517,3 @@ def check(rules: Sequence[FieldRule]) -> list[str]:
             except ValueError as e:
                 problems.append(f"'{rule.field}': {e}")
     return problems
-
-
-def merge(rules: Sequence[FieldRule], proposal: Proposal) -> list[FieldRule]:
-    """`rules` taught another shape: a proposed field whose key a rule already
-    fills adds its pattern to that rule (tried after the ones it has); any
-    other is added as it is."""
-    out = list(rules)
-    index = {r.field: n for n, r in enumerate(out)}
-    for proposed in proposal.fields:
-        new = proposed.rule
-        if new.field in index:
-            n = index[new.field]
-            have = out[n]
-            if not set(new.patterns) <= set(have.patterns):
-                out[n] = replace(have, patterns=(*have.patterns, *new.patterns))
-        else:
-            index[new.field] = len(out)
-            out.append(new)
-    return out

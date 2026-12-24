@@ -10,6 +10,18 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Bring in files takes folders whose levels are records inside records, and
+  several sorts of file at once.** A rule's field may be `recording.start`: the
+  record above is found by the values read for it, inside the one above it, or
+  made (`services/file_import_levels`, on the lookup Save and the spreadsheet
+  import share). `also` holds an import's other sorts of file, each with its
+  kind, field, rules and `pattern`; `given` holds what the paths don't say, for
+  all of a kind's new records or one, or the record a folder is. A record there
+  with its file field empty is filled (`filled` in a run's counts). A check
+  lists the records above (`levels`). `civex import-files new --set`. The page
+  asks what each shape of file and level of folder is (`POST
+  /file-imports/layout`, which replaces `propose`, `teach` and `preview`), and
+  sets values in bulk with the bulk edit's own rows (`FieldChanges`).
 - **A run keeps the outputs its workflow says `keep: true` of**, for people to
   download from its page: `GET /runs/{id}` lists them (`kept`) and `GET
   /runs/{id}/kept/{port}` gives one (its file, or a zip of several; a folder
