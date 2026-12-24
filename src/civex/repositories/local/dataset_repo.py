@@ -1,21 +1,24 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
-from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func
 from civex.repositories.local._ids import kept_id
-from civex.repositories.local.record_repo import parent_allows_restore
 from sqlalchemy.orm import Session
 
 from civex.repositories.local._jobs import bulk_delete_jobs
-from civex.db.models import Dataset, Record, Schema, WorkflowJob
+from civex.repositories.local._soft_delete import SoftDeletes
+from civex.db.models import Dataset, Record, WorkflowJob
 from civex.domain.dtos import DatasetDTO
 from civex.domain.exceptions import NotFoundError
 
 
-class LocalDatasetRepository:
+class LocalDatasetRepository(SoftDeletes):
+    OWNER = Dataset
+
+    def _written(self, row: Dataset) -> DatasetDTO:
+        return _to_dto(self._s, row)
+
     def __init__(self, session: Session) -> None:
         self._s = session
 
@@ -118,74 +121,6 @@ class LocalDatasetRepository:
             row.scope = scope
         self._s.flush()
         return _to_dto(self._s, row)
-
-    def delete(self, id: uuid.UUID, stamp: datetime | None = None) -> None:
-        """Soft-delete: mark the dataset deleted and cascade to every record
-        in it (a record's whole parent_record_id chain always lives in the
-        same dataset, so this can't leave a child pointing at a live parent
-        in a different, still-visible collection)."""
-        row = self._s.query(Dataset).filter_by(id=id).first()
-        if row is None or row.deleted_at is not None:
-            return
-        now = stamp or datetime.now(timezone.utc)
-        row.deleted_at = now
-        self._s.query(Record).filter(
-            Record.dataset_id == id, Record.deleted_at.is_(None)
-        ).update(
-            {"deleted_at": now, "updated_at": Record.updated_at},
-            synchronize_session=False,
-        )
-        self._s.flush()
-
-    def restore(self, id: uuid.UUID, among: Any = None) -> DatasetDTO:
-        """Undo delete(): clears the dataset's deleted_at and restores the
-        records deleted *with* it -- those stamped with the same moment. A
-        record deleted on its own beforehand stays in Recently Deleted. One
-        whose kind is deleted too stays with that: restoring it brings it back.
-        `among`: a condition on which records it may bring back."""
-        row = self._s.query(Dataset).filter_by(id=id).first()
-        if row is None:
-            raise NotFoundError(f"Dataset '{id}' not found")
-        cascade = self._cascade_query(id, row.deleted_at)
-        stamp, row.deleted_at = row.deleted_at, None
-        if cascade is not None:
-            may = [] if among is None else [among]
-            cascade.filter(*may).update(
-                {"deleted_at": None, "updated_at": Record.updated_at},
-                synchronize_session=False,
-            )
-            also = select(Schema.deleted_at).where(
-                Schema.id == Record.schema_id, Schema.deleted_at.is_not(None)
-            )
-            self._s.query(Record).filter(
-                Record.dataset_id == id, Record.deleted_at == stamp, also.exists(), *may
-            ).update(
-                {"deleted_at": also.scalar_subquery(), "updated_at": Record.updated_at},
-                synchronize_session=False,
-            )
-        self._s.flush()
-        return _to_dto(self._s, row)
-
-    def cascade_count(self, id: uuid.UUID) -> int:
-        """How many records restoring this deleted dataset would bring back."""
-        row = self._s.query(Dataset).filter_by(id=id).first()
-        cascade = self._cascade_query(id, row.deleted_at) if row else None
-        return cascade.count() if cascade is not None else 0
-
-    def _cascade_query(self, id: uuid.UUID, deleted_at: datetime | None):
-        """The records restoring the collection brings back: deleted with it,
-        and not beneath a record still deleted on its own (see
-        `parent_allows_restore`). A parent deleted with the collection comes
-        back with it, so its children may too. Nor one whose kind is
-        deleted."""
-        if deleted_at is None:
-            return None
-        return self._s.query(Record).filter(
-            Record.dataset_id == id,
-            Record.deleted_at == deleted_at,
-            parent_allows_restore(Record, deleted_at),
-            Record.schema_id.in_(select(Schema.id).where(Schema.deleted_at.is_(None))),
-        )
 
     def purge(self, id: uuid.UUID) -> None:
         """Permanently remove a soft-deleted dataset and everything in it."""

@@ -1446,23 +1446,7 @@ class LocalSyncRepository:
         device_id: str | None,
         device_name: str | None,
     ) -> None:
-        self._s.add(
-            SyncOp(
-                op_id=entry.id,
-                device_id=device_id,
-                device_name=device_name,
-                entity_type=entry.entity_type,
-                entity_id=entry.entity_id,
-                status=result.status,
-                message=result.message,
-                conflicts=result.conflicts,
-                hub_seq=result.hub_seq,
-                already_done=result.already_done,
-            )
-        )
-        self._s.flush()
-        if self._ops is not None:
-            self._ops[entry.id] = result
+        self.save_ops([(entry, result)], device_id, device_name)
 
     def _purges_of(
         self, things: set[uuid.UUID]
@@ -1627,9 +1611,14 @@ class LocalSyncRepository:
         for id, record in session_records(self._s, stamps):
             set_committed_value(record, "deleted_at", stamps[id])
 
-    def insert_entries(self, rows: list[tuple[SyncEntry, int]]) -> None:
-        """Keep entries made elsewhere (each with its number), as
-        `insert_entry` does, in one statement; none belongs to a batch."""
+    def insert_entries(
+        self,
+        rows: list[tuple[SyncEntry, int | None]],
+        state: str = "synced",
+        apply_state: str = "applied",
+    ) -> None:
+        """Keep entries made elsewhere (each with its number) in this project's
+        history, as they were, in one statement."""
         if not rows:
             return
         for e, _ in rows:
@@ -1678,8 +1667,8 @@ class LocalSyncRepository:
                     "device_id": uuid.UUID(e.device_id) if e.device_id else None,
                     "hlc": e.hlc,
                     "hub_seq": seq,
-                    "sync_state": "synced",
-                    "apply_state": "applied",
+                    "sync_state": state,
+                    "apply_state": apply_state,
                 }
                 for e, seq in rows
             ],
@@ -1728,64 +1717,6 @@ class LocalSyncRepository:
                 i for i, seq, s in rows if s == "held" or (seq or 0) >= wanted[i]
             )
         return found
-
-    def insert_pulled_entries(self, entries: list[SyncEntry]) -> None:
-        """`insert_entry` (as applied, synced, each with its number) for many, in
-        a few statements: the history rows of changes from the authority that
-        are applied here at once. Their batches are made once."""
-        if not entries:
-            return
-        for e in entries:
-            note_change(self._s, e.entity_type, e.entity_id, e.old_data, e.new_data)
-        self._s.flush()
-        conn = self._s.connection()
-        batches = {e.batch.id: e.batch for e in entries if e.batch is not None}
-        if batches:
-            ids = list(batches)
-            have = set(
-                self._s.scalars(select(AuditBatch.id).where(AuditBatch.id.in_(ids)))
-            )
-            fresh = [
-                {
-                    "id": b.id,
-                    "kind": b.kind,
-                    "label": b.label,
-                    "ref": b.ref,
-                    "created_at": _parse(b.created_at),
-                }
-                for i, b in batches.items()
-                if i not in have
-            ]
-            if fresh:
-                conn.execute(insert(AuditBatch), fresh)
-        conn.execute(
-            insert(AuditLog),
-            [
-                {
-                    "id": e.id,
-                    "action": e.action,
-                    "entity_type": e.entity_type,
-                    "entity_id": e.entity_id,
-                    "old_data": e.old_data,
-                    "new_data": e.new_data,
-                    "delta": e.delta,
-                    "format": _format_of(e),
-                    "base_seq": e.base_seq,
-                    "op_id": uuid.UUID(e.op) if e.op else None,
-                    "timestamp": _parse(e.timestamp),
-                    "batch_id": e.batch.id if e.batch is not None else None,
-                    "actor": e.actor,
-                    "device": e.device,
-                    "device_id": uuid.UUID(e.device_id) if e.device_id else None,
-                    "hlc": e.hlc,
-                    "hub_seq": e.hub_seq,
-                    "sync_state": "synced",
-                    "apply_state": "applied",
-                }
-                for e in entries
-            ],
-        )
-        newest_stamp.note_many(self._s, [e.hlc for e in entries])
 
     def record_rows(
         self, ids: list[uuid.UUID]
@@ -1861,7 +1792,7 @@ class LocalSyncRepository:
         device_id: str | None,
         device_name: str | None,
     ) -> None:
-        """`save_op` for several, in one statement."""
+        """Keep what each change sent came to, in one statement."""
         if not items:
             return
         self._s.flush()
@@ -3385,49 +3316,7 @@ class LocalSyncRepository:
         state: str = "synced",
         apply_state: str = "applied",
     ) -> None:
-        """Keep an entry made elsewhere in this project's history, as it was."""
-        note_change(
-            self._s, entry.entity_type, entry.entity_id, entry.old_data, entry.new_data
-        )
-        batch_id = None
-        if entry.batch is not None:
-            batch_id = entry.batch.id
-            if self._s.get(AuditBatch, batch_id) is None:
-                self._s.add(
-                    AuditBatch(
-                        id=batch_id,
-                        kind=entry.batch.kind,
-                        label=entry.batch.label,
-                        ref=entry.batch.ref,
-                        created_at=_parse(entry.batch.created_at),
-                    )
-                )
-                self._s.flush()
-        self._s.add(
-            AuditLog(
-                id=entry.id,
-                action=entry.action,
-                entity_type=entry.entity_type,
-                entity_id=entry.entity_id,
-                old_data=entry.old_data,
-                new_data=entry.new_data,
-                delta=entry.delta,
-                format=_format_of(entry),
-                base_seq=entry.base_seq,
-                op_id=uuid.UUID(entry.op) if entry.op else None,
-                timestamp=_parse(entry.timestamp),
-                batch_id=batch_id,
-                actor=entry.actor,
-                device=entry.device,
-                device_id=uuid.UUID(entry.device_id) if entry.device_id else None,
-                hlc=entry.hlc,
-                hub_seq=hub_seq,
-                sync_state=state,
-                apply_state=apply_state,
-            )
-        )
-        self._s.flush()
-        newest_stamp.note(self._s, entry.hlc)
+        self.insert_entries([(entry, hub_seq)], state, apply_state)
 
     def held_things(self) -> set[tuple[str, uuid.UUID]]:
         """What `held_entries` are about."""

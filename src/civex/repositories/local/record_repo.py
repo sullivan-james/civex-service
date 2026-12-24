@@ -1838,31 +1838,6 @@ class LocalRecordRepository:
             gone.update(hit)
         return gone
 
-    def delete(self, id: uuid.UUID) -> None:
-        row = self._s.query(Record).filter_by(id=id).first()
-        if row and row.deleted_at is None:
-            row.deleted_at = datetime.now(timezone.utc)
-            self._s.flush()
-
-    def restore(self, id: uuid.UUID) -> RecordDTO:
-        row = self._s.query(Record).filter_by(id=id).first()
-        if row is None:
-            raise NotFoundError(f"Record '{id}' not found")
-        row.deleted_at = None
-        self._s.flush()
-        return _to_dto(row)
-
-    def purge(self, id: uuid.UUID) -> None:
-        """Permanently remove a single (already soft-deleted) record and its
-        workflow jobs. Descendant purging is the caller's job (RecordService
-        mirrors the recursion it already does for delete())."""
-        row = self._s.query(Record).filter_by(id=id).first()
-        if row is None:
-            return
-        bulk_delete_jobs(self._s, WorkflowJob.record_id == id)
-        self._s.delete(row)
-        self._s.flush()
-
 
 # Ids named in one statement (well inside SQLite's and PostgreSQL's limits
 # on bound values).

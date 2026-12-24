@@ -2364,7 +2364,7 @@ class SyncService:
                 if len(plain) < RUN_MIN:
                     return [], len(plain) + 1
                 run = plain
-                self._repo.insert_pulled_entries(run)
+                self._repo.insert_entries([(e, e.hub_seq) for e in run])
                 if kind == "delete":
                     self._repo.soft_delete_records(
                         [(e.entity_id, stamp_of(e)) for e in run]

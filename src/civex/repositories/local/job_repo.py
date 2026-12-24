@@ -294,21 +294,7 @@ class LocalWorkflowJobRepository:
         step_executions: list[dict] | None = None,
         affected_records: list[dict] | None = None,
     ) -> None:
-        row = self._s.query(WorkflowJob).filter_by(id=job_id).first()
-        if row and row.status == "cancelled":
-            # Cancelled while its last step ran: it stays cancelled.
-            self._keep_cancelled(row, log, step_executions, affected_records)
-            self._s.flush()
-        elif row:
-            row.status = "completed"
-            row.finished_at = _now()
-            row.log = log
-            row.affected_records = affected_records or None
-            _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
-            row.warning_count = _replace_warnings(self._s, job_id, step_executions)
-            _replace_affected_schemas(self._s, job_id, affected_records)
-            _replace_affected_records(self._s, job_id, affected_records)
-            self._s.flush()
+        self._finish(job_id, "completed", log, step_executions, affected_records)
 
     def mark_failed(
         self,
@@ -318,28 +304,45 @@ class LocalWorkflowJobRepository:
         step_executions: list[dict] | None = None,
         affected_records: list[dict] | None = None,
     ) -> None:
+        self._finish(
+            job_id, "failed", log, step_executions, affected_records, error_details
+        )
+
+    def _finish(
+        self,
+        job_id: uuid.UUID,
+        status: str,
+        log: str | None,
+        step_executions: list[dict] | None,
+        affected_records: list[dict] | None,
+        error_details: dict | None = None,
+    ) -> None:
         row = self._s.query(WorkflowJob).filter_by(id=job_id).first()
-        if row and row.status == "cancelled":
+        if row is None:
+            return
+        if row.status == "cancelled":
+            # Cancelled while its last step ran: it stays cancelled.
             self._keep_cancelled(row, log, step_executions, affected_records)
             self._s.flush()
-        elif row:
-            row.status = "failed"
-            row.finished_at = _now()
+            return
+        row.status = status
+        row.finished_at = _now()
+        if error_details is not None:
             # `error` and `error_details["message"]` are the same string --
             # writing both here, in the one place a job is marked failed, is
             # what keeps them from disagreeing (CIVEX-171).
             row.error = error_details["message"][:2000]
             row.error_details = error_details
-            row.log = log
-            # A failed run may still have created/updated records before the
-            # step that failed -- same partial-progress contract as
-            # step_executions, so the audit trail doesn't hide real writes.
-            row.affected_records = affected_records or None
-            _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
-            row.warning_count = _replace_warnings(self._s, job_id, step_executions)
-            _replace_affected_schemas(self._s, job_id, affected_records)
-            _replace_affected_records(self._s, job_id, affected_records)
-            self._s.flush()
+        row.log = log
+        # A failed run may still have created/updated records before the step
+        # that failed -- same partial-progress contract as step_executions, so
+        # the audit trail doesn't hide real writes.
+        row.affected_records = affected_records or None
+        _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
+        row.warning_count = _replace_warnings(self._s, job_id, step_executions)
+        _replace_affected_schemas(self._s, job_id, affected_records)
+        _replace_affected_records(self._s, job_id, affected_records)
+        self._s.flush()
 
     def set_saving(
         self,
