@@ -6,9 +6,9 @@ No SQLAlchemy, no Pydantic — just data.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime
-from typing import Any, NamedTuple
+from typing import Any, ClassVar, NamedTuple
 
 from civex.domain.citation import Citation
 from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
@@ -22,6 +22,30 @@ def _parse_dt(s: str | None) -> datetime | None:
         return None
     dt = datetime.fromisoformat(s)
     return dt
+
+
+class Plain:
+    """A dataclass that can be written as JSON: `to_dict` is its fields, ids and
+    times as text, and the properties in `WORKED_OUT`, less those `OMITTED`."""
+
+    OMITTED: ClassVar[tuple[str, ...]] = ()
+    WORKED_OUT: ClassVar[tuple[str, ...]] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        names = [f.name for f in fields(self) if f.name not in self.OMITTED]  # type: ignore[arg-type]
+        return {n: _written(getattr(self, n)) for n in (*names, *self.WORKED_OUT)}
+
+
+def _written(value: Any) -> Any:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Plain):
+        return value.to_dict()
+    if isinstance(value, list):
+        return [v.to_dict() if isinstance(v, Plain) else v for v in value]
+    return value
 
 
 @dataclass
@@ -490,25 +514,19 @@ DERIVED_FILE_KEYS = ("resolved_filename", "location")
 
 
 @dataclass
-class DirectPart:
+class DirectPart(Plain):
     """One part of a file going straight to storage: which, and where to PUT it."""
 
     number: int  # from 1, in order
     url: str
 
-    def to_dict(self) -> dict[str, Any]:
-        return {"number": self.number, "url": self.url}
-
 
 @dataclass
-class UploadedPart:
+class UploadedPart(Plain):
     """A part that went in: which, and the tag storage answered with."""
 
     number: int
     etag: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return {"number": self.number, "etag": self.etag}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> UploadedPart:
@@ -516,7 +534,7 @@ class UploadedPart:
 
 
 @dataclass
-class DirectUpload:
+class DirectUpload(Plain):
     """How to send a file's bytes straight to where they are kept, so they
     never pass through the civex server (an S3 bucket: presigned URLs). One
     `url` to PUT the whole file to with `headers`, or, for a big file, an
@@ -536,16 +554,6 @@ class DirectUpload:
     def multipart(self) -> bool:
         return self.upload_id is not None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "url": self.url,
-            "headers": dict(self.headers),
-            "upload_id": self.upload_id,
-            "part_size": self.part_size,
-            "parts": [p.to_dict() for p in self.parts],
-            "expires_at": self.expires_at,
-        }
-
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> DirectUpload:
         return cls(
@@ -562,7 +570,7 @@ class DirectUpload:
 
 
 @dataclass
-class ResumedUpload:
+class ResumedUpload(Plain):
     """A multipart direct upload picked up again (`ObjectStore.resume_upload`):
     the parts storage already holds (`held`, with their tags) and fresh URLs
     for the parts still to send (`parts`), at the part size the upload began
@@ -572,14 +580,6 @@ class ResumedUpload:
     parts: list[DirectPart]
     held: list[UploadedPart]
     expires_at: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "part_size": self.part_size,
-            "parts": [p.to_dict() for p in self.parts],
-            "held": [p.to_dict() for p in self.held],
-            "expires_at": self.expires_at,
-        }
 
 
 # Volume states. "online" is the only one that accepts writes.
@@ -774,7 +774,7 @@ class VolumeSurplus:
 
 
 @dataclass
-class StoredObjectInfo:
+class StoredObjectInfo(Plain):
     """One object on disk in the content-addressed store, as seen by GC --
     not what a FileRef claims to point at, but what's actually there."""
 
@@ -783,18 +783,12 @@ class StoredObjectInfo:
     size: int
     mtime: float  # unix timestamp; objects are write-once, so this is effectively creation time
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "sha256": self.sha256,
-            "volume": self.volume,
-            "size": self.size,
-            "mtime": self.mtime,
-        }
-
 
 @dataclass
-class GCReport:
+class GCReport(Plain):
     """Result of a GCService.run() pass over the object store."""
+
+    WORKED_OUT = ("deleted_count", "deleted_bytes")
 
     dry_run: bool
     grace_days: int
@@ -818,21 +812,6 @@ class GCReport:
     @property
     def deleted_bytes(self) -> int:
         return sum(o.size for o in self.deleted)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "dry_run": self.dry_run,
-            "grace_days": self.grace_days,
-            "scanned": self.scanned,
-            "referenced": self.referenced,
-            "protected_by_grace": self.protected_by_grace,
-            "deleted_count": self.deleted_count,
-            "deleted_bytes": self.deleted_bytes,
-            "deleted": [o.to_dict() for o in self.deleted],
-            "stale_scratch_removed": self.stale_scratch_removed,
-            "errors": self.errors,
-            "volume": self.volume,
-        }
 
 
 #: The most locations `RecordService.points` answers with at once.
@@ -1199,7 +1178,7 @@ class AuditLogDTO:
 
 
 @dataclass
-class BlockerDTO:
+class BlockerDTO(Plain):
     """The deleted thing standing between a record and being restored: its
     collection, its schema, or the nearest-to-the-top deleted record above it.
     Restoring this one first is what unblocks the other."""
@@ -1208,16 +1187,15 @@ class BlockerDTO:
     id: uuid.UUID
     name: str
 
-    def to_dict(self) -> dict[str, Any]:
-        return {"kind": self.kind, "id": str(self.id), "name": self.name}
-
 
 @dataclass
-class RestoreConflictDTO:
+class RestoreConflictDTO(Plain):
     """Why a deleted record can't come back although nothing above it is
     deleted: while it was gone, another record took the values of a uniqueness
     key (`fields`). Resolving it means changing or deleting `existing_id`, or
     leaving this one deleted."""
+
+    WORKED_OUT = ("message",)
 
     record_id: (
         uuid.UUID
@@ -1240,24 +1218,17 @@ class RestoreConflictDTO:
             f"'{self.existing_name}' first, or leave this one deleted."
         )
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "record_id": str(self.record_id),
-            "record_name": self.record_name,
-            "existing_id": self.existing_id,
-            "existing_name": self.existing_name,
-            "fields": self.fields,
-            "message": self.message,
-        }
-
 
 @dataclass
-class RestorePlanDTO:
+class RestorePlanDTO(Plain):
     """What restoring something from Recently Deleted would do, worked out
     without doing it: whether it can be done, what is in the way, and what
     comes back. `records` counts the records restored, the record itself
     included when it is one; only what was deleted *with* it comes back, never
     something deleted on its own earlier."""
+
+    OMITTED = ("reason",)
+    WORKED_OUT = ("can_restore",)
 
     kind: str  # "record" | "collection" | "schema" | "field"
     id: uuid.UUID
@@ -1315,21 +1286,7 @@ class RestorePlanDTO:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "id": str(self.id),
-            "name": self.name,
-            "records": self.records,
-            "blocked_by": self.blocked_by.to_dict() if self.blocked_by else None,
-            "collection": self.collection,
-            "collection_id": str(self.collection_id) if self.collection_id else None,
-            "schema_name": self.schema_name,
-            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
-            "parents_needed": self.parents_needed,
-            "blocked": self.blocked_message,
-            "conflict": self.conflict.to_dict() if self.conflict else None,
-            "can_restore": self.can_restore,
-        }
+        return {**super().to_dict(), "blocked": self.blocked_message}
 
 
 @dataclass
@@ -1343,8 +1300,10 @@ class RetentionCutoffs:
 
 
 @dataclass
-class RetentionReportDTO:
+class RetentionReportDTO(Plain):
     """What a retention clean-up removed, or with `dry_run` would remove."""
+
+    WORKED_OUT = ("anything",)
 
     dry_run: bool
     deleted_records: int = 0
@@ -1375,24 +1334,6 @@ class RetentionReportDTO:
             or self.runs
             or self.values_thinned
         )
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "dry_run": self.dry_run,
-            "deleted_records": self.deleted_records,
-            "deleted_collections": self.deleted_collections,
-            "deleted_schemas": self.deleted_schemas,
-            "skipped": self.skipped,
-            "audit_entries": self.audit_entries,
-            "audit_batches": self.audit_batches,
-            "audit_kept_restorable": self.audit_kept_restorable,
-            "audit_kept_unsynced": self.audit_kept_unsynced,
-            "audit_kept_first_and_last": self.audit_kept_first_and_last,
-            "runs": self.runs,
-            "run_steps": self.run_steps,
-            "values_thinned": self.values_thinned,
-            "anything": self.anything,
-        }
 
 
 class RestoreRow(NamedTuple):
@@ -1458,10 +1399,12 @@ class RecordChangesResultDTO:
 
 
 @dataclass
-class RecordMovePlanDTO:
+class RecordMovePlanDTO(Plain):
     """What moving some records to a collection would do, worked out without
     doing it. A record moves with everything beneath it and keeps its id; its
     files stay where they are stored."""
+
+    WORKED_OUT = ("can_move",)
 
     collection: str  # where they would go
     collection_id: uuid.UUID
@@ -1477,20 +1420,6 @@ class RecordMovePlanDTO:
     def can_move(self) -> bool:
         return not self.problems and self.records > 0
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "collection": self.collection,
-            "collection_id": str(self.collection_id),
-            "parent_id": str(self.parent_id) if self.parent_id else None,
-            "parent_name": self.parent_name,
-            "roots": self.roots,
-            "records": self.records,
-            "skipped": self.skipped,
-            "sources": self.sources,
-            "problems": self.problems,
-            "can_move": self.can_move,
-        }
-
 
 @dataclass
 class RecordMoveResultDTO:
@@ -1500,23 +1429,16 @@ class RecordMoveResultDTO:
 
 
 @dataclass
-class BulkEditSkipDTO:
+class BulkEditSkipDTO(Plain):
     """A chosen record a bulk edit leaves as it is, and why, in plain words."""
 
     record_id: uuid.UUID
     name: str | None  # the record's natural name
     reason: str
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "record_id": str(self.record_id),
-            "name": self.name,
-            "reason": self.reason,
-        }
-
 
 @dataclass
-class MissingFileGroupDTO:
+class MissingFileGroupDTO(Plain):
     """Records of one kind in one collection whose one field cites files nothing
     can supply: how many records and how many distinct files."""
 
@@ -1526,18 +1448,9 @@ class MissingFileGroupDTO:
     records: int = 0
     files: int = 0
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "collection": self.collection,
-            "schema": self.schema,
-            "field": self.field,
-            "records": self.records,
-            "files": self.files,
-        }
-
 
 @dataclass
-class MissingFilesRemovalDTO:
+class MissingFilesRemovalDTO(Plain):
     """What taking files out of the records citing them did (or, planned, would
     do): records changed, the groups they fall in, and records left as they are
     with the reason (a required field that would be left empty)."""
@@ -1547,21 +1460,15 @@ class MissingFilesRemovalDTO:
     skipped: list[BulkEditSkipDTO] = field(default_factory=list)
     skipped_count: int = 0
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "changed": self.changed,
-            "groups": [g.to_dict() for g in self.groups],
-            "skipped": [s.to_dict() for s in self.skipped],
-            "skipped_count": self.skipped_count,
-        }
-
 
 @dataclass
-class RecordBulkEditPlanDTO:
+class RecordBulkEditPlanDTO(Plain):
     """What setting (or clearing) some fields on many records would do,
     worked out without doing it. A record takes every change or none: one
     that can't (no such field of its own, a value its field won't take, a
     uniqueness key taken) is skipped and named, and the rest go ahead."""
+
+    WORKED_OUT = ("can_apply",)
 
     fields: list[str]  # the fields being set or cleared
     records: int  # chosen (live) records
@@ -1577,37 +1484,14 @@ class RecordBulkEditPlanDTO:
     def can_apply(self) -> bool:
         return self.changing > 0
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "fields": self.fields,
-            "records": self.records,
-            "changing": self.changing,
-            "unchanged": self.unchanged,
-            "skipped": self.skipped,
-            "skipped_records": [s.to_dict() for s in self.skipped_records],
-            "runs": self.runs,
-            "workflows": self.workflows,
-            "automation_paused": self.automation_paused,
-            "can_apply": self.can_apply,
-        }
-
 
 @dataclass
-class RecordBulkEditResultDTO:
+class RecordBulkEditResultDTO(Plain):
     changed: int  # records changed
     unchanged: int  # already held every value
     skipped: int  # left as they were, exactly counted
     skipped_records: list[BulkEditSkipDTO]  # the first MAX_REPORTED of them
     runs: int  # workflow runs queued
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "changed": self.changed,
-            "unchanged": self.unchanged,
-            "skipped": self.skipped,
-            "skipped_records": [s.to_dict() for s in self.skipped_records],
-            "runs": self.runs,
-        }
 
 
 @dataclass
@@ -1620,9 +1504,11 @@ class RestoreSetResultDTO:
 
 
 @dataclass
-class RestoreAllPlanDTO:
+class RestoreAllPlanDTO(Plain):
     """What restoring every deleted thing a history filter matches would do,
     worked out without doing it."""
+
+    WORKED_OUT = ("things",)
 
     collections: int  # deleted collections matched
     schemas: int  # deleted schemas matched
@@ -1638,31 +1524,12 @@ class RestoreAllPlanDTO:
     def things(self) -> int:
         return self.collections + self.schemas + self.fields + self.records
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "collections": self.collections,
-            "schemas": self.schemas,
-            "fields": self.fields,
-            "records": self.records,
-            "restores": self.restores,
-            "blocked": self.blocked,
-            "things": self.things,
-            "key": self.key,
-        }
-
 
 @dataclass
-class RestoreAllResultDTO:
+class RestoreAllResultDTO(Plain):
     restored: int  # things brought back
     records: int  # records that came back in all
     blocked: int  # left deleted: something above them is deleted and not in the set
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "restored": self.restored,
-            "records": self.records,
-            "blocked": self.blocked,
-        }
 
 
 # What reverting one field of an entry would do. See AuditService.plan_revert.
@@ -1673,7 +1540,7 @@ REVERT_SKIPPED = "skipped"  # can't be put back (`reason` says why)
 
 
 @dataclass
-class RevertFieldDTO:
+class RevertFieldDTO(Plain):
     field: str
     label: str | None
     dtype: str | None
@@ -1682,25 +1549,16 @@ class RevertFieldDTO:
     status: str  # REVERT_*
     reason: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "field": self.field,
-            "label": self.label,
-            "dtype": self.dtype,
-            "current": self.current,
-            "target": self.target,
-            "status": self.status,
-            "reason": self.reason,
-        }
-
 
 @dataclass
-class RevertPlanDTO:
+class RevertPlanDTO(Plain):
     """What undoing an audit entry would do, worked out without doing it.
 
     `kind`: "update" puts fields back, "restore" brings a deleted record back
     (undoing a delete), "delete" removes a record (undoing a create).
     `blocked` is why nothing can be undone at all, else None."""
+
+    WORKED_OUT = ("can_apply", "has_conflicts")
 
     audit_id: uuid.UUID
     entity_type: str
@@ -1723,22 +1581,9 @@ class RevertPlanDTO:
     def has_conflicts(self) -> bool:
         return any(f.status == REVERT_CONFLICT for f in self.fields)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "audit_id": str(self.audit_id),
-            "entity_type": self.entity_type,
-            "entity_id": str(self.entity_id),
-            "kind": self.kind,
-            "fields": [f.to_dict() for f in self.fields],
-            "blocked": self.blocked,
-            "blocker": self.blocker.to_dict() if self.blocker else None,
-            "can_apply": self.can_apply,
-            "has_conflicts": self.has_conflicts,
-        }
-
 
 @dataclass
-class BatchRevertDTO:
+class BatchRevertDTO(Plain):
     """Undoing every change of one bulk edit, each by the one-entry revert
     rule (`AuditService.plan_revert`): planned (`applied` is how many would
     be undone) or done. A change that can't be undone is left and counted in
@@ -1761,39 +1606,17 @@ class BatchRevertDTO:
     # undone), counted as `kind`, `action`, `count`.
     not_undone: list[dict[str, Any]] = field(default_factory=list)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "batch_id": str(self.batch_id),
-            "entries": self.entries,
-            "applied": self.applied,
-            "conflicts": self.conflicts,
-            "same": self.same,
-            "left": self.left,
-            "reasons": self.reasons,
-            "records": self.records,
-            "fields": self.fields,
-            "not_undone": self.not_undone,
-        }
-
 
 @dataclass
-class RevertResultDTO:
+class RevertResultDTO(Plain):
     audit_id: uuid.UUID
     entity_id: uuid.UUID
     kind: str
     applied: list[str] = field(default_factory=list)  # field names put back
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "audit_id": str(self.audit_id),
-            "entity_id": str(self.entity_id),
-            "kind": self.kind,
-            "applied": self.applied,
-        }
-
 
 @dataclass
-class AuditBatchDTO:
+class AuditBatchDTO(Plain):
     """What a bulk operation was, for the one event it shows as in history."""
 
     id: uuid.UUID
@@ -1801,15 +1624,6 @@ class AuditBatchDTO:
     label: str | None  # a workflow's name, an import's file; else None
     ref: str | None  # what started it, to link to (a workflow run's id)
     created_at: datetime
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": str(self.id),
-            "kind": self.kind,
-            "label": self.label,
-            "ref": self.ref,
-            "created_at": self.created_at.isoformat(),
-        }
 
 
 @dataclass
@@ -1838,7 +1652,7 @@ class AuditEventDTO:
 
 
 @dataclass
-class ErrorEnvelope:
+class ErrorEnvelope(Plain):
     """How a failed workflow step is recorded: a built-in raising and a `run:`
     command exiting non-zero arrive here in the same shape.
 
@@ -1867,14 +1681,6 @@ class ErrorEnvelope:
             step=step,
         )
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "message": self.message,
-            "retryable": self.retryable,
-            "step": self.step,
-        }
-
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "ErrorEnvelope":
         return cls(
@@ -1886,7 +1692,7 @@ class ErrorEnvelope:
 
 
 @dataclass
-class StepExecution:
+class StepExecution(Plain):
     """One step's resolved inputs/outputs/timing/outcome from a single
     `executor.run()` pass (CIVEX-117). Persisted as a list of these (via
     `to_dict()`) on the `step_executions` table, one row per step
@@ -1916,19 +1722,6 @@ class StepExecution:
     # What the result came from beside its ports: the task's hash, what it
     # looked up, and where its time went (`executor._provenance`).
     provenance: dict[str, Any] | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "step_id": self.step_id,
-            "plugin": self.plugin,
-            "status": self.status,
-            "inputs": self.inputs,
-            "outputs": self.outputs,
-            "duration_seconds": self.duration_seconds,
-            "error": self.error,
-            "depends_on": self.depends_on,
-            "provenance": self.provenance,
-        }
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "StepExecution":
