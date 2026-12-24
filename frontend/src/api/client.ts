@@ -160,7 +160,8 @@ export function query(asked: object): string {
         typeof value === 'object' ? JSON.stringify(value) : String(value),
       )
   }
-  return out.size ? `?${out}` : ''
+  const text = out.toString() // (`size` is missing in older web views)
+  return text && `?${text}`
 }
 
 export const api = {

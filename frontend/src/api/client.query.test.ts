@@ -14,3 +14,20 @@ it('escapes what is put in an address, keeping folders', () => {
   expect(url`/scripts/${['a b', 'c.py']}`).toBe('/scripts/a%20b/c.py')
   expect(url`/plain`).toBe('/plain')
 })
+
+it('asks in a browser whose URLSearchParams has no `size`', () => {
+  const size = Object.getOwnPropertyDescriptor(
+    URLSearchParams.prototype,
+    'size',
+  )!
+  Object.defineProperty(URLSearchParams.prototype, 'size', {
+    configurable: true,
+    get: () => undefined,
+  })
+  try {
+    expect(query({ page: 2 })).toBe('?page=2')
+    expect(query({})).toBe('')
+  } finally {
+    Object.defineProperty(URLSearchParams.prototype, 'size', size)
+  }
+})
