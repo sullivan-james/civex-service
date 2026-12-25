@@ -394,7 +394,8 @@ class FileImportService:
                     there.append(v)
         except NotFoundError:
             pass  # the collection or the kind is still to be made
-        said, by = spec.same.get(field) or {}, {}
+        said = spec.same.get(field) or {}
+        by: dict[str, dict[str, None]] = {}
         for n in [*there, *(n for n in names if n not in said)]:
             by.setdefault(re.sub(r"[\s_-]+", "", n).casefold(), {})[n] = None
         here = set(names)

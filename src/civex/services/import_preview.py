@@ -276,7 +276,8 @@ def _no_longer_required(db: Path) -> list[tuple[str, str, str]]:
 
 def _there(source: Path, ids: Iterable[str]) -> list[str]:
     """Which of these records the project already has."""
-    con, out = _open(source), []
+    con = _open(source)
+    out: list[tuple[str]] = []
     for part in chunks([uuid.UUID(i).hex for i in ids], 500):
         marks = ",".join("?" * len(part))
         out += con.execute(f"SELECT id FROM records WHERE id IN ({marks})", part)
