@@ -8,11 +8,12 @@ import {
   type Tally,
   type TreeRow,
 } from '../../api/fileImports'
-import { Button, Subheading } from '../ui'
+import { Button, Checkbox, InfoTip, Subheading } from '../ui'
 import { MakeDialog } from './MakeDialog'
 import { Row, Rows } from './Row'
 import { What } from './What'
 import { Links } from './FolderLinks'
+import { FileRuleRow } from './FileRuleRow'
 import { PatternRow } from './PatternRow'
 import { NEW_KIND, fieldLabel, labelOf, type Looked, counted } from './labels'
 import {
@@ -21,7 +22,9 @@ import {
   rowFor,
   say,
   choiceOf,
+  filesOf,
   kindsIn,
+  patternFor,
   readsItself,
 } from './tree'
 
@@ -43,14 +46,21 @@ export function GroupRows({
   look,
   plan,
   schemas,
+  types,
   onPlan,
+  onShow,
 }: {
   group: FolderGroup
   look: Looked
   plan: Plan
   schemas: Schema[]
+  /** The types of file the whole folder has. */
+  types: string[]
   onPlan: (next: Plan) => void
+  /** Show in the folder what one row places. */
+  onShow: (show: string) => void
 }) {
+  const [ticked, setTicked] = useState<string[]>([])
   const [apart, setApart] = useState<boolean | null>(null)
   const [making, setMaking] = useState<{
     items: FolderItem[]
@@ -63,8 +73,14 @@ export function GroupRows({
   const every = { how: 'all', match: '', file: false } as const
   const rest = rowFor(tree, group.key, every)
   const together = folders.length > 1 && !(apart ?? folders.length <= MANY)
+  const chosen = folders.filter((i) => ticked.includes(i.name))
   const put = (row: TreeRow, at?: number) =>
     onPlan({ ...plan, tree: say(tree, group.key, row, at) })
+  const drop = (at: number) =>
+    onPlan({
+      ...plan,
+      tree: { ...tree, [group.key]: rows.filter((_, i) => i !== at) },
+    })
   const asName = (i: FolderItem) => ({
     how: 'name' as const,
     match: i.name,
@@ -81,7 +97,10 @@ export function GroupRows({
     group.rows[
       (look.tree[group.key] ?? []).findIndex(
         (r) =>
-          r.how === row.how && r.match === row.match && r.file === row.file,
+          r.how === row.how &&
+          r.match === row.match &&
+          r.file === row.file &&
+          (r.inside ?? '') === (row.inside ?? ''),
       )
     ]
   const options = (items: FolderItem[]) =>
@@ -115,21 +134,76 @@ export function GroupRows({
       />
     )
 
-  // All together: what isn't that, or can't be, still has its own row.
-  const listed = together
-    ? group.items.filter(
-        (i) =>
-          i.file ||
-          rowFor(tree, group.key, asName(i)) ||
-          (rest && i.row === null),
-      )
-    : group.items
+  /** The ticked names said at once: each its own row. */
+  const sayChosen = (c: Choice | null) => {
+    onPlan({
+      ...plan,
+      tree: chosen.reduce(
+        (t, i) => say(t, group.key, { ...asName(i), parts: c ? [c] : [] }),
+        tree,
+      ),
+    })
+    setTicked([])
+  }
+  /** One rule in place of the ticked names: it holds for others like them. */
+  const ruleOfChosen = () => {
+    const names = chosen.map((i) => i.name)
+    const said = chosen.map((i) => choiceOf(saying(i)))
+    onPlan({
+      ...plan,
+      tree: {
+        ...tree,
+        [group.key]: [
+          ...rows.filter(
+            (r) => r.how !== 'name' || r.file || !names.includes(r.match),
+          ),
+          {
+            how: 'pattern',
+            match: patternFor(names),
+            file: false,
+            parts: said[0] && said.every((c) => c === said[0]) ? [said[0]] : [],
+          },
+        ],
+      },
+    })
+    setTicked([])
+  }
+
+  // All together: what isn't that, or can't be, still has its own row. A name
+  // a rule takes is said there.
+  const listed = group.items.filter(
+    (i) =>
+      i.file ||
+      rowFor(tree, group.key, asName(i)) ||
+      (together
+        ? rest && i.row === null
+        : apart || saying(i)?.how !== 'pattern'),
+  )
+  const hidden = listed.length < group.items.length
   return (
     <section className="space-y-2">
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
         <Subheading>{titleOf(group, look, schemas)}</Subheading>
-        {folders.length > 1 && (
-          <div className="flex gap-1">
+        <div className="flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              put(
+                {
+                  how: 'pattern',
+                  match: '',
+                  file: true,
+                  inside: '',
+                  parts: [],
+                },
+                rows.length,
+              )
+            }
+          >
+            Rule for files
+          </Button>
+          {folders.length > 1 && (
             <Button
               size="sm"
               variant="ghost"
@@ -140,22 +214,47 @@ export function GroupRows({
                 )
               }
             >
-              Match by pattern
+              Rule for folders
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setApart(together)}
-            >
-              {together ? 'Set one by one' : 'Set all together'}
-            </Button>
-          </div>
-        )}
+          )}
+          <InfoTip>
+            Rules go by how names are written, so they also hold for folders and
+            drives you have not brought in yet. A rule for files takes them
+            however deep they are, before anything below is asked.
+          </InfoTip>
+        </div>
       </div>
       <Rows>
         {rows.map(
           (row, at) =>
-            row.how === 'pattern' && (
+            row.how === 'pattern' &&
+            row.file && (
+              <FileRuleRow
+                key={at}
+                row={row}
+                group={group}
+                tally={tally(row)}
+                says={says(choiceOf(row), tally(row))}
+                options={options([filesOf(row, types)])}
+                onRow={(next) => put(next, at)}
+                onRemove={() => drop(at)}
+                onMake={(value, then) =>
+                  make([filesOf(row, types)], value, then)
+                }
+                onShow={() => onShow(`row:${at}:${group.key}`)}
+              />
+            ),
+        )}
+        {group.taken > 0 && (
+          <p className="px-3 py-2 text-sm text-fg-muted">
+            {counted(group.taken, 'folder')} need nothing more: rules take all
+            their files.
+          </p>
+        )}
+        {rows.map(
+          (row, at) =>
+            row.how === 'pattern' &&
+            !row.file && (
               <PatternRow
                 key={at}
                 row={row}
@@ -164,30 +263,23 @@ export function GroupRows({
                 says={says(choiceOf(row), tally(row))}
                 options={options(folders)}
                 onRow={(next) => put(next, at)}
-                onRemove={() =>
-                  onPlan({
-                    ...plan,
-                    tree: {
-                      ...tree,
-                      [group.key]: rows.filter((_, i) => i !== at),
-                    },
-                  })
-                }
+                onRemove={() => drop(at)}
                 onMake={(value, then) => make(folders, value, then)}
               />
             ),
         )}
-        {together && (
+        {folders.length > 1 && (
           <Row
-            name={`All ${(folders.length + group.more).toLocaleString()} folders`}
+            name={
+              folders.some((i) => rowFor(tree, group.key, asName(i)))
+                ? 'Every other folder'
+                : `Every folder (${(folders.length + group.more).toLocaleString()})`
+            }
             title={folders
               .slice(0, 20)
               .map((i) => i.name)
               .join(', ')}
-            about={`${folders
-              .slice(0, 2)
-              .map((i) => i.name)
-              .join(', ')}…`}
+            about="and any met later"
             says={says(choiceOf(rest), rest && tally(rest))}
             below={links(
               choiceOf(rest),
@@ -195,9 +287,9 @@ export function GroupRows({
             )}
           >
             <What
-              label="What all the folders are"
+              label="What every other folder is"
               choice={choiceOf(rest)}
-              different={!rest && folders.some(saying)}
+              none={folders.every(saying) ? 'Ask about each' : undefined}
               options={options(folders)}
               kinds={!group.named.length}
               onMake={(value) =>
@@ -207,6 +299,59 @@ export function GroupRows({
             />
           </Row>
         )}
+        {folders.length > 1 && (
+          <div className="flex min-h-10 flex-wrap items-center gap-2 px-3 py-1 text-sm">
+            {chosen.length ? (
+              <>
+                <span className="font-medium">
+                  {chosen.length.toLocaleString()} chosen
+                </span>
+                <div className="w-64">
+                  <What
+                    label="What the chosen folders are"
+                    choice={undefined}
+                    none="Set them to…"
+                    options={options(chosen)}
+                    kinds={false}
+                    onChoice={sayChosen}
+                    onMake={(value) => make(chosen, value, sayChosen)}
+                  />
+                </div>
+                <Button size="sm" onClick={ruleOfChosen}>
+                  Make a rule of them
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setTicked([])}>
+                  Clear
+                </Button>
+              </>
+            ) : (
+              <>
+                {!together && listed.length > 1 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      setTicked(
+                        listed.filter((i) => !i.file).map((i) => i.name),
+                      )
+                    }
+                  >
+                    Tick all
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setApart(hidden)}
+                >
+                  {hidden
+                    ? `Show all ${folders.length.toLocaleString()} names`
+                    : 'Hide the names'}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
         {listed.map((i) => {
           const row = saying(i)
           const choice = choiceOf(row)
@@ -215,6 +360,22 @@ export function GroupRows({
           return (
             <Row
               key={`${i.file} ${i.name}`}
+              tick={
+                !i.file &&
+                folders.length > 1 && (
+                  <Checkbox
+                    aria-label={`Choose ${i.name}`}
+                    checked={ticked.includes(i.name)}
+                    onChange={() =>
+                      setTicked(
+                        ticked.includes(i.name)
+                          ? ticked.filter((n) => n !== i.name)
+                          : [...ticked, i.name],
+                      )
+                    }
+                  />
+                )
+              }
               name={i.file ? `${i.name || 'Other'} files` : i.name}
               about={counted(i.files, 'file')}
               says={says(choice, i)}
@@ -236,8 +397,8 @@ export function GroupRows({
         })}
         {!together && group.more > 0 && (
           <p className="px-3 py-2 text-sm text-fg-muted">
-            And {group.more.toLocaleString()} more: set them all together, or
-            match them by a pattern.
+            And {group.more.toLocaleString()} more: say what every other folder
+            is, or make a rule.
           </p>
         )}
       </Rows>

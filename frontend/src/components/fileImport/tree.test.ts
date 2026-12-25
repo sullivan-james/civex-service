@@ -64,6 +64,8 @@ const group = (more: Partial<FolderGroup> = {}): FolderGroup => ({
   named: [],
   items: [],
   more: 0,
+  taken: 0,
+  types: [],
   rows: [],
   read: [],
   ...more,

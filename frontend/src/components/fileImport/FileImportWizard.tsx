@@ -4,11 +4,16 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   fileImportsApi,
   type ImportCheck,
+  type Preview,
   type SavedImport,
   type ScanSummary,
 } from '../../api/fileImports'
 import { useCollections } from '../../hooks/useCollections'
-import { useImportJob, useSavedImports } from '../../hooks/useFileImports'
+import {
+  useImportJob,
+  usePreviewState,
+  useSavedImports,
+} from '../../hooks/useFileImports'
 import { useSchemas } from '../../hooks/useSchemas'
 import { errorMessage } from '../../lib/errors'
 import { formatSize } from '../../utils/storage'
@@ -52,6 +57,7 @@ export function FileImportWizard({
   const [savedKey, setSavedKey] = useState<string | null>(null)
   const [scanJob, setScanJob] = useState<string | null>(null)
   const [checkJob, setCheckJob] = useState<string | null>(null)
+  const [previewJob, setPreviewJob] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<{
     bytes: number
@@ -67,6 +73,9 @@ export function FileImportWizard({
   const check =
     checkQ.data?.status === 'done' ? (checkQ.data.result ?? null) : null
   const checking = checkQ.data?.status === 'running'
+  const previewQ = useImportJob<Preview>(previewJob)
+  const preview = previewQ.data?.result?.id ?? null
+  const stateQ = usePreviewState(phase === 'check' ? preview : null)
   const folder = plan.last_folder ?? ''
   // One saved before folders were said this way runs by its own rules.
   const byRules = !!plan.kind && !Object.keys(plan.tree ?? {}).length
@@ -92,9 +101,22 @@ export function FileImportWizard({
     })
   }
 
+  /** The plan with what was changed in the preview so far. */
+  async function withChanges(of: Plan): Promise<Plan> {
+    if (!preview) return of
+    try {
+      const { edits, skip } = await fileImportsApi.previewState(preview)
+      return { ...of, edits, skip }
+    } catch {
+      return of // The preview is gone: what was read of it before stands.
+    }
+  }
+
   async function startScan(folder: string) {
     setError(null)
-    setPlan((p) => ({ ...p, last_folder: folder }))
+    setPreviewJob(null)
+    // What was changed in a preview is of the folder it was of.
+    setPlan((p) => ({ ...p, last_folder: folder, edits: {}, skip: [] }))
     try {
       setScanJob((await fileImportsApi.scan(folder)).id)
     } catch (e) {
@@ -123,12 +145,17 @@ export function FileImportWizard({
     setError(null)
     setPhase('check')
     const named = {
-      ...next,
+      ...(await withChanges(next)),
       name: next.name || folder.split(/[\\/]/).pop()!,
     }
     setPlan(named)
     try {
-      setCheckJob((await fileImportsApi.check(named, folder)).id)
+      const [checking, previewing] = await Promise.all([
+        fileImportsApi.check(named, folder),
+        fileImportsApi.preview(named, folder),
+      ])
+      setCheckJob(checking.id)
+      setPreviewJob(previewing.id)
     } catch (e) {
       setError(errorMessage(e))
     }
@@ -138,12 +165,13 @@ export function FileImportWizard({
     setStarting(true)
     setError(null)
     try {
+      const spec = await withChanges(plan)
       const key = savedKey
-        ? (await fileImportsApi.updateSaved(savedKey, plan)).key
-        : (await fileImportsApi.createSaved(plan)).key
+        ? (await fileImportsApi.updateSaved(savedKey, spec)).key
+        : (await fileImportsApi.createSaved(spec)).key
       setSavedKey(key)
       const job = await fileImportsApi.start({
-        spec: plan,
+        spec,
         folder,
         confirm_bytes: confirmBytes ?? null,
         limit: limit ?? null,
@@ -168,7 +196,7 @@ export function FileImportWizard({
 
   const active = phase === 'folder' ? 0 : phase === 'holds' ? 1 : 2
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className={`space-y-6 ${phase === 'folder' ? 'max-w-5xl' : ''}`}>
       <Stepper steps={STEPS} activeIndex={active} />
       {phase === 'folder' && (
         <FolderStep
@@ -196,6 +224,7 @@ export function FileImportWizard({
       {phase === 'holds' && scanJob && (
         <HoldsStep
           scan={scanJob}
+          types={(scan?.extensions ?? []).map((e) => e.name)}
           plan={plan}
           onPlan={setPlan}
           collections={names}
@@ -213,9 +242,14 @@ export function FileImportWizard({
           schemas={schemas}
           check={check}
           checking={checking}
+          preview={previewQ.data}
+          state={stateQ.data}
           error={error ?? jobError}
           starting={starting}
-          onBack={() => setPhase(byRules ? 'folder' : 'holds')}
+          onBack={() => {
+            void withChanges(plan).then(setPlan)
+            setPhase(byRules ? 'folder' : 'holds')
+          }}
           onTry={() => askFirst(TRY_FILES)}
           onStart={() => askFirst()}
         />

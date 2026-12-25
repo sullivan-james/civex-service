@@ -15,14 +15,16 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from civex.context import AppContext, context_factory
-from civex.domain import file_import as fi
+from civex.domain import file_import as fi, folder_tree
 from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.domain.folder_tree import Folder
 from civex.pid_lock import held
+from civex.services import import_preview
 from civex.services.file_import_jobs import (
     BUSY,
     CHECK,
     DECIDE,
+    PREVIEW,
     RUN,
     SCAN,
     WRITES,
@@ -44,15 +46,22 @@ class RuleModel(BaseModel):
         "string", description="string, integer, float, date or datetime."
     )
     patterns: list[str] = Field(
+        default_factory=list,
         description="Regular expressions over the file's path relative to the "
         "folder (parts joined by /), tried in order; the first capture group "
-        "is the value (a date's named groups year, month, day...)."
+        "is the value (a date's named groups year, month, day...).",
     )
     label: str | None = Field(None, description="The field's label when it is made.")
     create: bool = Field(False, description="Make the field when it isn't there.")
     where: str = Field(
         "", description="Where in the path the value is, said to a person."
     )
+    shape: str = Field(
+        "",
+        description="In `names`: the person's own pattern for the file's name "
+        "(`sel_{1}_*`); `patterns` is made from it.",
+    )
+    part: int = Field(0, description="Which part of `shape` it reads, from 0.")
 
 
 class SortModel(BaseModel):
@@ -94,7 +103,16 @@ class RowModel(BaseModel):
         description="The name; or a pattern (`*` anything, `{1}` a part to read, "
         "a regular expression between slashes); or a type of file (`.tif`).",
     )
-    file: bool = Field(False, description="For loose files of the type `match`.")
+    file: bool = Field(
+        False,
+        description="For loose files of the type `match`; with a pattern, for "
+        "every file so called, however deep.",
+    )
+    inside: str = Field(
+        "",
+        description="With a pattern for files: only those under a folder so "
+        "called (a pattern).",
+    )
     parts: list[ChoiceModel | None] = Field(
         default_factory=list, description="What the name is, or each part of it."
     )
@@ -169,6 +187,16 @@ class SpecModel(BaseModel):
         "{} for none. One not here is the record called exactly that.",
     )
 
+    edits: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description="What the person changed in its preview, by record (as the "
+        "preview's answer names them). Not saved with the import.",
+    )
+    skip: list[str] = Field(
+        default_factory=list,
+        description="Files left out: their records were deleted in the preview.",
+    )
+
     def spec(self) -> fi.FileImportSpec:
         return fi.FileImportSpec.from_dict(self.model_dump())
 
@@ -202,6 +230,52 @@ class PartModel(BaseModel):
     )
 
 
+class ViewRequest(LookRequest):
+    opened: list[str] = Field(
+        default_factory=list, description="The folders looked into, by path."
+    )
+    show: str = Field(
+        "",
+        description="Only files that go there (`kind.field`, `skip` or `open`), or "
+        "that one row of the tree places (`row:<its place>:<group>`).",
+    )
+
+
+class ViewModel(BaseModel):
+    lines: list[dict[str, Any]] = Field(
+        description="Folders and files in order: `path`, `folder`, `files`, `is_` "
+        "(the field a folder's name is), `goes` (where -> files), `open`, `more`."
+    )
+    files: int = Field(description="Files there are, of those asked for.")
+    goes: dict[str, int] = Field(
+        description="How many files go where, asked for or not."
+    )
+
+
+class PreviewModel(BaseModel):
+    id: str
+    url: str = Field(description="The page of the collection as it would be.")
+    files: int = Field(description="Files it brought in.")
+    limited: bool = Field(description="The folder has more: these are the first.")
+    left: dict[str, int] = Field(description="Files left out, by why.")
+
+
+class PreviewStateModel(BaseModel):
+    new: dict[str, int] = Field(description="Records made, by kind.")
+    there: dict[str, int] = Field(description="Records there already, given more.")
+    missing: list[dict[str, Any]] = Field(
+        description="Required fields new records lack: `kind`, `field`, `records`."
+    )
+    edits: dict[str, dict[str, Any]] = Field(
+        description="What was changed in it, to send as the import's `edits`."
+    )
+    skip: list[str] = Field(description="The import's `skip`.")
+    kept: int = Field(
+        description="Records deleted in it that were there before: the import "
+        "leaves them."
+    )
+
+
 class LookModel(BaseModel):
     found: dict[str, Any] = Field(
         description="`groups` (each with its `items`: the names in it, what "
@@ -211,6 +285,10 @@ class LookModel(BaseModel):
     )
     names: dict[str, list[PartModel]] = Field(
         description="What varies in the names of the files that are records, by kind."
+    )
+    read: dict[str, dict[str, dict[str, Any]]] = Field(
+        description="By kind and field, what is read from the names of sample "
+        "files: `examples`, and how many it `reads` `of` them."
     )
     links: dict[str, dict[str, dict[str, Any] | None]] = Field(
         description="By reference field, each name read and the record it is; "
@@ -259,7 +337,7 @@ class DecideRequest(BaseModel):
 class JobModel(BaseModel):
     id: str
     kind: str = Field(
-        description="scan, check, run or decide; check_drive, pick_drive, "
+        description="scan, check, preview, run or decide; check_drive, pick_drive, "
         "accept_changes or untrack (a tracked drive)."
     )
     run_id: str | None = None
@@ -282,6 +360,8 @@ class FileRowModel(BaseModel):
 def _plain(value: Any) -> Any:
     if isinstance(value, ScanSummary):  # its folders are for `look`
         value = replace(value, tree=Folder())
+    if isinstance(value, BaseModel):
+        return value.model_dump()
     if is_dataclass(value) and not isinstance(value, type):
         return asdict(value)
     return value
@@ -383,11 +463,74 @@ def scan(body: FolderRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
 def look(body: LookRequest, ctx: AppContext = Depends(get_ctx)) -> LookModel:
     """What the folders said so far make of a scanned folder: the names in
     each group, what they come to, and what is still to be said. Changes nothing."""
-    job = jobs.get(body.scan, _project(ctx))
+    scan = _scan(ctx, body.scan)
+    got = ctx.file_import_svc.look(scan, body.spec.spec())
+    return LookModel(**asdict(got), whole=scan.whole)
+
+
+def _scan(ctx: AppContext, job_id: str) -> ScanSummary:
+    job = jobs.get(job_id, _project(ctx))
     if job is None or not isinstance(job.result, ScanSummary):
         raise NotFoundError("That scan isn't here any more. Choose the folder again.")
-    got = ctx.file_import_svc.look(job.result, body.spec.spec())
-    return LookModel(**asdict(got), whole=job.result.whole)
+    return job.result
+
+
+@router.post("/view", response_model=ViewModel)
+def view(body: ViewRequest, ctx: AppContext = Depends(get_ctx)) -> ViewModel:
+    """The scanned folder itself, to look through: where each file goes, by
+    what was said so far. Changes nothing."""
+    ctx.file_import_svc.offered()
+    scan, spec = _scan(ctx, body.scan), body.spec.spec()
+    got = folder_tree.view(
+        scan.tree.only(spec.extensions, spec.folders),
+        spec.tree,
+        body.opened,
+        body.show,
+    )
+    return ViewModel(
+        lines=[asdict(x) for x in got["lines"]], files=got["files"], goes=got["goes"]
+    )
+
+
+@router.post("/preview", response_model=JobModel, status_code=202)
+def start_preview(body: CheckRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+    """Make the collection as the import would leave it, in a copy, in the
+    background: the job's result is a `PreviewModel`. It takes the place of the
+    project's last preview. Nothing in the project changes and no file is copied."""
+    ctx.file_import_svc.check_folder(body.folder)
+    spec, folder = body.spec.spec(), body.folder
+    for job in jobs.running(_project(ctx)):
+        if job.kind == PREVIEW:
+            jobs.stop(job.id, job.project)
+
+    def build(c: AppContext, stop: Any, progress: Any) -> PreviewModel:
+        got = import_preview.build(c, spec, folder, stop, progress)
+        return PreviewModel(
+            id=got.id,
+            url=f"/previews/{got.id}/collections/{got.collection_id}",
+            files=got.run.done_files,
+            limited=got.run.done_files >= import_preview.FILES,
+            left=got.left,
+        )
+
+    return _start(ctx, PREVIEW, build)
+
+
+@router.get("/preview/{preview_id}", response_model=PreviewStateModel)
+def preview_state(
+    preview_id: str, ctx: AppContext = Depends(get_ctx)
+) -> PreviewStateModel:
+    """What a preview holds now: its records, what they still need, and what
+    was changed in it."""
+    found = import_preview.get(preview_id, _project(ctx))
+    return PreviewStateModel(**asdict(import_preview.state(found)))
+
+
+@router.delete("/preview", status_code=204)
+def drop_preview(ctx: AppContext = Depends(get_ctx)) -> None:
+    """Forget the project's preview."""
+    ctx.file_import_svc.offered()
+    import_preview.drop(_project(ctx))
 
 
 @router.post("/check", response_model=JobModel, status_code=202)

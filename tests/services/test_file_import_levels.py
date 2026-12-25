@@ -144,11 +144,13 @@ def test_again_makes_nothing(ctx, sea):
 def test_a_check_lists_the_records_above_and_what_new_ones_need(ctx, sea):
     bare = replace(_spec(), given={})
     check = ctx.file_import_svc.check(bare, str(sea))
-    enc, rec = check.levels
+    enc, rec, sel = check.levels
     assert (enc.kind, enc.new, enc.there, enc.needs) == ("encounter", 2, 0, ["place"])
     assert [r.name for r in enc.records] == ["s125", "s167"]
     assert (rec.new, rec.needs) == (3, [])
     assert {r.inside for r in rec.records} == {r.key for r in enc.records}
+    # Those the files' own names say are records like any other.
+    assert (sel.kind, sel.new, sel.there) == ("selection", 4, 0)
     svc = ctx.file_import_svc
     assert svc.still_needs(bare, enc) == ["place"]
     assert svc.still_needs(_spec(), enc) == []

@@ -44,6 +44,26 @@ export const useFolderLook = (scan: string, spec: FileImportSpec) =>
     { ...KEEP, retry: false },
   )
 
+/** The scanned folder to look through, and where its files go. */
+export const useFolderView = (
+  scan: string,
+  about: { spec: FileImportSpec; opened: string[]; show: string },
+) =>
+  useAsked(
+    ['file-imports', 'view', scan],
+    about,
+    ({ spec, opened, show }) => fileImportsApi.view(scan, spec, opened, show),
+    { ...KEEP, retry: false },
+  )
+
+/** What a preview holds, asked again while it is on the page: it is changed
+ * on a page of its own inside this one. */
+export const usePreviewState = (id: string | null) =>
+  useAsked(['file-imports', 'preview'], id, fileImportsApi.previewState, {
+    ...KEEP,
+    refetchInterval: 2000,
+  })
+
 export function useImportRun(id: string) {
   return useQuery({
     queryKey: ['file-imports', 'run', id],

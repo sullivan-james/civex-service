@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
@@ -69,6 +69,8 @@ function answer(spec: FileImportSpec, names: string[]): Look {
           named: [],
           items,
           more: 0,
+          taken: 0,
+          types: ['.jpg'],
           rows: rows.map((_, at) => ({
             folders: items.filter((i) => i.row === at).length,
             files: 0,
@@ -86,6 +88,7 @@ function answer(spec: FileImportSpec, names: string[]): Look {
       counts: {},
     },
     names: {},
+    read: {},
     links: refs.length
       ? {
           'site.species': Object.fromEntries(
@@ -100,12 +103,14 @@ function answer(spec: FileImportSpec, names: string[]): Look {
 }
 
 let last: Plan
+let view: MockInstance<typeof fileImportsApi.view>
 function Host({ onPlan }: { onPlan: (p: Plan) => void }) {
   const [plan, setPlan] = useState<Plan>({ ...EMPTY, collection: 'wild' })
   return (
     <Providers>
       <HoldsStep
         scan="s1"
+        types={['.jpg', '.csv']}
         plan={plan}
         onPlan={(p) => {
           setPlan(p)
@@ -125,6 +130,11 @@ const show = (names: string[]) => {
   vi.spyOn(fileImportsApi, 'look').mockImplementation(async (_, spec) =>
     answer(spec, names),
   )
+  view = vi.spyOn(fileImportsApi, 'view').mockResolvedValue({
+    lines: [],
+    files: 0,
+    goes: { open: 12 },
+  })
   render(<Host onPlan={(p) => (last = p)} />)
 }
 beforeEach(() => vi.restoreAllMocks())
@@ -132,12 +142,12 @@ beforeEach(() => vi.restoreAllMocks())
 it('asks about many folders together, then says what they make', async () => {
   const user = userEvent.setup()
   show(['a', 'b', 'c', 'd', 'e', 'f'])
-  const menu = await screen.findByLabelText('What all the folders are')
+  const menu = await screen.findByLabelText('What every other folder is')
   expect(screen.queryByLabelText('What a is')).toBeNull()
   expect(screen.getByText('12 files still to place')).toBeVisible()
   await user.selectOptions(menu, 'Site, by Name')
   expect(await screen.findByText('6 sites')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Set one by one' }))
+  await user.click(screen.getByRole('button', { name: 'Show all 6 names' }))
   await user.selectOptions(screen.getByLabelText('What a is'), 'Skip')
   await waitFor(() =>
     expect(last.tree?.[''].map((r) => [r.how, r.parts[0]?.goes])).toEqual([
@@ -164,7 +174,7 @@ it('matches names by a pattern, each part its own meaning', async () => {
   const user = userEvent.setup()
   show(['s1_x', 's2_y'])
   await user.click(
-    await screen.findByRole('button', { name: 'Match by pattern' }),
+    await screen.findByRole('button', { name: 'Rule for folders' }),
   )
   await user.type(await screen.findByLabelText('Pattern'), '{{1}_{{2}')
   await user.selectOptions(
@@ -176,4 +186,48 @@ it('matches names by a pattern, each part its own meaning', async () => {
   expect(last.tree?.['']).toMatchObject([
     { how: 'pattern', match: '{1}_{2}', parts: [{ field: 'name' }, null] },
   ])
+})
+
+it('sets many ticked folders at once, or makes one rule of them', async () => {
+  const user = userEvent.setup()
+  show(['all wav clips', 'only Wav clips', 'maps'])
+  await user.click(await screen.findByLabelText('Choose all wav clips'))
+  await user.click(screen.getByLabelText('Choose only Wav clips'))
+  await user.selectOptions(
+    screen.getByLabelText('What the chosen folders are'),
+    'Skip',
+  )
+  expect(last.tree?.[''].map((r) => [r.match, r.parts[0]?.goes])).toEqual([
+    ['all wav clips', 'skip'],
+    ['only Wav clips', 'skip'],
+  ])
+  await user.click(screen.getByLabelText('Choose all wav clips'))
+  await user.click(screen.getByLabelText('Choose only Wav clips'))
+  await user.click(screen.getByRole('button', { name: 'Make a rule of them' }))
+  expect(last.tree?.['']).toMatchObject([
+    { how: 'pattern', match: '* wav clips', file: false },
+  ])
+})
+
+it('takes files by how they are called, and shows them in the folder', async () => {
+  const user = userEvent.setup()
+  show(['a', 'b'])
+  await user.click(
+    await screen.findByRole('button', { name: 'Rule for files' }),
+  )
+  await user.click(await screen.findByRole('button', { name: '*.jpg' }))
+  await user.selectOptions(
+    await screen.findByLabelText('What the files called *.jpg are'),
+    'Site, in Photos',
+  )
+  expect(last.tree?.['']).toMatchObject([
+    {
+      how: 'pattern',
+      file: true,
+      match: '*.jpg',
+      parts: [{ field: 'photos' }],
+    },
+  ])
+  await user.click(screen.getByRole('button', { name: '0 files' }))
+  await waitFor(() => expect(view.mock.lastCall?.[3]).toBe('row:0:'))
 })

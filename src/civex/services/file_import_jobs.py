@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 KEEP = 20
 
 SCAN, CHECK, RUN, DECIDE = "scan", "check", "run", "decide"
+PREVIEW = "preview"  # only one a project: another stops it
 # A tracked drive looked over, picked by hand, or a folder stopped being
 # tracked (`tracked_drives` router): each writes what Civex knows of the drive.
 CHECK_DRIVE, PICK_DRIVE, UNTRACK = "check_drive", "pick_drive", "untrack"

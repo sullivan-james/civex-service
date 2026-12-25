@@ -195,3 +195,133 @@ def test_files_of_a_type_the_field_does_not_take_stay_out():
     got = ft.look(folder(["clips/a.wav", "clips/c.csv"]), ft.tree_from(tree))
     assert (got.placed, got.open, got.groups[0].rows[0].other) == (1, 1, 1)
     assert [bool(read(tree, p)) for p in paths] == [True, True, False]
+
+
+# -- file rules: any depth, whatever the folders between are called -----------
+
+CLIP = file("selection", "clip", only=(".wav",))
+CONTOUR = file("selection", "contour")
+
+
+def rule(match: str, choice: dict, inside: str = "") -> dict:
+    return {**pattern(match, choice), "file": True, "inside": inside}
+
+
+DEEP = [
+    "s1/a wav clips/sel_1.wav",
+    "s1/b/Wav Clips/deeper/sel_2.WAV.wav",
+    "s1/b/other/sel_3.wav",
+    "s1/b/csv/sel_1.csv",
+    "s1/b/csv/readme.txt",
+    "s2/loose.csv",
+]
+RULED = {
+    "": [rest(ENC)],
+    "encounter.name": [
+        rule("*.wav", CLIP, "*wav clips"),
+        rule("*.csv", CONTOUR),
+        name("b", FOLDER),
+        rest(SKIP),
+    ],
+}
+
+
+def _agrees(tree: dict, paths: list[str]) -> dict[str, str]:
+    """Where each file goes, as the folder's view and the rules a run uses
+    both say; and as many as a look counts."""
+    got = ft.tree_from(tree)
+    every = [p.rsplit("/", n)[0] for p in paths for n in range(1, p.count("/") + 1)]
+    lines = ft.view(folder(paths), got, every)["lines"]
+    goes = {x.path: next(iter(x.goes)) for x in lines if not x.folder}
+    for path in paths:
+        by_rule = read(tree, path)
+        assert (by_rule["->"] if by_rule else None) == (
+            goes[path] if "." in goes[path] else None
+        ), path
+    look = ft.look(folder(paths), got)
+    values = list(goes.values())
+    assert look.placed == sum("." in g for g in values)
+    assert (look.skipped, look.open) == (values.count("skip"), values.count("open"))
+    return goes
+
+
+def test_a_file_rule_takes_files_however_deep():
+    assert _agrees(RULED, DEEP) == {
+        DEEP[0]: "selection.clip",
+        DEEP[1]: "selection.clip",
+        DEEP[2]: "open",
+        DEEP[3]: "selection.contour",
+        DEEP[4]: "open",
+        DEEP[5]: "selection.contour",
+    }
+
+
+def test_file_rules_come_in_order_and_before_the_folders_inside():
+    tree = {
+        "": [rule("sel_1.*", SKIP), rule("*.wav", CLIP), rest(ENC)],
+        "encounter.name": [rest(AUDIO)],
+    }
+    assert set(_agrees(tree, DEEP).values()) == {
+        "skip",
+        "selection.clip",
+        "recording.audio",
+        "open",  # a loose file: only the folders are said
+    }
+
+
+def test_a_type_the_field_does_not_take_is_still_to_place():
+    tree = {"": [rule("sel_*", CLIP), rest(SKIP)]}
+    got = _agrees(tree, DEEP)
+    assert (got[DEEP[0]], got[DEEP[3]], got[DEEP[4]]) == (
+        "selection.clip",
+        "open",
+        "skip",
+    )
+
+
+def test_folders_the_rules_empty_need_nothing_said():
+    look = ft.look(folder(DEEP), ft.tree_from(RULED))
+    group = next(g for g in look.groups if g.key == "encounter.name")
+    assert [i.name for i in group.items] == ["b"]
+    assert (group.taken, [t.files for t in group.rows][:2]) == (1, [2, 2])
+
+
+def test_a_view_shows_only_what_is_asked():
+    tree = ft.tree_from(RULED)
+    got = ft.view(folder(DEEP), tree, show="open")
+    assert [x.path for x in got["lines"] if not x.folder] == [DEEP[2], DEEP[4]]
+    assert got["files"] == 2
+    by_row = ft.view(folder(DEEP), tree, show="row:0:encounter.name")
+    assert by_row["files"] == 2
+    assert by_row["goes"] == {"selection.clip": 2, "selection.contour": 2, "open": 2}
+    closed = ft.view(folder(DEEP), tree)["lines"]
+    assert [(x.path, x.is_, x.files) for x in closed] == [
+        ("s1", "encounter.name", 5),
+        ("s2", "encounter.name", 1),
+    ]
+
+
+def test_files_whose_names_were_not_kept_are_still_counted():
+    big = ft.Folder()
+    for p in DEEP:
+        big.add(p, "." + p.rsplit(".", 1)[1], named=False)
+    look = ft.look(big, ft.tree_from({"": [rest(SKIP)]}))
+    assert look.skipped == 6
+    assert ft.view(big, ft.tree_from({"": [rest(SKIP)]}))["goes"] == {"skip": 6}
+
+
+@pytest.mark.parametrize(
+    ("shape", "part", "dtype", "want"),
+    [
+        ("sel_{1}_*", 0, "integer", 7),
+        ("sel_{1}_*", 0, "string", "07"),
+        ("sel_{1}_{2}.wav", 1, "string", "H020814"),
+        (r"/sel_(\d+)_([A-Z]).*/", 1, "string", "H"),
+        ("clip_{1}*", 0, "integer", None),
+    ],
+)
+def test_a_pattern_of_ones_own_reads_a_files_name(shape, part, dtype, want):
+    regex = ft.name_pattern(shape, part, dtype)
+    rules = [path_fields.FieldRule("f", dtype, (regex,))]
+    got = path_fields.apply("s1/sel_99_x/sel_07_H020814.wav", rules)
+    assert got.values.get("f") == want

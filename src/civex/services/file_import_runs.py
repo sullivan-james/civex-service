@@ -113,6 +113,8 @@ class RunInfo:
     tracked_volume: str | None = None
     tracked_folder: str | None = None
     read_limit: int | None = None
+    # Changes made in the preview that could not be made, and why.
+    not_set: list[str] = field(default_factory=list)
 
 
 # What `new_id` makes: nothing else names a run folder.

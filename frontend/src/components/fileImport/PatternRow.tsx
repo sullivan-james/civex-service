@@ -45,7 +45,7 @@ export function PatternRow({
           size="sm"
           className="w-full min-w-0 font-mono"
           aria-label="Pattern"
-          placeholder="wav*   or   {1}_{2}   or   /s(\d+)/"
+          placeholder="Folders called: wav*   or   {1}_{2}   or   /s(\d+)/"
           value={row.match}
           invalid={parts === null}
           onValue={(match) =>

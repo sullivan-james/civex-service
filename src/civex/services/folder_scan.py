@@ -52,6 +52,8 @@ SAMPLES = 300
 PER_FOLDER = 3
 #: Folders kept by name; past it, those not met yet are only counted.
 MAX_FOLDERS = 200_000
+#: Files whose names are kept, for rules that go by them; the rest are counted.
+MAX_NAMES = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -240,7 +242,7 @@ def summarise(
             t.files += 1
             t.bytes += f.size
         if summary.whole:
-            kept += summary.tree.add(f.path, ext)
+            kept += summary.tree.add(f.path, ext, summary.files <= MAX_NAMES)
             summary.whole = kept < MAX_FOLDERS
         # A sample spread over the tree: the first few files of each folder
         # are candidates, kept by reservoir sampling.

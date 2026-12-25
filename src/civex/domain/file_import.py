@@ -36,6 +36,10 @@ already with the file field empty has it filled (`FILL`).
 (`folder_tree`); the sorts are then made from it and `names` (what the files'
 own names give, by kind), never kept on their own. `links` says which record a
 name read for a reference field stands for.
+
+**From its preview.** `edits` and `skip` are what the person changed in the
+collection the import would make (`services/import_preview`): values by record,
+and files left out. They are of one folder, so never saved with the import.
 """
 
 from __future__ import annotations
@@ -70,6 +74,22 @@ FILL = "fill"
 
 #: The key in `given` for every record of a kind.
 ALL = ""
+
+# What `edits` call a record: see `services/file_import_edits`.
+THERE = "there:"
+
+
+def file_name(path: str) -> str:
+    return f"file:{path}"
+
+
+def above_name(kind: str, key: str) -> str:
+    return f"above:{kind}:{key}"
+
+
+def link_name(field: str, name: str) -> str:
+    return f"link:{field}:{name}"
+
 
 #: What each duplicate case may do, the default first.
 CHOICES: dict[str, tuple[str, ...]] = {
@@ -147,6 +167,8 @@ class FileImportSpec(Plain):
     names: dict[str, list[FieldRule]] = field(default_factory=dict)
     # "kind.field" -> the name read -> {"id": ...}, {"new": true} or {} (none).
     links: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    edits: dict[str, dict[str, Any]] = field(default_factory=dict)
+    skip: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         def rows(by: Mapping[str, Iterable[Plain]]) -> dict[str, Any]:
@@ -171,7 +193,19 @@ class FileImportSpec(Plain):
         return out
 
     def given_for(self, kind: str, key: str = ALL) -> dict[str, Any]:
-        return (self.given.get(kind) or {}).get(key) or {}
+        out = (self.given.get(kind) or {}).get(key) or {}
+        if key != ALL and (more := self.edited(above_name(kind, key))):
+            return {**out, "values": {**(out.get("values") or {}), **more}}
+        return out
+
+    def edited(self, name: str) -> dict[str, Any]:
+        """What the person set of a record in the preview, but for other
+        records the import makes: those are set once they are there."""
+        return {
+            f: v
+            for f, v in (self.edits.get(name) or {}).items()
+            if v is not None and '"made"' not in json.dumps(v, default=str)
+        }
 
     def choice(self, case: str) -> str:
         return self.duplicates.get(case) or DEFAULTS[case]
@@ -197,12 +231,26 @@ class FileImportSpec(Plain):
             given=dict(raw.get("given") or {}),
             tree=folder_tree.tree_from(raw.get("tree") or {}),
             names={
-                k: [FieldRule.from_dict(r) for r in rules]
+                k: [_own_pattern(FieldRule.from_dict(r)) for r in rules]
                 for k, rules in (raw.get("names") or {}).items()
             },
             links=dict(raw.get("links") or {}),
+            edits=dict(raw.get("edits") or {}),
+            skip=[str(p) for p in raw.get("skip") or []],
         )
         return _from_tree(spec) if spec.tree else spec
+
+
+def _own_pattern(rule: FieldRule) -> FieldRule:
+    """A rule read by the person's own pattern, with what that comes to."""
+    if not rule.shape:
+        return rule
+    try:
+        made = folder_tree.name_pattern(rule.shape, rule.part, rule.dtype)
+        re.compile(made)
+    except re.error:
+        made = rule.shape  # not a pattern: said by `problems`
+    return replace(rule, patterns=(made,))
 
 
 def _from_tree(spec: FileImportSpec) -> FileImportSpec:
