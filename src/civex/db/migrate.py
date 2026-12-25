@@ -41,7 +41,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from civex.config import DEFAULT_RECORDS_PARTITIONS, PartitionLayout
-from civex.db import partitioning
+from civex.db import partitioning, upgrade_backup
 from civex.db.partitioning import ensure_audit_partitions, ensure_audit_partitions_daily
 
 __all__ = [
@@ -193,7 +193,7 @@ def _sqlite_file_lock(
         yield
         return
     # Only an upgrade needs the lock; opening a current project leaves no file.
-    if not _pending(connection):
+    if not upgrade_backup.is_unfinished(connection) and not _pending(connection):
         yield
         return
     try:
@@ -489,6 +489,28 @@ def _refuse_newer_database(connection: Connection) -> None:
     raise too_new_error(where, unknown)
 
 
+_COPYING = "Making a copy of this project before upgrading it..."
+
+
+def _current_revision(connection: Connection) -> str | None:
+    from alembic.runtime.migration import MigrationContext
+
+    heads = MigrationContext.configure(connection).get_current_heads()
+    return "-".join(sorted(heads)) or None
+
+
+def _at_head(connection: Connection) -> bool:
+    try:
+        current = _current_revision(connection)
+    except Exception:  # noqa: BLE001 - too broken to ask is not at head
+        current = None
+    finally:
+        connection.rollback()
+    return current is not None and current == "-".join(
+        sorted(_script_directory().get_heads())
+    )
+
+
 def _migrate_connection(
     connection: Connection,
     layout: PartitionLayout | None = None,
@@ -497,6 +519,17 @@ def _migrate_connection(
     cfg = _alembic_config()
     cfg.attributes["connection"] = connection
     cfg.attributes["layout"] = layout
+
+    # An upgrade that stopped part way (a kill, a sleep, a power cut) left a
+    # SQLite file in between two shapes: put back the copy made before it and
+    # start again. A database that reached the newest revision did finish
+    # (only the marker was left), and may have been written to since: it is
+    # kept as it is.
+    if upgrade_backup.is_unfinished(connection):
+        if _at_head(connection):
+            upgrade_backup.finished(connection)
+        else:
+            upgrade_backup.put_back(connection)
 
     # Reflecting table names below implicitly opens a transaction on this
     # connection. Alembic then detects that active transaction and treats it
@@ -507,6 +540,10 @@ def _migrate_connection(
     else:
         _refuse_newer_database(connection)
         pending = _pending(connection)
+        if pending and tables:
+            if progress is not None and upgrade_backup.is_file_database(connection):
+                progress(0, 0, _COPYING)
+            upgrade_backup.take(connection, _current_revision(connection))
         if pending and progress is not None:
             total = len(pending)
             done = 0
@@ -519,8 +556,14 @@ def _migrate_connection(
                     progress(done + 1, total, pending[done][1])
 
             cfg.attributes["on_applied"] = on_applied
-        command.upgrade(cfg, "head")
+        try:
+            command.upgrade(cfg, "head")
+        except Exception:
+            connection.rollback()
+            upgrade_backup.put_back(connection)
+            raise
     connection.commit()
+    upgrade_backup.finished(connection)
 
     if connection.dialect.name == "sqlite":
         # Migrations run with PRAGMA foreign_keys=OFF while any table rebuild
