@@ -708,7 +708,7 @@ def bulk_delete_records(
 @router.post("/records/delete-preview", response_model=RecordDeletePreviewResponse)
 def preview_delete_records(
     body: RecordSelectionRequest,
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """What deleting these records would take (each with everything beneath
@@ -747,7 +747,7 @@ def summarise_records(
         description="Answer with the summary as a table file instead: csv, tsv, "
         "xlsx, json or jsonl. A last row holds the totals.",
     ),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Summarise the records a query lists (the same selectors as listing
     them): group them by field values, of their own kind or of a kind above
@@ -823,7 +823,9 @@ def records_with_issue(
 
 
 @router.post("/records/points", response_model=RecordPointsResponse)
-def record_points(body: RecordPointsRequest, ctx: AppContext = Depends(get_read_ctx)):
+def record_points(
+    body: RecordPointsRequest, ctx: AppContext = Depends(get_read_ctx, scope="function")
+):
     """Where the records a query lists are, for a map (the same selectors as
     listing them): each record with a value in the location field `field`,
     with its id, its name and the geometry. The field may be of a kind above

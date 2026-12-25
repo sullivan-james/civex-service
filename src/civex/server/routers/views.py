@@ -56,7 +56,9 @@ def create_view(
 
 @router.post("/preview", response_model=PreviewViewResponse)
 def preview_view(
-    schema_name: str, body: PreviewViewRequest, ctx: AppContext = Depends(get_read_ctx)
+    schema_name: str,
+    body: PreviewViewRequest,
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Rows + total count for a column/filter/sort selection without saving
     it as a view -- backs the view builder's live preview."""

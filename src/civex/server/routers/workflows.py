@@ -1365,7 +1365,9 @@ def get_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx)):
     status_code=204,
     dependencies=[requires_any(HOSTED_RUNS), reads_whole_project(), edits_workflows()],
 )
-def cancel_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx)):
+def cancel_trial(
+    trial_id: str, ctx: AppContext = Depends(get_read_ctx, scope="function")
+):
     """Stop a trial nobody is waiting for any more (the editor changed). A
     finished one is left as it is."""
     _trying(ctx).cancel_trial(trial_id)

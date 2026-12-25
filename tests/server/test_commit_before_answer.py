@@ -20,14 +20,18 @@ from sqlalchemy.exc import OperationalError
 
 from civex.context import AppContext
 from civex.server import routers
-from civex.server.deps import get_ctx
+from civex.server.deps import get_ctx, get_read_ctx
+
+# The dependencies that commit after their `yield`. `get_read_ctx` does too
+# when no replica answers, which is every local project.
+COMMITS = (get_ctx, get_read_ctx)
 
 WRITES = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 def _contexts(dependant: Dependant) -> Iterator[Dependant]:
     for inner in dependant.dependencies:
-        if inner.call is get_ctx:
+        if inner.call in COMMITS:
             yield inner
         yield from _contexts(inner)
 
@@ -56,7 +60,7 @@ def test_every_route_that_writes_commits_before_it_answers():
         }
     )
     assert late == [], (
-        'These routes take `Depends(get_ctx)` without `scope="function"`, so '
+        'These routes take `Depends(get_ctx)` or `Depends(get_read_ctx)` without `scope="function"`, so '
         "they answer before their work is committed"
     )
 
