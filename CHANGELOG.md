@@ -335,6 +335,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A big download that loses one range keeps the others.** A file comes down
+  in ranges, several at once; when one failed, every range that finished after
+  it was thrown away, so the next try could ask for the whole file again. A
+  range that arrived whole is now kept.
 - **A route that writes commits before it answers.** Creating a collection,
   applying a design, running an import, attaching a file and some 190 other
   routes answered first and committed after, so a commit that then failed (a

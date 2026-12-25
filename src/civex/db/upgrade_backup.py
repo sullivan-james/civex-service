@@ -28,6 +28,8 @@ from pathlib import Path
 
 from sqlalchemy.engine import Connection
 
+from civex.domain.exceptions import CivexError
+
 __all__ = [
     "BackupFailed",
     "KEEP",
@@ -45,8 +47,10 @@ _PREFIX = "before-upgrade-"
 _WAIT = 30.0
 
 
-class BackupFailed(RuntimeError):
-    """The copy could not be made, so the upgrade was not started."""
+class BackupFailed(CivexError):
+    """The copy could not be made, so the upgrade was not started. A
+    `CivexError`: the command line and the server say its words, not a
+    traceback."""
 
 
 def _database(connection: Connection) -> Path | None:
