@@ -365,7 +365,7 @@ def create_record(
     dataset_name: str,
     body: CreateRecordRequest,
     background_tasks: BackgroundTasks,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     dto = ctx.record_svc.add(
         dataset_name,
@@ -396,7 +396,9 @@ def list_deleted_records(
 
 
 @router.post("/records/labels", response_model=list[RecordLabelResponse])
-def record_labels(body: RecordLabelsRequest, ctx: AppContext = Depends(get_ctx)):
+def record_labels(
+    body: RecordLabelsRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Names for a batch of record ids, as they are now.
 
     Anywhere that kept only a record's id (a workflow run's records, a pinned
@@ -467,7 +469,7 @@ def get_record_sync(record_id: str, ctx: AppContext = Depends(get_read_ctx)):
 @router.post("/records/{record_id}/restore-above", response_model=list[RecordResponse])
 def restore_above(
     record_id: str,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Bring back what a live record sits under that is deleted: each deleted
@@ -531,7 +533,7 @@ def update_record(
     record_id: str,
     body: UpdateRecordRequest,
     background_tasks: BackgroundTasks,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     if body.base is not None and not body.merge:
         raise ValidationError("A base is only taken with merge")
@@ -548,7 +550,7 @@ def update_record(
 def delete_record(
     record_id: str,
     force: bool = Query(default=False),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Delete a record with everything beneath it. The record and its subtree
@@ -587,7 +589,7 @@ def restore_record(
         "restore them too, each by itself, so its deleted siblings stay "
         "deleted.",
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Restore a deleted record with what was deleted alongside it. Refused while
@@ -612,7 +614,7 @@ def restore_record(
 @router.post("/records/restore-selected", response_model=RestoreSelectedResponse)
 def restore_selected_records(
     body: RestoreSelectedRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Restore exactly these deleted records, not what was deleted alongside
@@ -655,7 +657,7 @@ def purge_plan(record_id: str, ctx: AppContext = Depends(get_ctx)):
 @router.delete("/records/{record_id}/purge", status_code=204)
 def purge_record(
     record_id: str,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Permanently remove a deleted record and everything beneath it, deepest
@@ -678,7 +680,7 @@ def purge_record(
 def bulk_delete_records(
     ids: list[str] = Body(..., embed=True),
     force: bool = Body(default=False, embed=True),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Delete these records, each with everything beneath it. Written a chunk
@@ -778,7 +780,9 @@ def summarise_records(
 
 
 @router.post("/records/quality", response_model=QualityReportResponse)
-def check_records(body: RecordQueryRequest, ctx: AppContext = Depends(get_ctx)):
+def check_records(
+    body: RecordQueryRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Check the records a query lists (the same selectors as listing them)
     for what needs a look, per kind and field: values their field's rules now
     refuse (a rule tightened after they were entered), required fields left
@@ -793,7 +797,9 @@ def check_records(body: RecordQueryRequest, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/records/quality/records", response_model=QualityRecordsResponse)
-def records_with_issue(body: QualityRecordsRequest, ctx: AppContext = Depends(get_ctx)):
+def records_with_issue(
+    body: QualityRecordsRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """The records a query lists that have one issue (on one field, of one
     kind, when given), a page at a time, each with what is wrong: what a line
     of the check opens, to look at the records or tick them and edit them."""
@@ -831,7 +837,9 @@ def record_points(body: RecordPointsRequest, ctx: AppContext = Depends(get_read_
 
 
 @router.post("/records/move/plan", response_model=RecordMovePlanResponse)
-def plan_move_records(body: MoveRecordsRequest, ctx: AppContext = Depends(get_ctx)):
+def plan_move_records(
+    body: MoveRecordsRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """What moving these records to another collection would do, without
     doing it: how many go (each with everything beneath it) and anything in
     the way, such as references that would break or a uniqueness key already
@@ -848,7 +856,7 @@ def plan_move_records(body: MoveRecordsRequest, ctx: AppContext = Depends(get_ct
 @router.post("/records/move", response_model=MoveRecordsResponse)
 def move_records(
     body: MoveRecordsRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Move records to another collection, or inside another record, with
@@ -885,7 +893,7 @@ def move_records(
 @router.post("/records/bulk-edit/plan", response_model=BulkEditPlanResponse)
 def plan_bulk_edit(
     body: BulkEditRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """What setting (or clearing) these fields on the chosen records would do,
@@ -906,7 +914,7 @@ def plan_bulk_edit(
 def bulk_edit_records(
     body: BulkEditRequest,
     background_tasks: BackgroundTasks,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Set (or, with null, clear) these fields on every chosen record. Each
@@ -949,7 +957,7 @@ def delete_all_records(
     dataset_name: str,
     query: RecordQuery = Depends(record_query),
     force: bool = Query(default=False),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Delete every record the query matches -- with no filters, all of the

@@ -543,7 +543,9 @@ def list_releases(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/releases/plan", response_model=ReleasePlanResponse)
-def plan_release(body: ReleasePlanRequest, ctx: AppContext = Depends(get_ctx)):
+def plan_release(
+    body: ReleasePlanRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """What a release of this scope and rules would hold, without making it:
     records per collection, the files they cite (after the rules) and what the
     rules leave out, by kind; with a target (or its limits) whether it fits and
@@ -560,7 +562,9 @@ def plan_release(body: ReleasePlanRequest, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/releases/estimate", response_model=ReleaseEstimateResponse)
-def estimate_release(body: ReleaseEstimateRequest, ctx: AppContext = Depends(get_ctx)):
+def estimate_release(
+    body: ReleaseEstimateRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """About what a release of this scope and rules would hold, from a sample
     of its records (fast however large the project): records per collection,
     the files kept and left out by kind and by file field (`kind.field`),
@@ -587,7 +591,9 @@ def get_citation(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.patch("/citation", response_model=CitationModel)
-def update_citation(body: CitationUpdate, ctx: AppContext = Depends(get_ctx)):
+def update_citation(
+    body: CitationUpdate, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Change the parts of the project's citation sent; the rest stay.
     Releases already made keep their own copy. Needs `release`."""
     changed = ctx.release_svc.update_project_citation(body.values())
@@ -609,7 +615,9 @@ def citation_lists():
 
 
 @router.post("/releases/citation-preview", response_model=CitationResponse)
-def preview_citation(body: CitationPreviewRequest, ctx: AppContext = Depends(get_ctx)):
+def preview_citation(
+    body: CitationPreviewRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """How a release with these details would be cited, before it is made."""
     values = body.values()
     return CitationResponse(
@@ -624,7 +632,7 @@ def preview_citation(body: CitationPreviewRequest, ctx: AppContext = Depends(get
 def create_release(
     body: ReleaseCreateRequest,
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Freeze the scope as a release: write the bundle of its records, hash
     it (the hash covers each cited file by its sha256), add a CITATION.cff
@@ -654,7 +662,9 @@ def create_release(
 @router.post(
     "/releases/captures", response_model=ReleaseCaptureResponse, status_code=201
 )
-def capture_release(body: ReleaseScopeRequest, ctx: AppContext = Depends(get_ctx)):
+def capture_release(
+    body: ReleaseScopeRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Take what a release of this scope would hold, as it is now, to make
     the release from later (`POST /releases` with `capture`): a host that
     makes releases in the background takes one when a release is asked for,
@@ -672,7 +682,9 @@ def capture_release(body: ReleaseScopeRequest, ctx: AppContext = Depends(get_ctx
 
 
 @router.delete("/releases/captures/{capture_id}", status_code=204)
-def discard_capture(capture_id: str, ctx: AppContext = Depends(get_ctx)):
+def discard_capture(
+    capture_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Give up a capture no release will be made from; what it holds is
     freed."""
     with ctx.unlimited():
@@ -703,7 +715,9 @@ def release_code_file(name: str, path: str, ctx: AppContext = Depends(get_ctx)):
 
 @router.patch("/releases/{name}", response_model=ReleaseResponse)
 def correct_release(
-    name: str, body: ReleaseMetadata, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: ReleaseMetadata,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Correct a release's citation details: its title, description and DOI,
     and its frozen copy of the project's citation (`citation`: the parts
@@ -717,7 +731,7 @@ def correct_release(
 
 @router.post("/releases/{name}/withdraw", response_model=ReleaseResponse)
 def withdraw_release(
-    name: str, body: ReasonRequest, ctx: AppContext = Depends(get_ctx)
+    name: str, body: ReasonRequest, ctx: AppContext = Depends(get_ctx, scope="function")
 ):
     """Mark a release withdrawn, saying why. It keeps its data."""
     release = ctx.release_svc.withdraw(name, body.reason)
@@ -726,7 +740,7 @@ def withdraw_release(
 
 
 @router.post("/releases/{name}/publish", response_model=ReleaseResponse)
-def publish_release(name: str, ctx: AppContext = Depends(get_ctx)):
+def publish_release(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Make a release a host held back available to cite, download and copy."""
     release = ctx.release_svc.publish(name)
     ctx.commit()
@@ -735,7 +749,9 @@ def publish_release(name: str, ctx: AppContext = Depends(get_ctx)):
 
 @router.post("/releases/{name}/code-review", response_model=ReleaseResponse)
 def confirm_release_code(
-    name: str, body: CodeReviewRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: CodeReviewRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Confirm the workflow code the release holds has been looked at (the
     list named by `hash`) and holds no password, key or token: until then it
@@ -747,7 +763,7 @@ def confirm_release_code(
 
 
 @router.post("/releases/{name}/discard", status_code=204)
-def discard_release(name: str, ctx: AppContext = Depends(get_ctx)):
+def discard_release(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Remove a release that was never published, so its name can be used
     again; its files and bundle are let go. Answered 409 for one that was
     published (withdrawn or yanked too): yank it instead."""
@@ -769,7 +785,7 @@ def yank_release(
     name: str,
     body: ReasonRequest,
     confirm: str | None = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Give the release's data up for good, saying why: it stops keeping its
     files and its bundle (a clean-up removes what nothing else uses), and what
@@ -800,7 +816,7 @@ def verify_release(
     name: str,
     deep: bool = False,
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Whether the release still holds what it was made with: its bundle read
     back and its content hash recomputed, and every file it cites recorded on
@@ -817,7 +833,7 @@ def verify_release(
 def plan_release_files(
     name: str,
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Every file the release cites at its path in the record hierarchy (the
     same paths as any export), whether each can be reached now (what can't,
@@ -840,7 +856,7 @@ def export_release_files(
     body: ReleaseExportRequest,
     request: Request,
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Make a folder of the release's files, as any export makes one (`link`:
     on the drive holding most of them, hard links where it can; `copy`: copies
@@ -908,7 +924,7 @@ def zip_release_files(
     name: str,
     allow_partial: bool = False,
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """The release's files (with its manifest and citation) as one zip, for a
     release small enough to download (at most the zip limit); a larger one is
@@ -962,7 +978,9 @@ def zip_release_files(
     dependencies=[requires(VOLUMES)],
 )
 def gather_release_files(
-    name: str, body: ReleaseGatherRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: ReleaseGatherRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Put the release's files on one drive, as any move does (one at a time,
     safe to pause, cancel or lose power; see /store/transfers). Only the
@@ -988,7 +1006,7 @@ def _zip_allowed(plan: Any) -> bool:
 def compare_release(
     name: str,
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """The release compared with the data now, record by record (never from
     history, so every copy answers the same): records added to its scope,
@@ -1057,7 +1075,7 @@ def save_release(
     name: str,
     body: ReleaseSaveRequest,
     request: Request,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Write a release's bundle of records straight into a folder of this
     computer, instead of downloading it through the browser. 404 when it

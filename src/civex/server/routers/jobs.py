@@ -64,7 +64,7 @@ def automation_status(ctx: AppContext = Depends(get_ctx)):
 
 
 @automation_router.post("/stop", response_model=AutomationStatusResponse)
-def stop_automation(ctx: AppContext = Depends(get_ctx)):
+def stop_automation(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Stop all automation, for example a workflow that keeps triggering itself.
 
     Pauses automation (nothing new is triggered or started, and manual runs are
@@ -79,7 +79,8 @@ def stop_automation(ctx: AppContext = Depends(get_ctx)):
 
 @automation_router.post("/resume", response_model=AutomationStatusResponse)
 def resume_automation(
-    background_tasks: BackgroundTasks, ctx: AppContext = Depends(get_ctx)
+    background_tasks: BackgroundTasks,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Lift a pause. Triggers fire and queued runs are picked up again."""
     ctx.job_svc.resume()
@@ -185,7 +186,7 @@ def list_jobs(
 
 
 @router.post("/{job_id}/cancel", response_model=WorkflowJobResponse)
-def cancel_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
+def cancel_job(job_id: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Cancel one run. A waiting run never starts; a running one stops before
     its next step (a step already in progress finishes or times out first). A
     run that has already finished is returned unchanged."""
@@ -198,7 +199,7 @@ def cancel_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
 def rerun_jobs(
     body: RerunJobsRequest,
     background_tasks: BackgroundTasks,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Repeat several runs at once: each is queued as a new run of the same
     workflow on the same record, with the same input. One request, one commit and
@@ -246,14 +247,19 @@ def rerun_jobs(
 
 
 @router.post("/drain", status_code=202)
-def drain_jobs(background_tasks: BackgroundTasks, ctx: AppContext = Depends(get_ctx)):
+def drain_jobs(
+    background_tasks: BackgroundTasks,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+):
     """Kick off the worker to process all pending jobs."""
     background_tasks.add_task(run_pending_jobs, context_factory(ctx.project))
     return {"status": "draining"}
 
 
 @router.post("/delete", response_model=DeleteJobsResponse)
-def delete_jobs(body: DeleteJobsRequest, ctx: AppContext = Depends(get_ctx)):
+def delete_jobs(
+    body: DeleteJobsRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Delete runs, whatever their state. A waiting run never starts; a running
     one stops before its next step; a finished one is removed with its step
     log. What a run already changed in records stays (and is in their history).
@@ -278,7 +284,7 @@ def delete_jobs(body: DeleteJobsRequest, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.delete("/{job_id}", status_code=204)
-def delete_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
+def delete_job(job_id: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Delete one run, whatever its state (see POST /jobs/delete)."""
     run = parse_id(job_id, "job")
     if not ctx.job_svc.delete_runs([run]):
@@ -290,7 +296,7 @@ def delete_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
 def rerun_job(
     job_id: str,
     background_tasks: BackgroundTasks,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Enqueue a new job using the same workflow and record as an existing job."""
     original = ctx.job_svc.get_job(parse_id(job_id, "job"))

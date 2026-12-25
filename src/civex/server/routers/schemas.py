@@ -91,7 +91,9 @@ def preview_from_filename(body: FromFilenamePreviewRequest):
 
 @router.post("/{name}/preview-name", response_model=PreviewNameResponse)
 def preview_name(
-    name: str, body: PreviewNameRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: PreviewNameRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Render a name template against sample values without saving it. An
     invalid template is answered with `error` set, not an HTTP error, so an
@@ -107,7 +109,9 @@ def preview_name(
 
 @router.post("/{name}/fields/preview-formula", response_model=PreviewFormulaResponse)
 def preview_formula(
-    name: str, body: PreviewFormulaRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: PreviewFormulaRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """What a formula field would give, saving nothing: checked as saving it
     would be, then worked out for a record of the schema (`record_id`, or the
@@ -128,7 +132,9 @@ def preview_formula(
 
 
 @router.post("", response_model=SchemaResponse, status_code=201)
-def create_schema(body: CreateSchemaRequest, ctx: AppContext = Depends(get_ctx)):
+def create_schema(
+    body: CreateSchemaRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     fields = [f.model_dump() for f in body.fields] if body.fields else None
     try:
         dto = ctx.schema_svc.create_with_fields(
@@ -151,7 +157,9 @@ def get_schema(name_or_id: str, ctx: AppContext = Depends(get_ctx)):
 
 @router.patch("/{name}", response_model=SchemaResponse)
 def update_schema(
-    name: str, body: UpdateSchemaRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: UpdateSchemaRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     display_template = (
         body.display_template if "display_template" in body.model_fields_set else ...
@@ -181,7 +189,7 @@ def get_schema_delete_impact(name: str, ctx: AppContext = Depends(get_ctx)):
 @router.delete("/{name}", status_code=204)
 def delete_schema(
     name: str,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     with ctx.unlimited():
@@ -199,7 +207,7 @@ def restore_schema_plan(name: str, ctx: AppContext = Depends(get_ctx)):
 @router.post("/{name}/restore", response_model=SchemaResponse)
 def restore_schema(
     name: str,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     with ctx.unlimited():
@@ -211,7 +219,7 @@ def restore_schema(
 @router.delete("/{name}/purge", status_code=204)
 def purge_schema(
     name: str,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     if progress:
@@ -222,7 +230,11 @@ def purge_schema(
 
 
 @router.post("/{name}/fields", response_model=FieldResponse, status_code=201)
-def add_field(name: str, body: AddFieldRequest, ctx: AppContext = Depends(get_ctx)):
+def add_field(
+    name: str,
+    body: AddFieldRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+):
     try:
         field = ctx.schema_svc.add_field(
             name,
@@ -242,7 +254,9 @@ def add_field(name: str, body: AddFieldRequest, ctx: AppContext = Depends(get_ct
 
 
 @router.delete("/{name}/fields/{field_name}", status_code=204)
-def delete_field(name: str, field_name: str, ctx: AppContext = Depends(get_ctx)):
+def delete_field(
+    name: str, field_name: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     ctx.schema_svc.delete_field(name, field_name)
     ctx.commit()
 
@@ -262,7 +276,9 @@ def restore_field_plan(
 
 
 @router.post("/{name}/fields/{field_id}/restore", response_model=FieldResponse)
-def restore_field(name: str, field_id: uuid.UUID, ctx: AppContext = Depends(get_ctx)):
+def restore_field(
+    name: str, field_id: uuid.UUID, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Bring a deleted field back, with every value records still hold for it."""
     dto = ctx.schema_svc.restore_field(name, field_id)
     ctx.commit()
@@ -274,7 +290,7 @@ def check_field(
     name: str,
     field_name: str,
     body: FieldCheckRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """What the values already stored for a field make of its rules as they
     would be (or as they are, given nothing): how many records' values those
@@ -296,7 +312,7 @@ def update_field(
     name: str,
     field_name: str,
     body: UpdateFieldRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     if (
         body.rename is None
@@ -334,7 +350,9 @@ def update_field(
 
 @router.put("/{name}/unique-keys", response_model=SchemaResponse)
 def set_unique_keys(
-    name: str, body: SetUniqueKeysRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: SetUniqueKeysRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Replace a schema's uniqueness policies.
 
@@ -354,7 +372,11 @@ def set_unique_keys(
 
 
 @router.put("/{name}/charts", response_model=SchemaResponse)
-def set_charts(name: str, body: SetChartsRequest, ctx: AppContext = Depends(get_ctx)):
+def set_charts(
+    name: str,
+    body: SetChartsRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+):
     """Replace the charts a list of this kind opens with, in order. Each is
     bars (groupings and measures over the kind's fields or those of a kind
     above) or a map of a location field. An empty list leaves it with none.
@@ -367,7 +389,9 @@ def set_charts(name: str, body: SetChartsRequest, ctx: AppContext = Depends(get_
 
 @router.put("/{name}/fields/reorder", response_model=SchemaResponse)
 def reorder_fields(
-    name: str, body: ReorderFieldsRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: ReorderFieldsRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     ctx.schema_svc.reorder_fields(name, [uuid.UUID(i) for i in body.order])
     ctx.commit()

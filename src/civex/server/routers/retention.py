@@ -15,7 +15,9 @@ router = APIRouter(tags=["retention"], dependencies=[reads_whole_project()])
 
 
 @router.post("/retention/run", response_model=RetentionReportResponse)
-def run_retention(body: RetentionRunRequest, ctx: AppContext = Depends(get_ctx)):
+def run_retention(
+    body: RetentionRunRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Clean up by age: permanently delete items deleted before a date, remove
     change history before a date, and remove finished workflow runs (with their
     step logs) before a date. `from_settings` applies the retention settings;
@@ -36,7 +38,9 @@ def run_retention(body: RetentionRunRequest, ctx: AppContext = Depends(get_ctx))
 
 
 @router.post("/retention/purged-history", response_model=ForgetPurgedResponse)
-def forget_purged(body: ForgetPurgedRequest, ctx: AppContext = Depends(get_ctx)):
+def forget_purged(
+    body: ForgetPurgedRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Delete the history of records that were permanently deleted before
     permanent deletes removed it themselves: every entry about a record that no
     longer exists. Cannot be undone. With `dry_run` (the default) it only

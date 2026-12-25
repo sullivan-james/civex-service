@@ -428,14 +428,16 @@ def get_saved(key: str, ctx: AppContext = Depends(get_ctx)) -> SpecModel:
 
 
 @router.post("/saved", response_model=dict[str, str], status_code=201)
-def create_saved(body: SpecModel, ctx: AppContext = Depends(get_ctx)) -> dict[str, str]:
+def create_saved(
+    body: SpecModel, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> dict[str, str]:
     """Save an import to run again; answers its key. Changes nothing in the project."""
     return {"key": ctx.file_import_svc.save(body.spec())}
 
 
 @router.put("/saved/{key}", response_model=dict[str, str])
 def update_saved(
-    key: str, body: SpecModel, ctx: AppContext = Depends(get_ctx)
+    key: str, body: SpecModel, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> dict[str, str]:
     """Change a saved import."""
     ctx.file_import_svc.get_saved(key)
@@ -443,7 +445,9 @@ def update_saved(
 
 
 @router.delete("/saved/{key}", status_code=204)
-def delete_saved(key: str, ctx: AppContext = Depends(get_ctx)) -> None:
+def delete_saved(
+    key: str, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> None:
     """Forget a saved import (its runs and records stay)."""
     ctx.file_import_svc.delete_saved(key)
 
@@ -457,7 +461,9 @@ def _start(
 
 
 @router.post("/scan", response_model=JobModel, status_code=202)
-def scan(body: FolderRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+def scan(
+    body: FolderRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> JobModel:
     """Look at what a folder holds (names, sizes, counts; nothing is opened),
     in the background: poll the job for its totals and sample paths."""
     ctx.file_import_svc.check_folder(body.folder)
@@ -470,7 +476,9 @@ def scan(body: FolderRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
 
 
 @router.post("/look", response_model=LookModel)
-def look(body: LookRequest, ctx: AppContext = Depends(get_ctx)) -> LookModel:
+def look(
+    body: LookRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> LookModel:
     """What the folders said so far make of a scanned folder: the names in
     each group, what they come to, and what is still to be said. Changes nothing."""
     scan = _scan(ctx, body.scan)
@@ -486,7 +494,9 @@ def _scan(ctx: AppContext, job_id: str) -> ScanSummary:
 
 
 @router.post("/view", response_model=ViewModel)
-def view(body: ViewRequest, ctx: AppContext = Depends(get_ctx)) -> ViewModel:
+def view(
+    body: ViewRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> ViewModel:
     """The scanned folder itself, to look through: where each file goes, by
     what was said so far. Changes nothing."""
     ctx.file_import_svc.offered()
@@ -503,7 +513,9 @@ def view(body: ViewRequest, ctx: AppContext = Depends(get_ctx)) -> ViewModel:
 
 
 @router.post("/preview", response_model=JobModel, status_code=202)
-def start_preview(body: CheckRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+def start_preview(
+    body: CheckRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> JobModel:
     """Make the collection as the import would leave it, in a copy, in the
     background: the job's result is a `PreviewModel`. It takes the place of the
     project's last preview. Nothing in the project changes and no file is copied."""
@@ -537,14 +549,16 @@ def preview_state(
 
 
 @router.delete("/preview", status_code=204)
-def drop_preview(ctx: AppContext = Depends(get_ctx)) -> None:
+def drop_preview(ctx: AppContext = Depends(get_ctx, scope="function")) -> None:
     """Forget the project's preview."""
     ctx.file_import_svc.offered()
     import_preview.drop(_project(ctx))
 
 
 @router.post("/check", response_model=JobModel, status_code=202)
-def check(body: CheckRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+def check(
+    body: CheckRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> JobModel:
     """What running the import on the folder would do (files, bytes, room,
     what goes to the host, about how long), in the background."""
     ctx.file_import_svc.check_folder(body.folder)
@@ -571,7 +585,9 @@ def _run_job(ctx: AppContext, run_id: str) -> JobModel:
 
 
 @router.post("/runs", response_model=JobModel, status_code=202)
-def start_run(body: RunRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+def start_run(
+    body: RunRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> JobModel:
     """Copy the folder's files into Civex storage and make their records, in
     the background. Above `confirm_above` bytes (from the check) the size
     must be repeated in `confirm_bytes`."""
@@ -607,7 +623,9 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_ctx)) -> dict[str, Any]:
 
 @router.post("/runs/{run_id}/resume", response_model=JobModel, status_code=202)
 def resume_run(
-    run_id: str, body: ResumeRequest, ctx: AppContext = Depends(get_ctx)
+    run_id: str,
+    body: ResumeRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ) -> JobModel:
     """Carry on a stopped run from where it got to."""
     if any(j.run_id == run_id for j in jobs.running(_project(ctx))):
@@ -636,7 +654,9 @@ def run_files(
 
 @router.post("/runs/{run_id}/decide", response_model=JobModel, status_code=202)
 def decide(
-    run_id: str, body: DecideRequest, ctx: AppContext = Depends(get_ctx)
+    run_id: str,
+    body: DecideRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ) -> JobModel:
     """Do one thing with every file a run left out in a case, in the background."""
     ctx.file_import_svc.run_info(run_id)
@@ -666,7 +686,9 @@ def get_job(job_id: str, ctx: AppContext = Depends(get_ctx)) -> JobModel:
 
 
 @router.post("/jobs/{job_id}/stop", response_model=JobModel)
-def stop_job(job_id: str, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+def stop_job(
+    job_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> JobModel:
     """Stop a job at its next chunk. A stopped run carries on later from where it got to."""
     job = jobs.get(job_id, _project(ctx))
     if job is None:

@@ -217,7 +217,7 @@ def plan_restore_all(
 @router.post("/audit/restore-all", response_model=RestoreAllResultResponse)
 def restore_all(
     body: RestoreAllRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Restore everything deleted that the filter matches, as one event in
@@ -233,7 +233,9 @@ def restore_all(
 
 
 @router.post("/audit/batches", response_model=AuditBatchResponse, status_code=201)
-def open_audit_batch(body: OpenBatchRequest, ctx: AppContext = Depends(get_ctx)):
+def open_audit_batch(
+    body: OpenBatchRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Start a batch for work done over many requests, such as an import. Send
     its id in an `X-Civex-Batch` header on each of them and what they change is
     one event in history."""
@@ -281,7 +283,7 @@ def plan_batch_revert(
 def revert_audit_batch(
     batch_id: str,
     body: BatchRevertRequest | None = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Undo a whole bulk edit: every change in it goes back through the normal
     record update, as one new event in history (which can itself be undone).
@@ -317,7 +319,7 @@ def plan_revert_after(
 @router.post("/audit/revert-after", response_model=BatchRevertResponse)
 def revert_audit_after(
     body: RevertAfterRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Roll back to a point: undo every change written after this entry
     (narrowed by the filter), by anyone, as one new event in history that can
@@ -431,7 +433,7 @@ def history_storage(ctx: AppContext = Depends(get_ctx)):
     response_model=HistoryStorageResponse,
     dependencies=[reads_whole_project(), allows(MANAGE_MEMBERS)],
 )
-def reclaim_history_storage(ctx: AppContext = Depends(get_ctx)):
+def reclaim_history_storage(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Give unused room back to the disk: SQLite's VACUUM, or PostgreSQL's
     VACUUM FULL of the tables that are mostly empty (a host without `DB_ADMIN`
     refuses). Refused while history is being converted. The project waits."""
@@ -472,7 +474,7 @@ def plan_revert(
 def revert_audit_entry(
     audit_id: str,
     body: RevertRequest | None = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Undo a history entry on a record: an update puts the changed fields back,
     a delete restores the record, a create deletes it. Goes through the normal

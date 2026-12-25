@@ -52,7 +52,7 @@ def get_design(ctx: AppContext = Depends(get_ctx)) -> dict[str, Any]:
 
 @router.post("/design/changes", response_model=DesignChangesResponse)
 def design_changes(
-    body: DesignChangesRequest, ctx: AppContext = Depends(get_ctx)
+    body: DesignChangesRequest, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> DesignChangesResponse:
     found = ctx.design_svc.changes(body.base, body.wanted)
     return DesignChangesResponse(changes=[DesignChangeResponse.of(c) for c in found])
@@ -60,7 +60,7 @@ def design_changes(
 
 @router.post("/design/apply", response_model=DesignApplyResponse)
 def design_apply(
-    body: DesignApplyRequest, ctx: AppContext = Depends(get_ctx)
+    body: DesignApplyRequest, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> DesignApplyResponse:
     result = ctx.design_svc.apply(body.base, body.wanted, body.keys)
     return DesignApplyResponse(**result.to_dict())
