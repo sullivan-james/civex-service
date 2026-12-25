@@ -112,6 +112,16 @@ export default function FileImportRunPage() {
                 (resume.error ? errorMessage(resume.error) : null)
               }
             />
+            {!!info.not_set?.length && (
+              <div className="text-sm text-attention">
+                Changes from the preview that could not be made:
+                <ul className="list-disc pl-5">
+                  {info.not_set.map((why, i) => (
+                    <li key={i}>{why}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="flex gap-2">
               {busy && job && (
                 <Button onClick={() => stop.mutate()} disabled={stop.isPending}>

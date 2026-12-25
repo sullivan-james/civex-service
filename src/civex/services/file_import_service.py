@@ -114,6 +114,8 @@ LISTED = 500
 #: counted as new.
 LOOKED = 20_000
 #: Values shown of what a rule reads from files' names.
+#: Names of one field compared by how they are written.
+SPELT = 2000
 NAME_EXAMPLES = 4
 
 
@@ -179,6 +181,8 @@ class TreeLook:
     # By reference field, each name read: the record it stands for (`links`),
     # None when nobody has said and none is called that.
     links: dict[str, dict[str, dict[str, Any] | None]]
+    # By text field, the names read, those there already, and those alike.
+    spelt: dict[str, dict[str, Any]]
     unplaced: list[str]  # kinds above the files that no folder says
     naming: dict[str, str]  # kind -> the field that names its records
 
@@ -232,6 +236,8 @@ class FileImportService:
         # and these folders are the project's own besides.
         self.pretends = False
         self.outside: set[str] = set()
+        # ... unless an earlier import read the same file: then it is known.
+        self.earlier: Callable[[str, int, float], str | None] | None = None
 
     @property
     def _ctx(self) -> AppContext:
@@ -344,7 +350,7 @@ class FileImportService:
         """What `spec`'s tree makes of a folder scanned (see `TreeLook`)."""
         self.offered()
         found = folder_tree.look(
-            scan.tree.only(spec.extensions, spec.folders), spec.tree
+            scan.tree.only(spec.extensions, spec.folders), spec.tree, spec.same
         )
         sorts = self._sorts(spec) if spec.tree and spec.kind else []
         ways = folder_tree.ways(spec.tree) if sorts else []
@@ -363,6 +369,7 @@ class FileImportService:
             {k: path_fields.name_parts(of) for k, of in paths.items()},
             self._name_reads(sorts, ways, paths),
             {f: links.named(f, names) for f, names in found.refs.items()},
+            {f: self._spelt(spec, f, names) for f, names in found.texts.items()},
             list(dict.fromkeys(k for s in sorts for k in self._unplaced(s))),
             {
                 s.name: name
@@ -370,6 +377,38 @@ class FileImportService:
                 if (name := naming_field(self._ctx, s.name))
             },
         )
+
+    def _spelt(
+        self, spec: fi.FileImportSpec, field: str, names: list[str]
+    ) -> dict[str, Any]:
+        """The names read for a text field, those records there have, and
+        which differ only in capitals, spaces, `-` or `_` (`alike`: the one
+        there, or met first, then the others). Said, never acted on."""
+        kind, name = field.split(".", 1)
+        there: list[str] = []
+        try:
+            for r in self._ctx.record_svc.find(
+                spec.collection, schema_name=kind, limit=SPELT
+            ):
+                if isinstance(v := r.data.get(name), str) and v not in there:
+                    there.append(v)
+        except NotFoundError:
+            pass  # the collection or the kind is still to be made
+        said, by = spec.same.get(field) or {}, {}
+        for n in [*there, *(n for n in names if n not in said)]:
+            by.setdefault(re.sub(r"[\s_-]+", "", n).casefold(), {})[n] = None
+        here = set(names)
+        alike = [list(g) for g in by.values() if len(g) > 1 and here & set(g)]
+        return {
+            "names": names[:SPELT],
+            "there": there,
+            # Names two records there have are not this import's to join.
+            "alike": [
+                [g[0], *(n for n in g[1:] if n not in there)]
+                for g in alike
+                if any(n not in there for n in g)
+            ],
+        }
 
     @staticmethod
     def _name_reads(
@@ -472,6 +511,8 @@ class FileImportService:
                             reading, problem=f"nothing in its path for {r.field}"
                         )
                         break
+            if s.spec.same:
+                reading = replace(reading, values=s.spec.as_one(reading.values))
             if reading.problem is None and s.refs and s.links:
                 reading = s.links.apply(s.refs, reading, s.spec.kind)
             if reading.problem is None:
@@ -627,7 +668,9 @@ class FileImportService:
             warnings.append(
                 f"{again:,} {'file is' if again == 1 else 'files are'} for a record "
                 "another file here already fills. The first of each is used and "
-                "the others are left out for you to decide."
+                "the others are left out for you to decide. If they should be "
+                "records of their own, go back and say what in their names tells "
+                "them apart."
             )
         tracking = spec.keep == fi.TRACK
         if tracking:
@@ -1233,8 +1276,10 @@ class FileImportService:
         tracked. A run's own pace (`read_limit`) holds how fast it reads."""
         name = path.rsplit("/", 1)[-1]
         if self.pretends:
-            sha = hashlib.sha256(path.encode()).hexdigest()
-            return FileRef(sha, name, (root / path).stat().st_size)
+            at = (root / path).stat()
+            sha = self.earlier and self.earlier(path, at.st_size, at.st_mtime)
+            sha = sha or hashlib.sha256(path.encode()).hexdigest()
+            return FileRef(sha, name, at.st_size)
         if info.tracked_volume is None:
             if info.spec.get("keep") == fi.TRACK:  # never copied instead
                 raise ValidationError("Confirm the run's size first.")

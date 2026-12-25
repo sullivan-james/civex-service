@@ -77,6 +77,7 @@ describe('what a menu offers', () => {
   it('names the exact field of every choice', () => {
     expect(offered(group(), item('s125'))).toEqual([
       'Each folder is a: Encounter, by Name',
+      'The name is a detail of what is inside: Encounter: Area (not one of its choices)',
       'The name is a detail of what is inside: Encounter: Species',
       'Each file is a: Recording, in Audio',
       'Each file is a: Selection, in Clip',

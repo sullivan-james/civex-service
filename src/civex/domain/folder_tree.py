@@ -49,14 +49,23 @@ EXAMPLES = 3
 RECORDS = 6
 
 _DATE = r"(?<!\d)(?P<year>\d{4})[-_.]?(?P<month>\d{2})[-_.]?(?P<day>\d{2})"
+_MONTH = (
+    r"(?P<month>(?i:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?"
+    r"|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?))"
+)
+#: The month as a word: only then does the order of the rest not matter.
+_WORDED = (
+    rf"(?<!\d)(?P<day>\d{{1,2}})[-_. ]*{_MONTH}[-_., ]*(?P<year>\d{{4}})",
+    rf"(?<!\d)(?P<year>\d{{4}})[-_. ]*{_MONTH}[-_., ]*(?P<day>\d{{1,2}})",
+)
 _TIME = r"[T_ -]+(?P<hour>\d{2})[-:.]?(?P<minute>\d{2})(?:[-:.]?(?P<second>\d{2}))?"
-#: A name read as each type: the capture `filename_extract` takes.
+#: A name read as each type: the captures `filename_extract` takes, in order.
 _READ = {
-    "string": r"([^/]+)",
-    "integer": r"[^/\d]*(\d+)[^/\d]*",
-    "float": r"[^/\d]*?(-?\d+(?:\.\d+)?)[^/\d]*",
-    "date": rf"[^/]*?{_DATE}(?!\d)[^/]*",
-    "datetime": rf"[^/]*?{_DATE}(?:{_TIME})?(?!\d)[^/]*",
+    "string": (r"([^/]+)",),
+    "integer": (r"[^/\d]*(\d+)[^/\d]*",),
+    "float": (r"[^/\d]*?(-?\d+(?:\.\d+)?)[^/\d]*",),
+    "date": tuple(rf"[^/]*?{d}(?!\d)[^/]*" for d in (_DATE, *_WORDED)),
+    "datetime": tuple(rf"[^/]*?{d}(?:{_TIME})?(?!\d)[^/]*" for d in (_DATE, *_WORDED)),
 }
 _GROUP = re.compile(r"\\.|\[(?:\\.|[^\]\\])*\]|\((?!\?)|\(\?P<\w+>|\(|\)")
 
@@ -216,10 +225,35 @@ def _capturing(regex: str, body: Mapping[int, str]) -> str:
     return out + regex[at:]
 
 
+_PIECE = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\(\?|[.^$/]")
+
+
+def _within_a_name(regex: str) -> str:
+    """A person's regular expression, never running past the name it is for:
+    the rules it goes in are read over whole paths."""
+
+    def one(m: re.Match[str]) -> str:
+        text = m.group()
+        if text == "." or text in (r"\D", r"\W", r"\S"):
+            return "[^/]" if text == "." else f"[^/{text.lower()}]"
+        if text in ("^", r"\A"):
+            return "(?<![^/])"
+        if text in ("$", r"\Z"):
+            return "(?![^/])"
+        if text in ("/", r"\/"):
+            return "(?!)"
+        if text[0] == "[" and re.match(text, "/"):
+            return f"(?:(?!/){text})"
+        return text
+
+    return _PIECE.sub(one, regex)
+
+
 def pattern_regex(pattern: str) -> str:
     """A pattern as a regex over a whole name, a group for each part."""
     if len(pattern) > 2 and pattern[0] == pattern[-1] == "/":
-        return pattern[1:-1]
+        re.compile(pattern[1:-1])  # what is wrong with it is said of it as written
+        return _within_a_name(pattern[1:-1])
     out = ""
     for piece in re.split(r"(\*|\{[^{}]*\})", pattern):
         if piece == "*":
@@ -279,12 +313,15 @@ def row_for(rows: Sequence[Row], name: str, file: bool = False) -> Row | None:
 
 def reads(name: str, dtype: str) -> Any:
     """A name as a value of a type; None when it isn't one."""
-    pattern = _READ.get(dtype, _READ["string"])
     kind = dtype if dtype in _READ else "string"
-    try:
-        return filename_extract.extract(name, f"^{pattern}$", kind)
-    except ValueError:
-        return None
+    for pattern in _READ[kind]:
+        try:
+            value = filename_extract.extract(name, f"^{pattern}$", kind)
+        except ValueError:
+            continue
+        if value is not None:
+            return value
+    return None
 
 
 def check(tree: Tree) -> list[str]:
@@ -325,15 +362,15 @@ def _rule(before: str, row: Row, n: int, part: Choice) -> FieldRule:
         if kind == "string":
             body = re.compile(r"\((?!\?)|\(\?P<\w+>")
             own = _own_groups(regex)[n]
-            value = _capturing(regex, {n: "(" + body.sub("(?:", own) + ")"})
+            values = [_capturing(regex, {n: "(" + body.sub("(?:", own) + ")"})]
         else:
-            value = _capturing(regex, {n: _READ[kind]})
+            values = [_capturing(regex, {n: r}) for r in _READ[kind]]
     else:
-        value = f"(?={_regex(row)}/){_READ[kind]}"
+        values = [f"(?={_regex(row)}/){r}" for r in _READ[kind]]
     return FieldRule(
         part.id,
         kind,
-        (f"^{before}{value}/",),
+        tuple(f"^{before}{value}/" for value in values),
         label=part.label or part.field,
         create=part.create,
         where=row.match,
@@ -439,6 +476,7 @@ class Tally:
     records: int = 0  # folders that are records, those alike once
     over: int = 0  # files past the one their record's field holds
     other: int = 0  # files of a type the field doesn't take
+    unread: int = 0  # folders so called that can't be what the row says
 
 
 @dataclass
@@ -486,6 +524,8 @@ class Look:
     counts: dict[str, int] = field(default_factory=dict)  # kind -> records
     # The names in each field that is a reference: they stand for a record.
     refs: dict[str, list[str]] = field(default_factory=dict)
+    # The names in each other field that is text, as they are written.
+    texts: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -497,9 +537,12 @@ class _At:
     record: tuple[tuple[str, tuple], ...] = ()  # kind, which one
 
 
-def look(root: Folder, tree: Tree) -> Look:
-    """What `tree` makes of the files under `root`."""
-    out = Look([])
+def look(
+    root: Folder, tree: Tree, same: Mapping[str, Mapping[str, str]] | None = None
+) -> Look:
+    """What `tree` makes of the files under `root`. `same`: by field, names
+    that are another name written differently."""
+    out, texts_seen = Look([]), set[tuple[str, str]]()
     groups: dict[str, Group] = {}
     items: dict[tuple[str, bool, str], Item] = {}
     seen: dict[tuple, Made | None] = {}
@@ -542,6 +585,10 @@ def look(root: Folder, tree: Tree) -> Look:
         _join(item.types, types)
         _join(g.types, types)
         tallies = [item] if n is None else [item, g.rows[n]]
+        if row is None:
+            meant = row_for(ordered.get(at.group, []), name, file)
+            if meant is not None and meant.choice is not None:
+                g.rows[tree[at.group].index(meant)].unread += 1
         files = sum(types.values())
         for t in tallies:
             t.folders += not file
@@ -599,6 +646,11 @@ def look(root: Folder, tree: Tree) -> Look:
             if part is None or part.goes != FIELD or part.id in within:
                 continue
             text = texts[i] if i < len(texts) else name
+            written = (part.id, text)
+            if not part.ref and part.dtype == "string" and written not in texts_seen:
+                texts_seen.add(written)
+                out.texts.setdefault(part.id, []).append(text)
+            text = ((same or {}).get(part.id) or {}).get(text, text)
             values.append((part.kind, part.field, text))
             within.append(part.id)
             if part.ref:
@@ -903,18 +955,22 @@ def view(root: Folder, tree: Tree, opened: Iterable[str] = (), show: str = "") -
     return {"lines": lines, "files": top.count, "goes": every}
 
 
-def name_pattern(pattern: str, part: int, dtype: str) -> str:
-    """The rule reading one part of a pattern out of a file's own name, as
-    `path_fields` applies it to a path."""
+def name_patterns(pattern: str, part: int, dtype: str) -> tuple[str, ...]:
+    """The rules reading one part of a pattern out of a file's own name, as
+    `path_fields` applies them to a path. Its ending may be left out."""
     regex = pattern_regex(pattern)
+    if not pattern.startswith("/"):
+        regex += r"(?:\.[^/.]+)?"
     kind = dtype if dtype in _READ else "string"
     groups = _own_groups(regex)
     if not groups:
-        body = _READ[kind]
-        return rf"^(?:.*/)?(?=(?:{regex})$){body}$"
+        return tuple(rf"^(?:.*/)?(?=(?:{regex})$){r}$" for r in _READ[kind])
     own = re.sub(r"\((?!\?)|\(\?P<\w+>", "(?:", groups[min(part, len(groups) - 1)])
-    value = f"({own})" if kind == "string" else _READ[kind]
-    return rf"^(?:.*/)?(?:{_capturing(regex, {min(part, len(groups) - 1): value})})$"
+    n = min(part, len(groups) - 1)
+    return tuple(
+        rf"^(?:.*/)?(?:{_capturing(regex, {n: value})})$"
+        for value in ((f"({own})",) if kind == "string" else _READ[kind])
+    )
 
 
 def _texts(row: Row, name: str) -> list[str]:

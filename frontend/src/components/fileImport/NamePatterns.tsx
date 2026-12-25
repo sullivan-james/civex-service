@@ -76,9 +76,9 @@ export function NamePatterns({
                 }
               />
               <InfoTip>
-                The whole name, its ending too. * is anything. {'{1}'} and{' '}
-                {'{2}'} are parts to read. Between slashes it is a regular
-                expression, and its groups are the parts.
+                The whole name; its ending, such as .csv, may be left out. * is
+                anything. {'{1}'} and {'{2}'} are parts to read. Between slashes
+                it is a regular expression, and its groups are the parts.
               </InfoTip>
               <IconButton
                 icon={X}

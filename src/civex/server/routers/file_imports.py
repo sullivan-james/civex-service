@@ -186,6 +186,11 @@ class SpecModel(BaseModel):
         "name read and the record it is: {`id`}, {`new`: true} to make one, or "
         "{} for none. One not here is the record called exactly that.",
     )
+    same: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        description="With `tree`: for a text field (`kind.field`), names that "
+        "are another name written differently, and that name.",
+    )
 
     edits: dict[str, dict[str, Any]] = Field(
         default_factory=dict,
@@ -293,6 +298,11 @@ class LookModel(BaseModel):
     links: dict[str, dict[str, dict[str, Any] | None]] = Field(
         description="By reference field, each name read and the record it is; "
         "null: the person must say."
+    )
+    spelt: dict[str, dict[str, list[Any]]] = Field(
+        description="By text field, the `names` read, those of records `there`, "
+        "and names `alike`: lists of those that differ only in capitals, "
+        "spaces, - or _, the one to keep first."
     )
     unplaced: list[str] = Field(description="Kinds above the files no folder says.")
     naming: dict[str, str] = Field(

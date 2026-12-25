@@ -201,6 +201,8 @@ export interface Option {
   head: string
   label: string
   choice: Choice
+  /** Shown, but these names can't be it. */
+  off?: boolean
 }
 
 /** Only what makes sense of these names, where they are: a field once, of a
@@ -211,6 +213,8 @@ export function optionsFor(
   schemas: Schema[],
   naming: Look['naming'],
   made: Tree = {},
+  /** For the parts of a pattern: a part may be a choice the name isn't. */
+  parts = false,
 ): Option[] {
   const all = withMade(schemas, made)
   const news = new Map(
@@ -254,8 +258,10 @@ export function optionsFor(
     for (const s of kinds)
       for (const f of s.fields) {
         const id = `${s.name}.${f.name}`
-        if (group.within.includes(id) || !items.some((i) => fits(f, i)))
-          continue
+        const chosen = Array.isArray(f.restrictions.choices)
+        if (group.within.includes(id)) continue
+        const off = !items.some((i) => fits(f, i)) && !(chosen && parts)
+        if (off && !chosen) continue
         const names = naming[s.name] === f.name
         const choice = news.get(id) ?? {
           goes: 'field' as const,
@@ -270,8 +276,9 @@ export function optionsFor(
           head: names
             ? 'Each folder is a'
             : 'The name is a detail of what is inside',
-          label: `${label(s)}${names ? ', by ' : ': '}${displayLabel(f.name, f.label)}`,
+          label: `${label(s)}${names ? ', by ' : ': '}${displayLabel(f.name, f.label)}${off ? ' (not one of its choices)' : ''}`,
           choice,
+          off,
         })
       }
     out.push(...named, ...details)

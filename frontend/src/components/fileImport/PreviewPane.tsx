@@ -55,7 +55,7 @@ export function PreviewPane({
             ` Already there, given files or values: ${list(state.there, schemas)}.`}
           {changed > 0 && ` You changed ${counted(changed, 'record')}.`}
           {state.skip.length > 0 &&
-            ` ${counted(state.skip.length, 'file')} left out.`}
+            ` ${counted(state.skip.length, 'file')} left out this time: to leave them out always, skip them in the step before.`}
         </p>
       )}
       {state && state.missing.length > 0 && (

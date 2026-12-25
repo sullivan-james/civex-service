@@ -31,6 +31,23 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   as they did. `POST /file-imports/look` says what a tree makes of a scanned
   folder and replaces `propose`, `teach` and `preview`: the page no longer
   guesses from how names look.
+- **An import's rules take files however deep they are**: `*.csv` in folders
+  called `*wav clips` (a `tree` row with `file`, `how: pattern` and `inside`),
+  before the folders are asked about. Folders are ticked and set together or
+  made into a rule, and a person's own pattern reads a file's name (`shape` and
+  `part` of a rule in `names`). `POST /file-imports/view` shows the folder with
+  where each file goes.
+- **An import joins names written in more than one way when told to** (`same`):
+  those that differ only in capitals, spaces, - or _ are listed, never joined
+  by themselves. Dates may have the month as a word (17Jul2022), a time zone is
+  asked for when the collection has none, what systems leave behind (Thumbs.db,
+  desktop.ini) is passed over, and an import being set up is still there after
+  the page was closed.
+- **The check of an import is the collection as it would be**: the import run on
+  a copy of the project's database (`services/import_preview`), served as the
+  app itself at `/previews/{id}` (`server/previews`). What is changed or deleted
+  there is what the import does (`edits`, `skip`), and is not saved with it.
+  Records named by their files' names are listed in a check like any other.
 - **Import files is in the sidebar**, and on Home, in a collection's New menu
   (straight into that collection), on an empty one and in Ctrl+K, wherever
   folders can be read. Saved imports show how their last run went.

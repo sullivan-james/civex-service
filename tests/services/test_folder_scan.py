@@ -133,3 +133,9 @@ def test_names_that_are_not_text_and_project_folders_are_passed_over(tmp_path):
     ]
     assert got == ["ok.txt"]
     assert errors == ["bad\\xff.txt"]
+
+
+def test_what_systems_leave_in_folders_is_not_a_file_of_the_persons(tmp_path):
+    for name in ("a.jpg", "Thumbs.db", "Desktop.ini", "~$notes.docx", "._a.jpg"):
+        (tmp_path / name).write_bytes(b"x")
+    assert [f.path for f in fs.walk(tmp_path)] == ["a.jpg"]

@@ -89,6 +89,7 @@ function answer(spec: FileImportSpec, names: string[]): Look {
     },
     names: {},
     read: {},
+    spelt: spelt,
     links: refs.length
       ? {
           'site.species': Object.fromEntries(
@@ -103,6 +104,10 @@ function answer(spec: FileImportSpec, names: string[]): Look {
 }
 
 let last: Plan
+let spelt: Record<
+  string,
+  { names: string[]; there: string[]; alike: string[][] }
+> = {}
 let view: MockInstance<typeof fileImportsApi.view>
 function Host({ onPlan }: { onPlan: (p: Plan) => void }) {
   const [plan, setPlan] = useState<Plan>({ ...EMPTY, collection: 'wild' })
@@ -144,7 +149,9 @@ it('asks about many folders together, then says what they make', async () => {
   show(['a', 'b', 'c', 'd', 'e', 'f'])
   const menu = await screen.findByLabelText('What every other folder is')
   expect(screen.queryByLabelText('What a is')).toBeNull()
-  expect(screen.getByText('12 files still to place')).toBeVisible()
+  expect(
+    screen.getByText('12 files still to place: left out if you go on now'),
+  ).toBeVisible()
   await user.selectOptions(menu, 'Site, by Name')
   expect(await screen.findByText('6 sites')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Show all 6 names' }))
@@ -230,4 +237,48 @@ it('takes files by how they are called, and shows them in the folder', async () 
   ])
   await user.click(screen.getByRole('button', { name: '0 files' }))
   await waitFor(() => expect(view.mock.lastCall?.[3]).toBe('row:0:'))
+})
+
+it('joins names written differently only when told', async () => {
+  const user = userEvent.setup()
+  spelt = {
+    'site.name': {
+      names: ['River Bend', 'river_bend', 'RB'],
+      there: ['Hill'],
+      alike: [['River Bend', 'river_bend']],
+    },
+  }
+  show(['River Bend', 'river_bend', 'RB'])
+  await user.click(
+    await screen.findByRole('button', { name: 'All are River Bend' }),
+  )
+  expect(last.same).toEqual({ 'site.name': { river_bend: 'River Bend' } })
+  await user.selectOptions(screen.getByLabelText(/^A name of/), 'RB')
+  await user.selectOptions(
+    screen.getByLabelText('The name RB is'),
+    'River Bend',
+  )
+  expect(last.same).toEqual({
+    'site.name': { river_bend: 'River Bend', RB: 'River Bend' },
+  })
+  await user.click(
+    screen.getByRole('button', { name: 'RB is a name of its own' }),
+  )
+  expect(last.same).toEqual({ 'site.name': { river_bend: 'River Bend' } })
+})
+
+it('tries a rule before the one above it when asked', async () => {
+  const user = userEvent.setup()
+  show(['a', 'b'])
+  for (const type of ['*.jpg', '*.csv']) {
+    await user.click(
+      await screen.findByRole('button', { name: 'Rule for files' }),
+    )
+    const boxes = screen.getAllByLabelText('Files called')
+    await user.type(boxes[boxes.length - 1], type)
+  }
+  await user.click(
+    screen.getByRole('button', { name: 'Try this rule before the one above' }),
+  )
+  expect(last.tree?.[''].map((r) => r.match)).toEqual(['*.csv', '*.jpg'])
 })

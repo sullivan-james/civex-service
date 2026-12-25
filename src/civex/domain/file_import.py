@@ -167,6 +167,8 @@ class FileImportSpec(Plain):
     names: dict[str, list[FieldRule]] = field(default_factory=dict)
     # "kind.field" -> the name read -> {"id": ...}, {"new": true} or {} (none).
     links: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    # "kind.field" -> a name as it is written -> the name it is.
+    same: dict[str, dict[str, str]] = field(default_factory=dict)
     edits: dict[str, dict[str, Any]] = field(default_factory=dict)
     skip: list[str] = field(default_factory=list)
 
@@ -207,6 +209,16 @@ class FileImportSpec(Plain):
             if v is not None and '"made"' not in json.dumps(v, default=str)
         }
 
+    def as_one(self, values: Mapping[str, Any]) -> dict[str, Any]:
+        """What was read of a file, names that are the same made one."""
+        if not self.same:
+            return dict(values)
+        out = {}
+        for f, v in values.items():
+            by = self.same.get(f if "." in f else f"{self.kind}.{f}")
+            out[f] = by.get(v, v) if by and isinstance(v, str) else v
+        return out
+
     def choice(self, case: str) -> str:
         return self.duplicates.get(case) or DEFAULTS[case]
 
@@ -235,6 +247,7 @@ class FileImportSpec(Plain):
                 for k, rules in (raw.get("names") or {}).items()
             },
             links=dict(raw.get("links") or {}),
+            same=dict(raw.get("same") or {}),
             edits=dict(raw.get("edits") or {}),
             skip=[str(p) for p in raw.get("skip") or []],
         )
@@ -246,11 +259,12 @@ def _own_pattern(rule: FieldRule) -> FieldRule:
     if not rule.shape:
         return rule
     try:
-        made = folder_tree.name_pattern(rule.shape, rule.part, rule.dtype)
-        re.compile(made)
+        made = folder_tree.name_patterns(rule.shape, rule.part, rule.dtype)
+        for pattern in made:
+            re.compile(pattern)
     except re.error:
-        made = rule.shape  # not a pattern: said by `problems`
-    return replace(rule, patterns=(made,))
+        made = (rule.shape,)  # not a pattern: said by `problems`
+    return replace(rule, patterns=made)
 
 
 def _from_tree(spec: FileImportSpec) -> FileImportSpec:

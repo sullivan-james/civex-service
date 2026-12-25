@@ -94,6 +94,10 @@ _previews: dict[str, Preview] = {}
 _lock = threading.Lock()
 
 
+_building = threading.Lock()
+_latest: dict[str, str] = {}  # owner -> the one last asked for
+
+
 def get(preview_id: str, owner: str | None = None) -> Preview:
     found = _previews.get(preview_id)
     if found is None or owner is not None and found.owner != owner:
@@ -141,14 +145,37 @@ def build(
     stop: Callable[[], bool] | None = None,
     progress: Callable[[RunInfo], None] | None = None,
 ) -> Preview:
-    """The project as `spec` run on `folder` would leave it."""
+    """The project as `spec` run on `folder` would leave it. One is made at a
+    time: asking for another stops the one being made."""
+    owner, mine = str(ctx.config.project_root), uuid.uuid4().hex[:12]
+    asked = stop or (lambda: False)
+    _latest[owner] = mine
+
+    def over() -> bool:  # stopped, or another was asked for since
+        return asked() or _latest.get(owner) != mine
+
+    with _building:
+        if over():
+            raise ValidationError("Stopped.")
+        with ctx.file_import_svc.runs.read_before() as earlier:
+            return _build(ctx, spec, folder, mine, earlier, over, progress)
+
+
+def _build(
+    ctx: AppContext,
+    spec: fi.FileImportSpec,
+    folder: str,
+    preview_id: str,
+    earlier: Callable[[str, int, float], str | None],
+    stop: Callable[[], bool],
+    progress: Callable[[RunInfo], None] | None,
+) -> Preview:
     from civex.context import build_context
 
     source, config = _database(ctx), ctx.config
     owner = str(config.project_root)
     home = config.civex_dir / ".cache" / "previews"
     drop(owner, home)
-    preview_id = uuid.uuid4().hex[:12]
     root = home / preview_id
     (root / "_civex").mkdir(parents=True)
     db = root / "_civex" / "civex.db"
@@ -184,6 +211,7 @@ def build(
     inner = build_context(project)
     try:
         svc = inner.file_import_svc
+        svc.earlier = earlier
         svc.pretends, svc.outside = True, ctx.file_import_svc._own_folders()
         run = svc.start(
             replace(spec, keep=fi.COPY, name=spec.name.strip() or "Preview"),

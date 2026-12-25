@@ -12,7 +12,7 @@ where it sorts. So a path's place in a walk is the order of its parts
 where an earlier one stopped.
 
 Left out: hidden entries (a name starting with a dot), the folders systems
-keep on drives (`SYSTEM_FOLDERS`), Civex's own folder and links (a link may
+keep on drives (`SYSTEM_FOLDERS`) and the files they leave (`SYSTEM_FILES`), Civex's own folder and links (a link may
 point anywhere, even back up the tree). A folder or file that can't be read is
 counted (`on_error`) and passed over, never the end of the walk.
 
@@ -35,6 +35,8 @@ from pathlib import Path
 from civex.domain.folder_tree import Folder
 
 #: Folders that systems keep on drives, never brought in.
+#: What systems leave in folders people look at.
+SYSTEM_FILES = frozenset({"thumbs.db", "ehthumbs.db", "desktop.ini", "icon\r"})
 SYSTEM_FOLDERS = frozenset(
     {
         "$RECYCLE.BIN",
@@ -90,7 +92,11 @@ class ScanSummary:
 
 def skipped(name: str) -> bool:
     """Whether an entry of this name is left out of every walk."""
-    return name.startswith(".") or name in SYSTEM_FOLDERS
+    return (
+        name.startswith((".", "~$"))
+        or name in SYSTEM_FOLDERS
+        or name.lower() in SYSTEM_FILES
+    )
 
 
 def order_key(path: str) -> tuple[str, ...]:

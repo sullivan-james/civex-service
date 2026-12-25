@@ -45,6 +45,8 @@ export interface FileImportSpec {
   /** What the names of files that are records hold, by kind. */
   names?: Record<string, FieldRule[]>
   links?: Record<string, Record<string, Link>>
+  /** By text field, names that are another name written differently. */
+  same?: Record<string, Record<string, string>>
   /** What was changed in the preview, and the files left out there. */
   edits?: Record<string, Record<string, unknown>>
   skip?: string[]
@@ -153,6 +155,8 @@ export interface Tally {
   over: number
   /** Files of a type the field doesn't take. */
   other: number
+  /** Folders so called that can't be what the row says. */
+  unread?: number
 }
 
 export interface FolderItem extends Tally {
@@ -205,6 +209,9 @@ export interface Look {
   >
   /** By reference field, each name read and the record it is; null: to be said. */
   links: Record<string, Record<string, Link | null>>
+  /** By text field: the names read, those of records there, and those that
+   * differ only in capitals, spaces, - or _ (the one to keep first). */
+  spelt: Record<string, { names: string[]; there: string[]; alike: string[][] }>
   unplaced: string[]
   /** By kind, the field that names its records. */
   naming: Record<string, string>

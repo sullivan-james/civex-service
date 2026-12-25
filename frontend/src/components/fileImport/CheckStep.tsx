@@ -19,7 +19,7 @@ import {
 } from '../ui'
 import { LevelTable } from './LevelTable'
 import { PreviewPane } from './PreviewPane'
-import { ALL, aboutTime, stillNeeds, type Plan } from './plan'
+import { ALL, aboutTime, stillNeeds, type Plan, readFor } from './plan'
 
 /** Step 3: what the run would do, before anything is copied: how many files,
  * how many bytes, the room for them, what goes to the host, about how long.
@@ -89,6 +89,7 @@ export function CheckStep({
           collection={plan.collection}
           names={names}
           given={plan.given ?? {}}
+          read={readFor(plan, level.kind)}
           onGiven={(given, again) =>
             (again || made ? onAgain : onPlan)({ ...plan, given })
           }

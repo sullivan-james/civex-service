@@ -103,8 +103,8 @@ export function GroupRows({
           (r.inside ?? '') === (row.inside ?? ''),
       )
     ]
-  const options = (items: FolderItem[]) =>
-    optionsFor(group, items, schemas, look.naming, tree)
+  const options = (items: FolderItem[], parts = false) =>
+    optionsFor(group, items, schemas, look.naming, tree, parts)
   const make = (
     items: FolderItem[],
     value: string,
@@ -119,15 +119,33 @@ export function GroupRows({
       schemas={schemas}
     />
   )
-  const links = (choice: Choice | undefined, items: FolderItem[]) =>
+  /** Moves a rule before the one above it of its sort. */
+  const up = (at: number) => {
+    const before = rows
+      .slice(0, at)
+      .map((r) => r.how === 'pattern' && r.file === rows[at].file)
+      .lastIndexOf(true)
+    if (before < 0) return undefined
+    return () => {
+      const next = [...rows]
+      ;[next[before], next[at]] = [next[at], next[before]]
+      onPlan({ ...plan, tree: { ...tree, [group.key]: next } })
+    }
+  }
+  /** `items`: whose names are asked about; none: every name read for it. */
+  const links = (choice: Choice | null | undefined, items?: FolderItem[]) =>
     choice?.ref && (
       <Links
         field={idOf(choice)}
         label={fieldLabel(idOf(choice), schemas)}
         kind={choice.ref}
-        names={items
-          .map((i) => i.name)
-          .filter((n) => look.links[idOf(choice)]?.[n] !== undefined)}
+        names={
+          items
+            ? items
+                .map((i) => i.name)
+                .filter((n) => look.links[idOf(choice)]?.[n] !== undefined)
+            : Object.keys(look.links[idOf(choice)] ?? {})
+        }
         found={look.links[idOf(choice)] ?? {}}
         plan={plan}
         onPlan={onPlan}
@@ -236,6 +254,7 @@ export function GroupRows({
                 tally={tally(row)}
                 says={says(choiceOf(row), tally(row))}
                 options={options([filesOf(row, types)])}
+                onUp={up(at)}
                 onRow={(next) => put(next, at)}
                 onRemove={() => drop(at)}
                 onMake={(value, then) =>
@@ -261,7 +280,11 @@ export function GroupRows({
                 reads={group.read[at] ?? []}
                 tally={tally(row)}
                 says={says(choiceOf(row), tally(row))}
-                options={options(folders)}
+                below={(row.parts ?? []).map(
+                  (p, i) => p?.ref && <div key={i}>{links(p)}</div>,
+                )}
+                options={options(folders, true)}
+                onUp={up(at)}
                 onRow={(next) => put(next, at)}
                 onRemove={() => drop(at)}
                 onMake={(value, then) => make(folders, value, then)}
@@ -446,7 +469,8 @@ function Says({
     return (
       <div className="text-attention">
         {field} holds one file. {tally.over.toLocaleString()}{' '}
-        {tally.over === 1 ? "doesn't" : "don't"} fit.
+        {tally.over === 1 ? "doesn't" : "don't"} fit: choose where each file is
+        a record, or skip some.
       </div>
     )
   if (tally.other)

@@ -9,6 +9,8 @@ import { Button, Field, FormError, Options, SelectField } from '../ui'
 import { FolderExplorer } from './FolderExplorer'
 import { GroupRows } from './FolderRows'
 import { NameRows } from './NameRows'
+import { SameNames } from './SameNames'
+import { TimesZone } from './TimesZone'
 import { Gets } from './Gets'
 import { type Plan, ALL, giveRecord } from './plan'
 import { whyNot, withMade } from './tree'
@@ -88,6 +90,12 @@ export function HoldsStep({
               onPlan={onPlan}
             />
           ))}
+          {look && (
+            <SameNames look={look} plan={plan} schemas={all} onPlan={onPlan} />
+          )}
+          <div className="max-w-md">
+            <TimesZone plan={plan} schemas={all} />
+          </div>
           {plan.collection &&
             // The lowest one says those above it too.
             look?.unplaced.map((kind) => (

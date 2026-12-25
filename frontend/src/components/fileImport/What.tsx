@@ -1,5 +1,5 @@
 import { type Choice } from '../../api/fileImports'
-import { Options, Select } from '../ui'
+import { Select } from '../ui'
 import { NEW_FIELD, NEW_KIND } from './labels'
 import { valueOf, type Option } from './tree'
 
@@ -49,10 +49,17 @@ export function What({
       <option value="">{none}</option>
       {heads.map((head) => (
         <optgroup key={head} label={head}>
-          <Options
-            of={options.filter((o) => o.head === head)}
-            by={(o) => [valueOf(o.choice), o.label]}
-          />
+          {options
+            .filter((o) => o.head === head)
+            .map((o) => (
+              <option
+                key={valueOf(o.choice)}
+                value={valueOf(o.choice)}
+                disabled={o.off && valueOf(o.choice) !== value}
+              >
+                {o.label}
+              </option>
+            ))}
         </optgroup>
       ))}
       <optgroup label="Not there yet">

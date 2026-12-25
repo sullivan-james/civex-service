@@ -9,6 +9,7 @@ import pytest
 
 from civex.context import build_context
 from civex.domain import file_import as fi
+from civex.domain.exceptions import ValidationError
 from civex.services import file_import_runs as runs, import_preview
 
 from tests.services.test_file_import_folders import NEW, _of, _run, _spec, sea
@@ -106,3 +107,57 @@ def test_changes_are_not_saved_with_the_import(ctx, sea):
     key = svc.save(_spec(links=NEW, edits={"file:a": {"x": 1}}, skip=["b"]))
     saved = svc.get_saved(key)
     assert (saved.edits, saved.skip) == ({}, [])
+
+
+def test_a_folder_brought_in_before_shows_as_there(ctx, sea):
+    spec = _spec(links=NEW, given={"encounter": {fi.ALL: {"values": {"place": "O"}}}})
+    assert _run(ctx, spec, sea).counts == {"added": 4}
+    (sea / "Steno/North/s125/2002-08-14 11-55-47/wav files/e.wav").write_bytes(b"e")
+    got = import_preview.build(ctx, spec, str(sea))
+    assert got.run.counts == {"skipped": 4, "left": 1}
+    assert import_preview.state(got).new == {}
+
+
+def test_asking_for_another_preview_stops_the_one_being_made(ctx, sea):
+    spec, asked = _spec(links=NEW), []
+
+    def stop() -> bool:
+        if not asked:  # another is asked for while this one is made
+            asked.append(import_preview._latest)
+            import_preview._latest[str(ctx.config.project_root)] = "another"
+        return False
+
+    with pytest.raises(ValidationError, match="Stopped"):
+        import_preview.build(ctx, spec, str(sea), stop)
+
+
+def test_names_alike_are_said_and_joined_only_when_told(ctx, sea):
+    svc = ctx.file_import_svc
+    more = sea / "tursiops/south_S88/2005-07-20 09-12-44/wav files/z.wav"
+    more.parent.mkdir(parents=True)
+    more.write_bytes(b"z")
+    tree = {**_spec().to_dict()["tree"]}
+    tree["encounter.species"] = [
+        {**r, "how": "pattern", "match": "south*"} if r["match"] == "South s88" else r
+        for r in tree["encounter.species"]
+    ]
+    place = {"encounter": {fi.ALL: {"values": {"place": "O"}}}}
+    spec = _spec(links=NEW, tree=tree, given=place)
+    look = svc.look(svc.scan(str(sea)), spec)
+    assert look.spelt["encounter.name"]["alike"] == [["South s88", "south_S88"]]
+    assert look.found.counts["encounter"] == 4
+    same = {"encounter.name": {"south_S88": "South s88"}}
+    spec = replace(spec, same=same)
+    look = svc.look(svc.scan(str(sea)), spec)
+    assert look.spelt["encounter.name"]["alike"] == []
+    assert look.found.counts["encounter"] == 3
+    _run(ctx, spec, sea)
+    assert sorted(r.data["name"] for r in _of(ctx, "encounter")) == [
+        "South s88",
+        "s125",
+        "s167",
+    ]
+    # Kept with the import, and what is there is what others are held against.
+    assert svc.get_saved(svc.save(spec)).same == same
+    look = svc.look(svc.scan(str(sea)), replace(spec, same={}))
+    assert look.spelt["encounter.name"]["alike"] == [["South s88", "south_S88"]]

@@ -5,7 +5,7 @@ import {
   type TreeRow,
 } from '../../api/fileImports'
 import { Button, Field, IconButton, Input } from '../ui'
-import { X } from '../ui/icons'
+import { ArrowUp, X } from '../ui/icons'
 import { counted } from './labels'
 import { type Option, partsOf } from './tree'
 import { What } from './What'
@@ -18,6 +18,7 @@ export function FileRuleRow({
   says,
   options,
   onRow,
+  onUp,
   onRemove,
   onMake,
   onShow,
@@ -28,6 +29,8 @@ export function FileRuleRow({
   says: React.ReactNode
   options: Option[]
   onRow: (row: TreeRow) => void
+  /** Tried before the one above it; none: it is the first. */
+  onUp?: () => void
   onRemove: () => void
   onMake: (value: string, then: (choice: Choice) => void) => void
   onShow: () => void
@@ -35,7 +38,7 @@ export function FileRuleRow({
   const bad = (pattern: string | undefined) => partsOf(pattern ?? '') === null
   return (
     <div className="space-y-2 bg-canvas-subtle px-3 py-2">
-      <div className="grid items-end gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem]">
+      <div className="grid items-end gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
         <Field label="Files called">
           <Input
             size="sm"
@@ -59,7 +62,20 @@ export function FileRuleRow({
             onValue={(inside) => onRow({ ...row, inside })}
           />
         </Field>
-        <IconButton icon={X} aria-label="Remove the rule" onClick={onRemove} />
+        <div className="flex">
+          {onUp && (
+            <IconButton
+              icon={ArrowUp}
+              aria-label="Try this rule before the one above"
+              onClick={onUp}
+            />
+          )}
+          <IconButton
+            icon={X}
+            aria-label="Remove the rule"
+            onClick={onRemove}
+          />
+        </div>
       </div>
       {!row.match && (
         <div className="flex flex-wrap gap-1">

@@ -318,10 +318,73 @@ def test_files_whose_names_were_not_kept_are_still_counted():
         ("sel_{1}_{2}.wav", 1, "string", "H020814"),
         (r"/sel_(\d+)_([A-Z]).*/", 1, "string", "H"),
         ("clip_{1}*", 0, "integer", None),
+        ("sel_{1}_{2}", 1, "string", "H020814"),
+        ("*_{1}", 0, "string", "H020814"),
     ],
 )
 def test_a_pattern_of_ones_own_reads_a_files_name(shape, part, dtype, want):
-    regex = ft.name_pattern(shape, part, dtype)
-    rules = [path_fields.FieldRule("f", dtype, (regex,))]
+    regex = ft.name_patterns(shape, part, dtype)
+    rules = [path_fields.FieldRule("f", dtype, regex)]
     got = path_fields.apply("s1/sel_99_x/sel_07_H020814.wav", rules)
     assert got.values.get("f") == want
+
+
+def test_an_expression_of_ones_own_stays_within_a_name():
+    """`.+`, `[^x]` and `\\S` would else run on over the folders inside, and a
+    run would put files where the page never said."""
+    station = field("encounter", "name", names=True)
+    area = field("encounter", "area")
+    paths = [
+        "2022-07-01_camA/Images/a.wav",
+        "2022-07-01_camA/processed/crops/b.wav",
+        "2022-07-02_camB/Images/c.wav",
+    ]
+    for shape in (
+        r"/([\d-]+)_(.+)/",
+        r"/^([^_]+)_(\S+)$/",
+        r"/([\d-]+)_([^x]+)/",
+        r"/([\d-]+)_([ -~]+)/",
+        r"/([\d-]+)_(.*)(?<!old)/",
+    ):
+        parts = [area, station]
+        tree = {
+            "": [{"how": "pattern", "match": shape, "parts": parts}],
+            "encounter.name": [name("Images", AUDIO), name("processed", FOLDER)],
+            "encounter.name/in": [rest(SKIP)],
+        }
+        got = _agrees(tree, paths)
+        assert list(got.values()) == ["recording.audio", "skip", "recording.audio"]
+        assert read(tree, paths[0])["encounter.name"] == "camA", shape
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("17Jul2022", "2022-07-17"),
+        ("Set 3 May, 2021 B", "2021-05-03"),
+        ("2020_September_09", "2020-09-09"),
+        ("17Marsh2022", None),
+        ("Mayfield 2022", None),
+        ("31Feb2022", None),
+        ("2022-07-17", "2022-07-17"),
+    ],
+)
+def test_a_month_may_be_a_word(text, want):
+    assert ft.reads(text, "date") == want
+
+
+def test_a_name_that_cannot_be_what_its_rule_says_is_counted():
+    tree = {"": [pattern("s*", field("recording", "start", "date", names=True))]}
+    look = ft.look(folder(["s1/a.wav", "s2 2022-07-01/b.wav"]), ft.tree_from(tree))
+    row = look.groups[0].rows[0]
+    assert (row.folders, row.unread) == (1, 1)
+
+
+def test_names_that_are_the_same_make_one_record():
+    paths = ["River Bend/a.wav", "river_bend/b.wav", "Hill/c.wav"]
+    tree = ft.tree_from({"": [rest(ENC)]})
+    assert ft.look(folder(paths), tree).counts == {"encounter": 3}
+    same = {"encounter.name": {"river_bend": "River Bend"}}
+    look = ft.look(folder(paths), tree, same)
+    assert look.counts == {"encounter": 2}
+    assert look.texts == {"encounter.name": ["River Bend", "river_bend", "Hill"]}

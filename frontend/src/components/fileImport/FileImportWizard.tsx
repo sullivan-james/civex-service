@@ -16,8 +16,10 @@ import {
 } from '../../hooks/useFileImports'
 import { useSchemas } from '../../hooks/useSchemas'
 import { errorMessage } from '../../lib/errors'
+import { keep, keptJson } from '../../utils/kept'
+import { basePath } from '../../utils/host'
 import { formatSize } from '../../utils/storage'
-import { ConfirmDialog, Stepper } from '../ui'
+import { Button, ConfirmDialog, Stepper } from '../ui'
 import { CheckStep } from './CheckStep'
 import { FolderStep } from './FolderStep'
 import { HoldsStep } from './HoldsStep'
@@ -31,6 +33,12 @@ const STEPS = [
 ]
 type Phase = 'folder' | 'holds' | 'check'
 const TRY_FILES = 20
+/** What was said so far, in case the page goes before it is started. */
+const draftKey = () => `civex:import-draft:${basePath()}`
+interface Draft {
+  plan: Plan
+  saved: string | null
+}
 
 /** Bringing a folder of files in as records: look at the folder (names and
  * sizes only), say what its folders are, check, then run. A saved import asks
@@ -91,6 +99,21 @@ export function FileImportWizard({
     if (s) applySaved(s)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSaved, saved])
+
+  const [draft, setDraft] = useState(() =>
+    keptJson<Draft | null>(draftKey(), null),
+  )
+  // Kept while it is being said; what was changed in a preview goes with it.
+  useEffect(() => {
+    if (phase !== 'folder' && Object.keys(plan.tree ?? {}).length)
+      keep(
+        draftKey(),
+        JSON.stringify({
+          plan: { ...plan, edits: {}, skip: [] },
+          saved: savedKey,
+        }),
+      )
+  }, [phase, plan, savedKey])
 
   function applySaved(s: SavedImport) {
     setSavedKey(s.key)
@@ -177,6 +200,7 @@ export function FileImportWizard({
         limit: limit ?? null,
         saved: key,
       })
+      keep(draftKey(), null)
       await queryClient.invalidateQueries({ queryKey: ['file-imports'] })
       navigate(`/import-files/runs/${job.run_id}`)
     } catch (e) {
@@ -198,6 +222,34 @@ export function FileImportWizard({
   return (
     <div className={`space-y-6 ${phase === 'folder' ? 'max-w-5xl' : ''}`}>
       <Stepper steps={STEPS} activeIndex={active} />
+      {phase === 'folder' && draft && !scanJob && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>
+            You were setting up {draft.plan.last_folder?.split(/[\\/]/).pop()}.
+          </span>
+          <Button
+            size="sm"
+            onClick={() => {
+              setPlan({ ...EMPTY, ...draft.plan })
+              setSavedKey(draft.saved)
+              setDraft(null)
+              if (draft.plan.last_folder) void startScan(draft.plan.last_folder)
+            }}
+          >
+            Go on with it
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              keep(draftKey(), null)
+              setDraft(null)
+            }}
+          >
+            Discard
+          </Button>
+        </div>
+      )}
       {phase === 'folder' && (
         <FolderStep
           folder={folder}
