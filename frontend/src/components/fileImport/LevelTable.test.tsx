@@ -45,6 +45,7 @@ function Host({ onGiven }: { onGiven: (g: Given) => void }) {
             name,
             inside: '',
             record_id: null,
+            needs: ['location'],
           })),
         }}
         schema={SCHEMA}

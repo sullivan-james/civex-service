@@ -166,7 +166,7 @@ export function FolderStep({
           disabled={!scan || scanning || scan.files === 0}
           onClick={onNext}
         >
-          Next: fields
+          Next: what it holds
         </Button>
       </div>
 

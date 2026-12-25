@@ -234,6 +234,14 @@ def first_file_key(value: Any) -> tuple[Any, Any] | None:
     return ref.get("sha256"), ref.get("filename")
 
 
+def over_path(pattern: str, kind: str) -> str:
+    """A pattern for a file's name as one for its path: read in the last part."""
+    if kind in DATE_KINDS and not is_named(pattern):
+        pattern = token_regex(pattern)
+    start = "(?:^|(?<=/))" if pattern.startswith("^") else ""
+    return f"{start}(?:{pattern.removeprefix('^')})(?=[^/]*$)"
+
+
 def rule_of(restrictions: dict[str, Any] | None) -> tuple[str, tuple[str, ...]] | None:
     """`(file field, patterns)` of a field's rule, or None when absent or malformed."""
 

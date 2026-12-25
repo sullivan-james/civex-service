@@ -75,22 +75,43 @@ bytes there are. Tick the types of file and the folders to take.
 original drive can be put away. **Track them where they are** leaves them on
 their drive instead: see [Track files where they are](#track-files-where-they-are).
 
-### 2. Say what the files and folders are
+### 2. Say what the folders are
 
-**Files** lists the types of file and, under each, the folders they are in. Say
-where a type goes with one menu (*Selection › Selection File*), or folder by
-folder where they differ; the rest stays out. When neither tells files apart, a
-word in their name or folders can.
+Each folder name has one menu. Folders are asked about by what they are in, so
+some can be deeper than others, and what is inside appears as you choose:
 
-**Folders** lists each level of folder. When a kind sits inside others, say
-which level is which: `s125/20020814_115547/clips/sel_01.wav` is *Encounter*
-s125, *Recording* 2002-08-14 11:55:47, *Selection* 1. If no folder says which
-record the files are in, choose it. Under it are the numbers, dates and words in
-the files' names. Civex suggests what each is; change what is wrong.
+- **Each folder is a** record: *Encounter, by Encounter Name* makes one
+  encounter of each folder. The field named is the one the folder's name fills.
+- **The name is a detail of what is inside**: a folder of all the encounters of
+  one species is *Encounter: Species*.
+- **The files go in** the record they are inside: *Recording: Recording File*.
+- **Each file is a** record of its own: *Recording, in Recording File*. What
+  the parts of its name hold is asked underneath.
+- **Just a folder** looks inside it; **Skip** leaves it out.
 
-A record there already is found by what its folder says, inside the one above
-it, and used; otherwise it is made. If its file field is empty, the file goes
-in it.
+Only what a name can be is offered: a start time for a name that is one, and a
+file field for the types of file it takes. Many folders alike are set all
+together, or one by one.
+
+**Match by pattern** is for names written a little differently. `wav*` takes
+every name that starts so, whatever its case. `{1}_{2}` reads two parts, each
+with its own menu. Between slashes, `/s(\d+)/`, it is a regular expression
+whose groups are the parts. A folder set by its own name keeps that; after it
+the first pattern that matches is used.
+
+A detail that is another record (a species) is the one called exactly that. For
+any other name you are asked once: which record, a new one, or none.
+
+**What you'll get** counts the records as you go, and the files still to place.
+Files you don't place stay out.
+
+A record there already is found by the fields that must be unique in its kind,
+inside the record above it, and used: what it has no value for is filled in,
+and what differs is kept and said in the check. Otherwise it is made. If its
+file field is empty, the file goes in it.
+
+A saved import remembers all of this. On the next folder it asks only about
+names it hasn't met.
 
 ### 3. Check, then start
 

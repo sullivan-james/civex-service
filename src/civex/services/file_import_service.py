@@ -12,8 +12,9 @@ duplicate rule (`domain/file_import.classify`).
 The steps a person takes, each a method here, shared by the API and the CLI:
 
 1. `scan` a folder: names, sizes and counts only, nothing opened.
-2. `propose` fields from the scan's sample paths; the person confirms or
-   corrects them (`preview` shows what rules read from sample paths).
+2. `look` at it with what the person has said each folder is so far: what
+   that places, and what it still needs. The CLI instead `propose`s rules from
+   sample paths.
 3. `check` the import against the whole folder: how many files fit, how
    many bytes would be copied, the room for them, what would be sent to the
    host, about how long it takes.
@@ -45,6 +46,7 @@ from civex.domain import (
     features,
     file_import as fi,
     filename_extract,
+    folder_tree,
     path_fields,
     permissions,
 )
@@ -65,8 +67,10 @@ from civex.services import folder_scan
 from civex.services.tracking_service import FileChangedWhileRead
 from civex.services.file_import_levels import (
     Levels,
+    Links,
     keying,
     kinds_above,
+    naming_field,
     records_with,
 )
 from civex.services.file_import_runs import (
@@ -122,6 +126,7 @@ class LevelRecord:
     name: str  # the values read for it
     inside: str  # the key of the one above it ("" at the top)
     record_id: str | None  # None: a new one
+    needs: list[str] = field(default_factory=list)  # required, not in its path
 
 
 @dataclass
@@ -140,6 +145,25 @@ class Sorted:
     spec: fi.FileImportSpec  # of this sort alone
     above: list[str]  # top first
     dtype: str = "file"  # its file field's type
+    # The rules that read a name standing for a record: field -> its type.
+    refs: dict[str, str] = field(default_factory=dict)
+    links: Links | None = None
+    folder: bool = False  # a folder names the record its files go in
+
+
+@dataclass
+class TreeLook:
+    """What the folders said so far make of a folder (`folder_tree.look`), with
+    what the project adds to it."""
+
+    found: folder_tree.Look
+    # What the names of files hold, by kind, where each file is a record.
+    names: dict[str, list[path_fields.Part]]
+    # By reference field, each name read: the record it stands for (`links`),
+    # None when nobody has said and none is called that.
+    links: dict[str, dict[str, dict[str, Any] | None]]
+    unplaced: list[str]  # kinds above the files that no folder says
+    naming: dict[str, str]  # kind -> the field that names its records
 
 
 @dataclass
@@ -169,6 +193,11 @@ class SavedImport:
     spec: fi.FileImportSpec
     runs: int
     last_run: RunInfo | None
+
+
+def _some(names: list[str]) -> str:
+    more = len(names) - 3
+    return ", ".join(names[:3]) + (f" and {more} more" if more > 0 else "")
 
 
 def import_key(name: str) -> str:
@@ -289,32 +318,46 @@ class FileImportService:
         self.offered()
         return path_fields.propose(map(path_fields.normalise, samples))
 
-    def layout(
-        self,
-        samples: list[str],
-        extensions: list[str],
-        folders: list[str],
-        texts: list[str] | None = None,
-    ) -> path_fields.Layout:
-        """The folder levels and types of file of the samples chosen."""
+    def look(self, scan: folder_scan.ScanSummary, spec: fi.FileImportSpec) -> TreeLook:
+        """What `spec`'s tree makes of a folder scanned (see `TreeLook`)."""
         self.offered()
-        return path_fields.layout(
-            (
-                p
-                for p in map(path_fields.normalise, samples)
-                if folder_scan.matches(p, extensions, folders)
-            ),
-            [t for t in texts or [] if t],
+        found = folder_tree.look(
+            scan.tree.only(spec.extensions, spec.folders), spec.tree
+        )
+        sorts = self._sorts(spec) if spec.tree and spec.kind else []
+        ways = folder_tree.ways(spec.tree) if sorts else []
+        paths: dict[str, list[str]] = {}
+        for way, sort in zip(ways, sorts):
+            if way.each:
+                paths.setdefault(way.dest.kind, []).extend(
+                    p
+                    for p in scan.samples
+                    if folder_scan.matches(p, spec.extensions, spec.folders)
+                    and re.search(way.pattern, p)
+                )
+        links = Links(self._ctx, spec)
+        return TreeLook(
+            found,
+            {k: path_fields.name_parts(of) for k, of in paths.items()},
+            {f: links.named(f, names) for f, names in found.refs.items()},
+            list(dict.fromkeys(k for s in sorts for k in self._unplaced(s))),
+            {
+                s.name: name
+                for s in self._ctx.schema_svc.list_all()
+                if (name := naming_field(self._ctx, s.name))
+            },
         )
 
     def _sorts(self, spec: fi.FileImportSpec) -> list[Sorted]:
         """The sorts of file `spec` takes. A rule for a field that is there
         reads it as the field's own type."""
-        svc = self._ctx.schema_svc
+        svc, links = self._ctx.schema_svc, Links(self._ctx, spec)
         out = []
-        for one in spec.sorts():
+        ways = folder_tree.ways(spec.tree) if spec.tree else []
+        for at, one in enumerate(spec.sorts()):
             above = kinds_above(self._ctx, one)
             types: dict[str, str] = {}
+            own_rules: list[path_fields.FieldRule] = []
             dtype = "file"
             for kind in [*above, one.kind]:
                 try:
@@ -324,6 +367,20 @@ class FileImportService:
                 prefix = "" if kind == one.kind else f"{kind}."
                 for rf in svc.collect_fields(schema):
                     types[prefix + rf.field.name] = rf.field.dtype
+                    said = filename_extract.rule_of(rf.field.restrictions)
+                    if spec.tree and not prefix and said and said[0] == one.file_field:
+                        name, kind_ = rf.field.name, rf.field.dtype
+                        own_rules.append(
+                            path_fields.FieldRule(
+                                name,
+                                kind_,
+                                tuple(
+                                    filename_extract.over_path(p, kind_)
+                                    for p in said[1]
+                                ),
+                                label=rf.field.label or name,
+                            )
+                        )
             if types.get(one.file_field) in _FILE_DTYPES:
                 dtype = types[one.file_field]
             rules = [
@@ -332,7 +389,18 @@ class FileImportService:
                 else r
                 for r in one.rules
             ]
-            out.append(Sorted(replace(one, rules=rules), above, dtype))
+            # What the kind itself reads from its file's name.
+            has = {r.field for r in rules}
+            rules += [r for r in own_rules if r.field not in has]
+            refs = {
+                r.field: types[r.field]
+                for r in one.rules
+                if types.get(r.field) in ("reference", "reference_list")
+            }
+            folder = bool(ways) and not ways[at].each
+            out.append(
+                Sorted(replace(one, rules=rules), above, dtype, refs, links, folder)
+            )
         return out
 
     def _read(
@@ -355,22 +423,32 @@ class FileImportService:
                             reading, problem=f"nothing in its path for {r.field}"
                         )
                         break
+            if reading.problem is None and s.refs and s.links:
+                reading = s.links.apply(s.refs, reading, s.spec.kind)
             if reading.problem is None:
                 return s, reading
             first = first or (s, reading)
         return first
 
+    @staticmethod
+    def _unplaced(s: Sorted) -> list[str]:
+        """The kinds above a sort's that nothing says which record it is for."""
+        return [
+            k
+            for k in s.above
+            if not s.spec.fields_of(k) and not s.spec.given_for(k).get("id")
+        ]
+
     def _sort_problems(self, sorts: list[Sorted]) -> list[str]:
         """The levels nothing says which record it is for."""
         out = []
         for s in sorts:
-            for kind in s.above:
-                if not s.spec.fields_of(kind) and not s.spec.given_for(kind).get("id"):
-                    schema = self._ctx.schema_svc.get(kind)
-                    out.append(
-                        f"Say which {display_label(schema.name, schema.label)} the "
-                        "files are in."
-                    )
+            for kind in self._unplaced(s):
+                schema = self._ctx.schema_svc.get(kind)
+                out.append(
+                    f"Say which {display_label(schema.name, schema.label)} the "
+                    "files are in."
+                )
             known = {*s.above, s.spec.kind}
             for r in s.spec.rules:
                 above, _ = fi.split_field(r.field)
@@ -430,6 +508,9 @@ class FileImportService:
         groups: dict[str, UnfitGroup] = {}
         biggest: tuple[int, str] | None = None
         stopped = False
+        hows = {id(s): keying(self._ctx, s.spec, s.spec.kind) for s in sorts}
+        taken: set[tuple] = set()  # the records files go in
+        again = 0  # files whose record has another file of this folder
         told = time.monotonic()
         unreadable: list[str] = []
         for f in folder_scan.walk(
@@ -463,21 +544,30 @@ class FileImportService:
                 continue
             fits += 1
             bytes_ += f.size
-            if sort.above:
-                above = {
-                    n: v
-                    for n, v in reading.values.items()
-                    if fi.split_field(n)[0] is not None
-                }
-                places.setdefault(id(sort), {}).setdefault(
-                    fi.path_key(sorted(above.items())), above
-                )
+            above = {
+                n: v
+                for n, v in reading.values.items()
+                if sort.folder or fi.split_field(n)[0] is not None
+            }
+            where = fi.path_key(sorted(above.items()))
+            if sort.above or sort.folder:
+                places.setdefault(id(sort), {}).setdefault(where, above)
+            if (at := fi.values_key(reading.values, *hows[id(sort)])) is not None:
+                spot = (sort.spec.kind, sort.spec.file_field, where, at)
+                again += spot in taken
+                taken.add(spot)
             if biggest is None or f.size > biggest[0]:
                 biggest = (f.size, f.path)
         if unreadable:
             warnings.append(
                 f"{len(unreadable)} folders or files can't be read, such as "
                 f"{unreadable[0]}; they are left out."
+            )
+        if again:
+            warnings.append(
+                f"{again:,} {'file is' if again == 1 else 'files are'} for a record "
+                "another file here already fills. The first of each is used and "
+                "the others are left out for you to decide."
             )
         tracking = spec.keep == fi.TRACK
         if tracking:
@@ -491,7 +581,8 @@ class FileImportService:
             )
         levels: list[LevelCheck] = []
         if not problems:
-            levels = self._levels(sorts, places)
+            levels, kept = self._levels(sorts, places)
+            warnings += kept
         if fits == 0:
             problems.append("No file fits the import.")
         rate = _read_rate(root / biggest[1]) if biggest else None
@@ -516,35 +607,46 @@ class FileImportService:
 
     def _levels(
         self, sorts: list[Sorted], places: dict[int, dict[str, dict[str, Any]]]
-    ) -> list[LevelCheck]:
+    ) -> tuple[list[LevelCheck], list[str]]:
         """The records above the files' own: which are there, which are new
-        and what those still need."""
+        and what those still need; and where the folders say something else of
+        one than it, or another folder, does."""
+        other: dict[tuple[str, str], set[str]] = {}
+        first: dict[tuple[str, str], Any] = {}
         out: dict[str, LevelCheck] = {}
         seen: set[tuple[str, str]] = set()
         for s in sorts:
             values = list(places.get(id(s), {}).values())
             if not values:
                 continue
-            levels = Levels(self._ctx, self._wctx(), s.spec)
+            levels = Levels(self._ctx, self._wctx(), s.spec, own=s.folder)
             levels.look(values)
             for v in values:
                 inside = ""
                 for kind in levels.kinds:
                     key = levels.key(kind, v)
+                    wrong = levels.differs(kind, v)
+                    if levels.ids[(kind, key)] is None:
+                        said = levels.data(kind, v)
+                        had = first.setdefault((kind, key), said)
+                        wrong = [n for n in said if had.get(n, said[n]) != said[n]]
+                    for n in wrong:
+                        other.setdefault((kind, n), set()).add(levels.named(kind, v))
                     if (kind, key) not in seen:
                         seen.add((kind, key))
                         level = out.setdefault(kind, LevelCheck(kind))
                         rid = levels.ids[(kind, key)]
+                        needs = [] if rid else levels.needs(kind, v)
                         if rid is None:
                             level.new += 1
-                            level.needs += [
-                                n for n in levels.needs(kind, v) if n not in level.needs
-                            ]
+                            level.needs += [n for n in needs if n not in level.needs]
                         else:
                             level.there += 1
                         if len(level.records) < LISTED:
                             level.records.append(
-                                LevelRecord(key, levels.named(kind, v), inside, rid)
+                                LevelRecord(
+                                    key, levels.named(kind, v), inside, rid, needs
+                                )
                             )
                     inside = key
         for s in sorts:  # the files' own records, not counted
@@ -553,7 +655,13 @@ class FileImportService:
             needs = [n for n in needs if n not in read]
             if needs and s.spec.kind not in out:
                 out[s.spec.kind] = LevelCheck(s.spec.kind, needs=needs)
-        return list(out.values())
+        kept = [
+            f"{levels_named}: the folders say more than one {n}, or another than "
+            f"the {kind} there has; the first is kept."
+            for (kind, n), names in other.items()
+            for levels_named in [_some(sorted(names))]
+        ]
+        return list(out.values()), kept
 
     @staticmethod
     def still_needs(spec: fi.FileImportSpec, level: LevelCheck) -> list[str]:
@@ -567,7 +675,8 @@ class FileImportService:
             and not (
                 new
                 and all(
-                    n in (spec.given_for(level.kind, r.key).get("values") or {})
+                    n not in r.needs
+                    or n in (spec.given_for(level.kind, r.key).get("values") or {})
                     for r in new
                 )
             )
@@ -716,6 +825,7 @@ class FileImportService:
             self._ctx.collection_svc.create(spec.collection.strip())
         for s in self._sorts(spec):
             self._prepare_sort(s)
+        Links(self._ctx, spec).make(self._wctx())
 
     def _prepare_sort(self, sort: Sorted) -> None:
         spec, schemas = sort.spec, self._ctx.schema_svc
@@ -745,7 +855,12 @@ class FileImportService:
             if not spec.create_file_field:
                 raise ValidationError(f"There is no field '{spec.file_field}'.")
             validate_name(spec.file_field, "key")
-            schemas.add_field(spec.kind, spec.file_field, "file", label="File")
+            schemas.add_field(
+                spec.kind,
+                spec.file_field,
+                "file",
+                label="File" if spec.file_field == "file" else None,
+            )
         elif file_field.dtype not in _FILE_DTYPES:
             raise ValidationError(f"'{spec.file_field}' is not a file field.")
 
@@ -1143,6 +1258,7 @@ class FileImportService:
             )
             file_value = _file_value(sort, ref)
             try:
+                levels.fill(row.values or {})
                 if what == fi.ADD:
                     self._add(wctx, sort, levels, row, file_value)
                 elif what == fi.FILL:

@@ -31,6 +31,11 @@ recording's own file beside its selections' clips), each with its kind, field,
 rules and extensions. `sorts` gives each as an import of its own; a file is of
 the first sort that takes its extension and reads its path. A record there
 already with the file field empty has it filled (`FILL`).
+
+**From folders.** `tree` holds what the person said each folder is
+(`folder_tree`); the sorts are then made from it and `names` (what the files'
+own names give, by kind), never kept on their own. `links` says which record a
+name read for a reference field stands for.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from civex.domain import folder_tree
 from civex.domain.path_fields import FieldRule
 from civex.domain.timezones import parse_datetime
 
@@ -135,6 +141,18 @@ class FileImportSpec(Plain):
     # kind -> which record (`ALL`, or its `path_key`) -> {"values": {...}} for
     # a new one, or {"id": ...}: the record there already that it is.
     given: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    # What each folder is, by group (`folder_tree`), and what files' names
+    # hold, by kind.
+    tree: folder_tree.Tree = field(default_factory=dict)
+    names: dict[str, list[FieldRule]] = field(default_factory=dict)
+    # "kind.field" -> the name read -> {"id": ...}, {"new": true} or {} (none).
+    links: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        def rows(by: Mapping[str, Iterable[Plain]]) -> dict[str, Any]:
+            return {k: [x.to_dict() for x in xs] for k, xs in by.items()}
+
+        return {**super().to_dict(), "tree": rows(self.tree), "names": rows(self.names)}
 
     def sorts(self) -> list[FileImportSpec]:
         """Each sort of file, as an import of that sort alone."""
@@ -160,7 +178,7 @@ class FileImportSpec(Plain):
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> FileImportSpec:
-        return cls(
+        spec = cls(
             name=str(raw.get("name") or ""),
             collection=str(raw.get("collection") or ""),
             kind=str(raw.get("kind") or ""),
@@ -177,7 +195,46 @@ class FileImportSpec(Plain):
             pattern=raw.get("pattern"),
             also=[Sort.from_dict(s) for s in raw.get("also") or []],
             given=dict(raw.get("given") or {}),
+            tree=folder_tree.tree_from(raw.get("tree") or {}),
+            names={
+                k: [FieldRule.from_dict(r) for r in rules]
+                for k, rules in (raw.get("names") or {}).items()
+            },
+            links=dict(raw.get("links") or {}),
         )
+        return _from_tree(spec) if spec.tree else spec
+
+
+def _from_tree(spec: FileImportSpec) -> FileImportSpec:
+    """`spec` with the sorts of file its tree makes."""
+    try:
+        ways = folder_tree.ways(spec.tree)
+    except re.error:
+        ways = []  # said by `problems`
+    sorts = []
+    for way in ways:
+        dest = way.dest
+        rules = []
+        for r in way.rules:
+            above, name = split_field(r.field)
+            rules.append(replace(r, field=name) if above == dest.kind else r)
+        # What a file is called says which record it is, unless a folder does.
+        said = {r.field for r in rules}
+        if way.each:
+            rules += [r for r in spec.names.get(dest.kind, []) if r.field not in said]
+        sorts.append(
+            Sort(
+                dest.kind,
+                dest.field,
+                rules,
+                spec.extensions,
+                dest.kind_label,
+                dest.create,
+                way.pattern,
+            )
+        )
+    first = sorts[0] if sorts else Sort("", "", extensions=spec.extensions)
+    return replace(spec, **vars(first), also=sorts[1:])
 
 
 def problems(spec: FileImportSpec) -> list[str]:
@@ -191,6 +248,10 @@ def problems(spec: FileImportSpec) -> list[str]:
         out.append("Name the import.")
     if not spec.collection.strip():
         out.append("Choose the collection.")
+    if spec.tree:
+        out += folder_tree.check(spec.tree)
+        if not spec.kind:
+            return [*out, "Say where the files go."]
     for s in spec.sorts():
         if not s.kind.strip():
             out.append("Choose the kind of record.")
