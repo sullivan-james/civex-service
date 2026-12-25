@@ -31,6 +31,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   as they did. `POST /file-imports/look` says what a tree makes of a scanned
   folder and replaces `propose`, `teach` and `preview`: the page no longer
   guesses from how names look.
+- **Import files is in the sidebar**, and on Home, in a collection's New menu
+  (straight into that collection), on an empty one and in Ctrl+K, wherever
+  folders can be read. Saved imports show how their last run went.
 - **Records above imported files are told apart by their kind's unique keys**, so
   a detail that differs no longer makes a second one. One already there gains
   the values it lacks and keeps the ones it has; a check says where the folders

@@ -57,7 +57,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   })
   const foundRecords = recordSearch.data ?? NO_RECORDS
 
-  const dials = useHasFeature()('remote_dial')
+  const has = useHasFeature()
+  const dials = has('remote_dial')
+  const importsFolders = has('server_path_import')
   const groups = useMemo(
     () =>
       buildGroups(query, {
@@ -75,15 +77,26 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           viewTarget({ id: v.schema_id, name: v.schema_name }, v.name),
         ),
         exports: (exportDefs ?? []).map(exportTarget),
-        actions: dials
-          ? [
-              placeTarget(
-                '/connect',
-                'Connect to a server',
-                'sync, remote, clone',
-              ),
-            ]
-          : [],
+        actions: [
+          ...(importsFolders
+            ? [
+                placeTarget(
+                  '/import-files',
+                  'Import files',
+                  'folder, drive, bring in',
+                ),
+              ]
+            : []),
+          ...(dials
+            ? [
+                placeTarget(
+                  '/connect',
+                  'Connect to a server',
+                  'sync, remote, clone',
+                ),
+              ]
+            : []),
+        ],
         records:
           recordQuery.length >= MIN_RECORD_QUERY
             ? foundRecords.map(recordTarget)
@@ -91,6 +104,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       }),
     [
       query,
+      importsFolders,
       pins,
       recents,
       collections,

@@ -67,7 +67,8 @@ takes two clicks. Only in Civex Desktop: it reads folders on your computer.
 
 ### 1. Choose the folder
 
-**Collections → Bring in files from a folder**, then **Choose…**. Civex reads
+**Import files** in the sidebar (or a collection's **New** menu), then
+**Choose…**. Civex reads
 names and sizes only (nothing is opened) and shows how many files, folders and
 bytes there are. Tick the types of file and the folders to take.
 

@@ -21,6 +21,7 @@ export function EmptyCollectionGuide({
   within,
   newMenu,
   importHref,
+  filesHref,
   cannotAddSchema,
 }: {
   /** None when the list is every collection at once. */
@@ -32,6 +33,8 @@ export function EmptyCollectionGuide({
   newMenu: ReactNode
   /** The import page, when records can be brought in from a spreadsheet here. */
   importHref?: string
+  /** The page that brings in a folder of files, where that works. */
+  filesHref?: string
   /** Why this person may not make a schema, when they may not. */
   cannotAddSchema?: string
 }) {
@@ -112,12 +115,19 @@ export function EmptyCollectionGuide({
           </div>
         </li>
       </ol>
-      {importHref && (
+      {(importHref || filesHref) && (
         <p className="mt-5 flex flex-wrap items-center gap-3 text-sm text-fg-muted">
-          Have a spreadsheet?
-          <Button size="sm" to={importHref}>
-            Import spreadsheet
-          </Button>
+          Have them already?
+          {filesHref && (
+            <Button size="sm" to={filesHref}>
+              Import files
+            </Button>
+          )}
+          {importHref && (
+            <Button size="sm" to={importHref}>
+              Import spreadsheet
+            </Button>
+          )}
         </p>
       )}
     </div>
