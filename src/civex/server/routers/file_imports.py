@@ -8,7 +8,7 @@ projects. Long work (a scan, a check, a run, a decision) is a background job
 
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, is_dataclass, replace
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from civex.context import AppContext, context_factory
 from civex.domain import file_import as fi
 from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.domain.folder_tree import Folder
 from civex.pid_lock import held
 from civex.services.file_import_jobs import (
     BUSY,
@@ -29,6 +30,7 @@ from civex.services.file_import_jobs import (
     jobs,
 )
 from civex.services.file_import_runs import RUNNING, STOPPED, RunInfo
+from civex.services.folder_scan import ScanSummary
 from civex.server.deps import get_ctx
 
 router = APIRouter(prefix="/file-imports", tags=["file imports"])
@@ -67,11 +69,42 @@ class SortModel(BaseModel):
     pattern: str | None = Field(None, description="Only paths this matches.")
 
 
+class ChoiceModel(BaseModel):
+    goes: str = Field(description="field, file (its files go there), folder or skip.")
+    kind: str = Field("", description="The kind of record.")
+    field: str = Field("", description="Its field.")
+    dtype: str = Field("string", description="The field's type.")
+    names: bool = Field(False, description="It names the record: each folder is one.")
+    create: bool = Field(False, description="Makes the field when it isn't there.")
+    label: str | None = Field(None, description="The label of a field it makes.")
+    kind_label: str | None = Field(None, description="Makes the kind, so labelled.")
+    many: bool = Field(False, description="The file field holds a list of files.")
+    ref: str | None = Field(None, description="The kind a reference field refers to.")
+    only: list[str] = Field(
+        default_factory=list,
+        description="The types of file its field takes (`.wav`); none: any. "
+        "Others in the folder stay out.",
+    )
+
+
+class RowModel(BaseModel):
+    how: str = Field("name", description="Which names it is for: name, pattern or all.")
+    match: str = Field(
+        "",
+        description="The name; or a pattern (`*` anything, `{1}` a part to read, "
+        "a regular expression between slashes); or a type of file (`.tif`).",
+    )
+    file: bool = Field(False, description="For loose files of the type `match`.")
+    parts: list[ChoiceModel | None] = Field(
+        default_factory=list, description="What the name is, or each part of it."
+    )
+
+
 class SpecModel(BaseModel):
     name: str = Field(description="What the import is called.")
     collection: str = Field(description="The collection the records go in.")
-    kind: str = Field(description="The kind of record (its key).")
-    file_field: str = Field(description="The file field each file goes in.")
+    kind: str = Field("", description="The kind of record (its key).")
+    file_field: str = Field("", description="The file field each file goes in.")
     rules: list[RuleModel] = Field(
         default_factory=list, description="How fields are read from paths."
     )
@@ -116,6 +149,25 @@ class SpecModel(BaseModel):
         "kind, for all its records (the key '') or one (its key in a check), "
         "`values` for a new one, or the `id` of the record it is.",
     )
+    tree: dict[str, list[RowModel]] = Field(
+        default_factory=dict,
+        description="What each folder is, by the group it is in: '' for the "
+        "folder chosen, `kind.field` for what is inside a folder that is that "
+        "field, and a group's key with `/in` for what is inside one that is "
+        "just a folder. With it, `kind`, `file_field`, `rules`, `pattern` and "
+        "`also` are made from it.",
+    )
+    names: dict[str, list[RuleModel]] = Field(
+        default_factory=dict,
+        description="With `tree`: how each kind whose files are records reads "
+        "fields from the files' names.",
+    )
+    links: dict[str, dict[str, dict[str, Any]]] = Field(
+        default_factory=dict,
+        description="With `tree`: for a reference field (`kind.field`), each "
+        "name read and the record it is: {`id`}, {`new`: true} to make one, or "
+        "{} for none. One not here is the record called exactly that.",
+    )
 
     def spec(self) -> fi.FileImportSpec:
         return fi.FileImportSpec.from_dict(self.model_dump())
@@ -137,39 +189,38 @@ class ProposedFieldModel(BaseModel):
     examples: list[Any] = Field(description="Values read from the sample paths.")
 
 
-class LayoutRequest(BaseModel):
-    samples: list[str] = Field(description="Paths relative to the folder.")
-    extensions: list[str] = Field(default_factory=list, description="Only these.")
-    folders: list[str] = Field(
-        default_factory=list, description="Only these top-level folders."
-    )
-    texts: list[str] = Field(
-        default_factory=list, description="Files with one in their path are apart."
-    )
+class LookRequest(BaseModel):
+    scan: str = Field(description="The id of the finished scan of the folder.")
+    spec: SpecModel = Field(description="The import so far; its `tree` may be empty.")
 
 
 class PartModel(BaseModel):
-    name: str = Field(description="Folder 1, or the name part's own name.")
+    name: str
     files: int = Field(description="Sample files that have it.")
     readings: list[ProposedFieldModel] = Field(
         description="Each way to read it, one a type; the rules name no field."
     )
 
 
-class FileGroupModel(BaseModel):
-    extension: str
-    folder: str | None = Field(description="The folder they are in; null: any.")
-    text: str | None = Field(description="What their paths contain, if split by it.")
-    example: str = Field(description="One of the files.")
-    samples: int = Field(description="Sample files in the group.")
-    depth: int = Field(description="Folders above them, at most.")
-    pattern: str = Field(description="What the paths of just these files match.")
-    parts: list[PartModel] = Field(description="What varies in their names.")
-
-
-class LayoutModel(BaseModel):
-    folders: list[PartModel] = Field(description="By level, the top first.")
-    files: list[FileGroupModel] = Field(description="By type, most files first.")
+class LookModel(BaseModel):
+    found: dict[str, Any] = Field(
+        description="`groups` (each with its `items`: the names in it, what "
+        "row each is for, its folders, files and records), files `placed`, "
+        "`skipped` and `open`, `records` made with no other above them, "
+        "`counts` of records by kind, and the names read for references."
+    )
+    names: dict[str, list[PartModel]] = Field(
+        description="What varies in the names of the files that are records, by kind."
+    )
+    links: dict[str, dict[str, dict[str, Any] | None]] = Field(
+        description="By reference field, each name read and the record it is; "
+        "null: the person must say."
+    )
+    unplaced: list[str] = Field(description="Kinds above the files no folder says.")
+    naming: dict[str, str] = Field(
+        description="By kind, the field that names its records."
+    )
+    whole: bool = Field(description="False: more folders than are looked at.")
 
 
 class CheckRequest(BaseModel):
@@ -229,6 +280,8 @@ class FileRowModel(BaseModel):
 
 
 def _plain(value: Any) -> Any:
+    if isinstance(value, ScanSummary):  # its folders are for `look`
+        value = replace(value, tree=Folder())
     if is_dataclass(value) and not isinstance(value, type):
         return asdict(value)
     return value
@@ -326,16 +379,15 @@ def scan(body: FolderRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
     )
 
 
-@router.post("/layout", response_model=LayoutModel)
-def layout(body: LayoutRequest, ctx: AppContext = Depends(get_ctx)) -> LayoutModel:
-    """The folder levels and shapes of file name of sample paths."""
-    return LayoutModel(
-        **asdict(
-            ctx.file_import_svc.layout(
-                body.samples, body.extensions, body.folders, body.texts
-            )
-        )
-    )
+@router.post("/look", response_model=LookModel)
+def look(body: LookRequest, ctx: AppContext = Depends(get_ctx)) -> LookModel:
+    """What the folders said so far make of a scanned folder: the names in
+    each group, what they come to, and what is still to be said. Changes nothing."""
+    job = jobs.get(body.scan, _project(ctx))
+    if job is None or not isinstance(job.result, ScanSummary):
+        raise NotFoundError("That scan isn't here any more. Choose the folder again.")
+    got = ctx.file_import_svc.look(job.result, body.spec.spec())
+    return LookModel(**asdict(got), whole=job.result.whole)
 
 
 @router.post("/check", response_model=JobModel, status_code=202)

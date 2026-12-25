@@ -59,7 +59,7 @@ export default function FileImportRunPage() {
   return (
     <Page
       breadcrumbs={[
-        { label: 'Bring in files', to: '/import-files' },
+        { label: 'Import files', to: '/import-files' },
         { label: info?.spec.name ?? 'Run' },
       ]}
       loading={run.isLoading ? <DetailSkeleton /> : undefined}

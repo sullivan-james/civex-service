@@ -37,6 +37,49 @@ export interface FileImportSpec {
   /** Only paths this matches. */
   pattern?: string | null
   given?: Given
+  tree?: Tree
+  /** What the names of files that are records hold, by kind. */
+  names?: Record<string, FieldRule[]>
+  links?: Record<string, Record<string, Link>>
+}
+
+/** What a folder's name, or a part of it, is. */
+export interface Choice {
+  goes: 'field' | 'file' | 'folder' | 'skip'
+  kind?: string
+  field?: string
+  dtype?: string
+  /** It names the record: each folder is one. */
+  names?: boolean
+  create?: boolean
+  label?: string | null
+  kind_label?: string | null
+  /** The file field holds a list. */
+  many?: boolean
+  /** The kind a reference field refers to. */
+  ref?: string | null
+  /** The types of file its field takes; none: any. */
+  only?: string[]
+}
+
+/** What the folders of a name, those a pattern takes, or all the others in a
+ * group are; with `file`, its loose files of the type `match`. */
+export interface TreeRow {
+  how: 'name' | 'pattern' | 'all'
+  match: string
+  file: boolean
+  parts: (Choice | null)[]
+}
+
+/** Rows by group: '' for the folder chosen, else what the group is inside. */
+export type Tree = Record<string, TreeRow[]>
+
+/** The record a name stands for: one there, a new one, or (`{}`) none. */
+export interface Link {
+  id?: string
+  /** What the record is called (the server's answer). */
+  name?: string
+  new?: boolean
 }
 
 export type ImportSort = Pick<
@@ -91,24 +134,63 @@ export interface PathPart {
   readings: ProposedField[]
 }
 
-/** The files of one type in folders of one name, or with a text in their
- * path. */
-export interface FileGroup {
-  extension: string
-  /** Null: any. */
-  folder: string | null
-  text: string | null
-  example: string
-  samples: number
-  depth: number
-  /** What the paths of just these files match. */
-  pattern: string
-  parts: PathPart[]
+/** What the folders said so far make of a scanned folder (`domain/folder_tree`). */
+export interface Tally {
+  folders: number
+  files: number
+  /** Folders that are records, those alike once. */
+  records: number
+  /** Files past the one their record's field holds. */
+  over: number
+  /** Files of a type the field doesn't take. */
+  other: number
 }
 
-export interface Layout {
-  folders: PathPart[]
-  files: FileGroup[]
+export interface FolderItem extends Tally {
+  name: string
+  /** Loose files of a type (`name`), not a folder. */
+  file: boolean
+  /** Which of the group's rows it is for; null: nothing says what it is. */
+  row: number | null
+  types: string[]
+  /** What it reads as besides text: date, datetime, integer, float. */
+  reads: string[]
+}
+
+export interface FolderGroup {
+  key: string
+  /** The fields said above it (`kind.field`), and the kinds named. */
+  within: string[]
+  named: string[]
+  items: FolderItem[]
+  more: number
+  rows: Tally[]
+  /** By row, what each part of its pattern reads: a few of them. */
+  read: string[][][]
+}
+
+export interface Look {
+  found: {
+    groups: FolderGroup[]
+    placed: number
+    skipped: number
+    open: number
+    records: {
+      kind: string
+      name: string
+      values: Record<string, string>
+      files: number
+      inside: Record<string, number>
+    }[]
+    counts: Record<string, number>
+  }
+  names: Record<string, PathPart[]>
+  /** By reference field, each name read and the record it is; null: to be said. */
+  links: Record<string, Record<string, Link | null>>
+  unplaced: string[]
+  /** By kind, the field that names its records. */
+  naming: Record<string, string>
+  whole: boolean
 }
 
 export interface LevelCheck {
@@ -120,6 +202,8 @@ export interface LevelCheck {
     name: string
     inside: string
     record_id: string | null
+    /** Required fields its path doesn't give. */
+    needs: string[]
   }[]
   /** Required fields no path gives. */
   needs: string[]
@@ -221,12 +305,8 @@ export const fileImportsApi = {
     api.put<{ key: string }>(`${base}/saved/${encodeURIComponent(key)}`, spec),
   scan: (folder: string) =>
     api.post<ImportJob<ScanSummary>>(`${base}/scan`, { folder }),
-  layout: (body: {
-    samples: string[]
-    extensions: string[]
-    folders: string[]
-    texts: string[]
-  }) => api.post<Layout>(`${base}/layout`, body),
+  look: (scan: string, spec: FileImportSpec) =>
+    api.post<Look>(`${base}/look`, { scan, spec }),
   check: (spec: FileImportSpec, folder: string) =>
     api.post<ImportJob<ImportCheck>>(`${base}/check`, { spec, folder }),
   start: (body: {

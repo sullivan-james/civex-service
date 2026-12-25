@@ -1,6 +1,7 @@
 import type { Schema } from '../../api/schemas'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
+import { useCanImportFolders } from '../../hooks/useFileImports'
 import { hostRelease } from '../../utils/host'
 import {
   useDeleteManyRecords,
@@ -44,6 +45,7 @@ import {
   PanelRightOpen,
   ChevronDown,
   Columns3,
+  FolderInput,
   Plus,
   Upload,
 } from '../ui/icons'
@@ -166,6 +168,7 @@ export function RecordsExplorer({
   // collection, a quieter look (no trail, charts folded, no totals).
   const inside = !!scope.root
   const { data: collection } = useCollection(dataset ?? '')
+  const importsFolders = useCanImportFolders()
   const location = useLocation()
 
   // --- search box: local text, pushed to the URL after a pause
@@ -607,6 +610,10 @@ export function RecordsExplorer({
     icon: Plus,
     to: `/collections/${dataset}/new?${new URLSearchParams({ schema: s.name, ...(parent && { parent }) })}`,
   })
+  const filesHref =
+    importsFolders && collection
+      ? `/import-files?${new URLSearchParams({ collection: collection.name })}`
+      : undefined
   const newItems: MenuItem[] = dataset
     ? [
         ...(listed
@@ -625,6 +632,9 @@ export function RecordsExplorer({
         ...(x.rootId
           ? []
           : [
+              ...(filesHref
+                ? [{ label: 'Import files', icon: FolderInput, to: filesHref }]
+                : []),
               {
                 label: 'Import spreadsheet',
                 icon: Upload,
@@ -739,6 +749,7 @@ export function RecordsExplorer({
             ? `/collections/${dataset}/import`
             : undefined
         }
+        filesHref={mayWrite && !x.rootId ? filesHref : undefined}
         cannotAddSchema={
           can('change_structure') ? undefined : why('change_structure')
         }

@@ -50,9 +50,9 @@ export function CheckStep({
   const incomplete = levels.some((l) =>
     l.records.length
       ? l.records.some(
-          (r) => !r.record_id && stillNeeds(l, r.key, plan.given).length,
+          (r) => !r.record_id && stillNeeds(l, r.key, plan.given ?? {}).length,
         )
-      : stillNeeds(l, ALL, plan.given).length,
+      : stillNeeds(l, ALL, plan.given ?? {}).length,
   )
   const blocked =
     !check || incomplete || check.problems.length > 0 || !plan.name.trim()
@@ -97,6 +97,11 @@ export function CheckStep({
               ? `up to ${formatSize(check.sends_to_host_bytes)}`
               : 'Nothing'}
           </Figure>
+          {check.left_out > 0 && (
+            <Figure label="Skipped, not placed or of other types">
+              {check.left_out.toLocaleString()} files
+            </Figure>
+          )}
           {check.unfit > 0 && (
             <Figure label="Don’t fit, stay where they are">
               {check.unfit.toLocaleString()} files
@@ -120,7 +125,7 @@ export function CheckStep({
               schema={schema}
               collection={plan.collection}
               names={names}
-              given={plan.given}
+              given={plan.given ?? {}}
               onGiven={(given, again) =>
                 (again ? onAgain : onPlan)({ ...plan, given })
               }
