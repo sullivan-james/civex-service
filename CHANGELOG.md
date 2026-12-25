@@ -247,6 +247,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **Sync protocol 10: an authority and its devices update together.** A device
+  reads what changed from `GET /changes`; `GET /snapshot` is gone, and protocol
+  9 is no longer served. A device or server one release behind is answered 426
+  with both ranges and says which side to update, where before it agreed at
+  the handshake and then met a 404.
+- **A SQLite project is copied before it is upgraded.** The copy goes in
+  `backups/` beside the database (`before-upgrade-<time>-<revision>.db`, the two
+  newest kept) and is put back by itself if the upgrade is interrupted or
+  fails, so the project still opens. An upgrade needs free space for the copy
+  and is not started without it.
 - **The same Civex in less code.** Repeated code is written once and code nothing
   reached is gone: storage classes are no longer described twice, responses copy
   what they answer with, and the app has one hook for an action that changes
@@ -325,6 +335,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A route that writes commits before it answers.** Creating a collection,
+  applying a design, running an import, attaching a file and some 190 other
+  routes answered first and committed after, so a commit that then failed (a
+  busy database, a full disk) had already said "created" and the write was
+  lost without a word. They now answer with the error.
 - **Saving settings kept only some of the settings file**: `[logging]`,
   `[telemetry]` and the workflows' file limits were lost.
 - A server's sync answers left out that its protocol is being retired
