@@ -540,8 +540,8 @@ def _migrate_connection(
     else:
         _refuse_newer_database(connection)
         pending = _pending(connection)
-        if pending and tables:
-            if progress is not None and upgrade_backup.is_file_database(connection):
+        if pending and tables and upgrade_backup.is_file_database(connection):
+            if progress is not None:
                 progress(0, 0, _COPYING)
             upgrade_backup.take(connection, _current_revision(connection))
         if pending and progress is not None:
