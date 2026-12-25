@@ -38,8 +38,13 @@ from civex.domain import hlc
 # naming the concept in a shared vocabulary), and a unit's rules may carry a
 # UCUM code (`restrictions.unit_code`). No older version is served: an
 # authority and its devices update together.
-PROTOCOL_MIN = 9
-PROTOCOL_MAX = 9
+#
+# 10: a device reads what changed from `GET /changes` (each thing once, after a
+# number in the feed); `GET /snapshot` is gone. A device on 9 would agree at the
+# handshake and then ask for a route that is not there, so no older version is
+# served: it is told to update (426) instead of failing with a 404.
+PROTOCOL_MIN = 10
+PROTOCOL_MAX = 10
 # The oldest version this civex still serves but its next release will not, so
 # devices still on it are told to update before they are cut off (`Hello.
 # protocol_retiring`). None while nothing is being retired. Raise

@@ -26,7 +26,7 @@ def test_a_release_sent_anyway_is_refused_and_not_kept(project, authority):
 
 
 def test_the_protocol_moved_on_and_release_is_no_kind_any_more():
-    assert PROTOCOL_MAX == 9
+    assert PROTOCOL_MAX >= 9
     # Releases, and the project citation they are made from, are a host's.
     assert NOT_SYNCED_KINDS == {"release", "citation"}
     assert "release" not in ENTITY_ORDER
