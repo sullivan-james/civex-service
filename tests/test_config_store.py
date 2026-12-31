@@ -60,7 +60,7 @@ def _full_config(root: Path) -> Config:
     config.map.attribution = "© Example"
     config.automation.paused = True
     config.logging = LoggingConfig(level="DEBUG", json_console=False, to_file=False)
-    config.telemetry = TelemetryConfig(dsn="https://k@s.example/1", environment="lab")
+    config.telemetry = TelemetryConfig(environment="lab")
     config.workflows = WorkflowsConfig(step_timeout=5, max_file_mb=7, max_files_mb=70)
     config.import_.max_rows = 10
     config.identity.name = "Dr Example"
@@ -92,11 +92,10 @@ def test_defaults_are_not_written(tmp_path: Path):
 
 
 def test_what_the_environment_gives_is_not_written(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("CIVEX_SENTRY_DSN", "https://secret@s.example/1")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
     data = {"db": {"url": "sqlite:///x.db"}, "logging": {"level": "DEBUG"}}
     config = parse_config(data, tmp_path)
-    assert config.telemetry.dsn and config.ai
+    assert config.ai
     assert tomllib.loads(render_config(config)) == data
 
 

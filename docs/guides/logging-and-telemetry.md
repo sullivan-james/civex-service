@@ -75,22 +75,18 @@ Expected errors (not found, validation, conflicts) return a clear message and th
 
 ## Telemetry (opt-in crash reporting)
 
-Nothing is sent off your machine unless you turn this on. It uses [Sentry](https://sentry.io) and reports only exception stack traces (no request bodies, `send_default_pii=False`, no performance tracing).
+Nothing is sent off your machine unless you turn this on. It uses [Sentry](https://sentry.io) and reports what went wrong and where: the error and its message, its stack trace, and the method and address of the request without what follows `?`. It leaves out request bodies, the values of variables, log lines, database values and the computer's name, and does no performance tracing. An error's own message can still name something of yours (a file, a field), so choose an address you trust.
 
 1. Nothing to install — the Sentry SDK ships with civex.
 
-2. Provide a DSN — either in `_civex/config.toml`:
-
-   ```toml
-   [telemetry]
-   dsn = "https://<key>@<org>.ingest.sentry.io/<project>"
-   environment = "local"
-   ```
-
-   or via an environment variable (takes effect without editing config):
+2. Set the DSN in your own environment, before starting civex:
 
    ```bash
    export CIVEX_SENTRY_DSN="https://<key>@<org>.ingest.sentry.io/<project>"
    ```
+
+A project can't turn this on: a `dsn` under `[telemetry]` in its
+`_civex/config.toml` is not used, and civex says so in the log when it starts.
+The project may name the `environment` its reports carry (`local` unless set).
 
 With no DSN (the default), telemetry is a no-op even though the SDK is installed.

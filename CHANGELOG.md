@@ -247,6 +247,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **Crash reports are turned on only by your own environment**
+  (`CIVEX_SENTRY_DSN`). A `dsn` under `[telemetry]` in a project's settings is
+  no longer used, and the log says so; if you had set it there, set the variable
+  instead. A report now holds the error, its trace and the request's method and
+  path, and leaves out variables, request bodies, queries, log values, database
+  values and the computer's name.
 - **Sync protocol 10: an authority and its devices update together.** A device
   reads what changed from `GET /changes`; `GET /snapshot` is gone, and protocol
   9 is no longer served. A device or server one release behind is answered 426
