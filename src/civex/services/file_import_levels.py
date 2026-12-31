@@ -192,6 +192,14 @@ class Links:
                 values[field] = [rid] if dtype == "reference_list" else rid
         return replace(reading, values=values)
 
+    def made(self) -> Iterable[tuple[str, str, str]]:
+        """(field, name, id) of each record the person asked for, once made."""
+        for field, names in self._spec.links.items():
+            for name, said in names.items():
+                if said.get("new") and field in self._kinds:
+                    if found := self._called(self._kinds[field], name):
+                        yield field, name, found["id"]
+
     def make(self, wctx: WorkflowContext) -> None:
         """Make the records the person asked for that aren't there."""
         for field, names in self._spec.links.items():
@@ -243,6 +251,16 @@ class Levels:
                 break
         return fi.path_key(parts)
 
+    def told(self, values: Mapping[str, Any]) -> bool:
+        """Whether these values say which record of the files' own kind."""
+        dtypes, tz = self._how[self._spec.kind]
+        return fi.values_key(values, dtypes, tz) is not None
+
+    def found(self, kind: str, key: str) -> str | None:
+        """The one record there for a key."""
+        rid = self.ids[(kind, key)]
+        return None if rid == _SEVERAL else rid
+
     def place(self, values: Mapping[str, Any]) -> tuple[str, str] | None:
         """The record directly above, as `ids` knows it; None: none is."""
         if not self.kinds:
@@ -267,7 +285,10 @@ class Levels:
                 key = self.key(kind, v)
                 if (kind, key) in self.ids:
                     continue
-                given = self._spec.given_for(kind, key) or self._spec.given_for(kind)
+                given = {
+                    **self._spec.given_for(kind),
+                    **self._spec.given_for(kind, key),
+                }
                 parent = "" if above is None else self.ids[(above, self.key(above, v))]
                 if given.get("id"):
                     chosen[key] = str(given["id"])

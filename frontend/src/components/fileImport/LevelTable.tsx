@@ -22,6 +22,7 @@ export function LevelTable({
   collection,
   names,
   given,
+  read = [],
   onGiven,
 }: {
   level: LevelCheck
@@ -30,6 +31,9 @@ export function LevelTable({
   /** The names of the records above, by key. */
   names: Map<string, string>
   given: Given
+  /** Its fields the names of folders and files give, so not set here unless
+   * some lack them. */
+  read?: string[]
   /** `again`: the records under it may be others, so check again. */
   onGiven: (next: Given, again: boolean) => void
 }) {
@@ -159,6 +163,7 @@ export function LevelTable({
               : 'Set values for all new ones'
           }
           first={missing}
+          read={read}
           onClose={() => setSetting(false)}
           onSet={(values) => {
             const keys = ticked.size ? [...ticked] : [ALL]
@@ -176,16 +181,24 @@ function SetValues({
   schema,
   title,
   first,
+  read,
   onClose,
   onSet,
 }: {
   schema: Schema
   title: string
   first: string[]
+  read: string[]
   onClose: () => void
   onSet: (values: Record<string, unknown>) => void
 }) {
-  const fields = useMemo(() => bulkEditableFields(schema), [schema])
+  const fields = useMemo(
+    () =>
+      bulkEditableFields(schema).filter(
+        (f) => !read.includes(f.name) || first.includes(f.name),
+      ),
+    [schema, read, first],
+  )
   const wanted = fields.filter((f) => first.includes(f.name))
   const [rows, setRows] = useState<ChangeRow[]>(() =>
     firstRows(wanted.length ? wanted : fields.slice(0, 1)),

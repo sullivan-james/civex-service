@@ -222,7 +222,7 @@ def _unreachable(e: FilesUnavailableError) -> JSONResponse:
 @router.post("/plan")
 def plan_files(
     body: FilePlanRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """What a selection holds, each file named by its place in the record
@@ -250,7 +250,7 @@ def plan_files(
 def export_files(
     body: FileExportRequest,
     request: Request,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Build the selection as a folder tree on the server's machine.
@@ -305,7 +305,7 @@ def gather_files(
     dry_run: bool = Query(
         default=False, description="Only say what the move would do."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Move the picked files onto one drive: a selection's files, narrowed by
@@ -375,7 +375,9 @@ def _picked(body: FilePickRequest, ctx: AppContext, progress: Progress | None = 
 
 
 @router.post("/files")
-def list_files(body: FileListRequest, ctx: AppContext = Depends(get_ctx)):
+def list_files(
+    body: FileListRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """A page of a selection's files, one row per file as stored (a file
     several records use is one row: `uses` lists those records, each with the
     names of the records above it, `trail`; `others` counts the records
@@ -454,7 +456,7 @@ def _list_files(body: FileListRequest, ctx: AppContext) -> dict:
 @router.post("/download")
 def download_files(
     body: FilePickRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """Download the picked files that are only on the server to this computer
@@ -473,7 +475,7 @@ def download_files(
 def free_up_files(
     body: FilePickRequest,
     dry_run: bool = Query(default=True, description="Only count (the default)."),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Remove this computer's copies of the picked files to free space; each
     comes back when opened or exported. Only files the server confirms it
@@ -530,7 +532,9 @@ def list_exports(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/exports/remove", dependencies=[requires(SERVER_PATH_EXPORT)])
-def remove_exports(body: RemoveExportsRequest, ctx: AppContext = Depends(get_ctx)):
+def remove_exports(
+    body: RemoveExportsRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Delete export folders: the links or copies the export made, then the
     folder. A link is removed without touching the stored file it points at.
     Files in the folder that the export didn't make are left, with the folder.
@@ -549,7 +553,7 @@ def remove_exports(body: RemoveExportsRequest, ctx: AppContext = Depends(get_ctx
 @router.post("/zip")
 def zip_files(
     body: FileZipRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """The selection as something to download, with the same paths and tables as

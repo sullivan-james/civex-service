@@ -1297,7 +1297,10 @@ class HttpSyncTransport:
                     )
                     if not whole:
                         short.set()
-                    elif not failed.is_set():
+                    else:
+                        # Noted even when another range has failed meanwhile:
+                        # all of this one is on disk, and the next try should
+                        # not ask for it again.
                         arrived(begin)
                     return
                 except (OSError, SyncError) as e:

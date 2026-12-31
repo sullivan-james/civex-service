@@ -102,9 +102,19 @@ def compile_pattern(pattern: str, kind: str) -> re.Pattern[str]:
         raise ValueError(f"not a valid regular expression: {e}") from None
 
 
+_MONTHS = ("jan feb mar apr may jun jul aug sep oct nov dec").split()
+
+
+def _month(text: str) -> int:
+    """A month by its number, or by its English name or how that starts."""
+    if text.isdigit():
+        return int(text)
+    return _MONTHS.index(text[:3].lower()) + 1  # ValueError: not a month
+
+
 def _date_value(groups: dict[str, str | None], kind: str) -> str:
     year = int(groups.get("year") or 1970)
-    month = int(groups.get("month") or 1)
+    month = _month(groups.get("month") or "1")
     day = int(groups.get("day") or 1)
     hour = int(groups.get("hour") or 0)
     minute = int(groups.get("minute") or 0)

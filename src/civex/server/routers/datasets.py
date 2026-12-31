@@ -33,7 +33,9 @@ def list_deleted_datasets(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("", response_model=DatasetResponse, status_code=201)
-def create_dataset(body: CreateDatasetRequest, ctx: AppContext = Depends(get_ctx)):
+def create_dataset(
+    body: CreateDatasetRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     dto = ctx.collection_svc.create(
         body.name,
         description=body.description,
@@ -80,7 +82,9 @@ def list_dataset_audit(
 
 @router.patch("/{name_or_id}", response_model=DatasetResponse)
 def update_dataset(
-    name_or_id: str, body: UpdateDatasetRequest, ctx: AppContext = Depends(get_ctx)
+    name_or_id: str,
+    body: UpdateDatasetRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     # Resolve by UUID or name
     dataset = ctx.collection_svc.lookup(name_or_id)
@@ -98,7 +102,7 @@ def update_dataset(
 @router.delete("/{name}", status_code=204)
 def delete_dataset(
     name: str,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     with ctx.unlimited():
@@ -116,7 +120,7 @@ def restore_dataset_plan(name: str, ctx: AppContext = Depends(get_ctx)):
 @router.post("/{name}/restore", response_model=DatasetResponse)
 def restore_dataset(
     name: str,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     with ctx.unlimited():
@@ -128,7 +132,7 @@ def restore_dataset(
 @router.delete("/{name}/purge", status_code=204)
 def purge_dataset(
     name: str,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     if progress:

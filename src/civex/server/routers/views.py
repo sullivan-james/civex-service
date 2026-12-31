@@ -34,7 +34,9 @@ def list_views(schema_name: str, ctx: AppContext = Depends(get_ctx)):
 
 @router.post("", response_model=ViewResponse, status_code=201)
 def create_view(
-    schema_name: str, body: CreateViewRequest, ctx: AppContext = Depends(get_ctx)
+    schema_name: str,
+    body: CreateViewRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Create a saved column/filter/sort view against a schema's own fields,
     with columns optionally joining one hop through a reference field.
@@ -54,7 +56,9 @@ def create_view(
 
 @router.post("/preview", response_model=PreviewViewResponse)
 def preview_view(
-    schema_name: str, body: PreviewViewRequest, ctx: AppContext = Depends(get_read_ctx)
+    schema_name: str,
+    body: PreviewViewRequest,
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Rows + total count for a column/filter/sort selection without saving
     it as a view -- backs the view builder's live preview."""
@@ -80,7 +84,7 @@ def update_view(
     schema_name: str,
     view_name: str,
     body: UpdateViewRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Rename a view and/or replace its columns/filter_tree/sort/files_layout."""
     # Present-but-null vs. absent matters here: an absent key means "leave
@@ -103,7 +107,11 @@ def update_view(
 
 
 @router.delete("/{view_name}", status_code=204)
-def delete_view(schema_name: str, view_name: str, ctx: AppContext = Depends(get_ctx)):
+def delete_view(
+    schema_name: str,
+    view_name: str,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+):
     """Delete a saved view. Does not affect the underlying records."""
     ctx.view_svc.delete(schema_name, view_name)
     ctx.commit()

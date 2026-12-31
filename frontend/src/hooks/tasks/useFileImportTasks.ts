@@ -8,6 +8,7 @@ import { useRunningImports } from '../useFileImports'
 const TITLES = {
   scan: 'Looking at a folder',
   check: 'Checking an import',
+  preview: 'Previewing an import',
   run: 'Bringing in files',
   decide: 'Bringing in files you chose',
   check_drive: 'Checking a tracked drive',

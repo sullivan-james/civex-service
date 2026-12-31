@@ -30,6 +30,18 @@ export const EMPTY: Plan = {
   keep: 'copy',
 }
 
+/** The fields of a kind that names of folders and files give. */
+export const readFor = (plan: Plan, kind: string): string[] => [
+  ...Object.values(plan.tree ?? {}).flatMap((rows) =>
+    rows.flatMap((r) =>
+      r.parts.flatMap((p) =>
+        p?.goes === 'field' && p.kind === kind && p.field ? [p.field] : [],
+      ),
+    ),
+  ),
+  ...(plan.names?.[kind] ?? []).map((r) => r.field),
+]
+
 /** `given`'s key for every record of a kind. */
 export const ALL = ''
 

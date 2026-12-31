@@ -1,4 +1,10 @@
-import { DUPLICATE_CASES, type ImportCheck } from '../../api/fileImports'
+import {
+  DUPLICATE_CASES,
+  type ImportCheck,
+  type ImportJob,
+  type Preview,
+  type PreviewState,
+} from '../../api/fileImports'
 import type { Schema } from '../../api/schemas'
 import { formatSize } from '../../utils/storage'
 import {
@@ -6,12 +12,14 @@ import {
   FormError,
   Spinner,
   Subheading,
+  Disclosure,
   Options,
   SelectField,
   TextField,
 } from '../ui'
 import { LevelTable } from './LevelTable'
-import { ALL, aboutTime, stillNeeds, type Plan } from './plan'
+import { PreviewPane } from './PreviewPane'
+import { ALL, aboutTime, stillNeeds, type Plan, readFor } from './plan'
 
 /** Step 3: what the run would do, before anything is copied: how many files,
  * how many bytes, the room for them, what goes to the host, about how long.
@@ -23,6 +31,8 @@ export function CheckStep({
   schemas,
   check,
   checking,
+  preview,
+  state,
   error,
   starting,
   onBack,
@@ -36,6 +46,8 @@ export function CheckStep({
   schemas: Schema[]
   check: ImportCheck | null
   checking: boolean
+  preview: ImportJob<Preview> | undefined
+  state: PreviewState | undefined
   error: string | null
   starting: boolean
   onBack: () => void
@@ -54,8 +66,37 @@ export function CheckStep({
         )
       : stillNeeds(l, ALL, plan.given ?? {}).length,
   )
+  const made = preview?.status === 'done' ? preview.result : null
+  // What is still needed is filled in on the preview, where there is one of
+  // the whole folder; else here, a level at a time.
+  const byPreview = !!made && !made.limited
+  const lacking = byPreview ? !!state?.missing.length : incomplete
   const blocked =
-    !check || incomplete || check.problems.length > 0 || !plan.name.trim()
+    !check ||
+    preview?.status === 'running' ||
+    lacking ||
+    check.problems.length > 0 ||
+    !plan.name.trim()
+
+  const tables = levels.map((level) => {
+    const schema = schemas.find((s) => s.name === level.kind)
+    return (
+      schema && (
+        <LevelTable
+          key={level.kind}
+          level={level}
+          schema={schema}
+          collection={plan.collection}
+          names={names}
+          given={plan.given ?? {}}
+          read={readFor(plan, level.kind)}
+          onGiven={(given, again) =>
+            (again || made ? onAgain : onPlan)({ ...plan, given })
+          }
+        />
+      )
+    )
+  })
 
   return (
     <div className="space-y-6">
@@ -115,24 +156,17 @@ export function CheckStep({
           )}
         </section>
       )}
-      {levels.map((level) => {
-        const schema = schemas.find((s) => s.name === level.kind)
-        return (
-          schema && (
-            <LevelTable
-              key={level.kind}
-              level={level}
-              schema={schema}
-              collection={plan.collection}
-              names={names}
-              given={plan.given ?? {}}
-              onGiven={(given, again) =>
-                (again ? onAgain : onPlan)({ ...plan, given })
-              }
-            />
-          )
-        )
-      })}
+      <PreviewPane job={preview} state={state} schemas={schemas} />
+      {preview?.status === 'failed' && (
+        <p className="text-sm text-fg-muted">No preview: {preview.error}</p>
+      )}
+      {byPreview && levels.length > 0 ? (
+        <Disclosure summary="Match with records already there">
+          <div className="space-y-3 p-3">{tables}</div>
+        </Disclosure>
+      ) : (
+        tables
+      )}
       {check?.warnings.map((w) => (
         <p key={w} className="text-sm text-attention">
           {w}

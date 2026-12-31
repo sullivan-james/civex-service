@@ -244,7 +244,9 @@ def list_secrets(ctx: AppContext = Depends(get_read_ctx)):
     dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
 )
 def set_secret(
-    name: str, body: WorkflowSecretValue, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: WorkflowSecretValue,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Set or replace a secret's value; it is never shown again."""
     _secrets(ctx).set_secret(_secret_name(name), body.value)
@@ -255,7 +257,7 @@ def set_secret(
     status_code=204,
     dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
 )
-def delete_secret(name: str, ctx: AppContext = Depends(get_ctx)):
+def delete_secret(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     if not _secrets(ctx).delete_secret(_secret_name(name)):
         raise HTTPException(404, detail=f"No secret {name}")
 
@@ -296,7 +298,9 @@ def list_workflows(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/{stem}/start-again", status_code=204, dependencies=[edits_workflows()])
-def start_workflow_again(stem: str, ctx: AppContext = Depends(get_ctx)):
+def start_workflow_again(
+    stem: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Let a workflow the host stopped starting by itself (after repeated
     failures) start again. 501 where the host never stops one."""
     hosted = ctx.project.hosted_runs
@@ -386,7 +390,9 @@ def _saving(ctx: AppContext):
     dependencies=[edits_workflows()],
 )
 def save_step_script(
-    path: str, body: WorkflowScriptSave, ctx: AppContext = Depends(get_ctx)
+    path: str,
+    body: WorkflowScriptSave,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     with _saving(ctx):
         ctx.workflow_svc.write_script(path, body.content, body.base_version)
@@ -407,7 +413,7 @@ async def upload_workflow_file(
     path: str,
     request: Request,
     base_version: int | None = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Save a file of a workflow's folder from the request body, streamed: editable text
     (a script) or, by what the file holds, a file that is not text (a JAR, a model), which
@@ -461,7 +467,7 @@ def download_workflow_file(path: str, ctx: AppContext = Depends(get_ctx)):
     status_code=204,
     dependencies=[edits_workflows()],
 )
-def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
+def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Remove a file of a workflow's own folder (or a step script)."""
     with _saving(ctx):
         ctx.workflow_svc.delete_script(path)
@@ -473,7 +479,9 @@ def delete_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
     response_model=list[FilePreviewRow],
     dependencies=[reads_whole_project(), edits_workflows()],
 )
-def preview_files(body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx)):
+def preview_files(
+    body: FilePreviewRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Which record each example file name would be attached to by Save as
     records (files), with the save step's own matching: nothing is changed."""
     from civex.workflows.builtins.save import preview_files as preview
@@ -606,7 +614,9 @@ def workflow_rules(stem: str, ctx: AppContext = Depends(get_ctx)):
     dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
 )
 def set_workflow_rules(
-    stem: str, body: WorkflowRulesRequest, ctx: AppContext = Depends(get_ctx)
+    stem: str,
+    body: WorkflowRulesRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     hosted, name = _rules_host(stem, ctx)
     return _rules_response(hosted.set_workflow_rules(name, body.chosen))
@@ -672,7 +682,9 @@ def workflow_version(stem: str, version: int, ctx: AppContext = Depends(get_ctx)
     dependencies=[edits_workflows()],
 )
 def use_workflow_version(
-    stem: str, body: WorkflowUseRequest, ctx: AppContext = Depends(get_ctx)
+    stem: str,
+    body: WorkflowUseRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Make a saved version the one that runs (on or off stays as it is)."""
     _in_library(ctx)
@@ -694,7 +706,9 @@ def use_workflow_version(
     "/{stem}", response_model=WorkflowDetailResponse, dependencies=[edits_workflows()]
 )
 def save_workflow(
-    stem: str, body: WorkflowSaveRequest, ctx: AppContext = Depends(get_ctx)
+    stem: str,
+    body: WorkflowSaveRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     try:
         with _saving(ctx):
@@ -709,7 +723,9 @@ def save_workflow(
     "/{stem}", response_model=WorkflowDetailResponse, dependencies=[edits_workflows()]
 )
 def set_workflow_enabled(
-    stem: str, body: WorkflowEnabledRequest, ctx: AppContext = Depends(get_ctx)
+    stem: str,
+    body: WorkflowEnabledRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Switch a workflow on (its triggers start runs) or off (it runs only when
     someone starts or tries it). Only the file's `enabled:` line changes. 422
@@ -726,7 +742,9 @@ def set_workflow_enabled(
 
 
 @router.delete("/{stem}", status_code=204, dependencies=[edits_workflows()])
-def delete_workflow(stem: str, force: bool = False, ctx: AppContext = Depends(get_ctx)):
+def delete_workflow(
+    stem: str, force: bool = False, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     # ValidationError (e.g. workflow still has active jobs, force=False)
     # isn't caught here -- see the matching comment on store.remove_volume:
     # the registered CivexError handler already maps it to 422 consistently.
@@ -988,7 +1006,9 @@ async def _make_up(ctx: AppContext, form: Any, spec: MadeUpRecord) -> str:
         edits_workflows(),
     ],
 )
-async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get_ctx)):
+async def try_workflow_on_record(
+    request: Request, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Try a workflow (saved or not: the YAML is sent) on one record without
     keeping anything: it runs as a real run would, inside a transaction that is
     always rolled back, and the answer says what it would have done (each
@@ -1041,7 +1061,9 @@ async def try_workflow_on_record(request: Request, ctx: AppContext = Depends(get
         edits_workflows(),
     ],
 )
-async def try_workflow_on_records(request: Request, ctx: AppContext = Depends(get_ctx)):
+async def try_workflow_on_records(
+    request: Request, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Try a workflow on several records at once, keeping nothing: each is
     tried as `POST /workflows/try` would, one after the other, and all of it is
     rolled back. Names no records and it takes the most recently changed
@@ -1236,7 +1258,9 @@ def _trial_answer(
     status_code=202,
     dependencies=[requires_any(HOSTED_RUNS), reads_whole_project(), edits_workflows()],
 )
-def start_trial(body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ctx)):
+def start_trial(
+    body: WorkflowTrialManyRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """`POST /workflows/try-many` where the host runs the workflow: the host
     tries it on its runner exactly as it would run it (the YAML and scripts sent
     here, saved or not), applying and keeping nothing, and this answers at once
@@ -1341,7 +1365,9 @@ def get_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx)):
     status_code=204,
     dependencies=[requires_any(HOSTED_RUNS), reads_whole_project(), edits_workflows()],
 )
-def cancel_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx)):
+def cancel_trial(
+    trial_id: str, ctx: AppContext = Depends(get_read_ctx, scope="function")
+):
     """Stop a trial nobody is waiting for any more (the editor changed). A
     finished one is left as it is."""
     _trying(ctx).cancel_trial(trial_id)
@@ -1396,7 +1422,7 @@ def run_workflow_on_many(
     name: str,
     body: RunManyRequest,
     background_tasks: BackgroundTasks,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Run one workflow on several records, named by `record_ids` (at most
     2000) or by a query (`schema_name`, `filter`, ... -- "all N matching", up to
@@ -1487,7 +1513,7 @@ async def run_workflow(
     name: str,
     background_tasks: BackgroundTasks,
     request: Request,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     wf_def = ctx.workflow_svc.find_by_name(name)
     if wf_def is None:

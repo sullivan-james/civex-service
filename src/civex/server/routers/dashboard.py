@@ -138,7 +138,9 @@ def get_dashboard(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.put("", response_model=DashboardResponse)
-def save_dashboard(body: SaveDashboardRequest, ctx: AppContext = Depends(get_ctx)):
+def save_dashboard(
+    body: SaveDashboardRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Replace the Analytics page's cards (add, remove, reorder, resize in one
     request). Needs the right to write records somewhere, like a saved
     filter; the change is one entry in Activity and syncs to every device."""

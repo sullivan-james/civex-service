@@ -5,6 +5,7 @@ a socket, a bucket in memory (`FakeS3`) with faults injected."""
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -203,6 +204,49 @@ def test_a_download_that_stops_resumes_from_the_ranges_that_arrived(
     ranges = [r for _, r in bucket.gets if r]
     assert len(ranges) < 10  # not all ten again: the first ones were kept
     assert not part.exists()  # checked and stored: nothing left behind
+
+
+def test_ranges_that_arrive_after_another_failed_are_kept(
+    project, server, bucket, monkeypatch
+):
+    """One range fails at once while others are still coming down: those are
+    whole and on disk when they land, and the next try does not ask for them
+    again. (They were dropped: a failure elsewhere threw away every range that
+    finished after it, so a line that dropped once could cost the whole file.)"""
+    url, (invite, invite2), authority = server
+    content = os.urandom(10_000)
+    laptop, ref = _laptop_with(project, url, invite, content)
+    laptop.sync_svc.send_files()
+    laptop.commit()
+
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PART_BYTES", 1024)
+    monkeypatch.setattr(sync_transport, "DOWNLOAD_PARTS_MIN_BYTES", 2048)
+    phone = project("phone")
+    assert phone.sync_svc.connect(url, invite2) == "joined"
+    phone.commit()
+
+    real = sync_transport.HttpSyncTransport._open_range
+
+    def one_dies(self, sha, first, last):
+        if first == 1024:
+            raise SyncError("The line dropped", retryable=False)
+        time.sleep(0.2)  # still on its way when the failure is known
+        return real(self, sha, first, last)
+
+    monkeypatch.setattr(sync_transport.HttpSyncTransport, "_open_range", one_dies)
+    with pytest.raises(SyncError):
+        phone.sync_svc.fetch_file(ref.sha256)
+
+    monkeypatch.setattr(sync_transport.HttpSyncTransport, "_open_range", real)
+    bucket.gets.clear()
+    assert phone.sync_svc.fetch_file(ref.sha256) is True
+    assert phone.file_svc.retrieve(ref.sha256) == content
+    ranges = [r for _, r in bucket.gets if r]
+    # Asked again: the first (every try begins with it), the one that failed,
+    # and any not yet begun when it failed. Not the ones that were on their way.
+    assert "bytes=1024-2047" in ranges
+    assert "bytes=2048-3071" not in ranges and "bytes=3072-4095" not in ranges
+    assert len(ranges) < 6
 
 
 def test_a_resumed_download_that_is_wrong_is_dropped_and_fetched_again(

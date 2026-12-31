@@ -85,7 +85,8 @@ export function Gets({
       {found &&
         (found.open ? (
           <p className="text-sm text-attention">
-            {counted(found.open, 'file')} still to place
+            {counted(found.open, 'file')} still to place: left out if you go on
+            now
           </p>
         ) : (
           <p className="text-sm text-success">

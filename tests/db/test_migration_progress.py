@@ -56,7 +56,9 @@ def test_progress_reports_every_pending_step_in_order(tmp_path: Path) -> None:
     seen: list[tuple[int, int, str]] = []
     migrate.ensure_schema_current(engine, progress=lambda *a: seen.append(a))
     total = len(pending)
-    assert seen == [(i + 1, total, desc) for i, (_, desc) in enumerate(pending)]
+    # First the copy that is put back if the upgrade stops part way.
+    assert seen[0] == (0, 0, migrate._COPYING)
+    assert seen[1:] == [(i + 1, total, desc) for i, (_, desc) in enumerate(pending)]
     assert migrate.pending_migrations(engine) == []
 
 
@@ -72,7 +74,7 @@ def test_reporting_progress_reaches_nested_callers(tmp_path: Path) -> None:
     seen: list = []
     with migrate.reporting_progress(lambda *a: seen.append(a)):
         migrate.ensure_schema_current(engine)
-    assert seen and seen[0][0] == 1
+    assert seen[0] == (0, 0, migrate._COPYING) and seen[1][0] == 1
 
 
 def test_cli_prints_a_line_per_step_to_stderr(tmp_path: Path) -> None:
@@ -182,7 +184,7 @@ def test_tray_upgrades_before_serving_without_the_30s_wait(
     assert "step 1 of 2: First" in window.pages[0]
     assert "step 2 of 2: Second" in window.pages[1]
     assert "Large projects can take several minutes" in window.pages[1]
-    assert "nothing is lost" in window.pages[1]
+    assert "made a copy of the project first" in window.pages[1]
 
     def failing(engine, layout=None, *, progress=None):
         raise RuntimeError("disk full")

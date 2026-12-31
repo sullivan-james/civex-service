@@ -557,6 +557,11 @@ def create_app(features: frozenset[str] = LOCAL_FEATURES) -> FastAPI:
             dependencies=[requires(feature)] if feature else [],
         )
 
+    if features_.SERVER_PATH_IMPORT in features:
+        from civex.server.previews import PATH, previews_app
+
+        app.mount(PATH + "/{preview_id}", previews_app(_DIST))
+
     if (_DIST / "index.html").exists():
         app.mount(
             "/assets", StaticFiles(directory=str(_DIST / "assets")), name="assets"

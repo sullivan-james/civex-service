@@ -1,7 +1,7 @@
 import { counted } from './labels'
 import { type Choice, type Tally, type TreeRow } from '../../api/fileImports'
 import { IconButton, InfoTip, Input } from '../ui'
-import { X } from '../ui/icons'
+import { ArrowUp, X } from '../ui/icons'
 import { What } from './What'
 import { partsOf, type Option } from './tree'
 
@@ -11,8 +11,10 @@ export function PatternRow({
   reads,
   tally,
   says,
+  below,
   options,
   onRow,
+  onUp,
   onRemove,
   onMake,
 }: {
@@ -21,8 +23,12 @@ export function PatternRow({
   reads: string[][]
   tally: Tally | undefined
   says: React.ReactNode
+  /** What is still asked of the names it reads. */
+  below?: React.ReactNode
   options: Option[]
   onRow: (row: TreeRow) => void
+  /** Tried before the one above it; none: it is the first. */
+  onUp?: () => void
   onRemove: () => void
   onMake: (value: string, then: (choice: Choice) => void) => void
 }) {
@@ -45,7 +51,7 @@ export function PatternRow({
           size="sm"
           className="w-full min-w-0 font-mono"
           aria-label="Pattern"
-          placeholder="wav*   or   {1}_{2}   or   /s(\d+)/"
+          placeholder="Folders called: wav*   or   {1}_{2}   or   /s(\d+)/"
           value={row.match}
           invalid={parts === null}
           onValue={(match) =>
@@ -62,6 +68,13 @@ export function PatternRow({
           groups are the parts. A folder set by its own name keeps that; after
           that the first pattern that matches is used.
         </InfoTip>
+        {onUp && (
+          <IconButton
+            icon={ArrowUp}
+            aria-label="Try this rule before the one above"
+            onClick={onUp}
+          />
+        )}
         <IconButton
           icon={X}
           aria-label="Remove the pattern"
@@ -73,6 +86,12 @@ export function PatternRow({
           {parts === null
             ? 'That is not a regular expression yet.'
             : `${counted(tally?.folders ?? 0, 'folder')} match`}
+          {!!tally?.unread && (
+            <span className="text-attention">
+              {` · ${counted(tally.unread, 'folder')} so called can't be read as what you chose: `}
+              numbers and dates must be in the name
+            </span>
+          )}
         </div>
       )}
       {says && <div className="text-sm">{says}</div>}
@@ -96,6 +115,7 @@ export function PatternRow({
           />
         </div>
       ))}
+      {below}
     </div>
   )
 }

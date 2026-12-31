@@ -91,14 +91,40 @@ some can be deeper than others, and what is inside appears as you choose:
 - **Just a folder** looks inside it; **Skip** leaves it out.
 
 Only what a name can be is offered: a start time for a name that is one, and a
-file field for the types of file it takes. Many folders alike are set all
-together, or one by one.
+file field for the types of file it takes.
 
-**Match by pattern** is for names written a little differently. `wav*` takes
+To say many at once, tick the names and set them together, or set **Every other
+folder**, which also holds for folders met later.
+
+**Rule for files** takes files by how they are called, however deep they are:
+`*.csv`, in folders called `*wav clips` or in any. Rules are tried first, in
+order, and folders they leave nothing in are not asked about.
+
+**Rule for folders** is for names written a little differently. `wav*` takes
 every name that starts so, whatever its case. `{1}_{2}` reads two parts, each
 with its own menu. Between slashes, `/s(\d+)/`, it is a regular expression
 whose groups are the parts. A folder set by its own name keeps that; after it
-the first pattern that matches is used.
+the first pattern that matches is used. **Make a rule of them** turns the names
+you ticked into one.
+
+Names set one by one hold only for those names. Rules and **Every other
+folder** are what lets a saved import take the next drive without asking.
+
+Where each file is a record, Civex lists what it finds in the files' names: a
+number with the word before it, a date, and what changes from name to name.
+**Write my own pattern** (`sel_{1}_*`) reads them your way, and says how many
+names it can't read. The file's ending may be left out.
+
+**Where the files go** shows the folder itself, with where each file goes as
+things stand. Show only the files still to place, or those of one rule.
+
+**Names written in more than one way** lists names that differ only in capitals,
+spaces, `-` or `_`, those of records you have included. Each makes a record of
+its own until you say they are one. Any other two names can be said to be the
+same there too. It is kept with the import.
+
+Times in names carry no time zone. When the collection has none set, you are
+asked for it; until it is set they are taken as UTC.
 
 A detail that is another record (a species) is the one called exactly that. For
 any other name you are asked once: which record, a new one, or none.
@@ -120,9 +146,17 @@ names it hasn't met.
 fit, how much would be copied, the room on your drives (connected now, and with
 the ones that aren't), how much would be sent to a server you sync with, and
 about how long it takes. The records above the files are listed as new or
-already there. New ones may need more than the folders say: **Set values** gives
-it to all of them, or to those you tick. A folder that is a record you already
-have under another name can be pointed at it.
+already there.
+
+**What the collection will look like** is the collection as the import would
+leave it, in a copy: nothing is saved yet. Go through it as usual, and change
+it: edit a record, tick many and **Edit** them, or delete one to leave its file
+out this time. The import does the same. What new records still need is said above it, and
+has to be filled in before you start. Of a very large folder it shows the first
+5,000 files.
+
+A folder that is a record you already have under another name can be pointed at
+it under **Match with records already there**.
 
 Choose what happens to files already in the collection:
 

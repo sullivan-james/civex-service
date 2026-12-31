@@ -39,6 +39,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://localhost:8000',
+      '/previews': 'http://localhost:8000',
     },
   },
 })

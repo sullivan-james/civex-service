@@ -129,7 +129,7 @@ async def attach_file(
         description="The file's size in bytes, so a volume with room is picked "
         "before anything is written; the Content-Length is used when absent.",
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Add one file to a record's file field and save the record, as one
     request. The raw body is the file, streamed to storage as `PUT
@@ -175,7 +175,7 @@ def attach_stored_file(
     field: str,
     body: AttachStoredRequest,
     background_tasks: BackgroundTasks,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Add a file already stored (one just sent straight to storage, `POST
     /files/uploads/complete`) to a record's file field and save the record, as
@@ -201,7 +201,7 @@ async def create_record_with_files(
     dataset_name: str,
     request: Request,
     background_tasks: BackgroundTasks,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Create a record and its files in one request. Multipart: a `record`
     part holding the JSON `POST /collections/{c}/records` takes

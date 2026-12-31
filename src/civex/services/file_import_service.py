@@ -32,6 +32,7 @@ a host serving other people's projects: `features.SERVER_PATH_IMPORT`).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -63,7 +64,7 @@ from civex.domain.field_descriptors import UPLOAD_KEY
 from civex.domain.naming import display_label, slugify, validate_name
 from civex.pid_lock import LockBusy, pid_lock
 from civex.pid_lock import held as pid_lock_held
-from civex.services import folder_scan
+from civex.services import file_import_edits, folder_scan
 from civex.services.tracking_service import FileChangedWhileRead
 from civex.services.file_import_levels import (
     Levels,
@@ -109,6 +110,13 @@ _RATE_BYTES = 256 * 1024**2
 _FILE_DTYPES = ("file", "file_list")
 #: Records of a level a check lists.
 LISTED = 500
+#: Different records looked for by a check, of each sort of file; more are
+#: counted as new.
+LOOKED = 20_000
+#: Values shown of what a rule reads from files' names.
+#: Names of one field compared by how they are written.
+SPELT = 2000
+NAME_EXAMPLES = 4
 
 
 @dataclass
@@ -152,6 +160,15 @@ class Sorted:
 
 
 @dataclass
+class NameRead:
+    """What a rule reads of a sample of files' names."""
+
+    examples: list[Any] = field(default_factory=list)
+    reads: int = 0
+    of: int = 0
+
+
+@dataclass
 class TreeLook:
     """What the folders said so far make of a folder (`folder_tree.look`), with
     what the project adds to it."""
@@ -159,9 +176,13 @@ class TreeLook:
     found: folder_tree.Look
     # What the names of files hold, by kind, where each file is a record.
     names: dict[str, list[path_fields.Part]]
+    # Of those files, what each field read from the name comes to.
+    read: dict[str, dict[str, NameRead]]
     # By reference field, each name read: the record it stands for (`links`),
     # None when nobody has said and none is called that.
     links: dict[str, dict[str, dict[str, Any] | None]]
+    # By text field, the names read, those there already, and those alike.
+    spelt: dict[str, dict[str, Any]]
     unplaced: list[str]  # kinds above the files that no folder says
     naming: dict[str, str]  # kind -> the field that names its records
 
@@ -211,6 +232,12 @@ class FileImportService:
         # Set by `build_context` once the context exists.
         self._app_ctx: AppContext | None = None
         self._pacers: dict[str, Any] = {}
+        # A preview's (`import_preview`): files are named, never read or kept,
+        # and these folders are the project's own besides.
+        self.pretends = False
+        self.outside: set[str] = set()
+        # ... unless an earlier import read the same file: then it is known.
+        self.earlier: Callable[[str, int, float], str | None] | None = None
 
     @property
     def _ctx(self) -> AppContext:
@@ -286,6 +313,7 @@ class FileImportService:
             while self._saved_path(key).exists():
                 key = f"{base}_{n}"
                 n += 1
+        spec = replace(spec, edits={}, skip=[])  # of the one folder
         path = self._saved_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -322,7 +350,7 @@ class FileImportService:
         """What `spec`'s tree makes of a folder scanned (see `TreeLook`)."""
         self.offered()
         found = folder_tree.look(
-            scan.tree.only(spec.extensions, spec.folders), spec.tree
+            scan.tree.only(spec.extensions, spec.folders), spec.tree, spec.same
         )
         sorts = self._sorts(spec) if spec.tree and spec.kind else []
         ways = folder_tree.ways(spec.tree) if sorts else []
@@ -339,7 +367,9 @@ class FileImportService:
         return TreeLook(
             found,
             {k: path_fields.name_parts(of) for k, of in paths.items()},
+            self._name_reads(sorts, ways, paths),
             {f: links.named(f, names) for f, names in found.refs.items()},
+            {f: self._spelt(spec, f, names) for f, names in found.texts.items()},
             list(dict.fromkeys(k for s in sorts for k in self._unplaced(s))),
             {
                 s.name: name
@@ -347,6 +377,65 @@ class FileImportService:
                 if (name := naming_field(self._ctx, s.name))
             },
         )
+
+    def _spelt(
+        self, spec: fi.FileImportSpec, field: str, names: list[str]
+    ) -> dict[str, Any]:
+        """The names read for a text field, those records there have, and
+        which differ only in capitals, spaces, `-` or `_` (`alike`: the one
+        there, or met first, then the others). Said, never acted on."""
+        kind, name = field.split(".", 1)
+        there: list[str] = []
+        try:
+            for r in self._ctx.record_svc.find(
+                spec.collection, schema_name=kind, limit=SPELT
+            ):
+                if isinstance(v := r.data.get(name), str) and v not in there:
+                    there.append(v)
+        except NotFoundError:
+            pass  # the collection or the kind is still to be made
+        said = spec.same.get(field) or {}
+        by: dict[str, dict[str, None]] = {}
+        for n in [*there, *(n for n in names if n not in said)]:
+            by.setdefault(re.sub(r"[\s_-]+", "", n).casefold(), {})[n] = None
+        here = set(names)
+        alike = [list(g) for g in by.values() if len(g) > 1 and here & set(g)]
+        return {
+            "names": names[:SPELT],
+            "there": there,
+            # Names two records there have are not this import's to join.
+            "alike": [
+                [g[0], *(n for n in g[1:] if n not in there)]
+                for g in alike
+                if any(n not in there for n in g)
+            ],
+        }
+
+    @staticmethod
+    def _name_reads(
+        sorts: list[Sorted],
+        ways: list[folder_tree.Way],
+        paths: dict[str, list[str]],
+    ) -> dict[str, dict[str, NameRead]]:
+        out: dict[str, dict[str, NameRead]] = {}
+        for way, sort in zip(ways, sorts):
+            above = {r.field for r in way.rules}
+            for r in sort.spec.rules:
+                kind = sort.spec.kind
+                if not way.each or "." in r.field or f"{kind}.{r.field}" in above:
+                    continue
+                by = out.setdefault(kind, {})
+                if r.field in by:
+                    continue
+                got = by[r.field] = NameRead(of=len(paths.get(kind, [])))
+                for path in paths.get(kind, []):
+                    value = path_fields.apply(path, [r]).values.get(r.field)
+                    if value is None:
+                        continue
+                    got.reads += 1
+                    if len(got.examples) < NAME_EXAMPLES and value not in got.examples:
+                        got.examples.append(value)
+        return out
 
     def _sorts(self, spec: fi.FileImportSpec) -> list[Sorted]:
         """The sorts of file `spec` takes. A rule for a field that is there
@@ -423,6 +512,8 @@ class FileImportService:
                             reading, problem=f"nothing in its path for {r.field}"
                         )
                         break
+            if s.spec.same:
+                reading = replace(reading, values=s.spec.as_one(reading.values))
             if reading.problem is None and s.refs and s.links:
                 reading = s.links.apply(s.refs, reading, s.spec.kind)
             if reading.problem is None:
@@ -467,7 +558,7 @@ class FileImportService:
     ) -> Iterator[tuple[folder_scan.ScannedFile, Sorted, path_fields.Reading]]:
         """The files of `root` the import takes, with what their paths read;
         never the project's own folders (its drives may be on the same disk)."""
-        sorts = self._sorts(spec)
+        sorts, skip = self._sorts(spec), frozenset(spec.skip)
         for n, f in enumerate(
             folder_scan.walk(
                 root, after=after, on_error=on_error, exclude=self._own_folders()
@@ -475,7 +566,7 @@ class FileImportService:
         ):
             if stop is not None and n % 500 == 0 and stop():
                 raise CopyStopped("Stopped.")
-            if hit := self._read(sorts, f.path):
+            if f.path not in skip and (hit := self._read(sorts, f.path)):
                 yield f, *hit
 
     def _own_folders(self) -> set[str]:
@@ -483,7 +574,7 @@ class FileImportService:
         a tracked drive's: it is the person's own files)."""
         config = self._ctx.config
         root = config.project_root
-        out = {os.path.realpath(root)}
+        out = {os.path.realpath(root), *self.outside}
         for v in (config.store.volumes if config.store else {}).values():
             if not v.tracked:
                 out.add(os.path.realpath(root / Path(v.path).expanduser()))
@@ -510,6 +601,8 @@ class FileImportService:
         stopped = False
         hows = {id(s): keying(self._ctx, s.spec, s.spec.kind) for s in sorts}
         taken: set[tuple] = set()  # the records files go in
+        skip = frozenset(spec.skip)
+        more: dict[str, int] = {}  # records counted, not looked for
         again = 0  # files whose record has another file of this folder
         told = time.monotonic()
         unreadable: list[str] = []
@@ -526,7 +619,7 @@ class FileImportService:
                     break
                 if progress is not None:
                     progress(fits, bytes_)
-            hit = self._read(sorts, f.path)
+            hit = None if f.path in skip else self._read(sorts, f.path)
             if hit is None:
                 left_out += 1
                 continue
@@ -550,9 +643,18 @@ class FileImportService:
                 if sort.folder or fi.split_field(n)[0] is not None
             }
             where = fi.path_key(sorted(above.items()))
-            if sort.above or sort.folder:
-                places.setdefault(id(sort), {}).setdefault(where, above)
-            if (at := fi.values_key(reading.values, *hows[id(sort)])) is not None:
+            seen = places.setdefault(id(sort), {})
+            at = fi.values_key(reading.values, *hows[id(sort)])
+            if at is None and not sort.folder:  # nothing says which: one each
+                more[sort.spec.kind] = more.get(sort.spec.kind, 0) + 1
+                if sort.above:
+                    seen.setdefault(where, above)
+            elif len(seen) < LOOKED:
+                every = above if sort.folder else reading.values
+                seen.setdefault(fi.path_key(sorted(every.items())), every)
+            elif not sort.folder:
+                more[sort.spec.kind] = more.get(sort.spec.kind, 0) + 1
+            if at is not None:
                 spot = (sort.spec.kind, sort.spec.file_field, where, at)
                 again += spot in taken
                 taken.add(spot)
@@ -567,7 +669,9 @@ class FileImportService:
             warnings.append(
                 f"{again:,} {'file is' if again == 1 else 'files are'} for a record "
                 "another file here already fills. The first of each is used and "
-                "the others are left out for you to decide."
+                "the others are left out for you to decide. If they should be "
+                "records of their own, go back and say what in their names tells "
+                "them apart."
             )
         tracking = spec.keep == fi.TRACK
         if tracking:
@@ -583,6 +687,11 @@ class FileImportService:
         if not problems:
             levels, kept = self._levels(sorts, places)
             warnings += kept
+            for kind, n in more.items():
+                level = next((x for x in levels if x.kind == kind), None)
+                if level is None:
+                    levels.append(level := LevelCheck(kind))
+                level.new += n
         if fits == 0:
             problems.append("No file fits the import.")
         rate = _read_rate(root / biggest[1]) if biggest else None
@@ -619,11 +728,16 @@ class FileImportService:
             values = list(places.get(id(s), {}).values())
             if not values:
                 continue
-            levels = Levels(self._ctx, self._wctx(), s.spec, own=s.folder)
+            known = self._known(s.spec.kind)
+            levels = Levels(self._ctx, self._wctx(), s.spec, own=known)
             levels.look(values)
+            if not known:
+                out[s.spec.kind] = LevelCheck(s.spec.kind, new=len(values))
             for v in values:
                 inside = ""
                 for kind in levels.kinds:
+                    if kind == s.spec.kind and not (s.folder or levels.told(v)):
+                        continue
                     key = levels.key(kind, v)
                     wrong = levels.differs(kind, v)
                     if levels.ids[(kind, key)] is None:
@@ -662,6 +776,13 @@ class FileImportService:
             for levels_named in [_some(sorted(names))]
         ]
         return list(out.values()), kept
+
+    def _known(self, kind: str) -> bool:
+        try:
+            self._ctx.schema_svc.get(kind)
+        except NotFoundError:  # one the import makes
+            return False
+        return True
 
     @staticmethod
     def still_needs(spec: fi.FileImportSpec, level: LevelCheck) -> list[str]:
@@ -948,6 +1069,8 @@ class FileImportService:
                         raise CopyStopped("Stopped.")
                 if batch:
                     self._batch(info, spec, root, batch, rows, stop, device)
+                info.not_set = file_import_edits.apply(self, spec, rows)
+                self._ctx.commit()
             info.status = DONE
         except CopyStopped:
             self._ctx.rollback()
@@ -1153,6 +1276,11 @@ class FileImportService:
         run that keeps files where they are, fingerprinted where it is and
         tracked. A run's own pace (`read_limit`) holds how fast it reads."""
         name = path.rsplit("/", 1)[-1]
+        if self.pretends:
+            at = (root / path).stat()
+            sha = self.earlier and self.earlier(path, at.st_size, at.st_mtime)
+            sha = sha or hashlib.sha256(path.encode()).hexdigest()
+            return FileRef(sha, name, at.st_size)
         if info.tracked_volume is None:
             if info.spec.get("keep") == fi.TRACK:  # never copied instead
                 raise ValidationError("Confirm the run's size first.")
@@ -1307,7 +1435,11 @@ class FileImportService:
         made = wctx.create_record(
             spec.collection,
             spec.kind,
-            {**levels.data(spec.kind, values), spec.file_field: file_value},
+            {
+                **spec.edited(fi.file_name(row.path)),
+                **levels.data(spec.kind, values),
+                spec.file_field: file_value,
+            },
             levels.make(values),
         )
         row.state, row.record_id = ADDED, str(made.id)

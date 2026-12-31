@@ -34,7 +34,9 @@ def _response(record: TransferRecord) -> TransferResponse:
 
 
 @router.post("/preview", response_model=TransferPlanResponse)
-def preview_transfer(body: TransferRequest, ctx: AppContext = Depends(get_ctx)):
+def preview_transfer(
+    body: TransferRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """What a transfer would do, without doing anything.
 
     Reports how many files and bytes would move and where each target would put
@@ -77,7 +79,9 @@ def get_transfer(transfer_id: str, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/{transfer_id}/pause", response_model=TransferResponse)
-def pause_transfer(transfer_id: str, ctx: AppContext = Depends(get_ctx)):
+def pause_transfer(
+    transfer_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Ask a transfer to pause. A running one stops within a moment, discarding
     any half-copied file, and keeps everything already moved; a queued one is
     taken out of the queue. Works for a transfer started from the command line
@@ -96,7 +100,9 @@ def resume_transfer(transfer_id: str):
 
 
 @router.post("/{transfer_id}/cancel", response_model=TransferResponse)
-def cancel_transfer(transfer_id: str, ctx: AppContext = Depends(get_ctx)):
+def cancel_transfer(
+    transfer_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Stop a transfer for good. Nothing already moved is moved back and no file
     is lost; volumes it made read-only are restored."""
     try:

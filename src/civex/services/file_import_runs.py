@@ -26,7 +26,8 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -113,6 +114,8 @@ class RunInfo:
     tracked_volume: str | None = None
     tracked_folder: str | None = None
     read_limit: int | None = None
+    # Changes made in the preview that could not be made, and why.
+    not_set: list[str] = field(default_factory=list)
 
 
 # What `new_id` makes: nothing else names a run folder.
@@ -166,6 +169,26 @@ class RunStore:
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
         return RunInfo(**raw)
+
+    @contextmanager
+    def read_before(self) -> Iterator[Callable[[str, int, float], str | None]]:
+        """The content of a file an earlier run read: by its path, size and
+        when it was changed, all as they were."""
+        with ExitStack() as opened:
+            rows = [
+                opened.enter_context(self.rows(r.id))
+                for r in self.list()
+                if r.counts.keys() - {UNFIT, FAILED}
+            ]
+
+            def sha(path: str, size: int, mtime: float) -> str | None:
+                for of in rows:
+                    row = of.get([path]).get(path)
+                    if row and row.sha256 and (row.size, row.mtime) == (size, mtime):
+                        return row.sha256
+                return None
+
+            yield sha
 
     def list(self, saved: str | None = None, limit: int = 50) -> list[RunInfo]:
         """The latest runs first (of one saved import, when given)."""

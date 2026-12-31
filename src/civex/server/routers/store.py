@@ -51,7 +51,9 @@ def list_volumes(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/volumes", response_model=VolumeStatsResponse, status_code=201)
-def add_volume(body: AddVolumeRequest, ctx: AppContext = Depends(get_ctx)):
+def add_volume(
+    body: AddVolumeRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     try:
         ctx.store_svc.add_volume(
             body.name, body.path, body.allocated_gb, body.add_to_queue
@@ -67,7 +69,9 @@ def add_volume(body: AddVolumeRequest, ctx: AppContext = Depends(get_ctx)):
 
 @router.patch("/volumes/{name}", response_model=VolumeStatsResponse)
 def update_volume(
-    name: str, body: UpdateVolumeRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: UpdateVolumeRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Change a volume: rename it (`label`), move its path, set its allocation
     or state. `name` is the volume's key, which a rename leaves as it is."""
@@ -97,7 +101,7 @@ def update_volume(
 
 
 @router.post("/volumes/{name}/adopt", response_model=VolumeStatsResponse)
-def adopt_volume(name: str, ctx: AppContext = Depends(get_ctx)):
+def adopt_volume(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Declare that the drive at the volume's path is that volume.
 
     Volumes are recognised by an identity marker in their root, so civex can
@@ -112,7 +116,9 @@ def adopt_volume(name: str, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.delete("/volumes/{name}", status_code=204)
-def remove_volume(name: str, force: bool = False, ctx: AppContext = Depends(get_ctx)):
+def remove_volume(
+    name: str, force: bool = False, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     # ValidationError (e.g. volume still has objects, force=False) isn't
     # caught here -- the registered CivexError handler maps it to 422,
     # same as every other ValidationError, rather than a locally-chosen 409
@@ -121,7 +127,9 @@ def remove_volume(name: str, force: bool = False, ctx: AppContext = Depends(get_
 
 
 @router.put("/queue", response_model=list[str])
-def set_queue(body: SetQueueRequest, ctx: AppContext = Depends(get_ctx)):
+def set_queue(
+    body: SetQueueRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     try:
         ctx.store_svc.set_queue(body.queue)
     except (NotFoundError, ValidationError) as e:
@@ -130,7 +138,9 @@ def set_queue(body: SetQueueRequest, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/gc", response_model=GCReportResponse)
-def run_gc(body: GCRequest = GCRequest(), ctx: AppContext = Depends(get_ctx)):
+def run_gc(
+    body: GCRequest = GCRequest(), ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Reclaim object-store blobs no longer referenced by any live record or
     workflow job. Defaults to a dry run (`apply=false`) that only reports
     what's collectible; pass `apply=true` to actually delete. Objects
@@ -209,7 +219,9 @@ def list_placements(ctx: AppContext = Depends(get_ctx)):
 
 @router.put("/placement/{collection_id}", response_model=PlacementResponse)
 def set_placement(
-    collection_id: str, body: SetPlacementRequest, ctx: AppContext = Depends(get_ctx)
+    collection_id: str,
+    body: SetPlacementRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Make a volume the home of a collection's new files.
 
@@ -227,7 +239,9 @@ def set_placement(
 
 
 @router.delete("/placement/{collection_id}", status_code=204)
-def clear_placement(collection_id: str, ctx: AppContext = Depends(get_ctx)):
+def clear_placement(
+    collection_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Send a collection's new files back to the general write queue."""
     ctx.store_svc.clear_placement(collection_id)
 
@@ -250,7 +264,9 @@ def browse_directory(
 
 
 @router.post("/browse/folder", response_model=CreateFolderResponse, status_code=201)
-def create_folder(body: CreateFolderRequest, ctx: AppContext = Depends(get_ctx)):
+def create_folder(
+    body: CreateFolderRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Create a folder while choosing a volume location."""
     return CreateFolderResponse(
         path=ctx.store_svc.create_folder(body.parent, body.name)

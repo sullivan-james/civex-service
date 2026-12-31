@@ -29,7 +29,7 @@ def list_exports(schema_name: str, ctx: AppContext = Depends(get_ctx)):
 def create_export(
     schema_name: str,
     body: CreateExportDefinitionRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Save an export with a schema: the kind of record that holds the files, which
     file fields, an optional filter, and a layout. It is then offered on
@@ -65,7 +65,7 @@ def update_export(
     schema_name: str,
     export_name: str,
     body: UpdateExportDefinitionRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Change a saved export. A key left out is left alone; `holder` and
     `filter_tree` may be sent as null to clear them. The result is checked as a
@@ -92,7 +92,9 @@ def update_export(
 
 @router.delete("/{export_name}", status_code=204)
 def delete_export(
-    schema_name: str, export_name: str, ctx: AppContext = Depends(get_ctx)
+    schema_name: str,
+    export_name: str,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Delete a saved export. Folders it already made are left (they are listed
     under /file-access/exports)."""

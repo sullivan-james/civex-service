@@ -625,8 +625,11 @@ def test_row_level_security_is_refused_not_dropped(pg_schema: Engine) -> None:
 @needs_pg
 def test_daily_top_up_creates_missing_months_once_a_day(pg_schema: Engine) -> None:
     ensure_schema_current(pg_schema)
-    later = datetime.now(timezone.utc) + timedelta(days=62)
-    name = f"audit_log_y{later.year}m{later.month:02d}"
+    # The furthest month the top-up makes: two calendar months on. (Not "62
+    # days on", which is three months on from the last days of a long month.)
+    now = datetime.now(timezone.utc)
+    months = now.year * 12 + now.month - 1 + 2
+    name = f"audit_log_y{months // 12}m{months % 12 + 1:02d}"
 
     def drop() -> None:
         with pg_schema.begin() as c:

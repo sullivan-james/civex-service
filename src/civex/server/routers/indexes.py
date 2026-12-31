@@ -45,7 +45,7 @@ def list_field_indexes(ctx: AppContext = Depends(get_ctx)):
 @router.post(
     "/db/indexes/reconcile", response_model=FieldIndexReportResponse, status_code=202
 )
-def reconcile_field_indexes(ctx: AppContext = Depends(get_ctx)):
+def reconcile_field_indexes(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Build the missing field indexes and drop the unwanted ones, in the
     background (it can take a while on a big table; on SQLite each build
     waits for a moment when nobody is saving and gives way to saves). Answers
@@ -69,7 +69,7 @@ def set_field_index(
     name: str,
     field_name: str,
     body: SetFieldIndexRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Ask for an index on a field (sorting by it and filtering it get faster
     on this computer; saving records of its kind gets slightly slower), or stop

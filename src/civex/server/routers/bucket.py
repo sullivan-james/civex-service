@@ -90,7 +90,9 @@ def get_bucket(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/check", response_model=BucketCheckResponse)
-def check_bucket(body: BucketSettingsRequest, ctx: AppContext = Depends(get_ctx)):
+def check_bucket(
+    body: BucketSettingsRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Try a bucket without using it: reach it, write, read back and remove a
     small object, and make sure no other files are kept under the prefix.
     Nothing is saved."""
@@ -98,7 +100,9 @@ def check_bucket(body: BucketSettingsRequest, ctx: AppContext = Depends(get_ctx)
 
 
 @router.put("", response_model=BucketStatusResponse)
-def use_bucket(body: BucketSettingsRequest, ctx: AppContext = Depends(get_ctx)):
+def use_bucket(
+    body: BucketSettingsRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Keep this project's files in a bucket, or change how the bucket is
     reached. Checked first (422 with the problems). Refused while the place
     being left holds files, since files are never moved between drives and a
@@ -107,7 +111,7 @@ def use_bucket(body: BucketSettingsRequest, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.delete("", response_model=BucketStatusResponse)
-def stop_using_bucket(ctx: AppContext = Depends(get_ctx)):
+def stop_using_bucket(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Keep this project's files on drives again. Refused while the bucket
     holds any of them."""
     return BucketStatusResponse.from_dto(ctx.bucket_svc.stop_using())

@@ -574,7 +574,9 @@ def known(url: str, ctx: AppContext = Depends(get_ctx)):
     response_model=RemoteConnectResponse,
     status_code=202,
 )
-def connect(body: RemoteConnectRequest, ctx: AppContext = Depends(get_ctx)):
+def connect(
+    body: RemoteConnectRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Point this project at an authority. An empty project becomes a copy of
     it; a project with data fills an empty authority; two with data are refused.
 
@@ -607,7 +609,7 @@ def connect(body: RemoteConnectRequest, ctx: AppContext = Depends(get_ctx)):
     "/connect/cancel",
     response_model=RemoteStatusResponse,
 )
-def cancel_connect(ctx: AppContext = Depends(get_ctx)):
+def cancel_connect(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Stop a connect under way: waiting for approval ends at once, a copy at
     its next step (what it had copied stays, and connecting again resumes it).
     The remote it set is cleared. Nothing to stop is not an error."""
@@ -619,7 +621,7 @@ def cancel_connect(ctx: AppContext = Depends(get_ctx)):
     "/disconnect",
     response_model=RemoteStatusResponse,
 )
-def disconnect(ctx: AppContext = Depends(get_ctx)):
+def disconnect(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Stop following the authority. The data here stays."""
     ctx.sync_svc.disconnect()
     ctx.commit()
@@ -630,7 +632,7 @@ def disconnect(ctx: AppContext = Depends(get_ctx)):
     "/sync",
     status_code=202,
 )
-def sync_now(ctx: AppContext = Depends(get_ctx)):
+def sync_now(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Ask for a sync now. It runs in the background; `GET /remote` shows how it went."""
     if not ctx.sync_svc.configured:
         raise HTTPException(400, detail="This project is not following an authority")
@@ -680,7 +682,8 @@ class CancelFilesRequest(BaseModel):
     status_code=202,
 )
 def send_files_now(
-    body: FilesChosenRequest | None = None, ctx: AppContext = Depends(get_ctx)
+    body: FilesChosenRequest | None = None,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Send the files the authority lacks now. A cancelled upload stays
     cancelled unless named in `sha256`, or `cancelled` lifts every one (an
@@ -699,7 +702,8 @@ def send_files_now(
     status_code=202,
 )
 def fetch_files_now(
-    body: FilesChosenRequest | None = None, ctx: AppContext = Depends(get_ctx)
+    body: FilesChosenRequest | None = None,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Download the files this computer keeps now. A cancelled download stays
     cancelled unless named in `sha256`, or `cancelled` lifts every one."""
@@ -713,7 +717,9 @@ def fetch_files_now(
 @following.post(
     "/files/cancel",
 )
-def cancel_files(body: CancelFilesRequest, ctx: AppContext = Depends(get_ctx)):
+def cancel_files(
+    body: CancelFilesRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Cancel these files' transfers: an upload stops at its next part and the
     file stays here, a download stops and the file stays on the server, until
     sent or fetched again. Nothing is deleted."""
@@ -726,7 +732,7 @@ def cancel_files(body: CancelFilesRequest, ctx: AppContext = Depends(get_ctx)):
 @following.post(
     "/files/stop",
 )
-def stop_all_files(ctx: AppContext = Depends(get_ctx)):
+def stop_all_files(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Cancel every upload and download queued now (those under way stop at
     their next part). Files added later move as usual."""
     if not ctx.sync_svc.fetches_files:
@@ -778,7 +784,7 @@ def server_reviews(ctx: AppContext = Depends(get_ctx)):
     response_model=WorkflowRunResponse,
 )
 def decide_server_review(
-    run_id: str, decision: str, ctx: AppContext = Depends(get_ctx)
+    run_id: str, decision: str, ctx: AppContext = Depends(get_ctx, scope="function")
 ):
     """Approve or reject one of them on the server."""
     if decision not in ("approve", "reject"):
@@ -815,7 +821,9 @@ def missing_files(ctx: AppContext = Depends(get_ctx)):
     "/files/missing/ignore",
     response_model=MissingFilesDone,
 )
-def ignore_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx)):
+def ignore_missing_files(
+    body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Stop warning about these missing files (the records keep citing them)."""
     try:
         return MissingFilesDone(count=ctx.sync_svc.ignore_missing(body.shas))
@@ -828,7 +836,7 @@ def ignore_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(ge
     response_model=MissingFilesDone,
 )
 def unignore_missing_files(
-    body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx)
+    body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx, scope="function")
 ):
     """Warn about ignored files again."""
     shas = (
@@ -841,7 +849,9 @@ def unignore_missing_files(
     "/files/missing/remove",
     response_model=MissingFilesRemoved,
 )
-def remove_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx)):
+def remove_missing_files(
+    body: MissingFilesRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Clear these missing files from the records citing them: ordinary edits
     (history, sync), one event in Activity. A record whose required field would
     be left empty is left as it is and named."""
@@ -861,7 +871,9 @@ def remove_missing_files(body: MissingFilesRequest, ctx: AppContext = Depends(ge
 
 
 @following.patch("", response_model=RemoteStatusResponse)
-def update(body: RemoteUpdateRequest, ctx: AppContext = Depends(get_ctx)):
+def update(
+    body: RemoteUpdateRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Pause or resume the schedule, change how often it looks, or choose which
     files this device keeps a copy of."""
     if body.paused is not None:
@@ -900,7 +912,11 @@ def conflicts(
     "/conflicts/{conflict_id}/resolve",
     response_model=RemoteStatusResponse,
 )
-def resolve(conflict_id: str, body: ResolveRequest, ctx: AppContext = Depends(get_ctx)):
+def resolve(
+    conflict_id: str,
+    body: ResolveRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+):
     """Settle a conflict. Putting a value back is an ordinary edit (checked, in the
     history, synced); it answers 409 with what is there now when the record's value
     changed since the conflict was recorded, unless `force`."""
@@ -916,7 +932,9 @@ def resolve(conflict_id: str, body: ResolveRequest, ctx: AppContext = Depends(ge
     "/conflicts/resolve-many",
     response_model=ResolveManyResponse,
 )
-def resolve_many(body: ResolveManyRequest, ctx: AppContext = Depends(get_ctx)):
+def resolve_many(
+    body: ResolveManyRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Settle every open conflict that matches (the given ids, kind and record; all
     of them if none is given) the same way, in one request. Conflicts that don't
     offer that way, or fail their checks, stay open and are counted or listed: the
@@ -944,7 +962,7 @@ def resolve_many(body: ResolveManyRequest, ctx: AppContext = Depends(get_ctx)):
     "/conflicts/reopen",
     response_model=ReopenResponse,
 )
-def reopen(body: ReopenRequest, ctx: AppContext = Depends(get_ctx)):
+def reopen(body: ReopenRequest, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Open conflicts again that were settled with `theirs` (an undo: that choice
     changed nothing). Others are ignored; undo those from Activity."""
     n = ctx.sync_svc.reopen_conflicts(_uuids(body.ids))
@@ -1099,7 +1117,9 @@ def authority(ctx: AppContext = Depends(get_ctx)):
     "/authority",
     response_model=AuthorityResponse,
 )
-def update_authority(body: AuthorityUpdateRequest, ctx: AppContext = Depends(get_ctx)):
+def update_authority(
+    body: AuthorityUpdateRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Start or stop accepting devices (the devices stay on record), and say
     what the library takes from them."""
     if body.library is not None:
@@ -1115,7 +1135,9 @@ def update_authority(body: AuthorityUpdateRequest, ctx: AppContext = Depends(get
     "/authority/invites",
     response_model=InvitedResponse,
 )
-def invite_device(body: InviteRequest, ctx: AppContext = Depends(get_ctx)):
+def invite_device(
+    body: InviteRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Invite a device. The answer is the only time the invite is shown."""
     _, code = ctx.device_keys.invite(body.name, body.hours)
     ctx.commit()
@@ -1126,7 +1148,7 @@ def invite_device(body: InviteRequest, ctx: AppContext = Depends(get_ctx)):
     "/authority/invites/{name}/cancel",
     response_model=AuthorityResponse,
 )
-def cancel_invite(name: str, ctx: AppContext = Depends(get_ctx)):
+def cancel_invite(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Cancel a device's invite before it is used."""
     if not ctx.device_keys.cancel_invite(name):
         raise HTTPException(404, detail=f"No invite waiting for {name}")
@@ -1139,7 +1161,9 @@ def cancel_invite(name: str, ctx: AppContext = Depends(get_ctx)):
     response_model=AuthorityResponse,
 )
 def approve_login(
-    code: str, body: ApproveLoginRequest, ctx: AppContext = Depends(get_ctx)
+    code: str,
+    body: ApproveLoginRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Let in the device showing this code, as `name`. It is a device from now
     on, exactly as if it had joined with an invite."""
@@ -1152,7 +1176,7 @@ def approve_login(
     "/authority/logins/{code}/deny",
     response_model=AuthorityResponse,
 )
-def deny_login(code: str, ctx: AppContext = Depends(get_ctx)):
+def deny_login(code: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Turn away the device showing this code."""
     if not ctx.device_keys.deny_login(code):
         raise HTTPException(404, detail=f"No device is waiting with the code {code}")
@@ -1164,7 +1188,7 @@ def deny_login(code: str, ctx: AppContext = Depends(get_ctx)):
     "/authority/devices/{name}/revoke",
     response_model=AuthorityResponse,
 )
-def revoke_device(name: str, ctx: AppContext = Depends(get_ctx)):
+def revoke_device(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Stop a device syncing, at once: its session is refused from now on."""
     if not ctx.device_keys.revoke_device(name):
         raise HTTPException(404, detail=f"No active device named {name}")
@@ -1177,7 +1201,9 @@ def revoke_device(name: str, ctx: AppContext = Depends(get_ctx)):
     response_model=AuthorityResponse,
 )
 def allow_publish(
-    name: str, body: DevicePublishRequest, ctx: AppContext = Depends(get_ctx)
+    name: str,
+    body: DevicePublishRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Let a device publish to the library, or stop it."""
     if not ctx.device_keys.allow_publish(name, body.allowed):
@@ -1342,7 +1368,9 @@ def library_item(
     "/library/publish",
     response_model=LibraryPublishResponse,
 )
-def publish_to_library(body: LibraryPublishRequest, ctx: AppContext = Depends(get_ctx)):
+def publish_to_library(
+    body: LibraryPublishRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Publish a workflow from this project to the library. New text is the
     next version."""
     result = _library(lambda: ctx.library_svc.publish(body.kind, body.name))
@@ -1381,7 +1409,7 @@ def install(
     kind: str,
     name: str,
     body: LibraryInstallRequest,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Install (a version) from the library into this project."""
     return _plan(
@@ -1406,7 +1434,7 @@ def unpublish(
     force: bool = Query(
         default=False, description="Even if shared workflows are pinned to it."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Take something out of the library. Copies already installed stay."""
     _library(lambda: ctx.library_svc.unpublish(kind, name, version, force))
@@ -1467,7 +1495,9 @@ def collection_files(ctx: AppContext = Depends(get_ctx)):
     response_model=list[CollectionFilesResponse],
 )
 def set_collection_mode(
-    collection: str, body: CollectionModeRequest, ctx: AppContext = Depends(get_ctx)
+    collection: str,
+    body: CollectionModeRequest,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Keep a collection's files on this computer, fetch them only when
     opened, or follow the project's setting. Keeping starts the background
@@ -1485,7 +1515,7 @@ def set_collection_mode(
 def free_up(
     collection: str,
     dry_run: bool = Query(default=True, description="Only count (the default)."),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Remove this computer's copies of a collection's files to free space;
     they are fetched again when opened. Only files the server confirms it

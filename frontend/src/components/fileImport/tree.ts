@@ -33,7 +33,10 @@ export function choiceOf(row: TreeRow | undefined): Choice | undefined {
 }
 
 const sameRow = (a: TreeRow, b: Omit<TreeRow, 'parts'>) =>
-  a.how === b.how && a.file === b.file && a.match === b.match
+  a.how === b.how &&
+  a.file === b.file &&
+  a.match === b.match &&
+  (a.inside ?? '') === (b.inside ?? '')
 
 export const rowFor = (
   tree: Tree,
@@ -67,6 +70,30 @@ export function say(
     if (key === was || key.startsWith(`${was}/`))
       next[now + key.slice(was.length)] = inside
   return next
+}
+
+/** A pattern that takes all these names by what they begin or end with alike;
+ * '' when that is nothing. */
+export function patternFor(names: string[]): string {
+  const [first = '', ...rest] = names
+  if (!rest.length) return first
+  const alike = (at: (name: string, i: number) => string | undefined) => {
+    let n = 0
+    while (
+      n < Math.min(...names.map((x) => x.length)) &&
+      rest.every((x) => at(x, n)?.toLowerCase() === at(first, n)?.toLowerCase())
+    )
+      n += 1
+    return n
+  }
+  const start = alike((x, i) => x[i])
+  const end = Math.min(
+    alike((x, i) => x[x.length - 1 - i]),
+    Math.min(...names.map((x) => x.length)) - start,
+  )
+  return start + end
+    ? `${first.slice(0, start)}*${end ? first.slice(-end) : ''}`
+    : ''
 }
 
 /** How many parts a pattern has to say: its braces, or a regular expression's
@@ -153,10 +180,29 @@ export function kindsIn(group: FolderGroup, schemas: Schema[]): Schema[] {
   })
 }
 
+/** The files a rule is about, as the menu needs them: by its ending, else any. */
+export const filesOf = (row: TreeRow, types: string[]): FolderItem => {
+  const ending = /\.[a-z0-9]+$/i.exec(row.match)?.[0].toLowerCase()
+  return {
+    name: row.match,
+    file: true,
+    row: null,
+    types: ending ? [ending] : types,
+    reads: [],
+    folders: 0,
+    files: 0,
+    records: 0,
+    over: 0,
+    other: 0,
+  }
+}
+
 export interface Option {
   head: string
   label: string
   choice: Choice
+  /** Shown, but these names can't be it. */
+  off?: boolean
 }
 
 /** Only what makes sense of these names, where they are: a field once, of a
@@ -167,6 +213,8 @@ export function optionsFor(
   schemas: Schema[],
   naming: Look['naming'],
   made: Tree = {},
+  /** For the parts of a pattern: a part may be a choice the name isn't. */
+  parts = false,
 ): Option[] {
   const all = withMade(schemas, made)
   const news = new Map(
@@ -210,8 +258,10 @@ export function optionsFor(
     for (const s of kinds)
       for (const f of s.fields) {
         const id = `${s.name}.${f.name}`
-        if (group.within.includes(id) || !items.some((i) => fits(f, i)))
-          continue
+        const chosen = Array.isArray(f.restrictions.choices)
+        if (group.within.includes(id)) continue
+        const off = !items.some((i) => fits(f, i)) && !(chosen && parts)
+        if (off && !chosen) continue
         const names = naming[s.name] === f.name
         const choice = news.get(id) ?? {
           goes: 'field' as const,
@@ -226,8 +276,9 @@ export function optionsFor(
           head: names
             ? 'Each folder is a'
             : 'The name is a detail of what is inside',
-          label: `${label(s)}${names ? ', by ' : ': '}${displayLabel(f.name, f.label)}`,
+          label: `${label(s)}${names ? ', by ' : ': '}${displayLabel(f.name, f.label)}${off ? ' (not one of its choices)' : ''}`,
           choice,
+          off,
         })
       }
     out.push(...named, ...details)

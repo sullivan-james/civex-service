@@ -100,7 +100,7 @@ def file_room(
 async def upload_file(
     file: UploadFile,
     collection: str | None = _COLLECTION_PARAM,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Upload a multipart file. Starlette has already spooled the body to a
     temp file by the time this runs; it is hashed and copied into the object
@@ -119,7 +119,7 @@ async def upload_file_stream(
     request: Request,
     filename: str = "upload",
     collection: str | None = _COLLECTION_PARAM,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Upload a raw (non-multipart) request body, streamed straight to the
     object store instead of buffered in memory first. A multipart body sent
@@ -204,7 +204,7 @@ class _Body:
 async def upload_batch(
     request: Request,
     collection: str | None = _COLLECTION_PARAM,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Store several files sent in one streamed request, so adding hundreds of
     files is a few requests rather than hundreds. The body is one line of JSON,
@@ -282,7 +282,9 @@ def _direct(ctx: AppContext) -> None:
 
 
 @router.post("/uploads", response_model=UploadTargetResponse)
-def upload_target(body: UploadTargetRequest, ctx: AppContext = Depends(get_ctx)):
+def upload_target(
+    body: UploadTargetRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Begin sending a big file straight to storage (`direct_files`), in parts
     the browser sends several at a time while it hashes the file. Nothing is
     stored until `POST /files/uploads/complete` has checked it. 501 where
@@ -302,7 +304,9 @@ def upload_target(body: UploadTargetRequest, ctx: AppContext = Depends(get_ctx))
 
 
 @router.post("/uploads/complete", response_model=FileRefResponse, status_code=201)
-def complete_upload(body: UploadCompleteRequest, ctx: AppContext = Depends(get_ctx)):
+def complete_upload(
+    body: UploadCompleteRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Finish a direct upload: what arrived is checked against the size the
     ticket promised and `sha256` (read back by the server), and only then
     stored. 422 when it doesn't match (nothing is stored). Asking again after
@@ -319,7 +323,9 @@ def complete_upload(body: UploadCompleteRequest, ctx: AppContext = Depends(get_c
 
 
 @router.post("/uploads/abort", status_code=204)
-def abort_upload(body: UploadAbortRequest, ctx: AppContext = Depends(get_ctx)):
+def abort_upload(
+    body: UploadAbortRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Drop a direct upload that will not be finished (stopped)."""
     _direct(ctx)
     ctx.file_svc.abort_upload(body.ticket)

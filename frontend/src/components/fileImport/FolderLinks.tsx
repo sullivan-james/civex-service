@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { type Link } from '../../api/fileImports'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
 import { Button, Chip } from '../ui'
@@ -25,6 +26,7 @@ export function Links({
   plan: Plan
   onPlan: (next: Plan) => void
 }) {
+  const [shown, setShown] = useState(ASKED)
   const said = plan.links?.[field] ?? {}
   const asked = names.filter((n) => said[n] || !found[n])
   const open = asked.filter((n) => !said[n])
@@ -38,7 +40,7 @@ export function Links({
   if (!asked.length) return null
   return (
     <div className="mt-2 space-y-2">
-      {asked.slice(0, ASKED).map((n) => (
+      {asked.slice(0, shown).map((n) => (
         <div
           key={n}
           className="grid items-center gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,1fr)_18rem]"
@@ -85,10 +87,10 @@ export function Links({
           Make all {open.length.toLocaleString()} new
         </Button>
       )}
-      {asked.length > ASKED && (
-        <span className="ml-2 text-sm text-fg-muted">
-          {(asked.length - ASKED).toLocaleString()} more names
-        </span>
+      {asked.length > shown && (
+        <Button size="sm" variant="ghost" onClick={() => setShown(shown + 50)}>
+          {(asked.length - shown).toLocaleString()} more names…
+        </Button>
       )}
     </div>
   )

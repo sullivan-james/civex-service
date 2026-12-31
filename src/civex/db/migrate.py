@@ -25,6 +25,8 @@ states a given project is in.
 
 from __future__ import annotations
 
+import logging
+
 import functools
 import sys
 import threading
@@ -41,7 +43,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from civex.config import DEFAULT_RECORDS_PARTITIONS, PartitionLayout
-from civex.db import partitioning
+from civex.db import partitioning, upgrade_backup
 from civex.db.partitioning import ensure_audit_partitions, ensure_audit_partitions_daily
 
 __all__ = [
@@ -73,6 +75,8 @@ _migrate_lock = threading.Lock()
 # this project" (total 0).
 ProgressCallback = Callable[[int, int, str], None]
 _default_progress: ProgressCallback | None = None
+
+log = logging.getLogger(__name__)
 
 
 @contextmanager
@@ -193,7 +197,7 @@ def _sqlite_file_lock(
         yield
         return
     # Only an upgrade needs the lock; opening a current project leaves no file.
-    if not _pending(connection):
+    if not upgrade_backup.is_unfinished(connection) and not _pending(connection):
         yield
         return
     try:
@@ -489,6 +493,52 @@ def _refuse_newer_database(connection: Connection) -> None:
     raise too_new_error(where, unknown)
 
 
+_COPYING = "Making a copy of this project before upgrading it..."
+
+
+def _current_revision(connection: Connection) -> str | None:
+    from alembic.runtime.migration import MigrationContext
+
+    heads = MigrationContext.configure(connection).get_current_heads()
+    return "-".join(sorted(heads)) or None
+
+
+def _settle_unfinished(connection: Connection) -> None:
+    """A marker says an upgrade of this SQLite file started and did not say it
+    finished (a kill, a sleep, a power cut left it between two shapes): put
+    back the copy made before it, and the upgrade starts again.
+
+    Unless the project has moved on, when the copy would replace newer work:
+    it reached the revision the upgrade was heading for, or the newest (only
+    the marker was left); it is from a newer civex (refused further on, and
+    not touched); or its history has grown since the copy (the upgrade was
+    stopped before its first step, and the project used again in the older
+    civex). Then it is kept as it is, and the copy stays in `backups/`."""
+    try:
+        current = _current_revision(connection)
+    except Exception:  # noqa: BLE001 - too broken to ask: what the copy is for
+        current = None
+    finally:
+        connection.rollback()
+    head = "-".join(sorted(_script_directory().get_heads()))
+    if current is not None and current in (
+        head,
+        upgrade_backup.note(connection).get("to"),
+    ):
+        upgrade_backup.finished(connection)
+    elif current is not None and _unknown_revisions(current.split("-")):
+        return
+    elif upgrade_backup.written_since(connection):
+        log.warning(
+            "An upgrade of this project was started and stopped, and the project "
+            "has been used since: it is kept as it is, not put back from %s",
+            upgrade_backup.note(connection).get("backup"),
+        )
+        upgrade_backup.finished(connection)
+    else:
+        upgrade_backup.put_back(connection)
+
+
 def _migrate_connection(
     connection: Connection,
     layout: PartitionLayout | None = None,
@@ -498,15 +548,28 @@ def _migrate_connection(
     cfg.attributes["connection"] = connection
     cfg.attributes["layout"] = layout
 
+    if upgrade_backup.is_unfinished(connection):
+        _settle_unfinished(connection)
+
     # Reflecting table names below implicitly opens a transaction on this
     # connection. Alembic then detects that active transaction and treats it
     # as caller-owned (won't commit it itself) -- so we must commit here.
+    # (An existing SQLite file is the exception: making its copy ends that
+    # transaction, so Alembic commits each migration itself.)
     tables = inspect(connection).get_table_names()
     if "alembic_version" not in tables and _LEGACY_MARKER_TABLE in tables:
         command.stamp(cfg, "head")
     else:
         _refuse_newer_database(connection)
         pending = _pending(connection)
+        if pending and tables and upgrade_backup.is_file_database(connection):
+            if progress is not None:
+                progress(0, 0, _COPYING)
+            upgrade_backup.take(
+                connection,
+                _current_revision(connection),
+                to="-".join(sorted(_script_directory().get_heads())),
+            )
         if pending and progress is not None:
             total = len(pending)
             done = 0
@@ -519,8 +582,18 @@ def _migrate_connection(
                     progress(done + 1, total, pending[done][1])
 
             cfg.attributes["on_applied"] = on_applied
-        command.upgrade(cfg, "head")
+        try:
+            command.upgrade(cfg, "head")
+        except Exception:
+            connection.rollback()
+            try:
+                upgrade_backup.put_back(connection)
+            except Exception:  # noqa: BLE001 - the upgrade's own error is the one to raise
+                # The marker stays: the copy is put back at the next open.
+                log.exception("The copy made before the upgrade could not be put back")
+            raise
     connection.commit()
+    upgrade_backup.finished(connection)
 
     if connection.dialect.name == "sqlite":
         # Migrations run with PRAGMA foreign_keys=OFF while any table rebuild

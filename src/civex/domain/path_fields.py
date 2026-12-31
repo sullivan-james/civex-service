@@ -74,6 +74,10 @@ class FieldRule(Plain):
     label: str | None = None
     create: bool = False
     where: str = ""  # said to the person: "Folder 1", "Name, part 2"
+    # The person's own pattern for the file's name (`folder_tree`), and which
+    # of its parts this reads; `patterns` is then made from them.
+    shape: str = ""
+    part: int = 0
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> FieldRule:
@@ -84,6 +88,8 @@ class FieldRule(Plain):
             label=raw.get("label"),
             create=bool(raw.get("create")),
             where=str(raw.get("where") or ""),
+            shape=str(raw.get("shape") or ""),
+            part=int(raw.get("part") or 0),
         )
 
 

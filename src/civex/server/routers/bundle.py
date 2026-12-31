@@ -183,7 +183,7 @@ def save_bundle(
     body: BundleSaveRequest,
     request: Request,
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Write the project (or the chosen collections) as a bundle straight into
     a folder of this computer, instead of downloading it through the browser.
@@ -228,7 +228,7 @@ async def import_bundle(
         "id and, for a release, its name).",
     ),
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Read an uploaded bundle into this project. Schemas and collections are
     matched by name, records by id (one already here is left as it is); each

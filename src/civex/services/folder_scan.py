@@ -12,7 +12,7 @@ where it sorts. So a path's place in a walk is the order of its parts
 where an earlier one stopped.
 
 Left out: hidden entries (a name starting with a dot), the folders systems
-keep on drives (`SYSTEM_FOLDERS`), Civex's own folder and links (a link may
+keep on drives (`SYSTEM_FOLDERS`) and the files they leave (`SYSTEM_FILES`), Civex's own folder and links (a link may
 point anywhere, even back up the tree). A folder or file that can't be read is
 counted (`on_error`) and passed over, never the end of the walk.
 
@@ -35,6 +35,8 @@ from pathlib import Path
 from civex.domain.folder_tree import Folder
 
 #: Folders that systems keep on drives, never brought in.
+#: What systems leave in folders people look at.
+SYSTEM_FILES = frozenset({"thumbs.db", "ehthumbs.db", "desktop.ini", "icon\r"})
 SYSTEM_FOLDERS = frozenset(
     {
         "$RECYCLE.BIN",
@@ -52,6 +54,8 @@ SAMPLES = 300
 PER_FOLDER = 3
 #: Folders kept by name; past it, those not met yet are only counted.
 MAX_FOLDERS = 200_000
+#: Files whose names are kept, for rules that go by them; the rest are counted.
+MAX_NAMES = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,11 @@ class ScanSummary:
 
 def skipped(name: str) -> bool:
     """Whether an entry of this name is left out of every walk."""
-    return name.startswith(".") or name in SYSTEM_FOLDERS
+    return (
+        name.startswith((".", "~$"))
+        or name in SYSTEM_FOLDERS
+        or name.lower() in SYSTEM_FILES
+    )
 
 
 def order_key(path: str) -> tuple[str, ...]:
@@ -240,7 +248,7 @@ def summarise(
             t.files += 1
             t.bytes += f.size
         if summary.whole:
-            kept += summary.tree.add(f.path, ext)
+            kept += summary.tree.add(f.path, ext, summary.files <= MAX_NAMES)
             summary.whole = kept < MAX_FOLDERS
         # A sample spread over the tree: the first few files of each folder
         # are candidates, kept by reservoir sampling.

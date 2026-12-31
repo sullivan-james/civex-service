@@ -11,6 +11,10 @@ export interface FieldRule {
   create?: boolean
   /** Where in the path the value is, said to a person. */
   where?: string
+  /** The person's own pattern for the name, and which part of it this reads:
+   * the server makes `patterns` from them. */
+  shape?: string
+  part?: number
 }
 
 export type DuplicateCase =
@@ -41,6 +45,11 @@ export interface FileImportSpec {
   /** What the names of files that are records hold, by kind. */
   names?: Record<string, FieldRule[]>
   links?: Record<string, Record<string, Link>>
+  /** By text field, names that are another name written differently. */
+  same?: Record<string, Record<string, string>>
+  /** What was changed in the preview, and the files left out there. */
+  edits?: Record<string, Record<string, unknown>>
+  skip?: string[]
 }
 
 /** What a folder's name, or a part of it, is. */
@@ -63,11 +72,13 @@ export interface Choice {
 }
 
 /** What the folders of a name, those a pattern takes, or all the others in a
- * group are; with `file`, its loose files of the type `match`. */
+ * group are; with `file`, its loose files of the type `match`, or, by pattern,
+ * every file so called however deep (`inside`: under a folder so called). */
 export interface TreeRow {
   how: 'name' | 'pattern' | 'all'
   match: string
   file: boolean
+  inside?: string
   parts: (Choice | null)[]
 }
 
@@ -144,6 +155,8 @@ export interface Tally {
   over: number
   /** Files of a type the field doesn't take. */
   other: number
+  /** Folders so called that can't be what the row says. */
+  unread?: number
 }
 
 export interface FolderItem extends Tally {
@@ -164,6 +177,10 @@ export interface FolderGroup {
   named: string[]
   items: FolderItem[]
   more: number
+  /** Folders the file rules leave nothing in. */
+  taken: number
+  /** The types of file in it that they leave. */
+  types: string[]
   rows: Tally[]
   /** By row, what each part of its pattern reads: a few of them. */
   read: string[][][]
@@ -185,12 +202,54 @@ export interface Look {
     counts: Record<string, number>
   }
   names: Record<string, PathPart[]>
+  /** By kind and field: what is read from a sample of the files' names. */
+  read: Record<
+    string,
+    Record<string, { examples: unknown[]; reads: number; of: number }>
+  >
   /** By reference field, each name read and the record it is; null: to be said. */
   links: Record<string, Record<string, Link | null>>
+  /** By text field: the names read, those of records there, and those that
+   * differ only in capitals, spaces, - or _ (the one to keep first). */
+  spelt: Record<string, { names: string[]; there: string[]; alike: string[][] }>
   unplaced: string[]
   /** By kind, the field that names its records. */
   naming: Record<string, string>
   whole: boolean
+}
+
+/** The scanned folder itself: where each file goes. */
+export interface FolderView {
+  lines: {
+    path: string
+    folder: boolean
+    files: number
+    is_: string
+    /** `kind.field`, `skip` or `open` -> how many files. */
+    goes: Record<string, number>
+    open: boolean
+    more: number
+  }[]
+  files: number
+  goes: Record<string, number>
+}
+
+/** The collection as the import would leave it, in a copy. */
+export interface Preview {
+  id: string
+  url: string
+  files: number
+  limited: boolean
+  left: Record<string, number>
+}
+
+export interface PreviewState {
+  new: Record<string, number>
+  there: Record<string, number>
+  missing: { kind: string; field: string; records: number }[]
+  edits: Record<string, Record<string, unknown>>
+  skip: string[]
+  kept: number
 }
 
 export interface LevelCheck {
@@ -255,6 +314,8 @@ export interface ImportRun {
   error: string | null
   /** False while the run is still counting what it will copy. */
   counted: boolean
+  /** Changes made in the preview that could not be made. */
+  not_set?: string[]
   confirmed_bytes: number | null
   /** Stopped to have this size confirmed before copying. */
   needs_confirm: number | null
@@ -265,6 +326,7 @@ export interface ImportJob<R = unknown> {
   kind:
     | 'scan'
     | 'check'
+    | 'preview'
     | 'run'
     | 'decide'
     | 'check_drive'
@@ -307,6 +369,11 @@ export const fileImportsApi = {
     api.post<ImportJob<ScanSummary>>(`${base}/scan`, { folder }),
   look: (scan: string, spec: FileImportSpec) =>
     api.post<Look>(`${base}/look`, { scan, spec }),
+  view: (scan: string, spec: FileImportSpec, opened: string[], show: string) =>
+    api.post<FolderView>(`${base}/view`, { scan, spec, opened, show }),
+  preview: (spec: FileImportSpec, folder: string) =>
+    api.post<ImportJob<Preview>>(`${base}/preview`, { spec, folder }),
+  previewState: (id: string) => api.get<PreviewState>(`${base}/preview/${id}`),
   check: (spec: FileImportSpec, folder: string) =>
     api.post<ImportJob<ImportCheck>>(`${base}/check`, { spec, folder }),
   start: (body: {

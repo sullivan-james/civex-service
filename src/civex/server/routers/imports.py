@@ -41,7 +41,9 @@ def inspect_spreadsheet(
 
 
 @router.post("/run", response_model=ImportBatchResponse)
-def import_rows(body: ImportRunRequest, ctx: AppContext = Depends(get_ctx)):
+def import_rows(
+    body: ImportRunRequest, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Bring in a part of the spreadsheet (`start`, `limit`) as records, making
     the kind of record and fields the choices call for if they aren't there. Call
     again with the next `start` until `done`. With `check`, nothing is kept: the

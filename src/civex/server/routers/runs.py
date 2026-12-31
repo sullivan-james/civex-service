@@ -481,7 +481,7 @@ def _held_change(ctx: AppContext, op: dict) -> RunHeldChangeResponse:
 
 
 @router.post("/{run_id}/approve", response_model=WorkflowRunResponse)
-def approve_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
+def approve_run(run_id: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Save what a run waiting for review holds: each change checked
     against the caller's rights (one that does not pass is left out and listed
     as not allowed)."""
@@ -496,7 +496,7 @@ def approve_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.post("/{run_id}/reject", response_model=WorkflowRunResponse)
-def reject_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
+def reject_run(run_id: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Drop what a run waiting for review holds; nothing is saved."""
     hosted = _hosted(ctx)
     if hosted is not None:
@@ -778,7 +778,7 @@ def plan_undo_run(
 def undo_run(
     run_id: str,
     body: BatchRevertRequest | None = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Undo everything a run wrote, as one new event in history (which can itself
     be undone). Changes that can't be undone are left and reported."""
@@ -793,7 +793,7 @@ def undo_run(
 
 
 @router.post("/{run_id}/cancel", response_model=WorkflowRunResponse)
-def cancel_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
+def cancel_run(run_id: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Stop a run the host made. The host decides who may, and says no with the
     reason; a host that cannot stop runs answers 501."""
     hosted = _hosted(ctx)
@@ -807,7 +807,7 @@ def cancel_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
 def rerun_run(
     run_id: str,
     body: RerunRunRequest | None = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Run a run again as the host allows: on every record again, only on the
     ones it did not get done, and/or fresh. Answers the new run."""

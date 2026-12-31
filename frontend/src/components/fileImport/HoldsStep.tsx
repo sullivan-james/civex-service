@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { type Schema } from '../../api/schemas'
 import { labelOf } from './labels'
 import { useFolderLook } from '../../hooks/useFileImports'
@@ -5,8 +6,11 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { CollectionTimeZone } from '../records/CollectionTimeZone'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
 import { Button, Field, FormError, Options, SelectField } from '../ui'
+import { FolderExplorer } from './FolderExplorer'
 import { GroupRows } from './FolderRows'
 import { NameRows } from './NameRows'
+import { SameNames } from './SameNames'
+import { TimesZone } from './TimesZone'
 import { Gets } from './Gets'
 import { type Plan, ALL, giveRecord } from './plan'
 import { whyNot, withMade } from './tree'
@@ -15,6 +19,7 @@ import { whyNot, withMade } from './tree'
  * makes. One menu a name; the server says what it comes to. */
 export function HoldsStep({
   scan,
+  types,
   plan,
   onPlan,
   collections,
@@ -24,6 +29,8 @@ export function HoldsStep({
   onNext,
 }: {
   scan: string
+  /** The types of file the folder has. */
+  types: string[]
   plan: Plan
   onPlan: (next: Plan) => void
   collections: string[]
@@ -32,14 +39,16 @@ export function HoldsStep({
   onBack: () => void
   onNext: () => void
 }) {
-  const asked = useFolderLook(scan, useDebouncedValue(plan, 150))
+  const settled = useDebouncedValue(plan, 150)
+  const asked = useFolderLook(scan, settled)
+  const [show, setShow] = useState('')
   const look = asked.data
   const tree = plan.tree ?? {}
   const all = withMade(schemas, tree)
   const problem = whyNot(plan, look)
   return (
     <CollectionTimeZone timeZone={null} collection={plan.collection || null}>
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,34rem)]">
         <div className="min-w-0 space-y-6">
           {(collections.length > 1 || !plan.collection) && (
             <div className="max-w-xs">
@@ -60,7 +69,9 @@ export function HoldsStep({
               look={look}
               plan={plan}
               schemas={all}
+              types={types}
               onPlan={onPlan}
+              onShow={setShow}
             />
           ))}
           {look && !look.whole && (
@@ -73,11 +84,18 @@ export function HoldsStep({
               key={kind}
               kind={kind}
               parts={parts}
+              read={look?.read[kind]}
               plan={plan}
               schemas={all}
               onPlan={onPlan}
             />
           ))}
+          {look && (
+            <SameNames look={look} plan={plan} schemas={all} onPlan={onPlan} />
+          )}
+          <div className="max-w-md">
+            <TimesZone plan={plan} schemas={all} />
+          </div>
           {plan.collection &&
             // The lowest one says those above it too.
             look?.unplaced.map((kind) => (
@@ -99,7 +117,14 @@ export function HoldsStep({
               </div>
             ))}
         </div>
-        <div className="space-y-4 lg:sticky lg:top-4">
+        <div className="min-w-0 space-y-4 xl:sticky xl:top-4">
+          <FolderExplorer
+            scan={scan}
+            plan={settled}
+            schemas={all}
+            show={show}
+            onShow={setShow}
+          />
           <Gets look={look} plan={plan} schemas={all} />
           <FormError
             message={error ?? (asked.error ? asked.error.message : null)}

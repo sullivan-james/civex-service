@@ -135,7 +135,9 @@ def drive_files(
 
 
 @router.post("/{key}/check", response_model=JobModel, status_code=202)
-def check_drive(key: str, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+def check_drive(
+    key: str, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> JobModel:
     """Look at every tracked file (sizes and times), in the background:
     changed and missing ones are flagged, ones back as they were used again."""
     ctx.tracking_svc.drive(key)
@@ -156,7 +158,7 @@ def drive_candidates(
 
 @router.post("/{key}/pick", response_model=JobModel, status_code=202)
 def pick_drive(
-    key: str, body: PickRequest, ctx: AppContext = Depends(get_ctx)
+    key: str, body: PickRequest, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> JobModel:
     """The person says this connected drive is the tracked one (its marker
     was lost). Checked first (some tracked files there, a sample hashed
@@ -172,7 +174,7 @@ def pick_drive(
 
 @router.post("/{key}/accept", response_model=JobModel, status_code=202)
 def accept_changes(
-    key: str, body: PathsRequest, ctx: AppContext = Depends(get_ctx)
+    key: str, body: PathsRequest, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> JobModel:
     """Use these changed files as they are now, in the background: each is
     fingerprinted again, and the records that used its old content follow it
@@ -188,7 +190,7 @@ def accept_changes(
 
 @router.post("/{key}/untrack/preview", response_model=UntrackPlanModel)
 def untrack_preview(
-    key: str, body: UntrackRequest, ctx: AppContext = Depends(get_ctx)
+    key: str, body: UntrackRequest, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> UntrackPlanModel:
     """What stopping tracking a folder would do: its files, and the records
     whose every file is only there."""
@@ -198,7 +200,7 @@ def untrack_preview(
 
 @router.post("/{key}/untrack", response_model=JobModel, status_code=202)
 def untrack(
-    key: str, body: UntrackRequest, ctx: AppContext = Depends(get_ctx)
+    key: str, body: UntrackRequest, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> JobModel:
     """Stop tracking a folder, in the background: Civex forgets its files (the
     files stay where they are, untouched), and with `remove_records` the
