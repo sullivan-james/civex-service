@@ -1128,7 +1128,7 @@ class BundleService:
                 target = self._civex_dir / "workflows"
                 target.mkdir(parents=True, exist_ok=True)
                 if text is not None:
-                    (target / name).write_text(text, encoding="utf-8")
+                    (target / name).write_bytes(text.encode("utf-8"))
                 else:
                     with zf.open(member) as src, (target / name).open("wb") as dst:
                         shutil.copyfileobj(src, dst, _CHUNK)

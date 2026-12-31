@@ -29,7 +29,7 @@ def test_shortcut_runs_serve_open_in_the_project(tmp_path, desktop, monkeypatch)
 
     assert path.parent == desktop and path.name == "Civex - my study.desktop"
     text = path.read_text()
-    assert f"Path={project.resolve()}" in text
+    assert f"Path={launcher._entry(str(project.resolve()))}" in text
     assert "serve" in text and "--open" in text
     assert launcher._quoted([sys.executable], "linux") in text
     assert "Terminal=true" in text
@@ -61,7 +61,7 @@ def test_under_wsl_the_shortcut_is_a_windows_batch_file_that_calls_wsl(
     assert "serve" in text and "--open" in text
 
 
-@pytest.mark.posix_only
+@pytest.mark.skipif(sys.platform == "win32", reason="no such name on Windows")
 def test_a_folder_name_is_only_ever_a_name(tmp_path, desktop, monkeypatch):
     """Whatever characters it has, the script goes to that folder and no more."""
     monkeypatch.setattr(launcher, "_platform", lambda: "macos")
@@ -85,7 +85,7 @@ def test_a_percent_sign_in_a_folder_name_is_kept_in_a_batch_file(
         assert "50%%PATH%%" in launcher.create_shortcut(project).read_text()
 
 
-@pytest.mark.posix_only
+@pytest.mark.skipif(sys.platform == "win32", reason="no such name on Windows")
 @pytest.mark.parametrize(
     ("platform", "name"), [("linux", "a\nExec=b"), ("macos", "a\nb"), ("wsl", 'a"b')]
 )

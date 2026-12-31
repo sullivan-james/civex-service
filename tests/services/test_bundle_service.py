@@ -385,6 +385,8 @@ def test_workflows_travel_as_files(
     assert (
         other_dir / "workflows" / "tidy.yaml"
     ).read_text() == "format: 2\nenabled: false\nname: tidy\nsteps: []\n"
+    raw = (other_dir / "workflows" / "tidy.yaml").read_bytes()
+    assert b"\r\r\n" not in raw  # Windows line ends stay one line end
     assert not (other_dir / "escape.py").exists()
 
 

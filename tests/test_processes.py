@@ -99,7 +99,7 @@ def test_a_program_of_the_system_comes_first(windows_folders: Path) -> None:
     assert find_program("tool") == str(windows_folders / "apps" / "tool.cmd")
 
 
-@pytest.mark.posix_only
+@pytest.mark.skipif(sys.platform == "win32", reason="there it is a whole path")
 def test_elsewhere_a_name_is_only_looked_for_on_path() -> None:
     assert program("docker") == "docker"
 
