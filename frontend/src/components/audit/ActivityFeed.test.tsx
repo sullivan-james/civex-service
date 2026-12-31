@@ -663,4 +663,28 @@ describe('ActivityFeed', () => {
     renderFeed()
     expect(await screen.findByText('No history yet')).toBeInTheDocument()
   })
+
+  it('says in the dialog why everything could not be restored', async () => {
+    restoreAll = { ...restoreAll, records: 2, things: 2, restores: 2 }
+    const server = globalThis.fetch
+    onFetch((url, init) =>
+      url.pathname === '/api/audit/restore-all' && init?.method === 'POST'
+        ? json({ detail: 'The project is being moved.' }, 503)
+        : server(String(url), init),
+    )
+    renderFeed()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Deleted' }),
+    )
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Restore all 2/ }),
+    )
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Restore all' }),
+    )
+    expect(
+      await within(dialog).findByText('The project is being moved.'),
+    ).toBeInTheDocument()
+  })
 })

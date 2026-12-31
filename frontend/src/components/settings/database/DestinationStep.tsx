@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, TextField } from '../../ui'
 import { useTestConnection } from '../../../hooks/useDb'
 import type { MoveKind } from '../../../api/db'
+import { errorMessage } from '../../../lib/errors'
 import { destinationReady, toTarget, type Destination } from './destination'
 
 const OPTIONS: { kind: MoveKind; title: string; blurb: string }[] = [
@@ -82,6 +83,10 @@ export function DestinationStep({
               placeholder="postgresql+psycopg2://user:password@host:5432/dbname"
               value={value.url}
               onValue={(v) => set({ url: v })}
+              // It may hold a password.
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
             />
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
@@ -90,6 +95,8 @@ export function DestinationStep({
                   label="Host"
                   className="w-full"
                   value={value.host}
+                  autoCapitalize="none"
+                  spellCheck={false}
                   onValue={(v) => set({ host: v })}
                 />
               </div>
@@ -112,6 +119,8 @@ export function DestinationStep({
                   info="It must already exist on the server, and be empty."
                   className="w-full"
                   value={value.database}
+                  autoCapitalize="none"
+                  spellCheck={false}
                   onValue={(v) => set({ database: v })}
                 />
               </div>
@@ -121,6 +130,8 @@ export function DestinationStep({
                   className="w-full"
                   value={value.user}
                   autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   onValue={(v) => set({ user: v })}
                 />
               </div>
@@ -163,7 +174,7 @@ export function DestinationStep({
           )}
           {check.error && (
             <p role="alert" className="text-xs text-danger">
-              Couldn&rsquo;t check the connection.
+              Couldn&rsquo;t check the connection. {errorMessage(check.error)}
             </p>
           )}
         </div>

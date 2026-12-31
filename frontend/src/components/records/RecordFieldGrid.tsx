@@ -646,7 +646,7 @@ export function RecordFieldGrid({
   onSave: (name: string, value: unknown | undefined, seen: unknown) => void
   /** Why the last save of a field failed, shown right under that field. */
   errors?: Record<string, FieldSaveError>
-  onDismissError?: () => void
+  onDismissError?: (field: string) => void
   /** Extra content under a field's value (e.g. the filename extractor). */
   extra?: (field: Field) => ReactNode
   /** Fields (by name) to draw attention to, such as ones a sync did not take. */
@@ -736,7 +736,7 @@ export function RecordFieldGrid({
                       <IconButton
                         icon={X}
                         variant="danger"
-                        onClick={onDismissError}
+                        onClick={() => onDismissError(field.name)}
                         aria-label="Dismiss error"
                       />
                     )}

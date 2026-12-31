@@ -78,10 +78,9 @@ describe('a project keeping its files in a bucket', () => {
     expect(screen.queryByRole('tab', { name: 'Drives' })).toBeNull()
     const drives = screen.getByRole('button', { name: 'Use drives…' })
     expect(drives).toBeDisabled()
-    expect(drives).toHaveAttribute(
-      'title',
-      'This project keeps 3 files in the bucket.',
-    )
+    expect(
+      screen.getByText('This project keeps 3 files in the bucket.'),
+    ).toBeInTheDocument()
   })
 })
 
@@ -121,12 +120,9 @@ describe('a project on drives', () => {
     })
     show(<TasksTab />)
     const start = await screen.findByRole('button', { name: 'Use a bucket…' })
-    await waitFor(() =>
-      expect(start).toHaveAttribute(
-        'title',
-        'This project keeps 5 files on its drives.',
-      ),
-    )
+    expect(
+      await screen.findByText('This project keeps 5 files on its drives.'),
+    ).toBeInTheDocument()
     expect(start).toBeDisabled()
   })
 })

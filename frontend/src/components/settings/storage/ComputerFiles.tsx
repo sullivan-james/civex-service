@@ -14,6 +14,7 @@ import {
   Button,
   ConfirmDialog,
   InfoTip,
+  Problem,
   SegmentedControl,
   Select,
 } from '../../ui'
@@ -48,6 +49,7 @@ export function ComputerFilesDefault() {
           {`${missing.toLocaleString()} file${missing === 1 ? ' is' : 's are'} missing everywhere: the server doesn't have ${missing === 1 ? 'it' : 'them'} either. Run "civex files missing" to see ${missing === 1 ? 'it' : 'them'}.`}
         </span>
       )}
+      <Problem of={update.error} className="w-full text-xs" />
     </div>
   )
 }
@@ -83,6 +85,7 @@ export function ComputerFilesCell({ collectionId }: { collectionId: string }) {
         <option value="keep">{MODE_LABEL.keep}</option>
         <option value="opened">{MODE_LABEL.opened}</option>
       </Select>
+      <Problem of={setMode.error} className="text-xs" />
       {row.files_here > 0 && (
         <Button size="sm" variant="link" onClick={() => setFreeing(true)}>
           Free up space…

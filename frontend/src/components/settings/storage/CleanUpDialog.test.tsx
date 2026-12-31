@@ -195,4 +195,19 @@ describe('CleanUpDialog', () => {
     expect(onClose).toHaveBeenCalled()
     expect(gcCalls().every((c) => c.body.apply === false)).toBe(true)
   })
+
+  it('deletes nothing found for other days than those now asked for', async () => {
+    const user = userEvent.setup()
+    renderIt()
+    await screen.findByRole('button', { name: /^Delete 3 files/ })
+
+    await user.click(screen.getByRole('button', { name: /Options/ }))
+    const days = screen.getByLabelText(/Keep files added in the last/)
+    await user.clear(days)
+    // Empty is not "0 days", which would keep nothing.
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeDisabled()
+    await user.type(days, '30')
+    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull()
+    expect(gcCalls()).toHaveLength(1)
+  })
 })

@@ -1,5 +1,12 @@
 import { useDbMoves, useDbStatus } from '../../hooks/useDb'
-import { ErrorState, Skeleton, TabNav, TabPanel, useTabParam } from '../ui'
+import {
+  ErrorState,
+  Problem,
+  Skeleton,
+  TabNav,
+  TabPanel,
+  useTabParam,
+} from '../ui'
 import { errorMessage } from '../../lib/errors'
 import { AdvancedDatabase } from './database/AdvancedDatabase'
 import { CurrentDatabaseCard } from './database/CurrentDatabaseCard'
@@ -15,7 +22,7 @@ const DB_TABS = [
 
 export default function DatabaseSection() {
   const { data: status, isLoading, error } = useDbStatus()
-  const { data: moves } = useDbMoves()
+  const { data: moves, error: movesError } = useDbMoves()
   const [tab, setTab, tabHref] = useTabParam(DB_TABS, 'current')
   const hasHistory = !!moves && moves.length > 0
   const shownTab = tab === 'history' && !hasHistory ? 'current' : tab
@@ -30,7 +37,9 @@ export default function DatabaseSection() {
         <Skeleton className="h-28 w-full" />
       </div>
     )
-  if (error || !status)
+  // Only when there is nothing to show: a later read that fails must not take a
+  // move under way off the page.
+  if (!status)
     return (
       <ErrorState
         message={error ? errorMessage(error) : 'Failed to load database status'}
@@ -52,6 +61,11 @@ export default function DatabaseSection() {
           { id: 'advanced' as const, label: 'Advanced' },
         ]}
       />
+      {movesError && !moves && (
+        <Problem
+          of={`Couldn’t read the past moves, so switching back isn’t offered. ${errorMessage(movesError)}`}
+        />
+      )}
       <TabPanel id="current" value={shownTab}>
         <div className="space-y-5">
           <CurrentDatabaseCard />

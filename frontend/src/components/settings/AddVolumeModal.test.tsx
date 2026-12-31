@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient } from '@tanstack/react-query'
 import { AddVolumeModal } from './AddVolumeModal'
@@ -245,6 +245,22 @@ describe('AddVolumeModal', () => {
     expect(
       await screen.findByText('Civex cannot write there.'),
     ).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps what is filled in when the folder browser is left', async () => {
+    const user = userEvent.setup()
+    const { onClose } = renderIt()
+    await user.type(screen.getByLabelText(/drive name/i), 'archive')
+
+    await user.click(screen.getByRole('button', { name: 'Browse…' }))
+    const browser = await screen.findByRole('dialog', {
+      name: 'Choose a folder',
+    })
+    await user.click(within(browser).getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByText('Choose a folder')).toBeNull()
+    expect(screen.getByLabelText(/drive name/i)).toHaveValue('archive')
     expect(onClose).not.toHaveBeenCalled()
   })
 })

@@ -195,13 +195,14 @@ function Restarting({ phase }: { phase: RestartPhase }) {
 
 export default function UpdatesSection() {
   const [pre, setPre] = usePreReleases()
-  const { data: status, isFetching, refetch } = useUpdateStatus(pre)
+  const { data: status, error, isFetching, refetch } = useUpdateStatus(pre)
   const phase = useRestartPhase()
   const busy = phase.kind === 'closing' || phase.kind === 'restarting'
 
   return (
     <div className="max-w-xl space-y-4">
-      {!status ? (
+      <Problem of={busy || isFetching ? null : error} />
+      {!status && error ? null : !status ? (
         <Skeleton className="h-6 w-64" />
       ) : (
         <div className="space-y-2">

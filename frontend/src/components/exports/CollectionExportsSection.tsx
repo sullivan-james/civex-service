@@ -24,7 +24,7 @@ export function CollectionExportsSection({
     <div className="space-y-4">
       <Card title="Exports" count={list.length + 1}>
         {isLoading && <Spinner />}
-        {error != null && <ErrorState message={errorMessage(error)} />}
+        {error != null && !data && <ErrorState message={errorMessage(error)} />}
         <ul className="divide-y divide-border">
           <li className="flex items-center justify-between gap-4 py-4">
             <div className="min-w-0">
@@ -63,7 +63,7 @@ export function CollectionExportsSection({
             </li>
           ))}
         </ul>
-        {!isLoading && list.length === 0 && (
+        {data && list.length === 0 && (
           <EmptyState
             title="No saved exports"
             message="Set them up on the Exports page."

@@ -29,9 +29,10 @@ export function UndoAfterDialog({
       action="Undo everything after"
       danger
       plan={plan}
-      failed={!!error}
+      failed={error}
       loading={isLoading}
       undoing={undo.isPending}
+      error={undo.error}
       onUndo={() => undo.mutate({ anchor, query })}
       onClose={onClose}
     >

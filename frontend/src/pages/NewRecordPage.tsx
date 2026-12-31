@@ -15,6 +15,7 @@ import {
   DetailSkeleton,
   ErrorState,
   Page,
+  Problem,
   useToast,
 } from '../components/ui'
 import { CollectionTimeZone } from '../components/records/CollectionTimeZone'
@@ -26,6 +27,7 @@ import { displayLabel } from '../utils/naming'
 import { FromFilenameFill } from '../components/records/FromFilenameFill'
 import { errorMessage } from '../lib/errors'
 import { useBack } from '../hooks/useBack'
+import { useLeaveGuard } from '../hooks/useLeaveGuard'
 import { AddFieldRow } from '../components/schemas/AddFieldRow'
 
 /** A new record, laid out exactly like an existing one: the same field rows,
@@ -60,8 +62,8 @@ export default function NewRecordPage() {
   const toast = useToast()
 
   const { data: collection, isLoading, error } = useCollection(id!)
-  const { data: schemas } = useSchemas()
-  const { data: parentRecord } = useRecord(parentParam)
+  const { data: schemas, error: schemasError } = useSchemas()
+  const { data: parentRecord, error: parentError } = useRecord(parentParam)
   const createRecord = useCreateRecord(collection?.name ?? '')
 
   const schema = schemas?.find((s) => s.name === schemaName)
@@ -85,29 +87,35 @@ export default function NewRecordPage() {
         schemaName ? `?${new URLSearchParams({ schema: schemaName })}` : ''
       }`
   const goBack = useBack(fallbackHref)
+  // Nothing is saved until Add, so a link followed by mistake asks first.
+  const leaveQuestion = useLeaveGuard(Object.keys(values).length > 0)
   const parentPath = parentRecord
     ? [...(parentRecord.ancestors ?? []), parentRecord]
     : []
   const breadcrumbs = recordTrail(collection, parentPath)
 
-  if (isLoading || !schemas)
+  if (isLoading || (!schemas && !schemasError))
     return (
       <Page
         breadcrumbs={breadcrumbs}
         loading={<DetailSkeleton metadataRows={4} sections={1} />}
       />
     )
-  if (error || !collection || !schema)
+  // Only when there is nothing to fill in: a later read that fails must not
+  // take away a form being filled in.
+  if (!collection || !schemas || !schema)
     return (
       <Page
         breadcrumbs={breadcrumbs}
         error={
           <ErrorState
             message={
-              error
-                ? errorMessage(error)
-                : !collection
-                  ? 'Collection not found'
+              !collection
+                ? error
+                  ? errorMessage(error)
+                  : 'Collection not found'
+                : !schemas
+                  ? errorMessage(schemasError)
                   : 'Unknown schema'
             }
           />
@@ -182,6 +190,12 @@ export default function NewRecordPage() {
         }
         info="Click a value to edit it. Nothing is saved until you add the record."
       >
+        {leaveQuestion}
+        {parentError && !parentRecord && (
+          <Problem
+            of={`The record this goes under could not be read: ${errorMessage(parentError)}`}
+          />
+        )}
         <UploadCollectionContext.Provider value={collection.id}>
           <UploadsBusyContext.Provider value={countUploads}>
             <Card key={round} title="Fields">
@@ -206,7 +220,7 @@ export default function NewRecordPage() {
             </Card>
           </UploadsBusyContext.Provider>
         </UploadCollectionContext.Provider>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="primary"
             onClick={() => submit()}

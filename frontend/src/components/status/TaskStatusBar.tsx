@@ -50,7 +50,8 @@ function TaskRow({ task }: { task: BackgroundTask }) {
               waiting={task.progress.waiting}
             />
             {/* The numbers stay in view: how many of how many, else how far. */}
-            <span className="tabular-nums text-fg-muted">
+            {/* Not read out at each change: that would never stop talking. */}
+            <span aria-live="off" className="tabular-nums text-fg-muted">
               {task.progress.count ??
                 `${Math.round(Math.min(1, task.progress.fraction) * 100)}%`}
             </span>

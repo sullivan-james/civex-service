@@ -61,7 +61,8 @@ export function CreateResourceModal({
   }
 
   return (
-    <Modal onClose={onClose}>
+    // While it is being made, closing would look like cancelling, which it is not.
+    <Modal onClose={onClose} dismissible={!isPending}>
       <ModalHeader>New {resourceLabel}</ModalHeader>
       <form onSubmit={handleSubmit}>
         <ModalBody className="flex flex-col gap-3">
@@ -103,7 +104,12 @@ export function CreateResourceModal({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button type="button" variant="default" onClick={onClose}>
+          <Button
+            type="button"
+            variant="default"
+            disabled={isPending}
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button

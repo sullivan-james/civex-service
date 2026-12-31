@@ -4,7 +4,7 @@ import { useRemoteStatus } from '../../hooks/useRemote'
 import { describeAuditEvent } from '../../utils/activityAudit'
 import { formatTimestamp } from '../../utils/dates'
 import { errorMessage } from '../../lib/errors'
-import { Badge, Button } from '../ui'
+import { Badge, Button, Problem } from '../ui'
 
 /** Pages that come back empty (a run this device may not read) are skipped
  * through, this many at a time, before asking the person to carry on. */
@@ -84,7 +84,12 @@ export function EarlierActivity({ under }: { under?: string }) {
           </Button>
         </p>
       ) : failed ? (
-        <p className="text-sm text-danger">{failed}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Problem of={failed} />
+          <Button size="sm" onClick={load} disabled={busy}>
+            Try again
+          </Button>
+        </div>
       ) : next === null ? (
         events.length === 0 ? (
           <p className="text-sm text-fg-muted">Nothing earlier.</p>

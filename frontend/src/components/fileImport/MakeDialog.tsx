@@ -16,12 +16,15 @@ const TYPES: Record<string, string> = {
 
 /** A field that isn't there yet, or a kind each of the files is one of. */
 export function MakeDialog({
+  schemas,
   kinds,
   named,
   items,
   onClose,
   onMake,
 }: {
+  /** Every kind there is: a new one is called something else. */
+  schemas: Schema[]
   /** The kinds a field can be made in; null: a kind is made. */
   kinds: Schema[] | null
   named: string[]
@@ -42,9 +45,10 @@ export function MakeDialog({
   const [name, setName] = useState('')
   const [dtype, setDtype] = useState('string')
   const reads = ['string', ...new Set(items.flatMap((i) => i.reads))]
-  const taken = usable
-    .find((s) => s.name === kind)
-    ?.fields.some((f) => f.name === toKey(name))
+  const key = toKey(name)
+  const taken = kinds
+    ? usable.find((s) => s.name === kind)?.fields.some((f) => f.name === key)
+    : schemas.some((s) => s.name === key)
   return (
     <FormDialog
       title={kinds ? 'New field' : 'New kind'}
@@ -53,7 +57,7 @@ export function MakeDialog({
       className="space-y-4"
       action={{
         label: 'Use it',
-        disabled: !toKey(name) || taken || (!!kinds && !kind),
+        disabled: !key || taken || (!!kinds && !kind),
         onClick: () =>
           onMake(madeChoice({ goes, kind: kinds ? kind : '', name, dtype })),
       }}
@@ -80,7 +84,13 @@ export function MakeDialog({
         label="Name"
         value={name}
         onValue={setName}
-        error={taken ? 'There is a field called that.' : undefined}
+        error={
+          taken
+            ? `There is a ${kinds ? 'field' : 'kind'} called that.`
+            : name.trim() && !key
+              ? 'Use at least one letter from a to z, or a digit.'
+              : undefined
+        }
       />
       {kinds && goes === 'field' && reads.length > 1 && (
         <SelectField label="Read as" value={dtype} onValue={setDtype}>

@@ -32,7 +32,24 @@ export function FieldChanges({
   return (
     <>
       {rows.map((row, i) => {
-        const field = byName.get(row.field)!
+        const field = byName.get(row.field)
+        // Deleted by someone else while this is open.
+        if (!field)
+          return (
+            <div
+              key={row.field}
+              className="flex items-center gap-2 rounded-md border border-border p-3 text-sm"
+            >
+              <span className="min-w-0 flex-1 text-attention">
+                There is no field {displayLabel(row.field)} any more.
+              </span>
+              <IconButton
+                icon={X}
+                aria-label={`Don't change ${displayLabel(row.field)}`}
+                onClick={() => onRows(rows.filter((_, j) => j !== i))}
+              />
+            </div>
+          )
         const label = displayLabel(field.name, field.label)
         return (
           <div
@@ -88,7 +105,7 @@ export function FieldChanges({
           </div>
         )
       })}
-      {unused.length > 0 && rows.length > 0 && (
+      {unused.length > 0 && (
         <Button
           size="sm"
           onClick={() => onRows([...rows, ...firstRows(unused.slice(0, 1))])}

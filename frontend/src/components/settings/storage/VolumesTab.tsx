@@ -14,6 +14,7 @@ import {
   IconButton,
   InfoTip,
   Menu,
+  Problem,
   Skeleton,
   SortableList,
   type MenuItem,
@@ -51,7 +52,8 @@ export function VolumesTab() {
         <Skeleton className="h-40 w-full" />
       </div>
     )
-  if (error || !volumes)
+  // Not when a later read fails: a drive being added keeps what is filled in.
+  if (!volumes)
     return (
       <ErrorState
         message={error ? errorMessage(error) : 'Failed to load drives'}
@@ -114,6 +116,7 @@ export function VolumesTab() {
 
   return (
     <div className="space-y-4">
+      <Problem of={error} />
       <div className="flex items-center justify-between gap-4">
         <p className="text-sm text-fg-muted">
           {volumes.length} {volumes.length === 1 ? 'drive' : 'drives'} ·{' '}

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { type Look, type PathPart } from '../../api/fileImports'
 import { type Schema } from '../../api/schemas'
 import { displayLabel } from '../../utils/naming'
@@ -7,6 +8,32 @@ import { NEW_FIELD, labelOf } from './labels'
 import { NamePatterns, Reads } from './NamePatterns'
 import { readPart, reading, readingFor, shown, toKey, type Plan } from './plan'
 import { notGiven, readsItself } from './tree'
+
+/** The name of a field to be made. What is typed stays as typed until the box
+ * is left: made a key at each letter, the space or _ just typed would go. */
+function NewFieldName({
+  field,
+  onField,
+}: {
+  field: string
+  onField: (field: string) => void
+}) {
+  const [typed, setTyped] = useState<string | null>(null)
+  return (
+    <Input
+      size="sm"
+      className="w-full min-w-0"
+      aria-label="Name of the new field"
+      value={typed ?? field}
+      onValue={(v) => {
+        setTyped(v)
+        // Emptied, it keeps the name it had until there is another.
+        if (toKey(v)) onField(toKey(v))
+      }}
+      onBlur={() => setTyped(null)}
+    />
+  )
+}
 
 /** Where each file is a record: what the parts of its name are. */
 export function NameRows({
@@ -110,17 +137,10 @@ export function NameRows({
                   <option value={NEW_FIELD}>New field…</option>
                 </Select>
                 {rule?.create && (
-                  <Input
-                    size="sm"
-                    className="w-full min-w-0"
-                    aria-label="Name of the new field"
-                    value={rule.field}
-                    onValue={(v) =>
-                      put(
-                        rules.map((r) =>
-                          r === rule ? { ...r, field: toKey(v) } : r,
-                        ),
-                      )
+                  <NewFieldName
+                    field={rule.field}
+                    onField={(field) =>
+                      put(rules.map((r) => (r === rule ? { ...r, field } : r)))
                     }
                   />
                 )}

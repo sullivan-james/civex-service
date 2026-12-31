@@ -7,6 +7,7 @@ import {
   ListToolbar,
   Page,
   Pagination,
+  Problem,
   type DataTableColumn,
 } from '../components/ui'
 import { useListParams } from '../hooks/useListParams'
@@ -94,6 +95,7 @@ export default function ReleasesPage() {
             },
           ]}
         />
+        <Problem of={data && error} />
         <DataTable
           dense
           layout="auto"
@@ -101,7 +103,7 @@ export default function ReleasesPage() {
           rows={shown}
           getRowId={(r) => r.id}
           isLoading={isLoading}
-          error={error ? errorMessage(error) : undefined}
+          error={error && !data ? errorMessage(error) : undefined}
           rowHref={releaseHref}
           emptyTitle={
             list.q || list.picks.state ? 'No releases match' : 'No releases yet'

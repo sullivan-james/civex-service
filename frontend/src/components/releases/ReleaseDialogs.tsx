@@ -57,6 +57,7 @@ export function EditReleaseDialog({
       title={<>Edit details of {release.name}</>}
       size="lg"
       onClose={onClose}
+      busy={correct.isPending}
       className="space-y-3 text-sm"
       action={{
         label: 'Save',
@@ -104,6 +105,7 @@ export function WithdrawReleaseDialog({
       title={<>Withdraw {release.name}?</>}
       size="sm"
       onClose={onClose}
+      busy={withdraw.isPending}
       className="space-y-3 text-sm"
       action={{
         label: 'Withdraw',
@@ -157,6 +159,7 @@ export function YankReleaseDialog({
       title={<>Yank {release.name}?</>}
       size="sm"
       onClose={onClose}
+      busy={yank.isPending}
       className="space-y-3 text-sm"
       action={{
         label: 'Yank',
@@ -205,6 +208,10 @@ export function YankReleaseDialog({
         label={`It can't be undone: type ${release.name} to confirm`}
         value={typed}
         autoComplete="off"
+        // A phone would capitalise or correct what must match exactly.
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
         onValue={setTyped}
       />
       {yank.error && <FormError message={errorMessage(yank.error)} />}

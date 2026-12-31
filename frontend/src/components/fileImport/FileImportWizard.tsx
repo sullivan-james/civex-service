@@ -173,6 +173,8 @@ export function FileImportWizard({
   async function toCheck(next: Plan = plan) {
     const asked = ++checkAsked.current
     setError(null)
+    // Start goes by the check: the last one's answer is not this one's.
+    setCheckJob(null)
     setPhase('check')
     const named = {
       ...(await withChanges(next)),
@@ -307,7 +309,8 @@ export function FileImportWizard({
           onAgain={(next) => void toCheck(next)}
           schemas={schemas}
           check={check}
-          checking={checking}
+          // From the click on: the job itself takes a moment to be there.
+          checking={checking || (!check && !error && !jobError)}
           preview={previewQ.data}
           state={stateQ.data}
           error={error ?? jobError}

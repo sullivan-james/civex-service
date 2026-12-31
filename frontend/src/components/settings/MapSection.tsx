@@ -1,12 +1,16 @@
 import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { errorMessage } from '../../lib/errors'
 import { settingsApi } from '../../api/settings'
-import { setMapSettings, useMapSettings } from '../../hooks/useMapSettings'
-import { Button, Skeleton, TextField, Problem } from '../ui'
+import { setMapSettings } from '../../hooks/useMapSettings'
+import { Button, ErrorState, Skeleton, TextField, Problem } from '../ui'
+
+const KEY = ['settings', 'map']
 
 const SAMPLE = 'https://tile.example.org/{z}/{x}/{y}.png'
 
 function MapForm({ url, credit }: { url: string; credit: string }) {
+  const qc = useQueryClient()
   const [tileUrl, setTileUrl] = useState(url)
   const [attribution, setAttribution] = useState(credit)
   const [saving, setSaving] = useState(false)
@@ -22,6 +26,7 @@ function MapForm({ url, credit }: { url: string; credit: string }) {
         attribution: attribution.trim() || null,
       })
       setMapSettings(saved)
+      qc.setQueryData(KEY, saved)
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -37,6 +42,9 @@ function MapForm({ url, credit }: { url: string; credit: string }) {
         value={tileUrl}
         onValue={setTileUrl}
         placeholder="Built-in coastlines only"
+        inputMode="url"
+        autoCapitalize="none"
+        spellCheck={false}
         className="font-mono"
       />
       {tileUrl.trim() && (
@@ -57,10 +65,17 @@ function MapForm({ url, credit }: { url: string; credit: string }) {
 }
 
 export default function MapSection() {
-  const settings = useMapSettings()
+  // Read here rather than from `useMapSettings`, which can't say that it failed.
+  const { data: settings, error } = useQuery({
+    queryKey: KEY,
+    queryFn: settingsApi.getMap,
+    refetchOnWindowFocus: false,
+  })
   return (
     <div>
-      {!settings ? (
+      {error && !settings ? (
+        <ErrorState message={errorMessage(error)} />
+      ) : !settings ? (
         <Skeleton className="h-9 w-80" />
       ) : (
         <MapForm

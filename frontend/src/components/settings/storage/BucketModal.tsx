@@ -59,9 +59,10 @@ export function BucketModal({
       extra={
         <Button
           disabled={!form.bucket.trim() || busy}
-          onClick={() =>
+          onClick={() => {
+            use.reset()
             check.mutate(body, { onSuccess: (result) => setChecked(result) })
-          }
+          }}
         >
           {check.isPending ? 'Checking…' : 'Check'}
         </Button>
@@ -73,7 +74,10 @@ export function BucketModal({
             ? 'Save'
             : 'Use this bucket',
         disabled: !form.bucket.trim() || busy || checked?.ok === false,
-        onClick: () => use.mutate(body, { onSuccess: onClose }),
+        onClick: () => {
+          check.reset()
+          use.mutate(body, { onSuccess: onClose })
+        },
       }}
     >
       <p className="text-sm text-fg-muted">

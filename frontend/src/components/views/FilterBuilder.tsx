@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   Select,
   Input,
@@ -83,6 +83,40 @@ export function FilterBuilder({
   )
 }
 
+/** Several values in one box, with commas between. What is typed stays as
+ * typed: written back from the list, a comma would go as soon as it was typed,
+ * and a second value could never follow it. */
+function ValueList({
+  value,
+  numeric,
+  onChange,
+}: {
+  value: unknown[]
+  numeric: boolean
+  onChange: (value: unknown[]) => void
+}) {
+  const [text, setText] = useState(value.join(', '))
+  return (
+    <Input
+      aria-label="Value (comma-separated)"
+      placeholder="value1, value2, …"
+      value={text}
+      onValue={(next) => {
+        setText(next)
+        onChange(
+          next
+            .split(',')
+            .map((v) => v.trim())
+            .filter(Boolean)
+            // As for a single value: the server compares by JSON type.
+            .map((v) => (numeric && !isNaN(Number(v)) ? Number(v) : v)),
+        )
+      }}
+      className="w-48"
+    />
+  )
+}
+
 function FilterValueInput({
   field,
   op,
@@ -123,22 +157,15 @@ function FilterValueInput({
       />
     )
   }
+  const numeric = field?.type === 'integer' || field?.type === 'float'
   if (op === 'in') {
-    const text = Array.isArray(value) ? value.join(', ') : ''
     return (
-      <Input
-        aria-label="Value (comma-separated)"
-        placeholder="value1, value2, …"
-        value={text}
-        onValue={(text) =>
-          onChange(
-            text
-              .split(',')
-              .map((v) => v.trim())
-              .filter(Boolean),
-          )
-        }
-        className="w-48"
+      <ValueList
+        // Another field starts blank.
+        key={field ? fieldKey(field) : ''}
+        value={Array.isArray(value) ? value : []}
+        numeric={numeric}
+        onChange={onChange}
       />
     )
   }
@@ -157,7 +184,6 @@ function FilterValueInput({
   }
   // A substring test is always free text, whatever the field's type.
   if (field && op !== 'contains' && TYPED_INPUT.has(field.type)) {
-    const numeric = field.type === 'integer' || field.type === 'float'
     return (
       // The record form's own input for this type -- choices, enums,
       // partial dates, units, timezones -- so a filter can't drift from it.
@@ -257,13 +283,23 @@ function ConditionEditor({
         value={node.op}
         onValue={(v) => {
           const op = v as FilterOp
-          // "is any of" holds a list, every other operator one id; a value
-          // of the wrong shape would render as nothing in the picker.
+          // "is any of" holds a list, every other operator one value; one of
+          // the wrong shape would render as nothing in the picker, and be
+          // refused or match nothing on the server.
           const isReference =
             field?.type === 'reference' || field?.type === 'reference_list'
-          const reshape =
-            isReference && (op === 'in') !== Array.isArray(node.value)
-          update(reshape ? { op, value: op === 'in' ? [] : '' } : { op })
+          const { value } = node
+          if ((op === 'in') === Array.isArray(value)) update({ op })
+          else if (Array.isArray(value))
+            update({ op, value: isReference ? '' : (value[0] ?? '') })
+          else
+            update({
+              op,
+              value:
+                isReference || value === '' || node.op === 'is_null'
+                  ? []
+                  : [value],
+            })
         }}
         className="w-32"
       >

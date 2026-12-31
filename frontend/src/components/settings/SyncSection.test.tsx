@@ -334,4 +334,21 @@ describe('asking to join', () => {
       expect(screen.queryByText('Waiting to be let in')).toBeNull(),
     )
   })
+
+  it('says why it could not sync when asked to', async () => {
+    status = { ...base, configured: true, remote: 'https://a.example' }
+    const server = globalThis.fetch
+    onFetch((url, init) =>
+      url.pathname === '/api/remote/sync'
+        ? json({ detail: 'The project is being moved.' }, 503)
+        : server(String(url), init),
+    )
+    renderSection()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Sync now' }),
+    )
+    expect(
+      await screen.findByText('The project is being moved.'),
+    ).toBeInTheDocument()
+  })
 })

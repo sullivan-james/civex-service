@@ -7,16 +7,25 @@ import { Chip, Field, Input, Tooltip } from '../ui'
  * keep files of other kinds; their records still sync. */
 export function FilesStored({
   value,
+  busy,
   onChange,
 }: {
   value: string
+  /** A choice is being saved. */
+  busy?: boolean
   onChange: (accept: string) => void
 }) {
-  const parsed = parseAccept(value)
+  // Until a choice is saved the next one starts from it, not from what was
+  // saved before: two quick clicks are both kept.
+  const [asked, setAsked] = useState(value)
+  const current = busy ? asked : value
+  const parsed = parseAccept(current)
   const [custom, setCustom] = useState(parsed.custom)
   const save = (presets: string[], extra: string) => {
     const next = buildAccept(presets, extra)
-    if (next !== value) onChange(next)
+    if (next === current) return
+    setAsked(next)
+    onChange(next)
   }
   return (
     <Field
@@ -26,7 +35,7 @@ export function FilesStored({
       <div className="space-y-2">
         <div className="flex flex-wrap gap-1.5">
           <Chip
-            selected={!value}
+            selected={!current}
             onClick={() => {
               setCustom('')
               save([], '')

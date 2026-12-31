@@ -51,13 +51,16 @@ export function TasksTab({ preset }: { preset?: TransferPreset }) {
               <Button
                 size="sm"
                 disabled={bucket ? !bucket.can_switch : true}
-                title={bucket?.blocked ?? undefined}
                 onClick={() => setBucketing(true)}
               >
                 Use a bucket…
               </Button>
             }
-          />
+          >
+            {bucket && !bucket.can_switch && bucket.blocked && (
+              <p className="text-sm text-fg-muted">{bucket.blocked}</p>
+            )}
+          </Card>
         )}
       </div>
 

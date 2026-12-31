@@ -11,7 +11,7 @@ import { useUISettings } from '../../../hooks/useUISettings'
 import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
 import { isBusy } from '../../../utils/transfers'
-import { FormDialog, Options } from '../../ui'
+import { FormDialog, Options, Problem } from '../../ui'
 import { driveName } from '../../../utils/volumes'
 
 export interface TransferPreset {
@@ -31,10 +31,10 @@ export function NewTransferModal({
   preset: TransferPreset
   onClose: () => void
 }) {
-  const { data: all = [] } = useVolumes()
+  const { data: all = [], error: volumesError } = useVolumes()
   // A tracked drive is never moved off or onto: Civex only reads it.
   const volumes = all.filter((v) => v.kind !== 'tracked')
-  const { data: collections = [] } = useCollections()
+  const { data: collections = [], error: collectionsError } = useCollections()
   const advanced = useUISettings().data?.show_advanced ?? false
   const start = useStartTransfer()
   const waiting = (useTransfers().data ?? []).some(isBusy)
@@ -59,7 +59,10 @@ export function NewTransferModal({
       }
     : null
   const preview = useTransferPreview(spec)
-  const plan = preview.data
+  // While the next one is worked out the last one stays on screen, but it is
+  // about something else: a move starts only from its own preview.
+  const plan = spec ? preview.data : undefined
+  const stale = preview.isPlaceholderData
 
   return (
     <FormDialog
@@ -70,7 +73,7 @@ export function NewTransferModal({
       className="space-y-4 text-sm"
       action={{
         label: waiting ? 'Add to queue' : 'Start moving',
-        disabled: !spec || !plan?.can_proceed || start.isPending,
+        disabled: !spec || stale || !plan?.can_proceed || start.isPending,
         onClick: () => spec && start.mutate(spec, { onSuccess: onClose }),
       }}
     >
@@ -80,8 +83,12 @@ export function NewTransferModal({
           <label key={k} className="flex items-center gap-2">
             <input
               type="radio"
+              name="what-to-move"
               checked={kind === k}
-              onChange={() => setKind(k)}
+              onChange={() => {
+                setKind(k)
+                if (k === 'drain' && source === target) setTarget('')
+              }}
             />
             {k === 'drain' ? 'Empty a drive' : 'Gather a collection'}
           </label>
@@ -94,7 +101,11 @@ export function NewTransferModal({
           <select
             className="mt-1 block w-full rounded-md border border-border bg-canvas px-2 py-1.5 text-fg"
             value={source}
-            onChange={(e) => setSource(e.target.value)}
+            onChange={(e) => {
+              setSource(e.target.value)
+              // Not offered as the place to put them any more.
+              if (e.target.value === target) setTarget('')
+            }}
           >
             <option value="">Choose a drive…</option>
             <Options of={volumes} by={(v) => [v.name, driveName(v)]} />
@@ -158,12 +169,16 @@ export function NewTransferModal({
       )}
 
       <section aria-live="polite" className="rounded-md bg-canvas-inset p-3">
+        <Problem of={volumesError ?? collectionsError} />
         {!spec && <p className="text-fg-muted">Choose what and where.</p>}
+        {spec && preview.isFetching && (!plan || stale) && (
+          <p className="text-fg-muted">Working out what would move…</p>
+        )}
         {spec && preview.isError && (
           <p className="text-danger">{errorMessage(preview.error)}</p>
         )}
         {plan && (
-          <div className="space-y-1">
+          <div className={`space-y-1 ${stale ? 'opacity-60' : ''}`}>
             <p className="font-medium text-fg">
               {plan.files} files ({formatSize(plan.bytes)}) would move
               {plan.already_there > 0 &&
@@ -183,9 +198,7 @@ export function NewTransferModal({
           </div>
         )}
       </section>
-      {start.isError && (
-        <p className="text-danger">{errorMessage(start.error)}</p>
-      )}
+      <Problem of={start.error} />
     </FormDialog>
   )
 }

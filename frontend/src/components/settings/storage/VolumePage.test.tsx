@@ -377,4 +377,25 @@ describe('a volume’s page', () => {
       '/settings/storage',
     )
   })
+
+  it('goes to the storage page once the drive is removed', async () => {
+    volumes[1] = volume('archive', { civex_used_bytes: 0 })
+    const server = globalThis.fetch
+    onFetch((url, init) => {
+      if (init?.method === 'DELETE') {
+        volumes = [volumes[0]]
+        return new Response(null, { status: 204 })
+      }
+      return server(String(url), init)
+    })
+    renderAt('archive')
+    await openActions()
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Remove…' }),
+    )
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove drive' }),
+    )
+    expect(await screen.findByText('the storage page')).toBeInTheDocument()
+  })
 })

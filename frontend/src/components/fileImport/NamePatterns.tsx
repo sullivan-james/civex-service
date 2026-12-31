@@ -47,6 +47,20 @@ export function NamePatterns({
   const [draft, setDraft] = useState<string | null>(null)
   const shapes = draft === null ? said : [...said, draft]
   const fields = schema.fields.filter((f) => READ.includes(f.type))
+  /** The pattern written otherwise. A part it no longer has reads nothing: its
+   * row is gone, so its field must be too. */
+  const rewrite = (shape: string, next: string) => {
+    const parts = partsOf(next)
+    const left = rules.flatMap((r) =>
+      r.shape !== shape
+        ? [r]
+        : parts !== null && (r.part ?? 0) >= parts
+          ? []
+          : [{ ...r, shape: next }],
+    )
+    onRules(left)
+    if (!left.some((r) => r.shape === next)) setDraft(next)
+  }
   return (
     <>
       {shapes.map((shape, at) => {
@@ -66,11 +80,7 @@ export function NamePatterns({
                   isDraft
                     ? setDraft(next)
                     : next
-                      ? onRules(
-                          rules.map((r) =>
-                            r.shape === shape ? { ...r, shape: next } : r,
-                          ),
-                        )
+                      ? rewrite(shape, next)
                       : (onRules(rules.filter((r) => r.shape !== shape)),
                         setDraft(''))
                 }

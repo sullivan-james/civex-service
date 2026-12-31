@@ -2,7 +2,6 @@ import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { fileAccessApi, type FileSelection } from '../../api/fileAccess'
 import { PROJECT, useDriveChoice } from '../../hooks/useDriveChoice'
-import { errorMessage } from '../../lib/errors'
 import { formatSize } from '../../utils/storage'
 import {
   Button,
@@ -10,7 +9,7 @@ import {
   ModalBody,
   ModalFooter,
   ModalHeader,
-  useToast,
+  Problem as Wrong,
 } from '../ui'
 import { DrivePicker } from './DrivePicker'
 import { ToDownloadNotice } from './ToDownloadNotice'
@@ -42,13 +41,13 @@ export function FilesDialog({
   ctx: FlowContext
   onClose: () => void
 }) {
-  const toast = useToast()
   // What was being exported when it ran into the problem (its table and choices
   // included), not just where the menu was opened.
   const selection = problem.selection ?? hostSelection
   const folderName = problem.name ?? hostFolderName
   const [plan, setPlan] = useState(problem.plan)
   const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState<unknown>(null)
   const zip = problem.kind === 'zip'
   // A folder that can't be made where the files are (the drive can't be written
   // to) can still be put on another drive.
@@ -64,10 +63,11 @@ export function FilesDialog({
 
   async function checkAgain() {
     setChecking(true)
+    setCheckError(null)
     try {
       setPlan(await fileAccessApi.plan(selection))
     } catch (err) {
-      toast.error(errorMessage(err))
+      setCheckError(err)
     } finally {
       setChecking(false)
     }
@@ -130,6 +130,7 @@ export function FilesDialog({
               <UnreachableList groups={plan.unavailable} />
             </section>
           )}
+          <Wrong of={checkError} />
 
           {onDrive && (
             <DrivePicker

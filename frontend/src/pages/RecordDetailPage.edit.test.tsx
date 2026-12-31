@@ -171,4 +171,28 @@ describe('editing a field on a record page', () => {
       await screen.findByText(/Changed by someone else since this edit began/),
     ).toBeTruthy()
   })
+
+  it('keeps what was typed when it could not be saved, to try again', async () => {
+    const saves = renderPage([
+      json({ detail: 'The project is being moved. Try again soon.' }, 503),
+      json(record({ title: 'Dune Messiah', status: 'on shelf' })),
+    ])
+    await edit('Dune', 'Dune Messiah')
+
+    expect(await screen.findByText(/Not saved:/)).toHaveTextContent(
+      'Not saved: Dune Messiah',
+    )
+    expect(
+      screen.getAllByText(/The project is being moved\. Try again soon\./)[0],
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await vi.waitFor(() => expect(saves).toHaveLength(2))
+    expect(saves[1]).toEqual({
+      data: { title: 'Dune Messiah' },
+      base: { title: 'Dune' },
+      merge: true,
+    })
+    await vi.waitFor(() => expect(screen.queryByText(/Not saved:/)).toBeNull())
+  })
 })

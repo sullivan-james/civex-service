@@ -8,7 +8,10 @@ import {
   Button,
   Card,
   EmptyState,
+  ErrorState,
   Page,
+  Problem,
+  Skeleton,
   StepBadge,
 } from '../components/ui'
 import { ArrowRight } from '../components/ui/icons'
@@ -16,6 +19,8 @@ import { HomeShortcuts } from '../components/home/HomeShortcuts'
 import { DesktopShortcut } from '../components/settings/DesktopShortcut'
 import { ServerReviews } from '../components/reviews/ServerReviews'
 import { formatTimestamp } from '../utils/dates'
+import { countOf } from '../lib/utils'
+import { errorMessage } from '../lib/errors'
 
 const ONBOARDING_STEPS = [
   { to: '/collections', title: 'Start a collection' },
@@ -41,7 +46,13 @@ function RecentActivity() {
           View all runs
         </Button>
       </div>
-      {recentJobs.length === 0 ? (
+      {!jobs.data ? (
+        jobs.error ? (
+          <Problem of={jobs.error} />
+        ) : (
+          <Skeleton className="h-10" />
+        )
+      ) : recentJobs.length === 0 ? (
         <EmptyState title="Nothing has run yet" />
       ) : (
         <ul className="divide-y divide-border-muted rounded-md border border-border">
@@ -74,7 +85,7 @@ export default function HomePage() {
   const features = useFeatures()
   const importsFolders = offered(features, { feature: 'server_path_import' })
   const dials = offered(features, { feature: 'remote_dial' })
-  const { data: collections, isPending, isSuccess } = useCollections()
+  const { data: collections, isPending, isSuccess, error } = useCollections()
   // Steps are for an empty project: once there is a collection, the shortcuts
   // above are the way back in. Steps that need a feature the server lacks
   // (workflows, say) are not offered.
@@ -83,7 +94,10 @@ export default function HomePage() {
 
   return (
     <Page
-      title={isPending ? undefined : started ? 'Home' : 'Get started'}
+      // Without the collections, it isn't known to be a project just started.
+      title={
+        isPending ? undefined : started || !isSuccess ? 'Home' : 'Get started'
+      }
       action={
         importsFolders &&
         started && (
@@ -97,6 +111,8 @@ export default function HomePage() {
       <DesktopShortcut prompt />
       <ServerReviews />
 
+      {error && !collections && <ErrorState message={errorMessage(error)} />}
+
       {started && (
         <ul className="divide-y divide-border-muted rounded-md border border-border">
           {(collections ?? []).map((c) => (
@@ -105,9 +121,11 @@ export default function HomePage() {
                 to={`/collections/${c.id}`}
                 className="flex items-center justify-between gap-4 px-4 py-2.5 text-sm hover:bg-canvas-subtle"
               >
-                <span className="font-medium text-accent">{c.name}</span>
-                <span className="text-xs text-fg-subtle">
-                  {c.record_count.toLocaleString()} records
+                <span className="min-w-0 break-words font-medium text-accent">
+                  {c.name}
+                </span>
+                <span className="shrink-0 text-xs text-fg-subtle">
+                  {countOf(c.record_count, 'record')}
                 </span>
               </Link>
             </li>

@@ -6,7 +6,7 @@ import { ProgressBar } from '../../ui'
 export function VolumeSpace({ vol }: { vol: VolumeStats }) {
   if (
     !vol.available ||
-    vol.disk_total_bytes == null ||
+    !vol.disk_total_bytes || // some network drives say 0
     vol.disk_free_bytes == null
   )
     return <span className="text-fg-subtle">—</span>

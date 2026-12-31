@@ -23,6 +23,7 @@ import {
   RefreshCw,
 } from '../ui/icons'
 import { errorMessage } from '../../lib/errors'
+import { focusedElement } from '../../utils/host'
 import { breadcrumbs, formatSize } from '../../utils/storage'
 
 /** The place the current folder is inside of: the most specific match. */
@@ -125,6 +126,15 @@ export function FolderBrowser({
     }
   }, [error, path, initialPath])
 
+  // Opening a folder takes away the row that was pressed, and the focus with
+  // it: the new list takes it, so the keyboard carries on from there.
+  const list = useRef<HTMLDivElement>(null)
+  const listed = listing?.path
+  useEffect(() => {
+    const focused = focusedElement()
+    if (listed && (!focused || focused === document.body)) list.current?.focus()
+  }, [listed])
+
   const places = listing?.locations ?? []
   const here = listing?.path
   const current = activePlace(places, here)
@@ -145,11 +155,11 @@ export function FolderBrowser({
   }
 
   return (
-    <div className="flex flex-col h-[30rem] max-h-[70vh]">
-      <div className="flex flex-1 min-h-0">
+    <div className="flex flex-col h-[30rem] max-h-[70dvh] min-h-0">
+      <div className="flex flex-1 min-h-0 flex-col sm:flex-row">
         <nav
           aria-label="Places"
-          className="w-52 shrink-0 border-r border-border overflow-y-auto p-2 space-y-3 bg-canvas-subtle"
+          className="max-h-32 shrink-0 space-y-3 overflow-y-auto border-b border-border bg-canvas-subtle p-2 sm:max-h-none sm:w-52 sm:border-b-0 sm:border-r"
         >
           <div>
             <p className="px-2 pb-1 text-sm font-medium text-fg-muted">
@@ -189,7 +199,11 @@ export function FolderBrowser({
             </div>
             {drives.length === 0 ? (
               <p className="px-2 text-xs text-fg-muted">
-                {isLoading ? 'Looking…' : 'No other drives found.'}
+                {isLoading
+                  ? 'Looking…'
+                  : listing
+                    ? 'No other drives found.'
+                    : 'Could not look for drives.'}
               </p>
             ) : (
               <ul className="space-y-0.5">
@@ -206,8 +220,8 @@ export function FolderBrowser({
           </div>
         </nav>
 
-        <section className="flex-1 min-w-0 flex flex-col">
-          <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <section className="flex-1 min-h-0 min-w-0 flex flex-col">
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 sm:flex-nowrap">
             <Button
               size="sm"
               aria-label="Up one folder"
@@ -218,7 +232,7 @@ export function FolderBrowser({
             </Button>
             <ol
               aria-label="Current folder"
-              className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-sm whitespace-nowrap"
+              className="flex min-w-32 flex-1 items-center gap-0.5 overflow-x-auto text-sm whitespace-nowrap"
             >
               {here &&
                 breadcrumbs(here).map((c, i, all) => (
@@ -280,7 +294,13 @@ export function FolderBrowser({
               >
                 Create
               </Button>
-              <Button size="sm" onClick={() => setNaming(null)}>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setNaming(null)
+                  createFolder.reset()
+                }}
+              >
                 Cancel
               </Button>
             </form>
@@ -288,7 +308,11 @@ export function FolderBrowser({
           <Problem of={createFolder.error} className="px-3 pt-2 text-xs" />
 
           <div
-            className={`flex-1 min-h-0 overflow-y-auto ${isFetching && listing ? 'opacity-60' : ''}`}
+            ref={list}
+            tabIndex={-1}
+            role="group"
+            aria-label="Folders"
+            className={`flex-1 min-h-0 overflow-y-auto outline-none ${isFetching && listing ? 'opacity-60' : ''}`}
           >
             {isLoading ? (
               <div className="space-y-2 p-3" aria-hidden="true">

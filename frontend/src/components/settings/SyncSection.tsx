@@ -19,6 +19,7 @@ import {
   Card,
   ConfirmDialog,
   Disclosure,
+  ErrorState,
   Select,
   Skeleton,
   Spinner,
@@ -29,6 +30,7 @@ import {
 import { SyncServing } from './SyncServing'
 import { AwaitingApproval, CancelConnect } from '../sync/AwaitingApproval'
 import { useHasFeature } from '../../hooks/useFeatures'
+import { errorMessage } from '../../lib/errors'
 import { formatTimestamp } from '../../utils/dates'
 
 const INTERVALS = [
@@ -65,6 +67,8 @@ function ConnectForm() {
         value={url}
         onValue={setUrl}
         placeholder="https://civex.example.com"
+        autoCapitalize="none"
+        spellCheck={false}
         className="font-mono"
       />
       <TextField
@@ -189,9 +193,15 @@ function Following({ s }: { s: RemoteStatus }) {
   const limits = UPLOAD_LIMITS.some((l) => l.value === limit)
     ? UPLOAD_LIMITS
     : [...UPLOAD_LIMITS, { value: limit, label: `${limit} MB/s` }]
-  const interval = INTERVALS.some((i) => i.seconds === s.interval_seconds)
-    ? s.interval_seconds
-    : 60
+  const intervals = INTERVALS.some((i) => i.seconds === s.interval_seconds)
+    ? INTERVALS
+    : [
+        ...INTERVALS,
+        {
+          seconds: s.interval_seconds,
+          label: `Every ${s.interval_seconds} seconds`,
+        },
+      ]
   return (
     <div className="max-w-2xl space-y-5">
       <Copying s={s} />
@@ -251,15 +261,16 @@ function Following({ s }: { s: RemoteStatus }) {
           <Select
             size="sm"
             aria-label="How often to look for changes"
-            value={interval}
+            value={s.interval_seconds}
             onValue={(v) => update.mutate({ interval_seconds: Number(v) })}
           >
-            <Options of={INTERVALS} by={(i) => [i.seconds, i.label]} />
+            <Options of={intervals} by={(i) => [i.seconds, i.label]} />
           </Select>
           <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>
             Disconnect
           </Button>
         </div>
+        <Problem of={syncNow.error ?? update.error} className="mt-2 text-xs" />
       </Card>
       <Card title="Files">
         <Button size="sm" to="/settings/storage?tab=collections">
@@ -288,10 +299,14 @@ function Following({ s }: { s: RemoteStatus }) {
           confirmLabel="Disconnect"
           variant="danger"
           isPending={disconnect.isPending}
+          error={disconnect.error}
           onConfirm={() =>
             disconnect.mutate(undefined, { onSuccess: () => setConfirm(false) })
           }
-          onClose={() => setConfirm(false)}
+          onClose={() => {
+            disconnect.reset()
+            setConfirm(false)
+          }}
         />
       )}
     </div>
@@ -300,7 +315,7 @@ function Following({ s }: { s: RemoteStatus }) {
 
 function NameCard() {
   const qc = useQueryClient()
-  const { data } = useQuery({
+  const { data, error } = useQuery({
     queryKey: ['settings', 'identity'],
     queryFn: settingsApi.getIdentity,
   })
@@ -309,7 +324,12 @@ function NameCard() {
     onSuccess: (saved) => qc.setQueryData(['settings', 'identity'], saved),
   })
   const [draft, setDraft] = useState<string | null>(null)
-  if (!data) return null
+  if (!data)
+    return error ? (
+      <Card title="Author">
+        <Problem of={error} />
+      </Card>
+    ) : null
   const value = draft ?? data.chosen ?? ''
   return (
     <Card title="Author">
@@ -334,12 +354,13 @@ function NameCard() {
           Save
         </Button>
       </div>
+      <Problem of={save.error} className="mt-2 text-xs" />
     </Card>
   )
 }
 
 export default function SyncSection() {
-  const { data } = useRemoteStatus()
+  const { data, error } = useRemoteStatus()
   const has = useHasFeature()
   // A hosted project is the authority its devices follow, and people sign in
   // by name: only the devices are left to manage here.
@@ -351,6 +372,7 @@ export default function SyncSection() {
       </div>
     )
   }
+  if (!data && error) return <ErrorState message={errorMessage(error)} />
   if (!data) return <Skeleton className="h-9 w-80" />
   return (
     <div className="space-y-5">

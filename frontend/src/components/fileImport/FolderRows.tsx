@@ -427,6 +427,7 @@ export function GroupRows({
       </Rows>
       {making && (
         <MakeDialog
+          schemas={schemas}
           kinds={
             making.kind
               ? null

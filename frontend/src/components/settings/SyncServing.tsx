@@ -13,12 +13,15 @@ import {
   Checkbox,
   ConfirmDialog,
   DataTable,
+  ErrorState,
   Field,
   SegmentedControl,
+  Skeleton,
   type DataTableColumn,
   TextField,
   Problem,
 } from '../ui'
+import { errorMessage } from '../../lib/errors'
 import { formatTimestamp } from '../../utils/dates'
 import { FilesStored } from './FilesStored'
 
@@ -56,7 +59,7 @@ const INVITES: DataTableColumn<SyncInvite>[] = [
  * devices that joined and the invites waiting. The same as `civex sync
  * authority` and `civex sync device`, through the same calls. */
 export function SyncServing() {
-  const { data } = useAuthority()
+  const { data, error } = useAuthority()
   // On a host where people approve their own devices on its sign-in page,
   // there is nothing for anyone to approve here.
   const hostedSignin = useHasFeature()('hosted_signin')
@@ -77,18 +80,36 @@ export function SyncServing() {
   const [issued, setIssued] = useState<{ name: string; invite: string } | null>(
     null,
   )
+  const [copied, setCopied] = useState<boolean | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
-  if (!data) return null
-  const failure =
-    setServing.error ??
-    invite.error ??
-    cancelInvite.error ??
-    revokeDevice.error ??
-    setLibrary.error ??
-    setStoresFiles.error ??
-    allowPublish.error ??
-    approveLogin.error ??
-    denyLogin.error
+  if (!data)
+    return error ? (
+      <ErrorState message={errorMessage(error)} />
+    ) : (
+      <Skeleton className="h-24 w-full" />
+    )
+  // How the last thing asked for went: an older failure is over.
+  const failure = [
+    setServing,
+    invite,
+    cancelInvite,
+    revokeDevice,
+    setLibrary,
+    setStoresFiles,
+    allowPublish,
+    approveLogin,
+    denyLogin,
+  ].reduce((last, m) => (m.submittedAt > last.submittedAt ? m : last)).error
+
+  async function copyInvite(text: string) {
+    // There is no clipboard on a page not served securely, and it may refuse.
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
   const logins = hostedSignin ? [] : (data.logins ?? [])
   const devices: DataTableColumn<SyncDevice>[] = [
     ...DEVICES,
@@ -174,6 +195,7 @@ export function SyncServing() {
         {data.serving && (
           <FilesStored
             value={data.stores_files ?? ''}
+            busy={setStoresFiles.isPending}
             onChange={(accept) => setStoresFiles.mutate(accept)}
           />
         )}
@@ -260,6 +282,7 @@ export function SyncServing() {
                 invite.mutate(name.trim(), {
                   onSuccess: (r) => {
                     setIssued({ name: name.trim(), invite: r.invite })
+                    setCopied(null)
                     setName('')
                   },
                 })
@@ -281,12 +304,14 @@ export function SyncServing() {
             <code className="block break-all font-mono text-xs">
               {issued.invite}
             </code>
-            <Button
-              size="sm"
-              onClick={() => void navigator.clipboard?.writeText(issued.invite)}
-            >
-              Copy
+            <Button size="sm" onClick={() => void copyInvite(issued.invite)}>
+              {copied ? 'Copied' : 'Copy'}
             </Button>
+            {copied === false && (
+              <p role="alert" className="text-danger">
+                Couldn’t copy it. Select the invite above and copy it yourself.
+              </p>
+            )}
           </div>
         )}
         <Problem of={failure} className="text-xs" />

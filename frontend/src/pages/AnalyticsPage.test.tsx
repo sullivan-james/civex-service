@@ -246,4 +246,19 @@ describe('the Analytics page', () => {
       expect(screen.getByRole('button', { name: 'Edit page' })).toBeDisabled(),
     )
   })
+
+  it('does not call a chart’s kind gone when the kinds could not be read', async () => {
+    cards = [PER_SITE]
+    const server = globalThis.fetch
+    onFetch((url, init) =>
+      url.pathname === '/api/schemas'
+        ? json({ detail: 'The project is being moved.' }, 503)
+        : server(String(url), init),
+    )
+    renderPage()
+    expect(
+      await screen.findByText('The project is being moved.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('That kind of record is gone')).toBeNull()
+  })
 })
