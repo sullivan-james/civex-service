@@ -124,13 +124,13 @@ export default function CollectionsPage() {
         </Button>
       }
       secondaryActions={[
+        ...(canImportFolders
+          ? [{ label: 'Import files', to: '/import-files' }]
+          : []),
         {
           label: 'Import spreadsheet',
           to: '/import',
         },
-        ...(canImportFolders
-          ? [{ label: 'Bring in files from a folder', to: '/import-files' }]
-          : []),
         {
           label: 'Copy to another project…',
           onClick: () => setShowExport(true),
@@ -208,6 +208,9 @@ export default function CollectionsPage() {
               <Button variant="primary" onClick={() => setShowCreate(true)}>
                 New collection
               </Button>
+              {canImportFolders && (
+                <Button to="/import-files">Import files</Button>
+              )}
               <Button to="/import">Import spreadsheet</Button>
             </span>
           }

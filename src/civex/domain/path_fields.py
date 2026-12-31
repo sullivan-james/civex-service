@@ -17,9 +17,8 @@ One engine, in two halves:
 
 No guessing beyond that: a path is split into dates, digits, letters and the
 characters between them; samples with the same split ("shape") are compared
-position by position. Paths of another shape do not fit its rules. `layout` says the same
-samples as a person sees them: the levels of folder, and the types of file by
-the folders they are in.
+position by position. Paths of another shape do not fit its rules. `name_parts`
+says what the names of files hold, for the folders over them see `folder_tree`.
 """
 
 from __future__ import annotations
@@ -355,35 +354,11 @@ class Part:
     """One place in the paths a value can be read from, and each way to read
     it (one a type: a date, a number, the text)."""
 
-    name: str  # "Folder 1", or a name part's own name
+    name: str
     files: int  # samples that have it
     readings: list[ProposedField]
 
 
-@dataclass(frozen=True)
-class FileGroup:
-    """The files of one type in folders of one name, or with a text in their
-    path; a type is split no further than the person needs it."""
-
-    extension: str
-    folder: str | None  # the name of the folder they are in; None: any
-    text: str | None  # what their paths contain, when split by it
-    example: str
-    samples: int
-    depth: int  # folders above them, at most
-    pattern: str  # their paths, and no others of the type, match it
-    parts: list[Part]  # of their names
-
-
-@dataclass(frozen=True)
-class Layout:
-    folders: list[Part]  # by level, top first
-    files: list[FileGroup]  # by type, most files first
-
-
-#: A type of file in more folders than this isn't split by their names: they
-#: are values (a site, a day), not sorts of file.
-MAX_FOLDERS = 30
 #: Parts of a name offered at most, those most files have first.
 MAX_PARTS = 6
 
@@ -423,29 +398,11 @@ def _by_format(dates: Iterable[Token]) -> dict[str, list[str]]:
     return out
 
 
-def _folder(level: int, inside: list[tuple[str, str]]) -> Part:
-    """A level of folder, read whole: as a date, as the one number in it, as
-    text. `inside`: the paths that have it, with its name in each."""
-    before = f"^(?:[^/]+/){{{level}}}"
-    split = [tokens(name) for _, name in inside]
-    dates = _by_format(t[0] for t in split if len(t) == 1 and t[0].kind == DATE)
-    ways = [
-        (d, [f"{before}{_date_regex(f, named=True)}/" for f in fmts])
-        for d, fmts in dates.items()
-    ]
-    if not dates:
-        ways.append(("integer", [rf"{before}[^/\d]*(\d+)[^/\d]*/"]))
-    ways.append(("string", [f"{before}([^/]+)/"]))
-    return Part(
-        f"Folder {level + 1}", len(inside), _readings(ways, [p for p, _ in inside])
-    )
-
-
 #: The start of a pattern for something in a file's name, whatever its folders.
 _IN_NAME = "^(?:.*/)?[^/]*?"
 
 
-def _name_parts(paths: list[str]) -> list[Part]:
+def name_parts(paths: Sequence[str]) -> list[Part]:
     """What the names of `paths` hold that a field may want. A number is known
     by the word before it and a date by being one, wherever they are, so names
     written differently still give them; anything else by its place in the
@@ -513,56 +470,6 @@ def _name_parts(paths: list[str]) -> list[Part]:
         if readings := _readings(ways, have):
             parts.append(Part(name, len(have), readings))
     return parts[:MAX_PARTS]
-
-
-def layout(paths: Iterable[str], texts: Sequence[str] = ()) -> Layout:
-    """What the sample `paths` are made of: each level of folder, and the types
-    of file by the name of the folder they are in, or by the first of `texts`
-    their path contains."""
-    split = [(p, p.split("/")) for p in map(normalise, paths) if p]
-    folders = [
-        _folder(i, [(p, s[i]) for p, s in split if len(s) - 1 > i])
-        for i in range(max((len(s) - 1 for _, s in split), default=0))
-    ]
-    types: dict[str, dict[tuple[str | None, str | None], list[str]]] = {}
-    called: dict[str, str] = {}  # folders that differ in case are one
-    for p, s in split:
-        last = [tokens(s[-1])]
-        at = _extension_at(last)
-        ext = "." + last[0][at[1]].text.lower() if at else ""
-        text = next((t for t in texts if t.lower() in p.lower()), None)
-        above = s[-2] if len(s) > 1 else ""
-        key = (None, text) if text else (called.setdefault(above.lower(), above), None)
-        types.setdefault(ext, {}).setdefault(key, []).append(p)
-    files = []
-    for ext, groups in sorted(
-        types.items(), key=lambda t: -sum(map(len, t[1].values()))
-    ):
-        if sum(folder is not None for folder, _ in groups) > MAX_FOLDERS:
-            whole = [p for (f, _), of in groups.items() if f is not None for p in of]
-            groups = {k: of for k, of in groups.items() if k[0] is None}
-            groups[(None, None)] = whole
-        for (folder, text), of in sorted(groups.items(), key=lambda g: -len(g[1])):
-            earlier = texts[: texts.index(text)] if text else texts
-            pattern = "".join(f"(?!.*{re.escape(t)})" for t in earlier)
-            if text:
-                pattern += f".*{re.escape(text)}"
-            elif folder is not None:
-                inside = f"(?:.*/)?{re.escape(folder)}/" if folder else ""
-                pattern += f"{inside}[^/]*$"
-            files.append(
-                FileGroup(
-                    ext,
-                    folder,
-                    text,
-                    of[0],
-                    len(of),
-                    max(p.count("/") for p in of),
-                    f"(?i:^{pattern})",
-                    _name_parts(of),
-                )
-            )
-    return Layout(folders, files)
 
 
 def _joined(split: list[list[Token]]) -> str:

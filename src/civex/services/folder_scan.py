@@ -17,8 +17,9 @@ point anywhere, even back up the tree). A folder or file that can't be read is
 counted (`on_error`) and passed over, never the end of the walk.
 
 `summarise` walks once and keeps bounded totals: counts and sizes by
-extension and by top-level folder, and a sample of paths spread over the
-whole tree, for proposing fields (`domain/path_fields`).
+extension and by top-level folder, every folder's name (`tree`, for
+`domain/folder_tree`), and a sample of paths spread over the whole tree, for
+what files' names hold (`domain/path_fields`).
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ import time
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from civex.domain.folder_tree import Folder
 
 #: Folders that systems keep on drives, never brought in.
 SYSTEM_FOLDERS = frozenset(
@@ -47,6 +50,8 @@ MAX_GROUPS = 200
 #: Sample paths kept, and taken from any one folder.
 SAMPLES = 300
 PER_FOLDER = 3
+#: Folders kept by name; past it, those not met yet are only counted.
+MAX_FOLDERS = 200_000
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,9 @@ class ScanSummary:
     samples: list[str] = field(default_factory=list)
     seconds: float = 0.0
     stopped: bool = False  # the walk was stopped before the end
+    # Every folder by name, with its files counted by type (at most MAX_FOLDERS).
+    tree: Folder = field(default_factory=Folder, repr=False)
+    whole: bool = True  # every folder is in `tree`
 
 
 def skipped(name: str) -> bool:
@@ -201,6 +209,7 @@ def summarise(
     seen_candidates = 0
     per_folder: dict[str, int] = {}
     last_folder = ""
+    kept = 0
     told = started
 
     def error(_: str, __: OSError) -> None:
@@ -230,6 +239,9 @@ def summarise(
             t = t or other_top
             t.files += 1
             t.bytes += f.size
+        if summary.whole:
+            kept += summary.tree.add(f.path, ext)
+            summary.whole = kept < MAX_FOLDERS
         # A sample spread over the tree: the first few files of each folder
         # are candidates, kept by reservoir sampling.
         parent = f.path.rpartition("/")[0]

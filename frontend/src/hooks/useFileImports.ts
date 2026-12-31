@@ -1,6 +1,10 @@
-import { useAsked } from './useAsked'
+import { KEEP, useAsked } from './useAsked'
 import { useQuery } from '@tanstack/react-query'
-import { fileImportsApi, type ImportJob } from '../api/fileImports'
+import {
+  fileImportsApi,
+  type FileImportSpec,
+  type ImportJob,
+} from '../api/fileImports'
 import { useHasFeature } from './useFeatures'
 
 /** Bringing folders in reads this computer's folders: only where the host
@@ -26,6 +30,19 @@ export const useImportJob = <R>(id: string | null) =>
         ? 1000
         : false,
   })
+
+/** What an import's folders so far make of a scan. */
+export const useFolderLook = (scan: string, spec: FileImportSpec) =>
+  useAsked(
+    ['file-imports', 'look', scan],
+    spec,
+    async (about) => ({
+      ...(await fileImportsApi.look(scan, about)),
+      // The rows its answer counts by.
+      tree: about.tree ?? {},
+    }),
+    { ...KEEP, retry: false },
+  )
 
 export function useImportRun(id: string) {
   return useQuery({

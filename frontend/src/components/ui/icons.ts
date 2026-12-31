@@ -36,6 +36,7 @@ export {
   Minus,
   FolderOpen,
   FolderPlus,
+  FolderInput,
   Folder,
   Play,
   Info,

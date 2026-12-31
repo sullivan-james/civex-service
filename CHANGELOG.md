@@ -18,11 +18,27 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   kind, field, rules and `pattern`; `given` holds what the paths don't say, for
   all of a kind's new records or one, or the record a folder is. A record there
   with its file field empty is filled (`filled` in a run's counts). A check
-  lists the records above (`levels`). `civex import-files new --set`. The page
-  asks where each type of file goes, folder by folder where they differ, and
-  what each level of folder is (`POST /file-imports/layout`, which replaces
-  `propose`, `teach` and `preview`), and sets values in bulk with the bulk
-  edit's own rows (`FieldChanges`).
+  lists the records above (`levels`). `civex import-files new --set`. Values are
+  set in bulk with the bulk edit's own rows (`FieldChanges`).
+- **Bringing in files asks what each folder is, one menu a name.** A folder is a
+  record, a detail of those inside it (a reference too), where files go, just a
+  folder, or skipped, and folders are asked about by what they are in, not how
+  deep they are. Names can be matched by pattern (`wav*`, `{1}_{2}`, a regular
+  expression), a new field or kind made on the way, and the records and files
+  still to place are counted as you choose. An import holds it as `tree`, with
+  `names` (what files' names give) and `links` (the record a name stands for);
+  its rules are made from it (`domain/folder_tree`). Imports saved before run
+  as they did. `POST /file-imports/look` says what a tree makes of a scanned
+  folder and replaces `propose`, `teach` and `preview`: the page no longer
+  guesses from how names look.
+- **Import files is in the sidebar**, and on Home, in a collection's New menu
+  (straight into that collection), on an empty one and in Ctrl+K, wherever
+  folders can be read. Saved imports show how their last run went.
+- **Records above imported files are told apart by their kind's unique keys**, so
+  a detail that differs no longer makes a second one. One already there gains
+  the values it lacks and keeps the ones it has; a check says where the folders
+  disagree with it, how many files are for a record another file fills, and
+  what each new record still needs.
 - **Choosing a folder no longer waits for a drive that is asleep**: free space is
   asked of every place at once, each with the usual time limit.
 - **A run keeps the outputs its workflow says `keep: true` of**, for people to

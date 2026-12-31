@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import type { SavedImport, ScanSummary } from '../../api/fileImports'
 import { formatSize } from '../../utils/storage'
@@ -52,20 +53,33 @@ export function FolderStep({
           <Subheading>Start from a saved import</Subheading>
           <div className="space-y-1">
             {saved.map((s) => (
-              <ListButton
-                key={s.key}
-                onClick={() => onSaved(s)}
-                active={chosenSaved === s.key}
-              >
-                <span className="font-medium">{s.spec.name}</span>
-                <span className="ml-2 text-fg-muted">
-                  {[s.spec, ...(s.spec.also ?? [])]
-                    .map((x) => x.kind)
-                    .filter((k, i, all) => all.indexOf(k) === i)
-                    .join(', ')}{' '}
-                  in {s.spec.collection} · run {s.runs} times
-                </span>
-              </ListButton>
+              <div key={s.key} className="flex items-center gap-2">
+                <ListButton
+                  className="min-w-0 flex-1"
+                  onClick={() => onSaved(s)}
+                  active={chosenSaved === s.key}
+                >
+                  <span className="font-medium">{s.spec.name}</span>
+                  <span className="ml-2 text-fg-muted">
+                    {[s.spec, ...(s.spec.also ?? [])]
+                      .map((x) => x.kind)
+                      .filter((k, i, all) => all.indexOf(k) === i)
+                      .join(', ')}{' '}
+                    in {s.spec.collection} · run {countOf(s.runs, 'time')}
+                  </span>
+                </ListButton>
+                {s.last_run && (
+                  <Button size="sm" to={`/import-files/runs/${s.last_run.id}`}>
+                    Last run
+                    {s.last_run.status === 'stopped' && ': stopped'}
+                    {s.last_run.status === 'failed' && ': failed'}
+                    {s.last_run.status === 'running' && ': running'}
+                    {s.last_run.status === 'done' &&
+                      !!s.last_run.counts.left &&
+                      `: ${s.last_run.counts.left.toLocaleString()} to decide`}
+                  </Button>
+                )}
+              </div>
             ))}
           </div>
         </section>
@@ -77,7 +91,10 @@ export function FolderStep({
           <span className="font-mono text-sm text-fg">
             {folder || 'No folder chosen'}
           </span>
-          <Button onClick={() => setPicking(true)}>
+          <Button
+            variant={folder ? 'default' : 'primary'}
+            onClick={() => setPicking(true)}
+          >
             {folder ? 'Change…' : 'Choose…'}
           </Button>
           {scanning && <Button onClick={onStop}>Stop</Button>}
@@ -166,7 +183,7 @@ export function FolderStep({
           disabled={!scan || scanning || scan.files === 0}
           onClick={onNext}
         >
-          Next: fields
+          Next: what it holds
         </Button>
       </div>
 

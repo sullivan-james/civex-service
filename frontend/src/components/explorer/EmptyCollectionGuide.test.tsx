@@ -6,7 +6,7 @@ import { EmptyCollectionGuide } from './EmptyCollectionGuide'
 
 const collection = { id: 'c1', name: 'study' } as Collection
 
-function show(importHref?: string) {
+function show(importHref?: string, filesHref?: string) {
   render(
     <MemoryRouter>
       <EmptyCollectionGuide
@@ -14,6 +14,7 @@ function show(importHref?: string) {
         schemas={[]}
         newMenu={null}
         importHref={importHref}
+        filesHref={filesHref}
       />
     </MemoryRouter>,
   )
@@ -25,6 +26,14 @@ describe('EmptyCollectionGuide', () => {
     expect(
       screen.getByRole('link', { name: 'Import spreadsheet' }),
     ).toHaveAttribute('href', '/collections/c1/import')
+  })
+
+  it('offers a folder of files where folders can be read', () => {
+    show(undefined, '/import-files?collection=study')
+    expect(screen.getByRole('link', { name: 'Import files' })).toHaveAttribute(
+      'href',
+      '/import-files?collection=study',
+    )
   })
 
   it('does not where they cannot', () => {

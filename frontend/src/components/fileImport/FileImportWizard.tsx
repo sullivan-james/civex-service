@@ -3,9 +3,7 @@ import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   fileImportsApi,
-  type FileImportSpec,
   type ImportCheck,
-  type Layout,
   type SavedImport,
   type ScanSummary,
 } from '../../api/fileImports'
@@ -16,35 +14,23 @@ import { errorMessage } from '../../lib/errors'
 import { formatSize } from '../../utils/storage'
 import { ConfirmDialog, Stepper } from '../ui'
 import { CheckStep } from './CheckStep'
-import { FieldsStep } from './FieldsStep'
 import { FolderStep } from './FolderStep'
-import { DEFAULT_DUPLICATES, buildSpec, whyNot, type Plan } from './plan'
+import { HoldsStep } from './HoldsStep'
+import { EMPTY, type Plan } from './plan'
+import { saysAll } from './tree'
 
-const STEPS = [{ label: 'Folder' }, { label: 'Fields' }, { label: 'Check' }]
-type Phase = 'folder' | 'fields' | 'check'
+const STEPS = [
+  { label: 'Folder' },
+  { label: 'What it holds' },
+  { label: 'Check' },
+]
+type Phase = 'folder' | 'holds' | 'check'
 const TRY_FILES = 20
 
-const EMPTY: Plan = {
-  name: '',
-  folder: '',
-  extensions: [],
-  folders: [],
-  collection: '',
-  texts: [],
-  files: {},
-  names: {},
-  levels: {},
-  given: {},
-  duplicates: DEFAULT_DUPLICATES,
-  keep: 'copy',
-}
-
-const NOTHING: Layout = { folders: [], files: [] }
-
 /** Bringing a folder of files in as records: look at the folder (names and
- * sizes only), say what its files and folders are, check, then run. A saved
- * import has said so already. Every step
- * asks the server, which does the work; nothing here reads a name itself. */
+ * sizes only), say what its folders are, check, then run. A saved import asks
+ * only about what it has not been told. Every step asks the server, which does
+ * the work; nothing here reads a name itself. */
 export function FileImportWizard({
   initialSaved,
   initialCollection,
@@ -72,8 +58,6 @@ export function FileImportWizard({
     limit?: number
   } | null>(null)
   const [starting, setStarting] = useState(false)
-  const [layout, setLayout] = useState<Layout>(NOTHING)
-  const [savedSpec, setSavedSpec] = useState<FileImportSpec | null>(null)
 
   const scanQ = useImportJob<ScanSummary>(scanJob)
   const scan =
@@ -83,19 +67,9 @@ export function FileImportWizard({
   const check =
     checkQ.data?.status === 'done' ? (checkQ.data.result ?? null) : null
   const checking = checkQ.data?.status === 'running'
-  const specOf = (p: Plan): FileImportSpec =>
-    savedSpec
-      ? {
-          ...savedSpec,
-          name: p.name.trim(),
-          folders: p.folders,
-          duplicates: p.duplicates,
-          given: p.given,
-          keep: p.keep,
-          last_folder: p.folder,
-        }
-      : buildSpec(p, layout, schemas)
-  const spec = specOf(plan)
+  const folder = plan.last_folder ?? ''
+  // One saved before folders were said this way runs by its own rules.
+  const byRules = !!plan.kind && !Object.keys(plan.tree ?? {}).length
 
   const jobError =
     (scanQ.data?.status === 'failed' ? scanQ.data.error : null) ??
@@ -111,22 +85,16 @@ export function FileImportWizard({
 
   function applySaved(s: SavedImport) {
     setSavedKey(s.key)
-    setSavedSpec(s.spec)
     setPlan({
       ...EMPTY,
-      name: s.spec.name,
-      folder: s.spec.last_folder ?? '',
-      folders: s.spec.folders,
-      collection: s.spec.collection,
-      given: s.spec.given ?? {},
-      duplicates: { ...DEFAULT_DUPLICATES, ...s.spec.duplicates },
-      keep: s.spec.keep,
+      ...s.spec,
+      duplicates: { ...EMPTY.duplicates, ...s.spec.duplicates },
     })
   }
 
   async function startScan(folder: string) {
     setError(null)
-    setPlan((p) => ({ ...p, folder }))
+    setPlan((p) => ({ ...p, last_folder: folder }))
     try {
       setScanJob((await fileImportsApi.scan(folder)).id)
     } catch (e) {
@@ -134,34 +102,21 @@ export function FileImportWizard({
     }
   }
 
-  async function look(texts: string[]) {
-    if (!scan) return false
+  async function toHolds() {
+    if (byRules) return toCheck()
+    const next = {
+      ...plan,
+      collection: plan.collection || (names.length === 1 ? names[0] : ''),
+    }
+    setPlan(next)
     setError(null)
     try {
-      const { extensions, folders } = plan
-      setLayout(
-        await fileImportsApi.layout({
-          samples: scan.samples,
-          extensions,
-          folders,
-          texts,
-        }),
-      )
-      setPlan((p) => ({
-        ...p,
-        texts,
-        collection: p.collection || (names.length === 1 ? names[0] : ''),
-      }))
-      return true
+      if (savedKey && saysAll(next, await fileImportsApi.look(scanJob!, next)))
+        return toCheck(next)
+      setPhase('holds')
     } catch (e) {
       setError(errorMessage(e))
-      return false
     }
-  }
-
-  async function toFields() {
-    if (savedSpec) return toCheck()
-    if (await look(plan.texts)) setPhase('fields')
   }
 
   async function toCheck(next: Plan = plan) {
@@ -169,11 +124,11 @@ export function FileImportWizard({
     setPhase('check')
     const named = {
       ...next,
-      name: next.name || next.folder.split(/[\\/]/).pop()!,
+      name: next.name || folder.split(/[\\/]/).pop()!,
     }
     setPlan(named)
     try {
-      setCheckJob((await fileImportsApi.check(specOf(named), named.folder)).id)
+      setCheckJob((await fileImportsApi.check(named, folder)).id)
     } catch (e) {
       setError(errorMessage(e))
     }
@@ -184,12 +139,12 @@ export function FileImportWizard({
     setError(null)
     try {
       const key = savedKey
-        ? (await fileImportsApi.updateSaved(savedKey, spec)).key
-        : (await fileImportsApi.createSaved(spec)).key
+        ? (await fileImportsApi.updateSaved(savedKey, plan)).key
+        : (await fileImportsApi.createSaved(plan)).key
       setSavedKey(key)
       const job = await fileImportsApi.start({
-        spec,
-        folder: plan.folder,
+        spec: plan,
+        folder,
         confirm_bytes: confirmBytes ?? null,
         limit: limit ?? null,
         saved: key,
@@ -211,13 +166,13 @@ export function FileImportWizard({
     else void start(undefined, limit)
   }
 
-  const active = phase === 'folder' ? 0 : phase === 'fields' ? 1 : 2
+  const active = phase === 'folder' ? 0 : phase === 'holds' ? 1 : 2
   return (
     <div className="max-w-5xl space-y-6">
       <Stepper steps={STEPS} activeIndex={active} />
       {phase === 'folder' && (
         <FolderStep
-          folder={plan.folder}
+          folder={folder}
           onFolder={(f) => void startScan(f)}
           scan={scan}
           scanning={scanning}
@@ -235,18 +190,16 @@ export function FileImportWizard({
             if (s.spec.last_folder) void startScan(s.spec.last_folder)
           }}
           error={error ?? jobError}
-          onNext={() => void toFields()}
+          onNext={() => void toHolds()}
         />
       )}
-      {phase === 'fields' && (
-        <FieldsStep
+      {phase === 'holds' && scanJob && (
+        <HoldsStep
+          scan={scanJob}
           plan={plan}
           onPlan={setPlan}
           collections={names}
           schemas={schemas}
-          layout={layout}
-          onTexts={(texts) => void look(texts)}
-          problem={whyNot(plan, layout, schemas)}
           error={error}
           onBack={() => setPhase('folder')}
           onNext={() => void toCheck()}
@@ -262,7 +215,7 @@ export function FileImportWizard({
           checking={checking}
           error={error ?? jobError}
           starting={starting}
-          onBack={() => setPhase(savedSpec ? 'folder' : 'fields')}
+          onBack={() => setPhase(byRules ? 'folder' : 'holds')}
           onTry={() => askFirst(TRY_FILES)}
           onStart={() => askFirst()}
         />

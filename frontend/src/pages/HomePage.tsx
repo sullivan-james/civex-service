@@ -72,6 +72,7 @@ function RecentActivity() {
 
 export default function HomePage() {
   const features = useFeatures()
+  const importsFolders = offered(features, { feature: 'server_path_import' })
   const dials = offered(features, { feature: 'remote_dial' })
   const { data: collections, isPending, isSuccess } = useCollections()
   // Steps are for an empty project: once there is a collection, the shortcuts
@@ -81,7 +82,17 @@ export default function HomePage() {
   const started = (collections?.length ?? 0) > 0
 
   return (
-    <Page title={isPending ? undefined : started ? 'Home' : 'Get started'}>
+    <Page
+      title={isPending ? undefined : started ? 'Home' : 'Get started'}
+      action={
+        importsFolders &&
+        started && (
+          <Button variant="primary" to="/import-files">
+            Import files
+          </Button>
+        )
+      }
+    >
       <HomeShortcuts />
       <DesktopShortcut prompt />
       <ServerReviews />
@@ -133,9 +144,17 @@ export default function HomePage() {
 
       {isSuccess && !started && (
         <p className="mt-4 text-sm text-fg-muted">
-          Have a spreadsheet?{' '}
+          Have your data already?{' '}
+          {importsFolders && (
+            <>
+              <Link to="/import-files" className="text-accent hover:underline">
+                Import files
+              </Link>{' '}
+              or{' '}
+            </>
+          )}
           <Link to="/import" className="text-accent hover:underline">
-            Import it
+            {importsFolders ? 'a spreadsheet' : 'Import a spreadsheet'}
           </Link>
           .
           {dials && (

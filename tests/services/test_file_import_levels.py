@@ -207,37 +207,3 @@ def test_a_spec_round_trips():
         fi.FileImportSpec.from_dict(json.loads(json.dumps(_spec().to_dict())))
         == _spec()
     )
-
-
-def test_a_file_goes_by_the_folder_it_is_in(ctx, sea):
-    """The levels above read alike in every sort: the folder a file is in tells
-    a clip from the whole recording."""
-    svc = ctx.file_import_svc
-    got = svc.layout(svc.scan(str(sea)).samples, [], [])
-    groups = {f.folder: f for f in got.files}
-    clip, whole = groups["clips"], groups["whole"]
-
-    def levels(start: str) -> list[FieldRule]:
-        text = next(r for r in got.folders[0].readings if r.rule.dtype == "string")
-        when = got.folders[1].readings[0]
-        return [
-            replace(text.rule, field="encounter.name"),
-            replace(when.rule, field=start),
-        ]
-
-    number = replace(clip.parts[0].readings[0].rule, field="number")
-    spec = replace(
-        _spec(),
-        rules=[*levels("recording.start"), number],
-        pattern=clip.pattern,
-        also=[
-            fi.Sort(
-                "recording",
-                "audio",
-                levels("start"),
-                [".wav"],
-                pattern=whole.pattern,
-            )
-        ],
-    )
-    assert _run(ctx, spec, sea).counts == {runs.ADDED: 4, runs.FILLED: 1}

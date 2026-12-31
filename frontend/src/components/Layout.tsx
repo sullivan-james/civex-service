@@ -47,6 +47,7 @@ import {
   ExternalLink,
   FolderOpen,
   FolderPlus,
+  FolderInput,
   Folder,
   FolderTree,
   BookMarked,
@@ -176,6 +177,12 @@ const navGroups: NavGroupDef[] = [
     heading: 'Data',
     items: [
       { to: '/collections', label: 'Collections', icon: LayoutGrid },
+      {
+        to: '/import-files',
+        label: 'Import files',
+        icon: FolderInput,
+        feature: 'server_path_import',
+      },
       // Every record with a thread not yet resolved: All records, filtered.
       { to: '/exports', label: 'Exports', icon: FolderTree },
       {
