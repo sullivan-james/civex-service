@@ -6,7 +6,23 @@ import mimetypes
 import re
 from typing import Any
 
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+from civex.domain.exceptions import ValidationError
+
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def is_sha256(value: Any) -> bool:
+    """Whether `value` is a content hash as Civex writes one: 64 lowercase
+    hexadecimal characters and nothing else."""
+    return isinstance(value, str) and _SHA256_RE.match(value) is not None
+
+
+def checked_sha256(value: str) -> str:
+    """`value`, refused unless it is a content hash. Everything that makes a
+    path or a storage key from a hash passes it through here."""
+    if not is_sha256(value):
+        raise ValidationError("That is not a file's SHA-256")
+    return value
 
 
 def collect_sha256_refs(value: Any, out: set[str] | None = None) -> set[str]:
@@ -21,7 +37,7 @@ def collect_sha256_refs(value: Any, out: set[str] | None = None) -> set[str]:
         out = set()
     if isinstance(value, dict):
         sha = value.get("sha256")
-        if isinstance(sha, str) and _SHA256_RE.match(sha):
+        if isinstance(sha, str) and is_sha256(sha):
             out.add(sha)
         for v in value.values():
             collect_sha256_refs(v, out)
@@ -40,7 +56,7 @@ def named_file_refs(
         out = []
     if isinstance(value, dict):
         sha = value.get("sha256")
-        if isinstance(sha, str) and _SHA256_RE.match(sha):
+        if isinstance(sha, str) and is_sha256(sha):
             name = value.get("filename")
             out.append((sha, name if isinstance(name, str) else ""))
         for v in value.values():

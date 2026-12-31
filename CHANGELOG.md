@@ -335,6 +335,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A file is asked for only by its SHA-256.** Anything that is not 64 lowercase
+  hexadecimal characters is refused wherever a file is named by its hash: the
+  store (drives and buckets), records' file fields, the spreadsheet import, the
+  sync API and a transfer's notes (`domain/file_refs.checked_sha256`).
 - **A big download that loses one range keeps the others.** A file comes down
   in ranges, several at once; when one failed, every range that finished after
   it was thrown away, so the next try could ask for the whole file again. A

@@ -21,8 +21,8 @@ _YAML = re.compile(r"^( *)```yaml\n(.*?)^\1```", re.MULTILINE | re.DOTALL)
 
 
 def _examples() -> dict[str, str]:
-    found = {p.name: p.read_text() for p in sorted(LOANS.glob("*.yaml"))}
-    pages = {str(p.relative_to(DOCS)): p.read_text() for p in DOCS.rglob("*.md")}
+    found = {p.name: p.read_text("utf-8") for p in sorted(LOANS.glob("*.yaml"))}
+    pages = {str(p.relative_to(DOCS)): p.read_text("utf-8") for p in DOCS.rglob("*.md")}
     for page, text in {**pages, "AI guide": WORKFLOW_AUTHORING_GUIDE}.items():
         for n, (_, block) in enumerate(_YAML.findall(text), 1):
             if re.search(r"^steps:", block, re.MULTILINE) and re.search(

@@ -72,6 +72,7 @@ from civex.domain.dtos import (
     UploadedPart,
     VolumeStatus,
 )
+from civex.domain.file_refs import checked_sha256, is_sha256
 from civex.domain.placement import PLACEMENT_FAIL
 from civex.domain.transfers import (
     CopyResult,
@@ -546,7 +547,11 @@ class VolumeAwareFileObjectStore:
 
     def _upload_dir(self, sha256: str) -> tuple[str, Path] | None:
         for name, vc in self._cfg.volumes.items():
-            d = self._resolve_path(vc) / _SCRATCH_DIRNAME / f"{sha256}.upload"
+            d = (
+                self._resolve_path(vc)
+                / _SCRATCH_DIRNAME
+                / f"{checked_sha256(sha256)}.upload"
+            )
             if d.is_dir():
                 return name, d
         return None
@@ -581,7 +586,7 @@ class VolumeAwareFileObjectStore:
             scratch.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             raise VolumeUnavailableError(f"Cannot work on the first volume: {e}") from e
-        return scratch / f"{sha256}.lock"
+        return scratch / f"{checked_sha256(sha256)}.lock"
 
     @contextlib.contextmanager
     def _upload_lock(self, sha256: str) -> Iterator[None]:
@@ -726,7 +731,10 @@ class VolumeAwareFileObjectStore:
                 reasons.append(f"{vol_name}: {reason}")
                 continue
             try:
-                d = self._scratch_path(vol_name).parent / f"{sha256}.upload"
+                d = (
+                    self._scratch_path(vol_name).parent
+                    / f"{checked_sha256(sha256)}.upload"
+                )
                 d.mkdir(exist_ok=True)
                 with (d / "data").open("wb") as f:
                     f.truncate(size)
@@ -2311,7 +2319,9 @@ class VolumeAwareFileObjectStore:
     def _object_path(self, sha256: str, volume: str) -> Path:
         """Where this content is on `volume`: the content-addressed path on a
         store volume; on a tracked drive, the first file the index says holds
-        it (a path that is never there when none does). The one resolver."""
+        it (a path that is never there when none does). The one resolver, so
+        what is not a content hash is refused here."""
+        checked_sha256(sha256)
         vc = self._cfg.volumes[volume]
         if vc.tracked:
             rows = self._tracked_rows(sha256, volume)
@@ -2385,13 +2395,18 @@ class VolumeAwareFileObjectStore:
         still as it was fingerprinted), else None."""
         if self.is_tracked(volume):
             return self._tracked_present(sha256, volume)
+        if not is_sha256(sha256):
+            return None
         path = self._object_path(sha256, volume)
         return path if path.exists() else None
 
     def _find_unrecorded(self, sha256: str) -> tuple[str, Path] | None:
         """Content the inventory doesn't know (stored before it existed, or a
         request rolled back after writing), looked for on each volume once:
-        what is found is recorded, so it isn't looked for again."""
+        what is found is recorded, so it isn't looked for again. What is not
+        a content hash names nothing here."""
+        if not is_sha256(sha256):
+            return None
         for name, vc in self._cfg.volumes.items():
             if vc.tracked:  # its files are known only from its index
                 continue
@@ -2399,7 +2414,7 @@ class VolumeAwareFileObjectStore:
             # outside the project that isn't answering is skipped.
             if not self._inside_project(vc) and self._probe_volume(name)[0]:
                 continue
-            p = self._resolve_path(vc) / sha256[:2] / sha256[2:]
+            p = self._object_path(sha256, name)
             if p.exists():
                 if self._session is not None:
                     try:
