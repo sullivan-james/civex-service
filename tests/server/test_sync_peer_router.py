@@ -185,6 +185,19 @@ def test_files_are_stored_by_hash_and_can_be_fetched(serve, client: TestClient):
     assert miss.json()["missing"] == []
 
 
+def test_a_file_is_asked_for_only_by_a_hash(serve, client: TestClient):
+    token = serve(client)
+    for bad in ("ab", "A" * 64, "a" * 65, "C:x"):
+        r = client.get(f"/api/sync/v1/files/{bad}", headers=_headers(token))
+        assert r.status_code == 422, bad
+        r = client.post(
+            "/api/sync/v1/files/missing",
+            headers=_headers(token),
+            json={"sha256": [bad]},
+        )
+        assert r.status_code == 422, bad
+
+
 def test_a_file_whose_bytes_do_not_match_its_hash_is_refused(serve, client: TestClient):
     token = serve(client)
     wrong = "0" * 64

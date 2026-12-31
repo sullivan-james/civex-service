@@ -244,7 +244,7 @@ class SyncChangesResponse(BaseModel):
 
 
 class SyncFilesRequest(BaseModel):
-    sha256: list[str] = Field(
+    sha256: list[Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]] = Field(
         description="Content hashes of files the device holds.", max_length=5000
     )
 
@@ -1397,6 +1397,7 @@ def download_file(sha256: str, call: Peer = Depends(peer)):
     """The bytes of a file the authority holds, for a device that was sent only
     the record that cites it: a 307 to storage when the authority offers
     `direct_files`, else the bytes."""
+    _a_sha(sha256)
     svc = call.ctx.file_svc
     # Content only a collection this device may not read uses is not its to
     # have, however it learned the hash.

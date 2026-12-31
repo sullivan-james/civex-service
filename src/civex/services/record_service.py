@@ -18,7 +18,7 @@ from civex.domain import permissions
 from civex.domain.file_refs import accepted_extensions, collect_sha256_refs
 from civex.domain import notes as note_rules
 from civex.domain.permissions import EVERYTHING, Permissions
-from civex.domain.file_refs import without_file_locations
+from civex.domain.file_refs import is_sha256, without_file_locations
 from civex.domain.file_access import arriving_location, kept_location
 from civex.domain.file_types import FileTypeRule
 from civex.domain.sync import UNFIT, UNFIT_DATA, not_on_server_yet
@@ -171,6 +171,10 @@ def _file_refs_of(value: Any, dtype: str, field_name: str) -> list[dict[str, Any
         if not isinstance(ref, dict) or not isinstance(ref.get("sha256"), str):
             raise ValidationError(
                 f"Field '{field_name}': {_shape_word(ref)} is not a stored file"
+            )
+        if not is_sha256(ref["sha256"]):
+            raise ValidationError(
+                f"Field '{field_name}': the file's sha256 is not a SHA-256"
             )
     return refs
 

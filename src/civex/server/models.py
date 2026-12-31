@@ -5330,7 +5330,7 @@ class ImportColumnChoice(BaseModel):
 
 
 class ImportRunRequest(BaseModel):
-    sha256: str
+    sha256: str = Field(pattern="^[0-9a-f]{64}$", description="The file to bring in.")
     filename: str
     sheet: str | None = None
     collection: str = Field(description="The collection the records go in.")
