@@ -364,7 +364,9 @@ def test_workflows_travel_as_files(
 ) -> None:
     civex_dir = project_dir / "_civex"
     (civex_dir / "workflows").mkdir(exist_ok=True)
-    (civex_dir / "workflows" / "tidy.yaml").write_text("format: 2\nname: tidy\nsteps: []\n")
+    (civex_dir / "workflows" / "tidy.yaml").write_text(
+        "format: 2\nname: tidy\nsteps: []\n"
+    )
     path = tmp_path / "b.zip"
     plan = ctx.bundle_svc.export(path)
     assert plan.workflows == 1
@@ -382,7 +384,7 @@ def test_workflows_travel_as_files(
     other_dir = other.config.civex_dir
     assert (
         other_dir / "workflows" / "tidy.yaml"
-    ).read_text() == "format: 2\nname: tidy\nsteps: []\n"
+    ).read_text() == "format: 2\nenabled: false\nname: tidy\nsteps: []\n"
     assert not (other_dir / "escape.py").exists()
 
 
@@ -414,18 +416,51 @@ def test_workflows_can_arrive_switched_off_with_their_scripts(
     assert not (other_dir / "steps" / "other").exists()
 
 
-def test_on_a_machine_a_workflow_that_cannot_be_switched_off_is_not_written(
-    ctx: AppContext, other: AppContext, tmp_path: Path
+@pytest.mark.parametrize(
+    "text",
+    [
+        'format: 2\nname: s\n"enabled": true\nsteps: []\n',
+        'format: 2\nname: s\ndescription: "a\nenabled: true"\nsteps: []\n',
+        "{format: 2, name: s, enabled: true, steps: []}\n",
+        "format: 2\nname: s\nenabled: false\nenabled: true\nsteps: []\n",
+        "format: 2\nname: s\nsteps: []\n",
+    ],
+)
+def test_a_workflow_arrives_switched_off_however_it_is_written(
+    ctx: AppContext, other: AppContext, tmp_path: Path, text: str
 ) -> None:
     path = tmp_path / "b.zip"
     ctx.bundle_svc.export(path, ExportOptions(include_records=False))
     with zipfile.ZipFile(path, "a") as zf:
+        zf.writestr(spec.WORKFLOWS_DIR + "s.yaml", text)
+    result = other.bundle_svc.import_bundle(path)
+    assert result.workflows == 1 and result.members_skipped == []
+    (_, wf), *_ = other.workflow_svc.list_defs()
+    assert wf.name == "s" and wf.enabled is False
+
+
+@pytest.mark.parametrize(
+    ("file", "name"), [("tidy", "tidy"), ("Tidy", "x"), ("another", "Tidy up")]
+)
+def test_a_workflow_here_keeps_its_name_and_its_text(
+    ctx: AppContext, other: AppContext, tmp_path: Path, file: str, name: str
+) -> None:
+    mine = "format: 2\nname: Tidy up\nenabled: true\nsteps: []\n"
+    folder = other.config.civex_dir / "workflows"
+    folder.mkdir(exist_ok=True)
+    (folder / "tidy.yaml").write_text(mine)
+    path = tmp_path / "b.zip"
+    ctx.bundle_svc.export(path, ExportOptions(include_records=False))
+    with zipfile.ZipFile(path, "a") as zf:
         zf.writestr(
-            spec.WORKFLOWS_DIR + "sneaky.yaml", 'format: 2\nname: s\n"enabled": true\nsteps: []\n'
+            f"{spec.WORKFLOWS_DIR}{file}.yaml", f"format: 2\nname: {name}\nsteps: []\n"
         )
-    result = other.bundle_svc.import_bundle(path, workflows_off=True)
-    assert result.workflows == 0 and len(result.members_skipped) == 1
-    assert not (other.config.civex_dir / "workflows" / "sneaky.yaml").exists()
+        zf.writestr(f"steps/{file}/clean.py", "x = 1\n")
+    result = other.bundle_svc.import_bundle(path)
+    assert result.workflows == 0 and result.workflow_files == 0
+    assert "already here" in result.members_skipped[0].reason
+    assert [p.name for p in folder.iterdir()] == ["tidy.yaml"]
+    assert (folder / "tidy.yaml").read_text() == mine
 
 
 def test_what_is_not_a_bundle_is_refused(ctx: AppContext, tmp_path: Path) -> None:

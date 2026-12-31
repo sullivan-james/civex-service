@@ -65,6 +65,7 @@ from civex.services.workflow_files import Limits, open_upload, whole
 from civex.services.workflow_service import WorkflowService
 from civex.workflows.definition import (
     WorkflowDef,
+    name_in_text,
     set_enabled_text,
     strip_enabled_text,
     trigger_summaries,
@@ -781,7 +782,12 @@ class LibraryService:
                 # Installed off: what someone else published starts nothing by
                 # itself until the person here turns it on. The lookups it makes
                 # are checked against what they may read, force or not.
-                content = set_enabled_text(content, False)
+                try:
+                    content = set_enabled_text(content, False)
+                except Exception as e:
+                    raise ValidationError(
+                        f"{item.filename} can't be installed switched off: {e}"
+                    ) from e
                 old = self._workflows.find_path(item.name)
                 if force:
                     self._write_workflow(item.name, content)
@@ -903,6 +909,14 @@ class LibraryService:
                     f"{item.filename} goes back from v{had} to v{item.version}."
                 )
             if item.kind == WORKFLOW:
+                # Runs find a workflow by its file's name or its `name:`.
+                names = {item.name, name_in_text(content, item.name)}
+                for path, wf in self._workflows.list_defs():
+                    if path.stem != item.name and names & {path.stem, wf.name}:
+                        plan.blocked.append(
+                            f"Your workflow '{path.stem}' already has that name: "
+                            "rename one of them first."
+                        )
                 for trigger in item.triggers:
                     plan.warnings.append(f"{item.name} runs by itself: {trigger}.")
         return plan, texts

@@ -88,6 +88,15 @@ def test_import_reads_back_restrictions_defaults_templates_and_ids(
     client: TestClient, tmp_path, monkeypatch
 ) -> None:
     seal_id = _setup(client)
+    saved = client.put(
+        "/api/workflows/watch",
+        json={
+            "content": "format: 2\nname: watch\ntriggers:\n"
+            "  record_created: {schema: encounter}\n"
+            "steps:\n  - id: s\n    run: echo\n"
+        },
+    )
+    assert saved.status_code == 200, saved.text
     bundle = client.get("/api/bundle").content
 
     # A second, empty project to read it into.
@@ -120,6 +129,10 @@ def test_import_reads_back_restrictions_defaults_templates_and_ids(
     assert target.get("/api/schemas/encounter").json()["display_template"] == "{depth}"
     assert target.get("/api/collections/study").json()["timezone"] == "Europe/London"
     assert target.get(f"/api/records/{seal_id}").status_code == 200
+
+    assert body["workflows"] == 1
+    listed = {w["stem"]: w for w in target.get("/api/workflows").json()}
+    assert listed["watch"]["enabled"] is False  # until someone here turns it on
 
     again = target.post(
         "/api/bundle/import",

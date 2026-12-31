@@ -247,6 +247,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **A workflow from a bundle or the library always arrives switched off, and
+  never in place of one you have.** The app's import and `civex bundle import`
+  used to keep each on or off as it was and replaced a file of the same name;
+  now one whose name is taken (its file's or its `name:`) is left out and the
+  import says so. Turn one on with its switch or `civex workflow enable`.
+  `--workflows-off` is still accepted. What a workflow's text says is read again
+  after it is switched, however it is written.
 - **Crash reports are turned on only by your own environment**
   (`CIVEX_SENTRY_DSN`). A `dsn` under `[telemetry]` in a project's settings is
   no longer used, and the log says so; if you had set it there, set the variable

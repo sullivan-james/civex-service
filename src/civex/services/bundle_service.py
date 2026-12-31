@@ -63,7 +63,11 @@ from civex.services.progress import Progress
 from civex.services.record_service import MAX_REPORTED, MAX_TRAIL_DEPTH, RecordService
 from civex.services.schema_service import SchemaService
 from civex.services.workflow_service import WorkflowService
-from civex.workflows.definition import parse_workflow, set_enabled_text
+from civex.workflows.definition import (
+    name_in_text,
+    parse_workflow,
+    set_enabled_text,
+)
 
 # Records written per commit while importing: a commit per record made a large
 # import dominated by fsyncs.
@@ -670,16 +674,18 @@ class BundleService:
         label: str | None = None,
         *,
         install_code: bool = True,
-        workflows_off: bool = False,
+        workflows_off: bool = True,
         copy: bool = False,
     ) -> ImportResult:
         """Read a bundle into this project. See the module docstring for what
         is new, what is reused and what is left out. With `install_code`
         false (a host that runs no workflows of its own) the
         bundle's workflow definitions are counted in the result
-        but never written. With `workflows_off` each workflow arrives switched
-        off: a copy of another project's design must not start runs here
-        until a person switches them on.
+        but never written. Each workflow arrives switched off, and one whose
+        name a workflow here has is left out and named: what someone else made
+        must not start runs here, or take a workflow's place, until a person
+        says so. (`workflows_off` false keeps each on or off as it was, for
+        code that brings back a project's own.)
 
         With `copy` this project is being made as a copy of the bundle's (a
         new project read from another's bundle or release): it records where
@@ -1066,10 +1072,10 @@ class BundleService:
         (`enabled: false`), so nothing it would start runs until a person
         switches it on.
 
-        Into `_civex/workflows` each is written as the file it is (one already
-        there is replaced). Into a host's library each is saved like any
-        workflow, so checked: one that fails the check, or whose name a
-        workflow here already has, is skipped and named."""
+        One whose name a workflow here already has is skipped and named. Into
+        `_civex/workflows` each is written as a file. Into a host's library each
+        is saved like any workflow, so checked: one that fails the check is
+        skipped too."""
         prefix = spec.WORKFLOWS_DIR
         names = [
             n[len(prefix) :]
@@ -1084,13 +1090,16 @@ class BundleService:
         in_library = self.workflows_in_library
         if not in_library and self._civex_dir is None:
             return
-        here = set(self._workflow_stems()) if in_library else set()
+        # Runs find a workflow by its file's name or its `name:`, so neither may
+        # be taken; without regard to case, which most computers' files have none of.
+        here = {stem.casefold() for stem in self._workflow_stems()}
+        here |= {wf.name.casefold() for _, wf in self.workflows.list_defs()}
         written: set[str] = set()
         for name in names:
             member = prefix + name
             problem = spec.member_name_problem(name, spec.WORKFLOW_SUFFIXES)
             stem = Path(name).stem
-            if problem is None and stem in here:
+            if problem is None and stem.casefold() in here:
                 problem = "a workflow of that name is already here"
             text: str | None = None
             if problem is None and (in_library or workflows_off):
@@ -1099,8 +1108,14 @@ class BundleService:
                 except UnicodeDecodeError:
                     problem = "it is not a text file"
             if problem is None and text is not None and workflows_off:
-                text = set_enabled_text(text, False)
-                problem = _still_on(text)
+                try:
+                    text = set_enabled_text(text, False)
+                    problem = _still_on(text)
+                except Exception:  # noqa: BLE001 - not YAML, or not a workflow
+                    problem = "it is not a workflow this civex can read"
+            called = name_in_text(text, stem).casefold() if text is not None else stem
+            if problem is None and called in here:
+                problem = "a workflow of that name is already here"
             if problem is None and in_library:
                 assert text is not None
                 try:
@@ -1122,6 +1137,7 @@ class BundleService:
                 continue
             result.workflows += 1
             written.add(stem)
+            here.add(stem.casefold())
         self._import_steps(zf, result, written)
         if workflows_off and in_library:
             # Saving a file of a workflow's folder makes a new version of it:
@@ -1209,10 +1225,9 @@ def _release_name(zf: zipfile.ZipFile) -> str | None:
 
 
 def _still_on(text: str) -> str | None:
-    """Why a workflow rewritten to be off would not be, or None when it is off:
-    `set_enabled_text` changes only a plain top-level `enabled:` line, so a
-    definition that says it another way (a quoted key, flow style) is never
-    let in rather than let in switched on."""
+    """Why a workflow rewritten to be off would not be, or None when it is off,
+    asked of the workflow itself: one that isn't is left out, never let in
+    switched on."""
     try:
         if parse_workflow(text).enabled is False:
             return None

@@ -90,7 +90,7 @@ civex bundle show backup.civex.zip                         # what a bundle holds
 # into another project
 civex init other-project && cd other-project
 civex bundle import backup.civex.zip
-civex bundle import --workflows-off structure.civex.zip  # workflows arrive switched off
+civex workflow enable tidy                                 # workflows arrive switched off
 ```
 
 Importing matches schemas and collections by name (one already there is
@@ -98,8 +98,10 @@ reused, and a schema gains only the fields it lacks) and records by id (one
 already there, live or deleted, is left as it is), so a bundle can be imported
 again after more records were added. The import is one event in Activity.
 Workflows come with the text files of their own folders (the scripts their
-steps run). With `--workflows-off` every workflow arrives switched off, so
-nothing it would start runs until you switch it on.
+steps run). Every workflow arrives switched off, so nothing it would start runs
+until you switch it on: read it first, since its steps run commands on your
+computer. One whose name a workflow there already has is left out, and the
+import says so.
 
 A bundle is **not** a full backup. It leaves out:
 
