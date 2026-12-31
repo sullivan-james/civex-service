@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import io
+from types import SimpleNamespace
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
@@ -13,6 +15,7 @@ from civex.context import AppContext, build_local_context
 from civex.config import load_config
 from civex.server.routers import bundle, files, releases
 from civex.services.file_service import FileService
+from civex.services.library_service import LibraryService
 
 
 def test_a_download_with_no_path_holds_no_connection(
@@ -44,6 +47,27 @@ def test_a_download_with_no_path_holds_no_connection(
     answer = client.get(f"/api/files/{sha}")
     assert answer.content == b"abc" * 1000
     assert seen_at == [[True]]  # given back before the first byte was read
+
+
+def test_a_workflows_file_is_found_before_its_bytes_are_read():
+    looked_up: list[str] = []
+
+    class Store:
+        def open(self, sha256: str) -> io.BytesIO:
+            looked_up.append(sha256)
+            return io.BytesIO(b"abc")
+
+    library = LibraryService.__new__(LibraryService)
+    library.files = FileService.__new__(FileService)
+    library.files._store = Store()  # type: ignore[assignment]
+    library.item = lambda kind, name: SimpleNamespace(  # type: ignore[method-assign]
+        binary=True, sha256="0" * 64
+    )
+    _, chunks = library.open_file("steps/a/tool.jar")
+    assert looked_up == [
+        "0" * 64
+    ]  # not at the first chunk: the session is closed by then
+    assert b"".join(chunks) == b"abc"
 
 
 def test_a_release_bundle_gives_the_connection_back_between_chunks(
