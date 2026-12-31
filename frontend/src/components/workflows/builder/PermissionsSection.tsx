@@ -198,8 +198,7 @@ export function InternetChoice({
         Always allowed, whichever you choose: package sites such as PyPI and
         CRAN. Setting up and running steps share this.
         {onComputers &&
-          reach === 'sites' &&
-          ' On a computer, steps get no internet unless this is Any site.'}
+          ' On a computer, this holds only for steps that run in an image with Docker; there they get no internet unless this is Any site.'}
       </p>
     </div>
   )
@@ -225,7 +224,10 @@ export function ComputerChoice({
         ]}
         onChange={(computer) => onChange({ computer })}
       />
-      <p className="text-xs text-fg-muted">On Windows: always Everything</p>
+      <p className="text-xs text-fg-muted">
+        What the workflow says it needs. Civex does not hold it to this: only an
+        image with Docker keeps steps to their own folder.
+      </p>
     </div>
   )
 }
