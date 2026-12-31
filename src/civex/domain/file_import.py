@@ -19,12 +19,26 @@ collection and the files earlier in the same run:
 - anything else is new and comes in.
 
 A file the person must decide on is never overwritten by default.
+
+**Levels.** A kind that belongs inside others (a Selection in a Recording in an
+Encounter) is brought in with them: a rule whose field is written
+`recording.start_time` reads the record above. That record is found by the
+values read for it, inside the one above it, or made. `given` says what the
+paths don't: values for new records, or the record a folder stands for.
+
+**Several sorts of file.** `also` holds the other sorts an import takes (the
+recording's own file beside its selections' clips), each with its kind, field,
+rules and extensions. `sorts` gives each as an import of its own; a file is of
+the first sort that takes its extension and reads its path. A record there
+already with the file field empty has it filled (`FILL`).
 """
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from civex.domain.path_fields import FieldRule
@@ -43,6 +57,11 @@ SAME_VALUES_OTHER_FILE = "same_values_other_file"
 
 # What becomes of a file.
 ADD, SKIP, LEAVE, REPLACE = "add", "skip", "leave", "replace"
+# The record is there and its file field is empty: not a duplicate, no choice.
+FILL = "fill"
+
+#: The key in `given` for every record of a kind.
+ALL = ""
 
 #: What each duplicate case may do, the default first.
 CHOICES: dict[str, tuple[str, ...]] = {
@@ -55,6 +74,46 @@ DEFAULTS = {case: options[0] for case, options in CHOICES.items()}
 #: Above this many bytes a run starts only when the caller repeats the size it
 #: was shown (`confirm_bytes`): no terabyte copy starts by accident.
 CONFIRM_ABOVE = 1024**3
+
+
+def split_field(name: str) -> tuple[str | None, str]:
+    """A rule's field as (the kind above it reads, the field); None: the
+    file's own record."""
+    kind, dot, own = name.rpartition(".")
+    return (kind, own) if dot else (None, name)
+
+
+def path_key(values: Iterable[Any]) -> str:
+    """Which record of a level: the values read for it and those above it."""
+    return json.dumps(list(values), default=str)
+
+
+@dataclass(frozen=True)
+class Sort:
+    """One more sort of file an import takes (see `FileImportSpec`)."""
+
+    kind: str
+    file_field: str
+    rules: list[FieldRule] = field(default_factory=list)
+    extensions: list[str] = field(default_factory=list)
+    kind_label: str | None = None
+    create_file_field: bool = False
+    pattern: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**vars(self), "rules": [r.to_dict() for r in self.rules]}
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> Sort:
+        return cls(
+            kind=str(raw.get("kind") or ""),
+            file_field=str(raw.get("file_field") or ""),
+            rules=[FieldRule.from_dict(r) for r in raw.get("rules") or []],
+            extensions=[str(e).lower() for e in raw.get("extensions") or []],
+            kind_label=raw.get("kind_label"),
+            create_file_field=bool(raw.get("create_file_field")),
+            pattern=raw.get("pattern"),
+        )
 
 
 @dataclass(frozen=True)
@@ -72,6 +131,30 @@ class FileImportSpec:
     create_file_field: bool = False  # makes the file field when missing
     new_collection: bool = False  # makes the collection (the person asked)
     last_folder: str | None = None  # where it last ran, offered next time
+    pattern: str | None = None  # only paths it matches (None: any)
+    also: list[Sort] = field(default_factory=list)  # the other sorts of file
+    # kind -> which record (`ALL`, or its `path_key`) -> {"values": {...}} for
+    # a new one, or {"id": ...}: the record there already that it is.
+    given: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+
+    def sorts(self) -> list[FileImportSpec]:
+        """Each sort of file, as an import of that sort alone."""
+        return [
+            replace(self, also=[]),
+            *(replace(self, also=[], **vars(s)) for s in self.also),
+        ]
+
+    def fields_of(self, kind: str) -> list[FieldRule]:
+        """The rules that read `kind`, by its own field names."""
+        out = []
+        for r in self.rules:
+            above, name = split_field(r.field)
+            if (above or self.kind) == kind:
+                out.append(replace(r, field=name))
+        return out
+
+    def given_for(self, kind: str, key: str = ALL) -> dict[str, Any]:
+        return (self.given.get(kind) or {}).get(key) or {}
 
     def choice(self, case: str) -> str:
         return self.duplicates.get(case) or DEFAULTS[case]
@@ -91,6 +174,9 @@ class FileImportSpec:
             "create_file_field": self.create_file_field,
             "new_collection": self.new_collection,
             "last_folder": self.last_folder,
+            "pattern": self.pattern,
+            "also": [s.to_dict() for s in self.also],
+            "given": self.given,
         }
 
     @classmethod
@@ -109,6 +195,9 @@ class FileImportSpec:
             create_file_field=bool(raw.get("create_file_field")),
             new_collection=bool(raw.get("new_collection")),
             last_folder=raw.get("last_folder"),
+            pattern=raw.get("pattern"),
+            also=[Sort.from_dict(s) for s in raw.get("also") or []],
+            given=dict(raw.get("given") or {}),
         )
 
 
@@ -123,12 +212,21 @@ def problems(spec: FileImportSpec) -> list[str]:
         out.append("Name the import.")
     if not spec.collection.strip():
         out.append("Choose the collection.")
-    if not spec.kind.strip():
-        out.append("Choose the kind of record.")
-    if not spec.file_field.strip():
-        out.append("Choose the field the files go in.")
-    elif any(r.field == spec.file_field for r in spec.rules):
-        out.append(f"'{spec.file_field}' holds the file, so no rule can fill it.")
+    for s in spec.sorts():
+        if not s.kind.strip():
+            out.append("Choose the kind of record.")
+        if not s.file_field.strip():
+            out.append("Choose the field the files go in.")
+        elif any(r.field == s.file_field for r in s.rules):
+            out.append(f"'{s.file_field}' holds the file, so no rule can fill it.")
+        for ext in s.extensions:
+            if not ext.startswith(".") or "/" in ext:
+                out.append(f"'{ext}' is not an extension (like .tif).")
+        out.extend(path_fields.check(s.rules))
+        try:
+            re.compile(s.pattern or "")
+        except re.error as e:
+            out.append(f"'{s.pattern}' isn't a pattern: {e}")
     for case, choice in spec.duplicates.items():
         if case not in CHOICES:
             out.append(f"'{case}' is not a kind of duplicate.")
@@ -136,14 +234,10 @@ def problems(spec: FileImportSpec) -> list[str]:
             out.append(
                 f"'{choice}' is not a choice for {case} ({', '.join(CHOICES[case])})."
             )
-    for ext in spec.extensions:
-        if not ext.startswith(".") or "/" in ext:
-            out.append(f"'{ext}' is not an extension (like .tif).")
     for folder in spec.folders:
         if not folder or "/" in folder or "\\" in folder or folder in (".", ".."):
             out.append(f"'{folder}' is not a folder at the top of the drive.")
-    out.extend(path_fields.check(spec.rules))
-    return out
+    return list(dict.fromkeys(out))
 
 
 def same(value: Any, dtype: str = "string", tz: str | None = None) -> Any:

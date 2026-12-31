@@ -35,7 +35,9 @@ router = APIRouter(prefix="/file-imports", tags=["file imports"])
 
 
 class RuleModel(BaseModel):
-    field: str = Field(description="The field the rule fills.")
+    field: str = Field(
+        description="The field the rule fills; `kind.field` for a record above."
+    )
     dtype: str = Field(
         "string", description="string, integer, float, date or datetime."
     )
@@ -49,6 +51,20 @@ class RuleModel(BaseModel):
     where: str = Field(
         "", description="Where in the path the value is, said to a person."
     )
+
+
+class SortModel(BaseModel):
+    kind: str = Field(description="The kind of record (its key).")
+    file_field: str = Field(description="The file field each file goes in.")
+    rules: list[RuleModel] = Field(
+        default_factory=list, description="How fields are read from paths."
+    )
+    extensions: list[str] = Field(
+        default_factory=list, description="Only files with these extensions."
+    )
+    kind_label: str | None = Field(None, description="Makes the kind, so labelled.")
+    create_file_field: bool = Field(False, description="Makes the file field.")
+    pattern: str | None = Field(None, description="Only paths this matches.")
 
 
 class SpecModel(BaseModel):
@@ -88,11 +104,21 @@ class SpecModel(BaseModel):
         False, description="Makes the collection: only when the person asked."
     )
     last_folder: str | None = Field(None, description="Where it last ran.")
+    pattern: str | None = Field(None, description="Only paths this matches.")
+    also: list[SortModel] = Field(
+        default_factory=list,
+        description="The other sorts of file it takes, each into its own kind "
+        "and field. A file is of the first sort that reads its path.",
+    )
+    given: dict[str, dict[str, dict[str, Any]]] = Field(
+        default_factory=dict,
+        description="What the paths don't say of the records above: for each "
+        "kind, for all its records (the key '') or one (its key in a check), "
+        "`values` for a new one, or the `id` of the record it is.",
+    )
 
     def spec(self) -> fi.FileImportSpec:
-        return fi.FileImportSpec.from_dict(
-            {**self.model_dump(), "rules": [r.model_dump() for r in self.rules]}
-        )
+        return fi.FileImportSpec.from_dict(self.model_dump())
 
 
 class SavedModel(BaseModel):
@@ -106,34 +132,44 @@ class FolderRequest(BaseModel):
     folder: str = Field(description="A folder on this computer.")
 
 
-class ProposeRequest(BaseModel):
-    samples: list[str] = Field(description="Paths relative to the folder.")
-    spec: SpecModel | None = Field(
-        None, description="Only paths its rules don't read yet."
-    )
-
-
 class ProposedFieldModel(BaseModel):
     rule: RuleModel
     examples: list[Any] = Field(description="Values read from the sample paths.")
 
 
-class ProposalModel(BaseModel):
-    shape: str = Field(description="The shape of path, * where it varies.")
-    fields: list[ProposedFieldModel]
-    samples: int = Field(description="Sample paths of this shape.")
-    example: str = Field(description="One of them.")
-
-
-class PreviewRequest(BaseModel):
-    spec: SpecModel
+class LayoutRequest(BaseModel):
     samples: list[str] = Field(description="Paths relative to the folder.")
+    extensions: list[str] = Field(default_factory=list, description="Only these.")
+    folders: list[str] = Field(
+        default_factory=list, description="Only these top-level folders."
+    )
+    texts: list[str] = Field(
+        default_factory=list, description="Files with one in their path are apart."
+    )
 
 
-class PreviewRow(BaseModel):
-    path: str
-    values: dict[str, Any] = Field(description="What the rules read.")
-    problem: str | None = Field(None, description="Why the path doesn't fit.")
+class PartModel(BaseModel):
+    name: str = Field(description="Folder 1, or the name part's own name.")
+    files: int = Field(description="Sample files that have it.")
+    readings: list[ProposedFieldModel] = Field(
+        description="Each way to read it, one a type; the rules name no field."
+    )
+
+
+class FileGroupModel(BaseModel):
+    extension: str
+    folder: str | None = Field(description="The folder they are in; null: any.")
+    text: str | None = Field(description="What their paths contain, if split by it.")
+    example: str = Field(description="One of the files.")
+    samples: int = Field(description="Sample files in the group.")
+    depth: int = Field(description="Folders above them, at most.")
+    pattern: str = Field(description="What the paths of just these files match.")
+    parts: list[PartModel] = Field(description="What varies in their names.")
+
+
+class LayoutModel(BaseModel):
+    folders: list[PartModel] = Field(description="By level, the top first.")
+    files: list[FileGroupModel] = Field(description="By type, most files first.")
 
 
 class CheckRequest(BaseModel):
@@ -290,35 +326,16 @@ def scan(body: FolderRequest, ctx: AppContext = Depends(get_ctx)) -> JobModel:
     )
 
 
-@router.post("/propose", response_model=list[ProposalModel])
-def propose(
-    body: ProposeRequest, ctx: AppContext = Depends(get_ctx)
-) -> list[ProposalModel]:
-    """The fields that vary between sample paths, for the person to confirm."""
-    out = ctx.file_import_svc.propose(
-        body.samples, body.spec.spec() if body.spec else None
+@router.post("/layout", response_model=LayoutModel)
+def layout(body: LayoutRequest, ctx: AppContext = Depends(get_ctx)) -> LayoutModel:
+    """The folder levels and shapes of file name of sample paths."""
+    return LayoutModel(
+        **asdict(
+            ctx.file_import_svc.layout(
+                body.samples, body.extensions, body.folders, body.texts
+            )
+        )
     )
-    return [ProposalModel(**asdict(p)) for p in out]
-
-
-@router.post("/teach", response_model=SpecModel)
-def teach(body: PreviewRequest, ctx: AppContext = Depends(get_ctx)) -> SpecModel:
-    """The import with the most common shape of the sample paths its rules
-    don't read yet added to its rules. Saves nothing."""
-    return SpecModel(
-        **ctx.file_import_svc.teach(body.spec.spec(), body.samples).to_dict()
-    )
-
-
-@router.post("/preview", response_model=list[PreviewRow])
-def preview(
-    body: PreviewRequest, ctx: AppContext = Depends(get_ctx)
-) -> list[PreviewRow]:
-    """What the rules read from each sample path."""
-    return [
-        PreviewRow(path=p, values=r.values, problem=r.problem)
-        for p, r in ctx.file_import_svc.preview(body.spec.spec(), body.samples)
-    ]
 
 
 @router.post("/check", response_model=JobModel, status_code=202)

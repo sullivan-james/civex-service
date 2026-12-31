@@ -1,4 +1,5 @@
 import { DUPLICATE_CASES, type ImportCheck } from '../../api/fileImports'
+import type { Schema } from '../../api/schemas'
 import { formatSize } from '../../utils/storage'
 import {
   Button,
@@ -9,7 +10,8 @@ import {
   Spinner,
   Subheading,
 } from '../ui'
-import { aboutTime, type Plan } from './plan'
+import { LevelTable } from './LevelTable'
+import { ALL, aboutTime, stillNeeds, type Plan } from './plan'
 
 /** Step 3: what the run would do, before anything is copied: how many files,
  * how many bytes, the room for them, what goes to the host, about how long.
@@ -17,6 +19,8 @@ import { aboutTime, type Plan } from './plan'
 export function CheckStep({
   plan,
   onPlan,
+  onAgain,
+  schemas,
   check,
   checking,
   error,
@@ -27,6 +31,9 @@ export function CheckStep({
 }: {
   plan: Plan
   onPlan: (next: Plan) => void
+  /** Check again: which records the folders are has changed. */
+  onAgain: (next: Plan) => void
+  schemas: Schema[]
   check: ImportCheck | null
   checking: boolean
   error: string | null
@@ -36,7 +43,19 @@ export function CheckStep({
   onStart: () => void
 }) {
   const room = check?.room
-  const blocked = !check || check.problems.length > 0 || !plan.name.trim()
+  const levels = check?.levels ?? []
+  const names = new Map(
+    levels.flatMap((l) => l.records.map((r) => [r.key, r.name] as const)),
+  )
+  const incomplete = levels.some((l) =>
+    l.records.length
+      ? l.records.some(
+          (r) => !r.record_id && stillNeeds(l, r.key, plan.given).length,
+        )
+      : stillNeeds(l, ALL, plan.given).length,
+  )
+  const blocked =
+    !check || incomplete || check.problems.length > 0 || !plan.name.trim()
 
   return (
     <div className="space-y-6">
@@ -48,8 +67,7 @@ export function CheckStep({
       {check && (
         <section className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
           <Figure label="Files">
-            {check.files.toLocaleString()} {plan.kind} records in{' '}
-            {plan.collection}
+            {check.files.toLocaleString()} into {plan.collection}
           </Figure>
           <Figure
             label={
@@ -92,6 +110,24 @@ export function CheckStep({
           )}
         </section>
       )}
+      {levels.map((level) => {
+        const schema = schemas.find((s) => s.name === level.kind)
+        return (
+          schema && (
+            <LevelTable
+              key={level.kind}
+              level={level}
+              schema={schema}
+              collection={plan.collection}
+              names={names}
+              given={plan.given}
+              onGiven={(given, again) =>
+                (again ? onAgain : onPlan)({ ...plan, given })
+              }
+            />
+          )
+        )
+      })}
       {check?.warnings.map((w) => (
         <p key={w} className="text-sm text-attention">
           {w}

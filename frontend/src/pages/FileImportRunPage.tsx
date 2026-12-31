@@ -23,6 +23,7 @@ import { formatSize } from '../utils/storage'
 
 const STATES: [string, string][] = [
   ['added', 'added'],
+  ['filled', 'put in a record already there'],
   ['replaced', 'replaced'],
   ['skipped', 'already in'],
   ['left', 'left for you'],
@@ -71,7 +72,7 @@ export default function FileImportRunPage() {
           <section className="space-y-2">
             <p className="text-sm text-fg-muted">
               <span className="font-mono">{info.folder}</span> into{' '}
-              {info.spec.kind} records in {info.spec.collection}
+              {info.spec.collection}
             </p>
             {info.counted ? (
               <>

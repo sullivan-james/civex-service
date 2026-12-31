@@ -59,7 +59,11 @@ export function FolderStep({
               >
                 <span className="font-medium">{s.spec.name}</span>
                 <span className="ml-2 text-fg-muted">
-                  {s.spec.kind} in {s.spec.collection} · run {s.runs} times
+                  {[s.spec, ...(s.spec.also ?? [])]
+                    .map((x) => x.kind)
+                    .filter((k, i, all) => all.indexOf(k) === i)
+                    .join(', ')}{' '}
+                  in {s.spec.collection} · run {s.runs} times
                 </span>
               </ListButton>
             ))}
@@ -99,10 +103,15 @@ export function FolderStep({
                   key={g.name}
                   compact
                   className="w-auto"
-                  checked={extensions.includes(g.name)}
-                  onChange={(on) =>
-                    onExtensions(toggle(extensions, g.name, on))
+                  checked={
+                    extensions.length === 0 || extensions.includes(g.name)
                   }
+                  onChange={(on) => {
+                    const all = scan.extensions.map((e) => e.name)
+                    const now = extensions.length === 0 ? all : extensions
+                    const next = toggle(now, g.name, on)
+                    onExtensions(next.length === all.length ? [] : next)
+                  }}
                   title={`${g.name || 'No extension'} · ${g.files.toLocaleString()} · ${formatSize(g.bytes)}`}
                 />
               ))}

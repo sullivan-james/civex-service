@@ -32,7 +32,31 @@ export interface FileImportSpec {
   create_file_field?: boolean
   new_collection?: boolean
   last_folder?: string | null
+  /** The other sorts of file it takes, each into its own kind and field. */
+  also?: ImportSort[]
+  /** Only paths this matches. */
+  pattern?: string | null
+  given?: Given
 }
+
+export type ImportSort = Pick<
+  FileImportSpec,
+  | 'kind'
+  | 'file_field'
+  | 'rules'
+  | 'extensions'
+  | 'kind_label'
+  | 'create_file_field'
+  | 'pattern'
+>
+
+/** What the paths don't say of the records above, by kind, then for all of
+ * them ('') or one (its key in a check): values for a new one, or the record
+ * already there that it is. */
+export type Given = Record<
+  string,
+  Record<string, { id?: string; values?: Record<string, unknown> }>
+>
 
 export interface Group {
   name: string
@@ -59,17 +83,46 @@ export interface ProposedField {
   examples: unknown[]
 }
 
-export interface Proposal {
-  shape: string
-  fields: ProposedField[]
-  samples: number
-  example: string
+/** One place in the paths a value can be read from, and each way to read it. */
+export interface PathPart {
+  name: string
+  /** Sample files that have it. */
+  files: number
+  readings: ProposedField[]
 }
 
-export interface PreviewRow {
-  path: string
-  values: Record<string, unknown>
-  problem: string | null
+/** The files of one type in folders of one name, or with a text in their
+ * path. */
+export interface FileGroup {
+  extension: string
+  /** Null: any. */
+  folder: string | null
+  text: string | null
+  example: string
+  samples: number
+  depth: number
+  /** What the paths of just these files match. */
+  pattern: string
+  parts: PathPart[]
+}
+
+export interface Layout {
+  folders: PathPart[]
+  files: FileGroup[]
+}
+
+export interface LevelCheck {
+  kind: string
+  new: number
+  there: number
+  records: {
+    key: string
+    name: string
+    inside: string
+    record_id: string | null
+  }[]
+  /** Required fields no path gives. */
+  needs: string[]
 }
 
 export interface RoomSummary {
@@ -95,6 +148,8 @@ export interface ImportCheck {
   stopped: boolean
   /** The files are read where they are, not copied. */
   track: boolean
+  /** The records above the files' own, the top kind first. */
+  levels: LevelCheck[]
 }
 
 export interface ImportRun {
@@ -170,13 +225,12 @@ export const fileImportsApi = {
     api.delete<void>(`${base}/saved/${encodeURIComponent(key)}`),
   scan: (folder: string) =>
     api.post<ImportJob<ScanSummary>>(`${base}/scan`, { folder }),
-  propose: (samples: string[], spec?: FileImportSpec) =>
-    api.post<Proposal[]>(`${base}/propose`, { samples, spec: spec ?? null }),
-  /** The import with the most common shape its rules don't read yet added. */
-  teach: (spec: FileImportSpec, samples: string[]) =>
-    api.post<FileImportSpec>(`${base}/teach`, { spec, samples }),
-  preview: (spec: FileImportSpec, samples: string[]) =>
-    api.post<PreviewRow[]>(`${base}/preview`, { spec, samples }),
+  layout: (body: {
+    samples: string[]
+    extensions: string[]
+    folders: string[]
+    texts: string[]
+  }) => api.post<Layout>(`${base}/layout`, body),
   check: (spec: FileImportSpec, folder: string) =>
     api.post<ImportJob<ImportCheck>>(`${base}/check`, { spec, folder }),
   start: (body: {
@@ -238,12 +292,4 @@ export const DUPLICATE_CASES: {
       { value: 'add', label: 'Add as new' },
     ],
   },
-]
-
-export const DTYPES = [
-  { value: 'string', label: 'Text' },
-  { value: 'integer', label: 'Whole number' },
-  { value: 'float', label: 'Number' },
-  { value: 'date', label: 'Date' },
-  { value: 'datetime', label: 'Date and time' },
 ]
