@@ -335,6 +335,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **No database connection is held while an answer is sent.** Every route gives
+  its connection back before the first byte goes, downloads included; a release's
+  bundle gives it back between files. Slow readers no longer use up the
+  connections others need. A file or bundle sent to be stored is read only
+  once whoever sent it has been let in (`server/uploads.py`).
 - **A file is asked for only by its SHA-256.** Anything that is not 64 lowercase
   hexadecimal characters is refused wherever a file is named by its hash: the
   store (drives and buckets), records' file fields, the spreadsheet import, the

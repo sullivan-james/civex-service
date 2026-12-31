@@ -130,7 +130,7 @@ class SaveDashboardRequest(BaseModel):
 
 
 @router.get("", response_model=DashboardResponse)
-def get_dashboard(ctx: AppContext = Depends(get_ctx)):
+def get_dashboard(ctx: AppContext = Depends(get_ctx, scope="function")):
     """The Analytics page: its cards in order, each chart with the records
     it counts. Shared by everyone in the project. A chart card is drawn with
     POST /records/summary (or /records/points for a map) over its records."""

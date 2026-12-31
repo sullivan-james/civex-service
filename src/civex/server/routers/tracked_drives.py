@@ -104,14 +104,18 @@ def _drive(d: TrackedDrive) -> DriveModel:
 
 
 @router.get("", response_model=list[DriveModel])
-def list_drives(ctx: AppContext = Depends(get_ctx)) -> list[DriveModel]:
+def list_drives(
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+) -> list[DriveModel]:
     """Every tracked drive, with its folders and how many of their files are
     changed or missing."""
     return [_drive(d) for d in ctx.tracking_svc.drives()]
 
 
 @router.get("/{key}", response_model=DriveModel)
-def get_drive(key: str, ctx: AppContext = Depends(get_ctx)) -> DriveModel:
+def get_drive(
+    key: str, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> DriveModel:
     """One tracked drive."""
     return _drive(ctx.tracking_svc.drive(key))
 
@@ -125,7 +129,7 @@ def drive_files(
     folder: str = Query("", description="Only files in this folder."),
     after: str = Query("", description="Paths after this one (paging)."),
     limit: int = Query(100, ge=1, le=1000),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ) -> list[TrackedFileModel]:
     """The drive's tracked files, in path order."""
     return [
@@ -150,7 +154,7 @@ def check_drive(
 
 @router.get("/{key}/candidates", response_model=list[CandidateModel])
 def drive_candidates(
-    key: str, ctx: AppContext = Depends(get_ctx)
+    key: str, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> list[CandidateModel]:
     """The drives connected now that the person may pick for this one."""
     return [CandidateModel(**asdict(c)) for c in ctx.tracking_svc.candidates(key)]

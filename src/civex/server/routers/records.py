@@ -133,7 +133,7 @@ def search_records_global(
         "collection may reference -- its own collection's and those of "
         "global collections. What a reference picker should pass.",
     ),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     items = ctx.record_svc.find_by_schema(
         schema,
@@ -158,7 +158,7 @@ def search_records(
         description="Collection name: only search records in it. Omitted, "
         "every collection is searched.",
     ),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Search records of every schema in one query, best match first -- what
     the web UI's jump-to box uses. Each result's `collection` says where it
@@ -253,7 +253,7 @@ def list_records(
     offset: int = Query(default=0, ge=0),
     cursor: Optional[str] = _CURSOR,
     estimate: bool = _ESTIMATE,
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """List records in a collection, paginated, filtered and sorted.
 
@@ -273,7 +273,7 @@ def list_all_records(
     offset: int = Query(default=0, ge=0),
     cursor: Optional[str] = _CURSOR,
     estimate: bool = _ESTIMATE,
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """List records in every collection, paginated: of one schema, or with
     no 'schema' of every kind at once (with 'within', everything beneath that
@@ -299,7 +299,7 @@ def _count(ctx: AppContext, query: RecordQuery, estimate: bool) -> RecordsCountR
 def count_all_records(
     query: RecordQuery = Depends(record_query),
     estimate: bool = _ESTIMATE,
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """How many records match, in every collection. `estimate=true` answers
     from the planner on PostgreSQL (no scan: the same at a billion records as
@@ -316,7 +316,7 @@ def count_collection_records(
     dataset_name: str,
     query: RecordQuery = Depends(record_query),
     estimate: bool = _ESTIMATE,
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """How many records of a collection match (see `/records/count`)."""
     query.collection = dataset_name
@@ -327,7 +327,7 @@ def count_collection_records(
 @router.get("/records/counts")
 def record_counts_everywhere(
     query: RecordQuery = Depends(record_query),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Record counts grouped by schema name across every collection: a
     collection's `record-counts`, for the explorer browsing all of them."""
@@ -347,7 +347,7 @@ def list_schema_records(
     offset: int = Query(default=0, ge=0),
     cursor: Optional[str] = _CURSOR,
     estimate: bool = _ESTIMATE,
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """List a schema's records across every collection -- the same query as
     a collection's list, just not scoped to one collection (what a saved view
@@ -385,7 +385,7 @@ def list_deleted_records(
     ),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=200, ge=1, le=1000),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Records currently in Recently Deleted, most recently deleted first.
     Paginated: `limit` defaults to 200 and is capped at 1000."""
@@ -429,7 +429,7 @@ def _ref(r) -> RecordRef:
 @router.get("/records/orphans", response_model=OrphansResponse)
 def list_orphans(
     limit: int = Query(default=200, ge=1, le=1000),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Live records that sit under a deleted record, so nothing above them lists
     them: each with what it sits under. Restore that with
@@ -449,7 +449,9 @@ def list_orphans(
 
 
 @router.get("/records/{record_id}", response_model=RecordResponse)
-def get_record(record_id: str, ctx: AppContext = Depends(get_read_ctx)):
+def get_record(
+    record_id: str, ctx: AppContext = Depends(get_read_ctx, scope="function")
+):
     record = ctx.record_svc.get(record_id)
     ancestors = ctx.record_svc.ancestors(record)
     above = ctx.record_svc.deleted_above(str(record.id))
@@ -460,7 +462,9 @@ def get_record(record_id: str, ctx: AppContext = Depends(get_read_ctx)):
 
 
 @router.get("/records/{record_id}/sync", response_model=RecordSyncResponse)
-def get_record_sync(record_id: str, ctx: AppContext = Depends(get_read_ctx)):
+def get_record_sync(
+    record_id: str, ctx: AppContext = Depends(get_read_ctx, scope="function")
+):
     """Where this record stands with the authority this project follows."""
     record = ctx.record_svc.get(record_id)
     return RecordSyncResponse(**asdict(ctx.sync_svc.record_sync(record.id)))
@@ -491,7 +495,9 @@ def restore_above(
 @router.get(
     "/records/{record_id}/referrers", response_model=list[ReferrerGroupResponse]
 )
-def get_record_referrers(record_id: str, ctx: AppContext = Depends(get_ctx)):
+def get_record_referrers(
+    record_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """What points at this record: live records referencing it through a
     `reference` or `reference_list` field, counted per (collection, schema,
     field) -- the reverse of the record's own reference values."""
@@ -506,7 +512,7 @@ def export_record_files_zip(
         default=None,
         description="Limit the export to a single file/file_list field; omit for every file on the record",
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Bundle a record's files into a zip, one entry per file, named with the
     same `resolved_filename` used for single-file download. Entries that
@@ -567,7 +573,9 @@ def delete_record(
 
 
 @router.get("/records/{record_id}/restore-plan", response_model=RestorePlanResponse)
-def restore_record_plan(record_id: str, ctx: AppContext = Depends(get_ctx)):
+def restore_record_plan(
+    record_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """What restoring a deleted record would do, without doing it: how many
     records come back with it (those deleted together with it), the collection
     it will be in, and `blocked_by` when its collection, schema or a parent
@@ -645,7 +653,7 @@ def restore_selected_records(
 
 
 @router.get("/records/{record_id}/purge-plan")
-def purge_plan(record_id: str, ctx: AppContext = Depends(get_ctx)):
+def purge_plan(record_id: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """What permanently deleting this record removes: how many records (it and
     everything beneath it), and, of the files they cite, how many each release
     keeps (`kept_by_releases`, by release name): those stay on the drives
@@ -992,7 +1000,7 @@ def delete_all_records(
 def export_records_csv(
     collection_name: str,
     query: RecordQuery = Depends(record_query),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Export records in a collection as a CSV file, honoring the same
     filters as the record list endpoint. One table for everything listed; to

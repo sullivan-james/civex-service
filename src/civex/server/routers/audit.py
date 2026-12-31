@@ -101,7 +101,7 @@ def list_audit(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, le=1000),
     view: AuditView = Depends(),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """General-purpose audit search, filterable by entity type and/or id.
     Prefer `/records/{id}/audit` or `/schemas/{name}/audit` when scoping to a
@@ -111,7 +111,7 @@ def list_audit(
 
 
 @router.get("/audit/filter-fields", response_model=list[RunFieldResponse])
-def audit_filter_fields(ctx: AppContext = Depends(get_ctx)):
+def audit_filter_fields(ctx: AppContext = Depends(get_ctx, scope="function")):
     """The fields a history filter may test, with their types and operators."""
     return [RunFieldResponse.from_dto(f) for f in AUDIT_FIELDS]
 
@@ -135,7 +135,7 @@ def list_audit_events(
     ),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=200),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """The whole project's history as events, newest first. A batch (an import,
     a delete that took a tree with it, a workflow run) is one event however
@@ -170,7 +170,7 @@ def earlier_audit(
     under: str | None = Query(
         default=None, description="Only what happened to this record and beneath it."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """History from before this project was copied from its server: read from
     the server now, a page at a time, and not stored here (nothing is
@@ -201,7 +201,7 @@ def plan_restore_all(
         description="Only what this batch deleted: the id of a bulk delete's "
         "event in `/audit/events`, to undo it whole.",
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
     progress: Progress | None = Depends(report_progress),
 ):
     """What restoring everything deleted that this filter matches would do,
@@ -245,7 +245,9 @@ def open_audit_batch(
 
 
 @router.get("/audit/batches/{batch_id}", response_model=AuditEventResponse)
-def get_audit_batch(batch_id: str, ctx: AppContext = Depends(get_ctx)):
+def get_audit_batch(
+    batch_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """One batch as an event, with everything in it counted by kind and action."""
     return AuditEventResponse.from_dto(ctx.history_svc.batch_event(_audit_id(batch_id)))
 
@@ -258,7 +260,7 @@ def list_audit_batch_entries(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, le=1000),
     view: AuditView = Depends(),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """The changes in one batch, with their field-level `changes`."""
     return audit_page(ctx, view, offset, limit, batch_id=_audit_id(batch_id))
@@ -270,7 +272,7 @@ def plan_batch_revert(
     force: bool = Query(
         default=False, description="Count fields edited since as undone too."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Preview undoing a whole bulk edit without changing anything: how many of
     its changes would be undone, how many met a later edit, and which can't be
@@ -306,7 +308,7 @@ def plan_revert_after(
         default=None, description="The history filter, as for `/audit/events`."
     ),
     q: str | None = Query(default=None),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Preview rolling back to a point: what undoing every change written after
     this entry (narrowed by the filter) would do, without doing it. Later edits
@@ -421,7 +423,7 @@ def _storage(
     response_model=HistoryStorageResponse,
     dependencies=[reads_whole_project()],
 )
-def history_storage(ctx: AppContext = Depends(get_ctx)):
+def history_storage(ctx: AppContext = Depends(get_ctx, scope="function")):
     """How history is stored: edits still to convert to what-changed form, how
     far the background conversion has got, and the room a reclaim would give
     back."""
@@ -450,7 +452,9 @@ def reclaim_history_storage(ctx: AppContext = Depends(get_ctx, scope="function")
 
 
 @router.get("/audit/{audit_id}", response_model=AuditLogResponse)
-def get_audit_entry(audit_id: str, ctx: AppContext = Depends(get_ctx)):
+def get_audit_entry(
+    audit_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """One history entry, with the `changes` it made worked out field by field."""
     return AuditLogResponse.from_dto(ctx.history_svc.get(_audit_id(audit_id)))
 
@@ -461,7 +465,7 @@ def plan_revert(
     fields: list[str] | None = Query(
         default=None, description="Only plan these fields (repeat the parameter)."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Preview undoing a history entry without changing anything: which fields
     would be put back, which were edited since (conflicts), and which cannot be
@@ -495,7 +499,7 @@ def list_record_audit(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, le=1000),
     view: AuditView = Depends(),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Audit entries for a single record — every create/update/delete recorded
     against it, most recent first."""
@@ -510,7 +514,7 @@ def list_schema_audit(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, le=1000),
     view: AuditView = Depends(),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Audit entries for a schema and its own fields (not inherited ones),
     most recent first — schema/field renames, field additions and removals,
