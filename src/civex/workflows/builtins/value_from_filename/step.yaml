@@ -1,5 +1,5 @@
 name: Value from the file name
-description: Takes a piece of a file's name, such as a date or a number written in it.
+description: Takes a piece of a file's name, such as a date or a number written in it. For a run on one record.
 config:
   type: object
   properties:

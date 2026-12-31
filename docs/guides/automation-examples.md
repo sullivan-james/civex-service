@@ -3,16 +3,15 @@
 Workflows for a small library: **books** with a cover, an ISBN, a
 publisher and a year, and **loans** that say which book, who borrowed it, when
 it is due and when it came back. Each one is a whole workflow file; to use one,
-go to **Workflows → New workflow**, switch to **YAML** and paste it, or put the
+go to **Workflows → New workflow**, choose **See as text** in the page's menu and paste it, or put the
 file in the project's `_civex/workflows/` folder.
 
 ![Workflows: the examples, with what starts each one and its last run](../assets/screens/automate/04-workflows.png)
 
-A step is one line, `run: python3 check_loan.py`: the commands themselves go in
-a script file in the workflow's folder, next to the workflow. A host builds the
-environment from `setup:`; a computer uses its own tools, so `python3` has to be
-installed there. A step can't reach the internet unless the workflow's
-`permissions: network:` says so (see [Steps](steps.md)).
+Each reads its records with a **Records** step, works on them in a short script, and
+saves with a **Save** step. The scripts are files of the workflow. A host builds the
+`environment`. A computer uses it when Docker is running, else its own tools, so
+`python3` has to be installed there. See [Steps](steps.md).
 
 ## Check a loan when it is saved
 
@@ -27,31 +26,16 @@ Runs page beside the loan.
 The script, `check_loan.py`, in the workflow's folder:
 
 ```python
-import datetime, json, os, subprocess
-today = datetime.date.today().isoformat()
-for line in open(os.environ["CIVEX_RECORDS"]):
-    loan = json.loads(line)
-    f = loan["fields"]
-    if f.get("returned") and not f.get("due"):
-        note = "Returned, but it has no due date"
-    elif f.get("due") and not f.get("returned") and f["due"] < today:
-        note = f"Overdue since {f['due']}"
-    else:
-        continue
-    subprocess.run(["civex", "warn", note, "--record", loan["id"]], check=True)
+--8<-- "_screenshots/loans/scripts/check_loan.py"
 ```
 
-In the builder, the workflow is one step. A run saves what its steps asked for
-once they are done, shown as its own stage, **Save changes**. This workflow
-only warns, so there is nothing to save.
+`in/records.csv` holds the loans the run is about, one per row. Each line written to
+`out/warnings.txt` is a warning on the run. There is no Save step, so this workflow
+can't change anything.
 
-![The check-loan workflow in the builder: runs on Loans when Due or Returned changes; Check, then Apply changes](../assets/screens/automate/05-editor.png)
+![The check-loan workflow in the builder: runs on Loans when Due or Returned changes; Read the loan, then Check the loan](../assets/screens/automate/05-editor.png)
 
-`CIVEX_RECORDS` is a file holding the records the run is on, one per line.
-`civex warn ... --record <id>` ties the warning to one of them (`civex fail`
-does the same and fails the run).
-
-![A run of check-loan: one warning, Overdue since 2026-11-19, on Ana Ruiz's loan](../assets/screens/automate/03-check-run.png)
+![A run of check-loan: one warning, Ana Ruiz is overdue](../assets/screens/automate/03-check-run.png)
 
 To refuse a value outright instead, so it can't be saved at all, use the
 schema's own rules (required fields, allowed values, ranges): see
@@ -75,32 +59,21 @@ puts it in the book's `thumbnail` field.
 --8<-- "_screenshots/loans/cover-thumbnail.yaml"
 ```
 
-`setup:` lists what is installed before the steps run, for each place (here,
-Pillow); setup may always reach package sites, and the steps have no
-internet. `files: [cover]` brings the cover file to
-the step. `permissions: data:` says what a run may save: only a book's
-`thumbnail` file. The script, `thumbnail.py`:
+`layers` installs Pillow on top of the image. Records gives the cover twice over: its
+path in the `records` table, and the file itself in `files`. The script gives the same
+two things back, and Save puts each picture in its book's `thumbnail` field. The script,
+`thumbnail.py`:
 
 ```python
-import os, subprocess
-from PIL import Image
-book = os.environ["CIVEX_RECORD_ID"]
-subprocess.run(["civex", "file", "get", book, "cover", "--to", "cover"], check=True)
-picture = Image.open("cover")
-picture.thumbnail((200, 200))
-picture.save("thumbnail.png")
-subprocess.run(["civex", "file", "put", book, "thumbnail", "thumbnail.png"], check=True)
+--8<-- "_screenshots/loans/scripts/thumbnail.py"
 ```
-
-The run's **Save changes** stage says what happened to the change: **saved**,
-**not allowed** (with the reason, such as a field the workflow isn't allowed to
-change) or **unchanged**.
 
 ## Fill in a book from its ISBN, and retry the ones that failed
 
 When a book's ISBN changes, a step looks it up on Open Library and fills in the
-publisher and year. `network: steps: [openlibrary.org]` lets the step reach
-that one site; without it a step has no internet.
+publisher and year. A step has no internet unless `permissions: network:` says so. On a
+host, name the one site it needs, `steps: [openlibrary.org]`. A computer can't limit a
+step to one site, so there it is `any` or nothing.
 
 ```yaml
 --8<-- "_screenshots/loans/fill-from-isbn.yaml"
@@ -109,18 +82,7 @@ that one site; without it a step has no internet.
 The script, `look_up.py`:
 
 ```python
-import json, os, subprocess, urllib.request
-for line in open(os.environ["CIVEX_RECORDS"]):
-    book = json.loads(line)
-    isbn = book["fields"].get("isbn")
-    if not isbn:
-        continue
-    url = f"https://openlibrary.org/isbn/{isbn}.json"
-    with urllib.request.urlopen(url, timeout=20) as answer:
-        found = json.load(answer)
-    subprocess.run(["civex", "records", "set", book["id"],
-                    f"publisher={(found.get('publishers') or [''])[0]}",
-                    f"year={found.get('publish_date', '')[-4:]}"], check=True)
+--8<-- "_screenshots/loans/scripts/look_up.py"
 ```
 
 ![Runs: fill-from-isbn and cover-thumbnail each updated a book, check-loan warned on two loans](../assets/screens/automate/01-runs.png)
@@ -138,38 +100,29 @@ row. On a run's own page, **Run again** does the same for that run.
 
 ## A list of overdue loans, as a spreadsheet
 
-This workflow writes `overdue.csv` and keeps it with the run as a download.
-`batch: true` gives one run all the loans it is started on, rather than one run
-per loan; `enabled: false` means it never starts by itself. The script,
-`overdue.py`:
-
-```python
-import csv, datetime, json, os, subprocess
-today = datetime.date.today().isoformat()
-with open("overdue.csv", "w", newline="") as out:
-    sheet = csv.writer(out)
-    sheet.writerow(["Borrower", "Due"])
-    for line in open(os.environ["CIVEX_RECORDS"]):
-        f = json.loads(line)["fields"]
-        if f.get("due") and not f.get("returned") and f["due"] < today:
-            sheet.writerow([f.get("borrower"), f["due"]])
-subprocess.run(["civex", "artifact", "upload", "overdue", "overdue.csv"], check=True)
-```
+This workflow gives `overdue`, a table, and `keep: true` keeps it with the run as a
+download. `enabled: false` means it never starts by itself.
 
 ```yaml
 --8<-- "_screenshots/loans/overdue-report.yaml"
 ```
 
-To run it: open the loans, select them all, and choose **Run workflow on N →
-overdue-report**. The file is under **Artifacts** on the run's page.
+The script, `overdue.py`:
 
-![The overdue-report run: steps done, and the overdue artifact with a Download button](../assets/screens/automate/02-report-run.png)
+```python
+--8<-- "_screenshots/loans/scripts/overdue.py"
+```
+
+To run it: open the loans, select them all, and choose **Run workflow → overdue-report**.
+All of them are one run. The file is under **Kept files** on the run's page.
+
+![The overdue-report run: steps done, and the kept file with a Download button](../assets/screens/automate/02-report-run.png)
 
 <!-- host -->
 !!! note "Every Monday, on a server"
 
-    Schedules run on a host only. Add a `schedule` trigger (times are UTC),
-    keep the `setup: hub:` part, and leave out `enabled: false`:
+    Schedules run on a host only. Use a `schedule` trigger (times are UTC) that
+    says which records to read, and leave out `enabled: false`:
 
     ```yaml
     --8<-- "_screenshots/loans/overdue-report-weekly.yaml"
@@ -189,13 +142,12 @@ Click a run on **Runs** (or a workflow's **Runs** tab) to open it. From the top:
 - **Status**, how long it took, **Why it ran** (by hand, a record changed, a
   schedule) and the record it ran on.
 - **Steps**: each one's time and result; click one to open it.
-- **Save changes**: the last stage. It says what the run saved, what was
-  **not allowed** and why, or that nothing changed. In a test it reads **Would
-  save**.
+- **Save changes**: the last stage. It says what the run saved, or that nothing
+  changed. In a test it reads **Would save**.
 - **What it changed**: how many records of each kind, the fields it set, and
   the first records before and after, with **Undo** to take the run back.
 - **Problems**: the warnings and failures, each with the record it is about.
-- **Artifacts**: files the run kept, to download.
+- **Kept files**: what the run kept, to download.
 - **Log**: everything the steps printed.
 
 **Run again** starts the same workflow on the same records.

@@ -1,13 +1,18 @@
+format: 2
 name: overdue-report
 description: A spreadsheet of the loans that are overdue.
-setup:
-  hub: {image: python:3.12-slim}
-record_schema: loan
 enabled: false          # only when someone starts it
-batch: true             # all the loans it is started on, in one run
+environment: {image: python:3.12-slim}
 triggers:
   record_updated: {schema: loan}
 steps:
+  - id: read
+    name: Read the loans
+    uses: civex/records
+    config: {fields: [borrower, due, returned]}
   - id: report
     name: Make the spreadsheet
     run: python3 overdue.py
+    gets: [records]
+    gives:
+      overdue: {kind: table, keep: true}

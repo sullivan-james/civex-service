@@ -72,21 +72,9 @@ def test_format_builtin_reference_omits_config_and_io_segments_when_empty():
     assert _format_builtin_reference(registered) == "civex.bare"
 
 
-def test_guide_teaches_versioned_steps_and_the_three_groups(ctx: AppContext) -> None:
+def test_guide_teaches_only_the_format_there_is(ctx: AppContext) -> None:
     guide = GetWorkflowAuthoringGuideTool().run({}, _tool_ctx(ctx))
-    assert "Bring in" in guide and "Work out" in guide and "Save" in guide
-    assert "civex.save_records@1" in guide
-    assert "needs a newer civex" in guide
-    assert "from_field" in guide
-    # None of the retired step ids is taught as a step to use.
-    for old in (
-        "civex.load_file",
-        "civex.parse_table",
-        "civex.rows_to_records",
-        "civex.upsert_records",
-        "civex.get_field",
-        "civex.save_field",
-        "civex.match_files_to_records",
-        "civex.create_records_from_files",
-    ):
+    assert "format: 2" in guide and "in/NAME.csv" in guide
+    # Nothing of format 1 is taught, as a step or as a way to hand things over.
+    for old in ("plugin:", "record_schema", "CIVEX_OUT", "set.json", "civex."):
         assert old not in guide, old

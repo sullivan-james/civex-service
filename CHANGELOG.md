@@ -198,6 +198,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- The guides, their examples and what the AI is told about workflows are
+  written for format 2, with a table of what each part of format 1 became. A
+  test checks that every whole workflow in them is valid.
 - **The workflow builder writes format 2.** A step names what it gets and
   gives, and picks from what the steps above it give; the Save step asks only
   what its rows or files need; the script tab says where each file is. The
@@ -263,6 +266,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- `civex/value_from_filename` refuses a run about several records. It read one
+  file's name, and saving that value put it in every one of them.
 - Working out every file reference again (`civex store gc --rebuild-refs`)
   forgot the files of workflow folders kept in the library, so the next
   clean-up could delete them.

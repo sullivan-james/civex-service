@@ -178,23 +178,18 @@ page.
 Save this as `_civex/workflows/load-letters.yaml` (or paste it into **Workflows → New workflow**):
 
 ```yaml
+format: 2
 name: load-letters
-record_schema: author           # run it on an author
+inputs:
+  scans: {type: files, label: Scanned letters}   # chosen when it is run
 steps:
-  - id: scans
-    plugin: civex.files@1
-    config:
-      source: run              # chosen when it is run
-      label: Scanned letters
-
-  - id: insert
-    plugin: civex.save_records@1
+  - id: save
+    uses: civex/save
+    gets: {files: scans}
     config:
       schema: letter
       if_exists: add_new       # a record for every file
       file_field: scan
-    inputs:
-      files: scans.files
 ```
 
 Then open the author and run **load-letters** from the record's page: it asks
@@ -212,10 +207,8 @@ CSV, TSV and Excel files; with **Match records by** (or a unique key on the kind
 row updates the record already there, so importing the same table again changes
 nothing.
 
-On your own computer, a **Files** step can read a whole folder instead
-(`source: folder`, or choose a folder in the run dialog): the files are read from
-disk where they are, nothing is uploaded, and files already stored are skipped, so
-it is much faster for many files.
+On your own computer you can choose a whole folder in the run dialog: the files are
+read where they are and nothing is uploaded, so it is much faster for many files.
 
 ## See also
 

@@ -1,15 +1,18 @@
-import json
-import os
-import subprocess
+import csv
+from pathlib import Path
 
 from PIL import Image
 
-for line in open(os.environ["CIVEX_RECORDS"]):
-    book = json.loads(line)["id"]
-    subprocess.run(["civex", "file", "get", book, "cover", "--to", "cover"], check=True)
-    picture = Image.open("cover")
-    picture.thumbnail((200, 200))
-    picture.save("thumbnail.png")
-    subprocess.run(
-        ["civex", "file", "put", book, "thumbnail", "thumbnail.png"], check=True
-    )
+Path("out/pictures").mkdir()
+with open("in/records.csv") as books, open("out/thumbnails.csv", "w") as out:
+    table = csv.writer(out)
+    table.writerow(["id", "thumbnail"])
+    for book in csv.DictReader(books):
+        if not book["cover"]:
+            continue
+        picture = Image.open(Path("in/files", book["cover"]))
+        picture.thumbnail((200, 200))
+        name = f"{book['id']}.png"
+        picture.save(Path("out/pictures", name))
+        table.writerow([book["id"], name])
+Path("out/thumbnails.types.csv").write_text("name,dtype\nid,string\nthumbnail,file\n")

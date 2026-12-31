@@ -132,67 +132,71 @@ setup is needed, and it works whether or not the field has a rule.
 
 ## Many records, or more than one step: a workflow
 
-A rule fills a field as the record is saved. To fill records you already have,
-or when the value needs more than one pattern can give (several fields from one
-name, a lookup, a calculation), use the **Value from the file name** step (`civex.value_from_filename@1`) in
-a workflow. Save this as `_civex/workflows/read-sample-time.yaml` (or paste it
-into **Workflows → New workflow** in the app):
+A rule fills a field as the record is saved. For records you already have, or a value
+that needs more than one pattern (several fields from one name, a lookup, a
+calculation), use a workflow. This one reads the names in a script, so it works on one
+record or thousands. Save it as `_civex/workflows/read-sample-time.yaml`, or paste it
+into **Workflows → New workflow** as text:
 
 ```yaml
+format: 2
 name: read-sample-time
 description: Read the sample's time from its file name.
+environment: {image: python:3.12-slim}
 triggers:
   record_updated:
     schema: sample
     fields: [reading]        # only when the reading file is set or changed
-
 steps:
-  - id: extract
-    plugin: civex.value_from_filename@1
-    config:
-      field: reading
-      pattern: '(\d{8}[-_]\d{6})'      # 20240315_093000 or 20240315-093000
-      output_type: datetime
-      date_format: 'YYYYMMDD[-_]HHmmSS'
-
+  - id: read
+    uses: civex/records
+    config: {fields: [reading]}
+  - id: times
+    run: python3 read_times.py
+    gets: [records]
+    gives: {times: table}
   - id: save
-    plugin: civex.set_fields@1
-    config:
-      field: taken_at
-    inputs:
-      value: extract.value             # the extract step's output
+    uses: civex/save
+    gets: {rows: times}
 ```
 
-The step reads names with the same tokens as the field rule, in two steps:
-`pattern` captures the part of the name, `date_format` reads it. See
-[Value from the file name](../reference/plugins/value_from_filename.md) for every
-option. A workflow runs *after* the record is saved, so it can't fill a required
-or unique field in time; the rule above can.
+`read_times.py`, one of the workflow's files:
 
-To run it on records you already have, tick them in a list and choose **Run
-workflow on N**, or:
+```python
+import csv
+import re
+from datetime import datetime
+from pathlib import Path
+
+with open("in/records.csv") as samples, open("out/times.csv", "w") as out:
+    times = csv.writer(out)
+    times.writerow(["id", "taken_at"])
+    for sample in csv.DictReader(samples):
+        found = re.search(r"(\d{8})[-_](\d{6})", sample["reading"])
+        if found:
+            taken = datetime.strptime("".join(found.groups()), "%Y%m%d%H%M%S")
+            times.writerow([sample["id"], taken.isoformat()])
+Path("out/times.types.csv").write_text("name,dtype\nid,string\ntaken_at,datetime\n")
+```
+
+A workflow runs *after* the record is saved, so it can't fill a required or unique field
+in time. The rule above can.
+
+For one record at a time, the [Value from the file
+name](../reference/plugins/value_from_filename.md) step does this with no script. It
+refuses a run about several records, because it gives one value.
+
+To run the workflow on records you already have, tick them in a list and choose **Run
+workflow**, or:
 
 ```bash
 civex workflow run read-sample-time --record bfcdc007
 ```
 
-The **Runs** page lists every run. A file whose name doesn't fit the pattern
-fails that record's run, with the reason:
-
-```text
-  → workflow 'read-sample-time' (trigger: manual)
-    ✗  step_error: Pattern '(\d{8}[-_]\d{6})' did not match filename 'sample1.csv'
-```
-
-From a terminal:
-
-```bash
-civex automation jobs --status failed
-civex automation logs <job-id>
-```
+The **Runs** page lists every run.
 
 ## See also
 
 - [Schemas and fields](../guides/schemas-and-fields.md): every rule a field can carry.
-- [Workflows](../guides/workflows.md): triggers, steps and inputs.
+- [Workflows](../guides/workflows.md): triggers, steps and what they give each other.
 - [Automation](../guides/automation.md): runs, failures, stopping loops.

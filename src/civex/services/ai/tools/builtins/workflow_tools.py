@@ -52,12 +52,11 @@ class GetWorkflowAuthoringGuideTool(AiTool):
 
     def run(self, tool_input: dict, ctx: AiToolContext) -> Any:
         # Raw markdown, not JSON -- registry.dispatch() passes strings through
-        # unchanged rather than re-encoding them. The built-in plugin
-        # reference table is generated per call from the live registry
+        # unchanged rather than re-encoding them. The built-in step
+        # reference is generated per call from the live registry
         # (CIVEX-144) rather than baked into the static template below, so
-        # the AI can never be handed a stale signature for a plugin that
-        # changed -- it's the same describe-derived contract list_plugins
-        # and every other surface reads.
+        # the AI can never be handed a stale signature for a step that
+        # changed.
         reference = _format_builtin_reference(described())
         return WORKFLOW_AUTHORING_GUIDE.replace("{{BUILTIN_STEP_REFERENCE}}", reference)
 
@@ -121,118 +120,102 @@ def _format_builtin_reference(steps: list[dict]) -> str:
 # process/format documentation with no other source of truth to read from.
 WORKFLOW_AUTHORING_GUIDE = """## Workflow YAML format
 ```
+format: 2                      # always
 name: string
-description: string | null
-record_schema: string | null   # required for auto-triggers; restricts manual runs to this schema
-triggers:
-  record_created:
-    schema: SchemaName
-    fields: [field1]           # omit to trigger on any field
+description: string            # optional
+enabled: false                 # a new workflow starts off; the user turns it on
+environment:                   # needed when a step has `run:`
+  image: python:3.12-slim
+  layers: [pip install pandas] # optional; one command line each
+permissions:                   # optional
+  network: {steps: [api.example.org]}  # none (default), any, or a list of sites
+  secrets: [API_KEY]           # variables of those names; on a host only
+  review: true                 # hold what it would save until someone approves
+triggers:                      # also says which kind of record the workflow is for
+  record_created: {schema: SchemaName}
   record_updated:
     schema: SchemaName
-    fields: [field1]
-  workflow_finished:           # start when another workflow finishes
-    workflow: other-workflow   # its name (never this workflow's own)
-    when: succeeded            # succeeded (default) | finished (either way); runs on its records
-  where:                       # only records matching this filter start it by itself
-    field: status              # (same shape as a view's filter; a run by hand ignores it)
-    op: eq
-    value: ready
-steps:
-  - id: unique-kebab-id        # must be unique; referenced as id.output_name
-    plugin: civex.step_name@1  # built-in steps are named with their version
-    config:
-      key: value
-    inputs:
-      param_name: other_step.output_name
+    fields: [field1]           # only when one of these changed
+  schedule: {cron: "0 2 * * *", schema: SchemaName}  # UTC; on a host only
+  workflow_finished: {workflow: other-workflow, when: succeeded}  # or finished
+  where: {field: status, op: eq, value: ready}  # filters every start by itself
+inputs:                        # what a person gives when starting it
+  scans: {type: files, label: Scans}
+  cutoff: {type: value, label: Cutoff, default: 40}
+steps:                         # run top to bottom
+  - id: unique-id
+    name: What it is called on screen
+    uses: civex/records        # a built-in step, with its `config`
+    config: {key: value}
+    gets: {slot: port}         # or [port] when the names are the same
+  - id: another-id
+    run: python3 work.py       # or a program: ONE command line, no `config`
+    gets: [port]
+    gives: {result: table}     # each with its kind: table | files | value
 ```
 
-## Built-in steps (complete reference)
+Data flows down through named ports. A step gets only what `inputs` or a step above
+gives, and each port name is given once in a workflow. A built-in step gives its ports
+under their own names; rename one with `gives: {plates: {slot: records}}`.
+`{kind: table, keep: true}` keeps an output for people to download from the run's page.
+`if: score > 0.5` on a step runs it only when that is true of a value given above.
+
+## Built-in steps (complete reference; `?` may be left out)
 {{BUILTIN_STEP_REFERENCE}}
 
-The built-in steps come in three groups, as the app shows them: Bring in (files, table),
-Work out (value_from_filename), Save (save_records, set_fields). Always write the version
-(`civex.save_records@1`); an unversioned id is the older version-0 step, which civex upgrades when
-it loads the file (the old file is kept as .bak). A workflow naming a newer version than this civex
-knows is refused ("needs a newer civex").
+- civex/records: with no `schema`, reads the records the run is about. `records` has an
+  `id` column and one per field; a file's cell is its path in the `files` port.
+- civex/save: THE ONLY STEP THAT CHANGES RECORDS. All of a run's saves happen together
+  when it ends, and none if a step fails. A row changes the record its `id` column names,
+  or the one that agrees on `match_on`; with neither it makes a new one. `if_exists` is
+  update, skip or add_new. An empty cell changes nothing. `value` goes in `value_field`;
+  `fields` are fixed values. For files without a table, give `file_field` and either
+  `if_exists: add_new` or `match_on` with a `filename_pattern` (a regex with one group).
+- civex/value_from_filename: reads ONE file's name and refuses a run about several
+  records. For many, read the names from the records table in a script. `date_format`
+  uses YYYY MM DD HH mm SS, never strftime codes.
+- civex/table reads CSV, TSV or Excel from `files`.
 
-Notes not captured in the table above:
-  civex.files: `source` is run (the person running the workflow chooses files, or a folder on
-    this computer, each time: this replaces the old workflow-level `inputs:`), folder (`folder`,
-    `glob`, `subfolders`; only on a computer, never a hub) or field (a file or file list field of
-    the record the workflow runs on).
-  civex.table: reads CSV, TSV or Excel from the `files` input (a files step, or
-    `__record__.<file field>` for a file of the record). `table` is a pandas DataFrame.
-  civex.save_records: give `rows` (a table) or `files`, not both. `if_exists` is update (change
-    only the columns/file brought; a re-run changes nothing), skip (leave a matching record alone)
-    or add_new (always make a new record). `match_on` lists the fields that make a row the same
-    record (empty: the kind's unique key, else every row is new). For files: `filename_pattern` is
-    a Python regex with one capture group giving the key, compared with the single `match_on`
-    field; `file_field` is where the file goes (a file_list field gets the file added, once).
-  civex.value_from_filename: output_type is "string"|"date"|"datetime"|"integer"|"float".
-    date_format tokens: YYYY MM DD HH mm SS (NOT strftime — do not use %Y etc.).
-    pattern is a Python regex; non-token chars are literal so [-_] matches separator alternatives.
-  civex.set_fields: `fields` maps field names to values, a value being `{from_field: other_field}`
-    to copy another field of the record. The `value` input (with `field`) and `updates` input
-    take values worked out by earlier steps.
-  Any setting of any step may be `{from_field: name}`: the value is read from that field of the
-    record the workflow runs on, when the step runs. There is no step for reading a field.
+## Programs (`run:` steps)
+The command runs in the workflow's own folder of files. It reads `in/` and writes `out/`:
+  table: `in/NAME.csv` (heading row); it writes `out/NAME.csv` and `out/NAME.types.csv`,
+    a CSV with the headings name,dtype (string, integer, float, boolean, date, datetime, file)
+  files: the folder `in/NAME/` or `out/NAME/`
+  value: one line in `in/NAME.txt` or `out/NAME.txt`
+A line in `out/warnings.txt` is a warning; exit code 0 is a success. A run may be about many
+records, so loop over the table's rows. Give the `id` column back so Save knows each
+record. `lookups: true` lets it use `civex records find|get` and `civex file get`, read only.
+save_workflow saves the YAML only: show the user each script, and say to add it to the
+workflow's files in the app.
 
-## Custom code: `run:` steps
-Custom plugins were removed; custom code is a `run:` step (shell commands run in the workflow's
-own files, in an `image` when one is named):
+## A complete example
+```yaml
+format: 2
+name: grade-samples
+enabled: false
+environment: {image: python:3.12-slim}
+triggers:
+  record_updated: {schema: sample, fields: [score]}
+steps:
+  - id: read
+    uses: civex/records
+    config: {fields: [score]}
+  - id: grade
+    run: python3 grade.py
+    gets: [records]
+    gives: {grades: table}     # out/grades.csv, with the columns id and grade
+  - id: save
+    uses: civex/save
+    gets: {rows: grades}
 ```
-  - id: compute
-    run: |
-      python3 tools/compute.py "$CIVEX_RECORDS"
-```
-What it changes it says with the `civex` command (`civex records set ID field=value`) or plain
-files in `$CIVEX_OUT` (`set.json`: {"<record id>": {"field": value}}); stdout and stderr are the
-log, exit 0 is a pass. Never write a `plugin:` other than a built-in one, and never a `script:`
-or `cmd:` step: they are refused. Override the per-step time limit with `timeout: <seconds>`
-(default 60 from [workflows].step_timeout in config.toml).
 
-## Critical gotchas
-1. Step IDs must be unique within a workflow. Use descriptive kebab-case, not "step1".
-2. Input references: step_id.output_name (dot notation, no wrapping object).
-3. record_updated fires on record creation too, but only for fields explicitly set to a non-null value.
-   A trigger with fields: [my_field] will NOT fire on create if my_field was left null.
-4. date_format in value_from_filename uses YYYY MM DD tokens — NOT strftime (%Y %m %d).
-5. Typical table pipeline (CSV, TSV, Excel): table (config `field`: the file field) → save_records (`rows: <table step>.table`; set `match_on` to the key fields, or leave it empty to use the schema's unique key, so a re-run updates instead of duplicating).
-6. save_records with files: config `filename_pattern` is a Python regex applied to the filename to extract the key; files come from a files step (`files: <step>.files`).
-7. dataset="" in a step's config means "use the trigger record's collection" — leave empty unless targeting a different one.
+A spreadsheet in a file field, as records: civex/records (config `fields: [sheet]`), then
+civex/table (`gets: [files]`), then civex/save (`gets: {rows: table}`, with `schema` and
+`match_on`, so a re-run updates instead of adding again).
 
-## CIRCULAR LOOP PREVENTION — MANDATORY
-
-Any workflow that uses set_fields, or any `run:` step that updates a record on the SAME schema
-as its own trigger WILL cause an infinite loop UNLESS the record_updated trigger is field-restricted.
-
-RULE: Whenever you generate a workflow that both:
-  (a) triggers on record_updated (or record_created + record_updated), AND
-  (b) writes back to the trigger record (via set_fields, or any `run:` step that changes the record)
-
-You MUST add `fields: [<input_field_name>]` to the record_updated trigger so it only fires when the
-INPUT field changes — never when the OUTPUT field is written.
-
-CORRECT (safe — loop-proof):
-  triggers:
-    record_updated:
-      schema: MySchema
-      fields: [input_field]   ← fires only when input_field changes
-  steps:
-    - id: compute
-      ...
-    - id: save-result
-      plugin: civex.set_fields@1
-      config:
-        fields: {output_field: ...}   ← writing output_field does NOT re-trigger because it's not in fields
-
-WRONG (causes infinite loop — never generate this):
-  triggers:
-    record_updated:
-      schema: MySchema
-      # no fields filter — fires on ANY field change, including output_field writes
-
-The runtime enforces a hard depth limit (MAX_JOB_DEPTH=10) that cuts runaway chains with a warning,
-but that is a last-resort safety net — correct field scoping is the right solution.
-Always apply the fields filter when a workflow writes back to its own trigger schema."""
+## Never make a loop
+A workflow that saves to the kind of record that triggers it starts itself again, unless
+its record_updated trigger lists `fields` and none of them is a field it saves. ALWAYS list
+them, as above: `score` starts it, and it saves `grade`. Creating a record also fires
+record_updated for each field given a value. Civex stops a chain after 10 runs, but that is
+only a safety net."""

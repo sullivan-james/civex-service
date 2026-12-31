@@ -157,9 +157,8 @@ def workflow_run(
 ) -> None:
     """Run a workflow against a specific record, or a sample of records.
 
-    What the workflow asks for when run is given with --input name=value:
-    a Files step set to "chosen when the workflow is run" is named by its step
-    id, and its value is a glob pattern (e.g. --input wav-files=*.wav).
+    What the workflow asks for (`inputs:`) is given with --input name=value;
+    for files, the value is a glob pattern (e.g. --input "scans=*.tif").
     """
     config = cli_load_config()
     wf_def = _find_workflow(name, config.civex_dir / "workflows")
