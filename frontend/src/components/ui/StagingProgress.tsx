@@ -20,9 +20,11 @@ export function StagingProgress({
         ? progress.done.toLocaleString()
         : ''
   return (
-    <div role="status" className="space-y-1">
+    <div className="space-y-1">
       <div className="flex justify-between gap-3 text-sm text-fg-muted">
-        <span>{label}…</span>
+        {/* The stage is read out as it changes; not the count, which does
+            every second. */}
+        <span role="status">{label}…</span>
         {count && <span>{count}</span>}
       </div>
       <ProgressBar

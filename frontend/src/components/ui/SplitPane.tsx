@@ -67,7 +67,9 @@ export function SplitPane({
             setWidth(clamp(drag.current.width + drag.current.x - e.clientX))
         }}
         onPointerUp={() => (drag.current = null)}
-        className="hidden w-4 shrink-0 cursor-col-resize self-stretch lg:flex lg:justify-center focus-visible:outline-2 focus-visible:outline-accent"
+        onPointerCancel={() => (drag.current = null)}
+        // `touch-none`: a finger drags the divider rather than the page.
+        className="hidden w-4 touch-none shrink-0 cursor-col-resize self-stretch lg:flex lg:justify-center focus-visible:outline-2 focus-visible:outline-accent"
       >
         <span className="w-px self-stretch bg-border" />
       </div>

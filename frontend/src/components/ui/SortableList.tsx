@@ -1,4 +1,11 @@
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { focusedElement } from '../../utils/host'
 import { IconButton } from './IconButton'
 import { ChevronDown, ChevronUp, GripVertical } from './icons'
 
@@ -37,15 +44,37 @@ export function SortableList<T>({
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState<number | null>(null)
   const [announcement, setAnnouncement] = useState('')
+  const listRef = useRef<HTMLUListElement>(null)
+  // Where the last one moved by its button went, until the focus is seen to.
+  const moved = useRef<{ key: string; to: number } | null>(null)
+
+  // Moved to an end of the list, the button that did it is switched off and
+  // loses the focus: give it to the row's other one, not to the page.
+  useEffect(() => {
+    if (!moved.current || disabled) return
+    const { key, to } = moved.current
+    if (!items[to] || getKey(items[to]) !== key) return // not there yet
+    moved.current = null
+    const at = focusedElement()
+    if (!at || at === document.body)
+      listRef.current?.children[to]
+        ?.querySelector<HTMLElement>('[data-move] button:not([disabled])')
+        ?.focus()
+  })
+
+  function moveByButton(item: T, from: number, to: number) {
+    moved.current = { key: getKey(item), to }
+    move(from, to)
+  }
 
   function move(from: number, to: number) {
     if (disabled || to < 0 || to >= items.length || from === to) return
     const next = [...items]
-    const [moved] = next.splice(from, 1)
-    next.splice(to, 0, moved)
-    onReorder(next, moved, to)
+    const [item] = next.splice(from, 1)
+    next.splice(to, 0, item)
+    onReorder(next, item, to)
     setAnnouncement(
-      `${getLabel(moved)} moved to position ${to + 1} of ${next.length}.`,
+      `${getLabel(item)} moved to position ${to + 1} of ${next.length}.`,
     )
   }
 
@@ -71,7 +100,7 @@ export function SortableList<T>({
 
   return (
     <>
-      <ul aria-label={label} className="divide-y divide-border">
+      <ul ref={listRef} aria-label={label} className="divide-y divide-border">
         {items.map((item, index) => (
           <li
             key={getKey(item)}
@@ -84,7 +113,8 @@ export function SortableList<T>({
               e.preventDefault()
               setDragOver(index)
             }}
-            onDrop={() => {
+            onDrop={(e) => {
+              e.preventDefault() // a dragged link would be followed
               if (dragFrom !== null) move(dragFrom, index)
               endDrag()
             }}
@@ -106,20 +136,20 @@ export function SortableList<T>({
             )}
             <div className="min-w-0 flex-1">{renderItem(item, index)}</div>
             {showButtons(item) && (
-              <span className="flex shrink-0 items-center pr-1">
+              <span data-move className="flex shrink-0 items-center pr-1">
                 <IconButton
                   icon={ChevronUp}
                   aria-label={`Move ${getLabel(item)} up`}
                   variant="subtle"
                   disabled={disabled || index === 0}
-                  onClick={() => move(index, index - 1)}
+                  onClick={() => moveByButton(item, index, index - 1)}
                 />
                 <IconButton
                   icon={ChevronDown}
                   aria-label={`Move ${getLabel(item)} down`}
                   variant="subtle"
                   disabled={disabled || index === items.length - 1}
-                  onClick={() => move(index, index + 1)}
+                  onClick={() => moveByButton(item, index, index + 1)}
                 />
               </span>
             )}

@@ -67,7 +67,7 @@ export function UploadPanel() {
   return (
     <section
       aria-label="Files being added"
-      className="fixed bottom-4 right-4 z-40 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface shadow-lg"
+      className="fixed bottom-4 right-4 z-40 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-canvas shadow-lg"
     >
       <header className="flex items-center gap-2 px-3 py-2">
         <h2 className="flex-1 text-sm font-medium">{title}</h2>

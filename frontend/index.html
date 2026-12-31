@@ -21,9 +21,13 @@
       // frame instead of flashing light then swapping to a stored dark
       // preference.
       ;(function () {
-        var pref = localStorage.getItem('civex-theme')
-        if (pref === 'light' || pref === 'dark') {
-          document.documentElement.setAttribute('data-theme', pref)
+        try {
+          var pref = localStorage.getItem('civex-theme')
+          if (pref === 'light' || pref === 'dark') {
+            document.documentElement.setAttribute('data-theme', pref)
+          }
+        } catch (e) {
+          // Storage is blocked: the system's theme.
         }
       })()
     </script>

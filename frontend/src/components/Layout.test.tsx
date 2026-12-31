@@ -149,3 +149,33 @@ describe('the desktop project menu', () => {
     )
   })
 })
+
+describe('the page', () => {
+  it('keeps what is typed in it when the AI panel opens and closes', () => {
+    fakeServer({ '/api/collections': [], '/api/store/transfers': [] })
+    renderIn(
+      <Layout>
+        <input aria-label="Notes" />
+      </Layout>,
+      { at: '/collections' },
+    )
+    fireEvent.change(screen.getByLabelText('Notes'), {
+      target: { value: 'half written' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask AI' }))
+    expect(
+      screen.getByRole('separator', { name: 'Resize AI panel' }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Notes')).toHaveValue('half written')
+  })
+
+  it('can be reached past the navigation, and takes the focus when it changes', () => {
+    renderLayout('/schemas')
+    const main = document.querySelector('main')
+    fireEvent.click(screen.getByRole('button', { name: 'Skip to the page' }))
+    expect(main).toHaveFocus()
+    act(() => main!.blur())
+    act(() => screen.getByText('go to collections').click())
+    expect(main).toHaveFocus()
+  })
+})

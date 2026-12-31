@@ -125,6 +125,10 @@ const RETRY_FIRST_MS = 1_000
 const RETRY_MOST_MS = 60_000
 // A server that cannot carry them: ask again after this long (polling meanwhile).
 const UNAVAILABLE_MS = 5 * 60_000
+// The server says something every 20 seconds, if only that it is there. This
+// long without a word and the connection is gone, though the browser may not
+// have noticed (the computer slept, the network changed).
+const SILENT_MS = 70_000
 
 /** Keeps one stream of what changes in the project open while the page is
  * visible, and makes the queries it names stale. Mounted once, at the app's
@@ -166,7 +170,17 @@ export function useLiveUpdates(): void {
       const controller = new AbortController()
       abort = controller
       let wait = RETRY_FIRST_MS
+      let silent = false
+      let watch: ReturnType<typeof setTimeout> | undefined
+      const heard = () => {
+        clearTimeout(watch)
+        watch = setTimeout(() => {
+          silent = true
+          controller.abort()
+        }, SILENT_MS)
+      }
       try {
+        heard()
         const response = await hostFetch(apiUrl('/live'), {
           headers: { Accept: 'text/event-stream' },
           signal: controller.signal,
@@ -179,13 +193,17 @@ export function useLiveUpdates(): void {
             response.status === 503 || response.status === 404
               ? UNAVAILABLE_MS
               : Math.min(RETRY_FIRST_MS * 2 ** failures++, RETRY_MOST_MS)
+          missed = true
           return
         }
         failures = 0
         setConnected(true)
         if (missed) handle([{ type: 'reset' }])
         let bye = false
-        for await (const events of readEvents<LiveEvent[]>(response.body)) {
+        for await (const events of readEvents<LiveEvent[]>(
+          response.body,
+          heard,
+        )) {
           if (!Array.isArray(events)) continue
           if (events.some((e) => e.type === 'bye')) bye = true
           handle(events)
@@ -196,12 +214,13 @@ export function useLiveUpdates(): void {
         wait = bye ? 0 : RETRY_FIRST_MS
       } catch {
         missed = true
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted && !silent) return
         wait = Math.min(RETRY_FIRST_MS * 2 ** failures++, RETRY_MOST_MS)
       } finally {
+        clearTimeout(watch)
         if (abort === controller) abort = null
         setConnected(false)
-        if (!controller.signal.aborted) later(wait)
+        if (!controller.signal.aborted || silent) later(wait)
       }
     }
 
@@ -224,11 +243,21 @@ export function useLiveUpdates(): void {
       }
     }
 
+    // Back on the network: no need to sit out the wait.
+    const onOnline = () => {
+      if (!timer) return
+      clearTimeout(timer)
+      timer = null
+      void open()
+    }
+
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('online', onOnline)
     void open()
     return () => {
       stopped = true
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('online', onOnline)
       if (timer) clearTimeout(timer)
       keys.stop()
       close()

@@ -40,7 +40,7 @@ function xtermTheme(): ITheme {
 export function XTerm({
   path,
   hello,
-  height = 'calc(100vh - 220px)',
+  height = 'calc(100dvh - 220px)',
 }: {
   path: string
   hello?: unknown

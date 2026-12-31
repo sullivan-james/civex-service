@@ -1,5 +1,5 @@
 import { apiUrl, applyHostHeaders } from '../utils/host'
-import { ApiError } from './client'
+import { ApiError, signInAgain } from './client'
 
 /** Adding a file failed because the connection to civex dropped or timed
  * out, not because civex refused it: trying again can help. */
@@ -82,6 +82,7 @@ export async function putToCivex<T>(
   // A proxy in front of civex (the dev server) couldn't reach it.
   if (xhr.status === 502 || xhr.status === 504)
     throw new UploadConnectionError(`Couldn't reach civex (${xhr.status})`)
+  if (xhr.status === 401) signInAgain()
   const ok = xhr.status >= 200 && xhr.status < 300
   let answer
   try {
@@ -90,6 +91,6 @@ export async function putToCivex<T>(
     if (ok) throw new Error('civex sent an answer that could not be read')
     answer = {}
   }
-  if (!ok) throw new ApiError(answer.detail, xhr.status, answer)
+  if (!ok) throw new ApiError(answer?.detail, xhr.status, answer ?? {})
   return answer
 }

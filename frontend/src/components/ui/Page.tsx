@@ -28,7 +28,7 @@ export function Breadcrumb({ trail }: { trail: BreadcrumbItem[] }) {
   return (
     <nav
       aria-label="Breadcrumb"
-      className="flex items-center gap-1 text-base flex-wrap"
+      className="flex items-center gap-1 text-base flex-wrap [overflow-wrap:anywhere]"
     >
       {trail.map((item, i) => {
         const isLast = i === trail.length - 1
@@ -135,8 +135,8 @@ export function Page({
       {loading ?? error ?? (
         <>
           {hasTitleRow && (
-            <div className="mb-6 flex items-start justify-between gap-4">
-              <div>
+            <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 [overflow-wrap:anywhere]">
                 {title && (
                   <h1 className="flex items-center gap-1 text-xl font-semibold text-fg">
                     {title}
@@ -148,7 +148,7 @@ export function Page({
                 )}
               </div>
               {(action || secondaryActions?.length) && (
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
                   {action}
                   {secondaryActions && secondaryActions.length > 0 && (
                     <PageActionsMenu actions={secondaryActions} />

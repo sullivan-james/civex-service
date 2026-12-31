@@ -1,4 +1,4 @@
-import { api, request, url, query } from './client'
+import { api, ApiError, ConnectionError, request, url, query } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
 import type { SaveStage } from './saveStage'
@@ -376,15 +376,29 @@ export const workflowsApi = {
     if (!started.id || done(started))
       return { trials: started.trials, sampled: started.sampled }
     const id = encodeURIComponent(started.id)
+    let missed = 0
     for (;;) {
       if (signal?.aborted) {
         api.delete<void>(`/workflows/trials/${id}`).catch(() => undefined)
         throw new DOMException('Cancelled', 'AbortError')
       }
-      const now = await api.get<HostedTrial>(`/workflows/trials/${id}`)
-      onLive?.(done(now) ? null : (now.live ?? null))
-      onStage?.(done(now) ? null : (now.stage ?? null))
-      if (done(now)) {
+      let now: HostedTrial | null = null
+      try {
+        now = await api.get<HostedTrial>(`/workflows/trials/${id}`)
+        missed = 0
+      } catch (e) {
+        // The trial goes on by itself: one answer lost on the way (a dropped
+        // connection, the server restarting) is no reason to give it up.
+        const passing =
+          e instanceof ConnectionError ||
+          (e instanceof ApiError && e.status >= 500)
+        if (!passing || ++missed > TRIAL_MISSES) throw e
+      }
+      if (now) {
+        onLive?.(done(now) ? null : (now.live ?? null))
+        onStage?.(done(now) ? null : (now.stage ?? null))
+      }
+      if (now && done(now)) {
         if (now.error) throw new Error(now.error)
         return {
           trials: [...started.trials, ...now.trials],
@@ -490,6 +504,8 @@ export const workflowsApi = {
 
 /** How often a hosted trial is asked after, and when it is over. */
 export const TRIAL_POLL_MS = 1000
+/** How many answers in a row may be lost before a trial is given up. */
+const TRIAL_MISSES = 5
 const TRIAL_FINISHED = ['completed', 'failed', 'cancelled']
 
 /** A trial the host runs on its runner (`POST /workflows/trials`). */

@@ -116,3 +116,38 @@ describe('Menu', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 })
+
+describe('Menu by keyboard', () => {
+  it('starts on the first item, moves with the arrows, and gives the focus back', async () => {
+    await renderMenu([
+      { label: 'A', onClick: () => {} },
+      { label: 'Off', disabled: true, onClick: () => {} },
+      { label: 'B', onClick: () => {} },
+    ])
+    const item = (name: string) => screen.getByRole('menuitem', { name })
+    expect(item('A')).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(item('B')).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(item('A')).toHaveFocus()
+    await userEvent.keyboard('{End}')
+    expect(item('B')).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus()
+  })
+
+  it('is drawn inside the dialog it is opened in, where it can be used', async () => {
+    render(
+      <dialog open>
+        <Menu
+          items={[{ label: 'A', onClick: () => {} }]}
+          button={<button>More</button>}
+        />
+      </dialog>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(screen.getByRole('dialog')).toContainElement(
+      screen.getByRole('menu'),
+    )
+  })
+})

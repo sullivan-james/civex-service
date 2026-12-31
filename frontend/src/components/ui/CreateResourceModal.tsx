@@ -51,8 +51,12 @@ export function CreateResourceModal({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    if (invalidName) return
-    await onSubmit({ name: name.trim(), label: label.trim(), description })
+    if (invalidName || isPending) return
+    try {
+      await onSubmit({ name: name.trim(), label: label.trim(), description })
+    } catch {
+      return // `error` says why; what was typed stays
+    }
     onClose()
   }
 

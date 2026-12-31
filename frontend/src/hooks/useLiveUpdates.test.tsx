@@ -71,3 +71,56 @@ describe('useLiveUpdates', () => {
     unmount()
   })
 })
+
+describe('a stream that is lost', () => {
+  const start = () => {
+    const qc = new QueryClient()
+    const refresh = vi.spyOn(qc, 'invalidateQueries')
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <Providers client={qc}>{children}</Providers>
+    )
+    return { refresh, ...renderHook(() => useLiveUpdates(), { wrapper }) }
+  }
+  /** One that opens and then never says anything. */
+  const silent = (signal?: AbortSignal | null) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal?.addEventListener('abort', () =>
+            controller.error(new DOMException('Aborted', 'AbortError')),
+          )
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+
+  afterEach(() => vi.useRealTimers())
+
+  it('is opened again when nothing is heard on it for too long', async () => {
+    vi.useFakeTimers()
+    const fetch = onFetch((_url, init) => silent(init?.signal))
+    const { unmount } = start()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    unmount()
+    await vi.advanceTimersByTimeAsync(200_000)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads everything again once it is back after a refusal', async () => {
+    vi.useFakeTimers()
+    let asked = 0
+    onFetch((_url, init) =>
+      asked++ === 0
+        ? new Response('{}', { status: 502 })
+        : silent(init?.signal),
+    )
+    const { refresh, unmount } = start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(asked).toBe(2)
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['store'] })
+    unmount()
+  })
+})

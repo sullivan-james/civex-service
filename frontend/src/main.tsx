@@ -7,6 +7,7 @@ import App from './App'
 import { ThemeProvider } from './hooks/useTheme'
 import { applyUiSize } from './hooks/useUiSize'
 import { ToastProvider } from './components/ui/ToastProvider'
+import { AppErrorBoundary } from './components/RouteErrorBoundary'
 import { createQueryClient } from './queryClient'
 import { applyBootTheme, basePath } from './utils/host'
 import { loadExtensions } from './utils/extensions'
@@ -18,6 +19,18 @@ applyUiSize()
 // A host's colours, likewise before the first paint.
 applyBootTheme()
 
+// A file dropped beside a drop zone would replace the app with that file, and
+// with it whatever was typed. Zones take their own drops first.
+const refuseFiles = (e: DragEvent) => {
+  if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return
+  // The browser's own file box takes a dropped file by itself.
+  if (e.target instanceof HTMLInputElement && e.target.type === 'file') return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'none'
+}
+window.addEventListener('dragover', refuseFiles)
+window.addEventListener('drop', refuseFiles)
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ThemeProvider>
@@ -25,7 +38,9 @@ createRoot(document.getElementById('root')!).render(
         <ToastProvider>
           {/* Under a host the app lives at its `<base href>` (`utils/host`). */}
           <BrowserRouter basename={basePath() || undefined}>
-            <App />
+            <AppErrorBoundary>
+              <App />
+            </AppErrorBoundary>
           </BrowserRouter>
         </ToastProvider>
       </QueryClientProvider>

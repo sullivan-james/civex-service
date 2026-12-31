@@ -118,7 +118,9 @@ export function SecretsPage({
         </ul>
       )}
       {setValue.error && (
-        <p className="text-sm text-danger">{errorMessage(setValue.error)}</p>
+        <p role="alert" className="text-sm text-danger">
+          {errorMessage(setValue.error)}
+        </p>
       )}
       <AddSecret
         names={names}
@@ -173,7 +175,12 @@ function SecretRow({
             className="flex items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault()
-              if (value) void onSet(value).then(() => setValue(''))
+              // a failure is said above the form; what was typed stays
+              if (value)
+                void onSet(value).then(
+                  () => setValue(''),
+                  () => undefined,
+                )
             }}
           >
             <Input
@@ -222,10 +229,13 @@ function AddSecret({
       onSubmit={(e) => {
         e.preventDefault()
         if (!ok) return
-        void onAdd(name, value).then(() => {
-          setTyped('')
-          setValue('')
-        })
+        void onAdd(name, value).then(
+          () => {
+            setTyped('')
+            setValue('')
+          },
+          () => undefined, // said above the form; what was typed stays
+        )
       }}
     >
       <Input

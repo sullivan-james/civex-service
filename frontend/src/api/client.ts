@@ -38,6 +38,10 @@ export function detailText(detail: unknown, status?: number): string {
   if (status === 401) return 'Sign in to do this.'
   if (status === 403) return 'You are not allowed to do this.'
   if (status === 404) return 'It is not there any more.'
+  // Said by what is in front of civex, which gives no reason of its own.
+  if (status === 413) return 'This is larger than the server accepts.'
+  if (status === 429)
+    return 'Too many requests at once. Wait a moment, then try again.'
   if (status && status >= 500)
     return 'The server could not do this. Try again in a moment.'
   return 'The server refused this, without saying why.'
@@ -76,6 +80,22 @@ export class ApiError extends Error {
   }
 }
 
+/** A request that got no answer: civex is not running, or the connection
+ * dropped. Still a `TypeError`, as `fetch`'s own is, for whoever tells one from
+ * a refusal by that; the browser's words for it ("Failed to fetch", "Load
+ * failed") mean nothing to a person. */
+export class ConnectionError extends TypeError {
+  constructor() {
+    super(
+      'Couldn’t reach civex. Check that it is running and that you are connected, then try again.',
+    )
+    this.name = 'ConnectionError'
+  }
+}
+
+const noAnswer = (e: unknown) =>
+  e instanceof TypeError ? new ConnectionError() : e
+
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
 /** The answer, once it is one that says it worked (else an `ApiError`).
@@ -90,14 +110,19 @@ export async function respond(
 ): Promise<Response> {
   // A full address (a host's, `releaseWriteUrl`) as it is; a path is the API's.
   const url = /^https?:\/\//.test(path) ? path : `${base()}${path}`
-  const res = await hostFetch(url, {
-    ...init,
-    headers: init?.headers ?? JSON_HEADERS,
-  })
+  let res: Response
+  try {
+    res = await hostFetch(url, {
+      ...init,
+      headers: init?.headers ?? JSON_HEADERS,
+    })
+  } catch (e) {
+    throw noAnswer(e)
+  }
 
   if (!res.ok) {
     if (res.status === 401) signInAgain()
-    const body = await res.json().catch(() => ({}))
+    const body = (await res.json().catch(() => null)) ?? {}
     throw new ApiError(body.detail, res.status, body)
   }
   return res
@@ -111,7 +136,12 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // or a proxy's error page). Say that, rather than a JSON parse error.
   if ((res.headers.get('content-type') ?? '').includes('text/html'))
     throw new ApiError(NOT_THE_API, res.status)
-  return res.json()
+  try {
+    return await res.json()
+  } catch (e) {
+    if (e instanceof SyntaxError) throw new ApiError(UNREADABLE, res.status)
+    throw noAnswer(e) // cut off part way
+  }
 }
 
 /** The name a download is given, as the server says it. */
@@ -133,6 +163,8 @@ export function signInAgain(): void {
 export const NOT_THE_API =
   "The server didn't understand this request: it may be running an older " +
   'version of civex than this page. Restart civex, then reload the page.'
+
+const UNREADABLE = 'The server’s answer could not be read. Try again.'
 
 /** A path with what is put in it escaped (a list as folders: `a/b`). */
 export function url(

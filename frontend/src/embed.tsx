@@ -27,6 +27,7 @@ import styles from './index.css?inline'
 import App from './App'
 import { ThemeProvider } from './hooks/useTheme'
 import { ToastProvider } from './components/ui/ToastProvider'
+import { AppErrorBoundary } from './components/RouteErrorBoundary'
 import { createQueryClient } from './queryClient'
 import { announceNavigation } from './utils/navigation'
 import { scopeCss } from './utils/scopeCss'
@@ -96,7 +97,12 @@ function Bridge({
   }, [navigate, navigateRef])
   useEffect(() => {
     announceNavigation(path)
-    onNavigate?.(path)
+    // The host's own code: an error in it must not take the app down.
+    try {
+      onNavigate?.(path)
+    } catch (error) {
+      console.error('civex: the host’s onNavigate failed', error)
+    }
   }, [path, onNavigate])
   return null
 }
@@ -151,7 +157,9 @@ export function mount(el: HTMLElement, options: MountOptions): Unmount {
             basename={options.base.replace(/\/+$/, '') || undefined}
           >
             <Bridge onNavigate={options.onNavigate} navigateRef={navigateRef} />
-            <App />
+            <AppErrorBoundary>
+              <App />
+            </AppErrorBoundary>
           </BrowserRouter>
         </ToastProvider>
       </QueryClientProvider>

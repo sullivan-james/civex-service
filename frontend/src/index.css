@@ -262,6 +262,37 @@ body {
   box-sizing: border-box;
 }
 
+/* iOS zooms the whole page in on a text box whose text is under 16px, and
+   leaves it there. (Only iOS knows this property.) */
+@supports (-webkit-touch-callout: none) {
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
+}
+
+/* Someone who asked their system for less movement: nothing spins, pulses or
+   slides. Whatever moves also says in words what it is doing. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* In a high contrast mode the focus rings drawn as shadows (`focus:ring-*` on
+   text boxes) are left out: give everything focused an outline instead. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
 /* A table row's first cell lies over the row's link (`DataTable`): its text
    lets pointer events through, so right-click and middle-click on the name
    reach the link, while controls and tooltips inside it still take them. */

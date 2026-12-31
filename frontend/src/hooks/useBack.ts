@@ -9,9 +9,12 @@ export function useBack(fallback: string) {
   const navigate = useNavigate()
   // The first entry of a session has the key 'default'; any other entry was
   // reached by navigating inside the app, so there is somewhere to go back to.
-  const hasHistory = useLocation().key !== 'default'
+  const moved = useLocation().key !== 'default'
   return useCallback(() => {
-    if (hasHistory) void navigate(-1)
+    // Unless it only replaced the first one (a page that keeps its choices in
+    // the address): the browser's entry says how many the app has put there.
+    const at = (window.history.state as { idx?: unknown } | null)?.idx
+    if (typeof at === 'number' ? at > 0 : moved) void navigate(-1)
     else void navigate(fallback)
-  }, [navigate, hasHistory, fallback])
+  }, [navigate, moved, fallback])
 }
