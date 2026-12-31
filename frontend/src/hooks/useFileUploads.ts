@@ -9,6 +9,7 @@ import {
   type UploadInfo,
 } from '../api/files'
 import { DirectUnavailable, sendDirect, sendsDirect } from '../api/directUpload'
+import { createSpeed } from '../utils/speed'
 import { formatSize } from '../utils/storage'
 import { offeredNow } from './useFeatures'
 import { startUpload, type UploadTracker } from '../uploads/uploadStore'
@@ -199,7 +200,8 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
         origin.push(k)
       })
       const size = files.reduce((n, f) => n + f.size, 0)
-      const started = performance.now()
+      const speed = createSpeed()
+      speed(performance.now(), 0, size)
       let before = 0 // bytes of the batches already in
 
       function say(
@@ -209,8 +211,6 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
         saving: boolean,
       ) {
         const done = before + loaded
-        const seconds = (performance.now() - started) / 1000
-        const rate = seconds > 0.25 ? done / seconds : 0
         const i =
           first +
           fileAt(
@@ -228,8 +228,7 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
           name: files[i].name,
           size,
           loaded: done,
-          rate,
-          eta: rate > 0 ? (size - done) / rate : null,
+          ...speed(performance.now(), done, size),
           saving,
         })
       }

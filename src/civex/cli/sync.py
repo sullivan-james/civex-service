@@ -23,7 +23,7 @@ from civex.cli.library import app as library_app
 from civex.cli.utils import cli_load_config, get_ctx as _ctx
 from civex.console import console
 from civex.domain.exceptions import CivexError
-from civex.domain.rates import eta_seconds
+from civex.domain.rates import Meter, eta_seconds
 from civex.services import link_state
 from civex.services.sync_lock import SyncBusy
 from civex.services.sync_service import HoldChange
@@ -577,23 +577,18 @@ def fetch(
             transient=True,
         ) as bar:
             task = bar.add_task("Downloading files", total=total)
-            arrived = [0]
+            meter = Meter()
 
             def count(done: int) -> None:
+                rate = f", {_size(int(r))}/s" if (r := meter.rate) else ""
                 bar.update(
                     task,
                     completed=done,
-                    description=f"Downloading files  ({_size(arrived[0])})",
-                )
-
-            def bytes_in(n: int) -> None:
-                arrived[0] += n
-                bar.update(
-                    task, description=f"Downloading files  ({_size(arrived[0])})"
+                    description=f"Downloading files  ({_size(meter.done)}{rate})",
                 )
 
             try:
-                report = c.sync_svc.fetch_files(progress=count, on_bytes=bytes_in)
+                report = c.sync_svc.fetch_files(progress=count, meter=meter)
             except KeyboardInterrupt:
                 console.print("Stopped; what arrived is kept.")
                 return

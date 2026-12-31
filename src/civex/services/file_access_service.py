@@ -40,6 +40,7 @@ from civex.domain import tables as table_rules
 from civex.domain import templating
 from civex.domain.naming import display_label
 from civex.domain.query import RecordQuery, RecordSet
+from civex.domain.rates import Meter
 from civex.domain.placement import STEP_COPY, STEP_MOVE, STEP_THERE
 from civex.domain.transfers import KIND_FILES, TransferSpec
 from civex.services.transfer_engine import Step, plan_steps
@@ -148,7 +149,7 @@ class FileAccessService:
                     list[str],
                     Callable[[int], None] | None,
                     str | None,
-                    Callable[[int], None] | None,
+                    Meter | None,
                 ],
                 Any,
             ]
@@ -461,7 +462,7 @@ class FileAccessService:
             shas,
             progress.advance if progress else None,
             volume,
-            progress.add_bytes if progress else None,
+            progress.meter if progress else None,
         )
 
     def _plan(

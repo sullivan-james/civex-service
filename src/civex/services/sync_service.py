@@ -50,7 +50,7 @@ from civex.domain.audit_diff import (
     apply_delta,
     entry_snapshots,
 )
-from civex.domain.rates import RateWindow
+from civex.domain.rates import Meter
 from civex.domain.file_types import FileTypeRule, normalise_rule
 from civex.domain.exceptions import (
     NotFoundError,
@@ -1700,11 +1700,8 @@ class SyncService:
     # ------------------------------------------------------------------
 
     _sync_progress: ProgressFn | None = None
-    # The phase last said, and the speed in it (bytes over the wire).
-    _said_phase = ""
-    _said_rate = RateWindow()
-    # What the transport had sent when the push in hand began.
-    _sent_base = 0
+    # What the push in hand has put on the wire.
+    _push_meter = Meter()
     # Where a background run hears of a first upload being finished.
     on_progress: ProgressFn | None = None
 
@@ -1924,29 +1921,25 @@ class SyncService:
     # -- pull -------------------------------------------------------------
 
     def _say(
-        self, phase: str, done: int, total: int | None, bytes_done: int = 0
+        self, phase: str, done: int, total: int | None, meter: Meter | None = None
     ) -> None:
         """Tell whoever listens (the app's status, the command line) what the
-        sync is on, when it is going to take a while. `bytes_done`: what has
-        arrived over the wire, when the pull is."""
+        sync is on, when it is going to take a while. `meter`: what has
+        crossed the wire for it."""
         if self._sync_progress is not None:
-            if phase != self._said_phase:
-                self._said_phase, self._said_rate = phase, RateWindow()
-            rate = (
-                self._said_rate.add(time.monotonic(), bytes_done) if bytes_done else 0.0
-            )
+            meter = meter or Meter()
             self._sync_progress(
-                SyncProgress(phase, done, total, bytes_done=bytes_done, rate=rate)
+                SyncProgress(phase, done, total, bytes_done=meter.done, rate=meter.rate)
             )
 
     def _pull(self, transport: SyncTransport, report: SyncReport | None = None) -> int:
         report = report or SyncReport()
         long: list[int] = []  # the size of a pull that said how far it was
-        began = _received(transport)
-        applied = self._pull_pages(transport, report, long, began)
+        meter = Meter(lambda: _received(transport))
+        applied = self._pull_pages(transport, report, long, meter)
         if long:
             # (however the pull ended)
-            self._say(PULLING, long[0], long[0], _received(transport) - began)
+            self._say(PULLING, long[0], long[0], meter)
         return applied
 
     def _pull_pages(
@@ -1954,7 +1947,7 @@ class SyncService:
         transport: SyncTransport,
         report: SyncReport,
         long: list[int],
-        began: int = 0,
+        meter: Meter,
     ) -> int:
         self._at_head = False
         dirty = self._catch_up()
@@ -1995,7 +1988,7 @@ class SyncService:
                     PULLING,
                     min(max(0, cursor - start), size),
                     size,
-                    _received(transport) - began,
+                    meter,
                 )
             # The trailing run of one action, when the page may end inside it.
             tail = len(entries)
@@ -2696,13 +2689,12 @@ class SyncService:
         return left
 
     def _push(self, transport: SyncTransport, report: SyncReport) -> int:
-        self._sent_base = _sent(transport)
+        self._push_meter = Meter(lambda: _sent(transport))
         owed = [0]  # how many were waiting when a long push began (0: not long)
         total = self._push_batches(transport, report, owed)
         if owed[0]:
-            self._say(  # (however the push ended)
-                PUSHING, total, total, _sent(transport) - self._sent_base
-            )
+            # (however the push ended)
+            self._say(PUSHING, total, total, self._push_meter)
         return total
 
     def _push_batches(
@@ -2754,7 +2746,7 @@ class SyncService:
                     PUSHING,
                     total,
                     max(owed[0], total),
-                    _sent(transport) - self._sent_base,
+                    self._push_meter,
                 )
             if held:
                 report.waiting += held + (len(pending) - len(result.results))
@@ -2850,6 +2842,7 @@ class SyncService:
         progress: ProgressFn | None = None,
         after: str = "",
         should_stop: Callable[[], bool] | None = None,
+        meter: Meter | None = None,
     ) -> FileSendReport:
         """Make the authority hold every file a live record here cites and this
         computer can read. Apart from syncing: the records citing them went
@@ -2866,7 +2859,8 @@ class SyncService:
         when the authority can't be reached. Takes no sync lock: uploading
         changes no record, and the same file sent twice is stored once. A
         connect to another server meanwhile stops it (`report.stopped`), and
-        nothing the old server answered is kept: the new one is asked afresh."""
+        nothing the old server answered is kept: the new one is asked afresh.
+        `meter` carries the speed from one pass to the next."""
         report = FileSendReport()
         if not self.fetches_files:
             return report
@@ -2886,6 +2880,7 @@ class SyncService:
                 after,
                 everything,
                 should_stop,
+                meter or Meter(),
             )
         except _ServerChanged:
             log.info("sending files stopped: this project now follows another server")
@@ -2929,11 +2924,12 @@ class SyncService:
         transport: SyncTransport,
         page: list[str],
         report: FileSendReport,
-        progress: ProgressFn | None = None,
-        seconds: float | None = None,
-        after: str = "",
-        everything: bool = False,
-        should_stop: Callable[[], bool] | None = None,
+        progress: ProgressFn | None,
+        seconds: float | None,
+        after: str,
+        everything: bool,
+        should_stop: Callable[[], bool] | None,
+        meter: Meter,
     ) -> None:
         """The one way files go to the authority: starting from `page` (the
         first slice of hashes after `after`), the authority is asked which of
@@ -2968,7 +2964,6 @@ class SyncService:
                 self._repo.rollback()
                 raise _ServerChanged
 
-        rate = RateWindow()
         # Of what is still unconfirmed after `after`: the files, and their bytes
         # where this computer holds a copy (the size the bar goes by).
         total_files, total_bytes = (
@@ -2976,7 +2971,8 @@ class SyncService:
             if progress
             else (0, 0)
         )
-        done = settled_bytes = inflight = sent_bytes = tried = unread = 0
+        done = tried = unread = 0
+        meter.restart()
         spent = 0.0  # time uploading: the clock `seconds` is measured on
         said = 0.0
 
@@ -3022,35 +3018,18 @@ class SyncService:
                 # Grows only when a file is cited after the total was counted
                 # (a record edited mid-run): it is then really more to send.
                 total_files = max(total_files, done + unread)
-                total_bytes = max(total_bytes, settled_bytes + inflight)
+                total_bytes = max(total_bytes, meter.done)
                 progress(
                     SyncProgress(
                         SENDING,
                         done,
                         total_files,
                         owed=unread,
-                        bytes_done=settled_bytes + inflight,
+                        bytes_done=meter.done,
                         bytes_total=total_bytes,
-                        rate=rate.add(now, sent_bytes),
+                        rate=meter.rate,
                     )
                 )
-
-        bytes_lock = threading.Lock()
-
-        def went(n: int) -> None:
-            nonlocal sent_bytes, inflight
-            with bytes_lock:
-                sent_bytes += n
-                inflight += n
-            say()
-
-        def went_in_pool(n: int) -> None:
-            # From an upload thread: counted only. The progress line is said
-            # by the sending thread (`drain` while it waits).
-            nonlocal sent_bytes, inflight
-            with bytes_lock:
-                sent_bytes += n
-                inflight += n
 
         def trim() -> None:
             """Move the low-water mark over the files settled from the front."""
@@ -3061,13 +3040,11 @@ class SyncService:
 
         def settle(sha: str, why: str | None) -> None:
             """A file is settled: sent (`why` None) or not (`why` says why)."""
-            nonlocal done, settled_bytes, unread, inflight, total_bytes
+            nonlocal done, unread, total_bytes
             size = sizes.pop(sha, None)
             if why is None:
                 done += 1
-                settled_bytes += size if size is not None else inflight
-                with bytes_lock:
-                    inflight = max(0, inflight - size) if size is not None else 0
+                meter.settle(size)
             else:
                 if sha not in report.owed:
                     report.owed.append(sha)
@@ -3075,9 +3052,8 @@ class SyncService:
                 unread += 1  # not sent: counted apart, no bytes claimed
                 # Its bytes can never be sent from here: the byte total is
                 # of what can be read (known once it was tried).
-                total_bytes = max(settled_bytes, total_bytes - (size or 0))
-                with bytes_lock:
-                    inflight = max(0, inflight - (size or 0))
+                total_bytes = max(meter.settled, total_bytes - (size or 0))
+                meter.drop(size or 0)
             entry = tracked.get(sha)
             if entry is not None:
                 entry[1] = True
@@ -3087,13 +3063,12 @@ class SyncService:
         def stays(sha: str, why: str) -> None:
             """The authority doesn't store files of this kind: the file stays
             here, neither sent nor owed, and leaves the totals."""
-            nonlocal total_files, total_bytes, inflight
+            nonlocal total_files, total_bytes
             size = sizes.pop(sha, None)
             log.debug("file %s stays here: %s", sha[:12], why)
             total_files = max(done + unread, total_files - 1)
-            total_bytes = max(settled_bytes, total_bytes - (size or 0))
-            with bytes_lock:
-                inflight = max(0, inflight - (size or 0))
+            total_bytes = max(meter.settled, total_bytes - (size or 0))
+            meter.drop(size or 0)
             entry = tracked.get(sha)
             if entry is not None:
                 entry[1] = True
@@ -3144,7 +3119,7 @@ class SyncService:
             try:
                 if failed.is_set() or switched.is_set():
                     return {}  # a file before it failed: nothing more goes
-                transport.upload_file(sha, _Counting(f, went_in_pool), size)  # type: ignore[arg-type]
+                transport.upload_file(sha, _Counting(f, meter), size)  # type: ignore[arg-type]
                 return {sha: None}
             except UploadStopped:
                 return {}  # left for the next pass; the parts sent are kept
@@ -3167,9 +3142,7 @@ class SyncService:
             try:
                 if failed.is_set() or switched.is_set():
                     return {}
-                counted = [
-                    (sha, _Counting(f, went_in_pool), size) for sha, f, size in items
-                ]
+                counted = [(sha, _Counting(f, meter), size) for sha, f, size in items]
                 with budget.hold(transfer_budget.PACK_HELD_BYTES):
                     return transport.upload_pack(counted)  # type: ignore[attr-defined,arg-type]
             except FileNotFoundError:
@@ -3189,9 +3162,7 @@ class SyncService:
             try:
                 if failed.is_set() or switched.is_set():
                     return {}
-                counted = [
-                    (sha, _Counting(f, went_in_pool), size) for sha, f, size in items
-                ]
+                counted = [(sha, _Counting(f, meter), size) for sha, f, size in items]
                 return transport.upload_direct_batch(counted)  # type: ignore[attr-defined,arg-type]
             except (UploadStopped, FileNotFoundError):
                 return {}  # left for the next pass (FileNotFoundError: see run_pack)
@@ -3324,7 +3295,7 @@ class SyncService:
             """Wait for the files in flight, then keep every one that arrived
             (confirmed and committed together), whatever happened to the
             others. The first failure is raised once that is done."""
-            nonlocal spent, pack_bytes, inflight, direct_bytes
+            nonlocal spent, pack_bytes, direct_bytes
             error: BaseException | None = None
             if pack:
                 if quiet:
@@ -3363,7 +3334,7 @@ class SyncService:
                     gate.refresh()
                     say()  # bytes move while the small files go
             failed.clear()
-            inflight = 0  # the group is settled (or failed): nothing in flight
+            meter.drop()  # the group is settled (or failed): nothing in flight
             record()
             if group_began:
                 spent += time.monotonic() - group_began.pop()
@@ -3414,7 +3385,7 @@ class SyncService:
                 send_direct()
 
         def add(sha: str, size: int) -> None:
-            nonlocal tried, inflight, pack_bytes
+            nonlocal tried, pack_bytes
             tried += 1
             if not group_began:
                 group_began.append(time.monotonic())
@@ -3443,7 +3414,7 @@ class SyncService:
                 flying.append(([sha], pool.submit(run, f, sha, size), False))
             else:
                 try:
-                    transport.upload_file(sha, _Counting(f, went), size)
+                    transport.upload_file(sha, _Counting(f, meter, say), size)
                 except UploadStopped:
                     why = gate.unwanted(sha)
                     gate.done(sha)
@@ -3460,7 +3431,7 @@ class SyncService:
                     return
                 finally:
                     f.close()
-                    inflight = 0  # counted as settled when it is confirmed
+                    meter.drop()  # counted as settled when it is confirmed
                 arrived.append(sha)
             if (
                 len(arrived) + len(flying) >= SMALL_FILE_GROUP
@@ -3534,9 +3505,9 @@ class SyncService:
                 )
                 if progress:
                     done += len(skipped)
-                    settled_bytes += sum(sizes.get(sha, 0) for sha in skipped)
                     for sha in skipped:
-                        sizes.pop(sha, None)
+                        meter.skipped(sizes.get(sha, 0))
+                        meter.settle(sizes.pop(sha, 0))
                     lost = [sha for sha in lacking if sha not in pending]
                     total_files += len(lost)
                     total_bytes += sum(sizes.get(sha, 0) for sha in lost)
@@ -3567,9 +3538,9 @@ class SyncService:
                     # arrives.
                     drain()
                     tried += 1
-                    inflight = 0
+                    meter.drop()
                     began = time.monotonic()
-                    why = self._upload(transport, sha, went, size)
+                    why = self._upload(transport, sha, meter, size, say)
                     spent += time.monotonic() - began
                     unwanted = gate.unwanted(sha) if why is _STOPPED else None
                     gate.done(sha)
@@ -3630,8 +3601,9 @@ class SyncService:
         self,
         transport: SyncTransport,
         sha: str,
-        on_bytes: Callable[[int], None] | None = None,
+        meter: Meter | None = None,
         size: int | None = None,
+        said: Callable[[], None] | None = None,
     ) -> str | None:
         """Upload one file: None once it is sent, else why no copy here could
         be read, or `NotStored` when the authority doesn't store its kind (any
@@ -3643,7 +3615,7 @@ class SyncService:
             if size is None:
                 return "it isn't on this computer"
             with self._files.open(sha) as f:
-                transport.upload_file(sha, _Counting(f, on_bytes), size)
+                transport.upload_file(sha, _Counting(f, meter or Meter(), said), size)
         except UploadStopped:
             return _STOPPED  # no longer wanted: the parts sent are kept
         except VolumeUnavailableError as e:
@@ -3970,7 +3942,7 @@ class SyncService:
         them like any change of the authority's, and so does what can't go in
         yet (it sits under something on a later page): `_replay_held`."""
         self._flags_stale = True  # (records come in as the authority has them)
-        done, began, rate = 0, _received(transport), RateWindow()
+        done, meter = 0, Meter(lambda: _received(transport))
         read = _Read()
         with contextlib.closing(_pages(transport, after, collection)) as pages:
             for page in pages:
@@ -3996,15 +3968,14 @@ class SyncService:
                     done += len(things)
                     if progress:
                         # Things made while copying can take it past the count.
-                        now = _received(transport) - began
                         progress(
                             SyncProgress(
                                 COPYING,
                                 done,
                                 total and max(total, done),
                                 kind,
-                                bytes_done=now,
-                                rate=rate.add(time.monotonic(), now),
+                                bytes_done=meter.done,
+                                rate=meter.rate,
                             )
                         )
                 self._commit()
@@ -4584,7 +4555,7 @@ class SyncService:
         seconds: float | None = None,
         progress: Callable[[int], None] | None = None,
         volume: str | None = None,
-        on_bytes: Callable[[int], None] | None = None,
+        meter: Meter | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> FileFetchReport:
         """Download files the records here cite that no drive here holds (all
@@ -4592,7 +4563,8 @@ class SyncService:
         as it arrives. `limit` files or `seconds` at most (a background pass
         stops between files once either is spent); `skip` names files not to
         ask for again (the authority hadn't got them a moment ago). `progress`
-        is told each file done. What the authority hasn't got is in `absent`.
+        is told how many are done, at each file and while bytes arrive, which
+        `meter` counts off the line. What the authority hasn't got is in `absent`.
         `should_stop` (a shutdown, a pause) is asked between files and often
         while files are on their way: it ends the pass, and what had arrived
         of a big file is kept for the next one."""
@@ -4619,6 +4591,8 @@ class SyncService:
             judge=self._not_to_fetch if shas is None else None,
             cancelled=lambda: self._holds.held(DOWN),
         )
+        meter = meter or Meter()
+        meter.follow(lambda: _received(transport))
         started = time.monotonic()
         # Several files come at once where the transport allows it: each is
         # read off the line by a pool thread into a spool (memory, spilling to
@@ -4765,7 +4739,7 @@ class SyncService:
                 raise DamagedFile("The server sent the wrong content for a file")
             read = fresh()
             stored = self._files.put_chunks(
-                _counted(iter(lambda: read(FILE_READ_BYTES), b""), on_bytes),
+                iter(lambda: read(FILE_READ_BYTES), b""),
                 sha,
                 collection_id=collection,
                 volume=volume,
@@ -4776,6 +4750,7 @@ class SyncService:
                 group_began.append(time.monotonic())
             arrived.append(sha)
             report.fetched += 1
+            meter.settle(stored.size)
             if progress:
                 progress(report.fetched)
             if len(arrived) >= SMALL_FILE_GROUP or (
@@ -4811,10 +4786,17 @@ class SyncService:
             while not future.done():
                 wait([future], timeout=0.25)
                 gate.refresh()  # is what is on its way still to come?
+                if progress:
+                    progress(report.fetched)
             try:
                 settle(items, future, packed)
             finally:
                 fill()
+            if not flying:
+                over = meter.done > meter.settled
+                meter.drop()  # what is left over was not files' bytes
+                if over and progress:
+                    progress(report.fetched)
 
         def settle(items, future, packed) -> None:
             if not packed:
@@ -4962,6 +4944,8 @@ class SyncService:
                     if got is not None and got is not _UNWANTED:
                         got.close()
             flying.clear()
+            meter.follow(None)
+            meter.drop()
             if hasattr(transport, "gate"):
                 transport.gate = open_gate()
             record()
@@ -5085,8 +5069,7 @@ class SyncService:
         that first sending, not from the thing as it is now."""
         self._repo.begin_seed()
         self._commit()
-        filled_from = _sent(transport)
-        fill_rate = RateWindow()
+        meter = Meter(lambda: _sent(transport))
         meta = self._repo.meta()
         device_id = str(user_state.device_id_for(meta.project_id))
         actor = local_actor(self._config.identity.name)
@@ -5154,15 +5137,14 @@ class SyncService:
             self._commit()
             if progress:
                 kind = batch[-1].entity_type
-                out = _sent(transport) - filled_from
                 progress(
                     SyncProgress(
                         FILLING,
                         sent,
                         total and max(total, sent),
                         kind,
-                        bytes_done=out,
-                        rate=fill_rate.add(time.monotonic(), out),
+                        bytes_done=meter.done,
+                        rate=meter.rate,
                     )
                 )
             batch = []
@@ -5726,21 +5708,27 @@ def _received(transport: object) -> int:
 
 
 class _Counting:
-    """A file being uploaded, telling `on_bytes` how many bytes each read took
-    (and taking them back when it is read again from the start)."""
+    """A file being uploaded, counted as it is read (what is passed over went
+    on an earlier try; what is read again goes again). `said` is called after,
+    when the reader is the thread that may tell of it."""
 
-    def __init__(self, f: BinaryIO, on_bytes: Callable[[int], None] | None) -> None:
+    def __init__(
+        self, f: BinaryIO, meter: Meter, said: Callable[[], None] | None = None
+    ) -> None:
         self._f = f
-        self._on_bytes = on_bytes or (lambda _: None)
+        self._meter = meter
+        self._said = said or (lambda: None)
 
     def read(self, size: int = -1) -> bytes:
         data = self._f.read(size)
-        self._on_bytes(len(data))
+        self._meter.moved(len(data))
+        self._said()
         return data
 
     def readinto(self, buffer: Any) -> int:
         n = self._f.readinto(buffer)  # type: ignore[attr-defined]
-        self._on_bytes(n)
+        self._meter.moved(n)
+        self._said()
         return int(n)
 
     def tell(self) -> int:
@@ -5749,18 +5737,8 @@ class _Counting:
     def seek(self, offset: int, whence: int = 0) -> int:
         before = self._f.tell()
         after = self._f.seek(offset, whence)
-        self._on_bytes(after - before)
+        self._meter.skipped(after - before)
         return after
-
-
-def _counted(
-    chunks: Iterator[bytes], on_bytes: Callable[[int], None] | None
-) -> Iterator[bytes]:
-    """The chunks, telling `on_bytes` how many bytes each brought."""
-    for chunk in chunks:
-        if on_bytes:
-            on_bytes(len(chunk))
-        yield chunk
 
 
 def _check_address(url: str) -> None:

@@ -171,7 +171,7 @@ def test_the_run_carries_files_owed_and_bytes_from_pass_to_pass():
     run.close_pass()
     # The next pass counts what is left after the cursor: 5 files, 1 unreadable.
     got = run.carried(
-        SyncProgress(SENDING, 2, 5, bytes_done=20, bytes_total=50, owed=1), 1.0
+        SyncProgress(SENDING, 2, 5, bytes_done=20, bytes_total=50, owed=1)
     )
     assert (got.done, got.owed, got.total) == (6, 2, 10)
     assert (got.bytes_done, got.bytes_total) == (60, 90)
