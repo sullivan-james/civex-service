@@ -461,9 +461,11 @@ class Permissions(BaseModel):
     it runs (what they may change is what their Save steps name). `review`: hold what a run would save until someone approves it.
     `network`: what its setup and steps may reach (`Network`); a host always
     lets setup reach its package sites. `secrets`: names of
-    values a hub gives its steps (a computer has none). `computer`: on a
-    computer, the steps see only the workflow's own folder (`own_folder`) or
-    `everything` (always so on Windows)."""
+    values a hub gives its steps (a computer has none). `computer`: what the
+    author says the steps need on a computer, only the workflow's own folder
+    (`own_folder`) or `everything`. It is not enforced: on a computer, steps in
+    an image see only their work folder and get no internet unless `network` is
+    any site, and steps without one run as the person, held to nothing."""
 
     model_config = ConfigDict(extra="forbid")
 

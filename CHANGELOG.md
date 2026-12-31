@@ -351,6 +351,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **What a workflow's permissions hold on your own computer is said as it is.**
+  In an image with Docker its programs see only their work folder and have no
+  internet unless allowed any site. Without Docker, or with no image, they run
+  as you and nothing limits them; the guide says so, and so does the run when a
+  workflow's image wasn't used.
 - **A Python that civex starts imports installed packages only**, never a file
   of the same name in the current folder (`processes.python_command`, `-P`):
   the terminal, a window of its own, an update, a restart, the upkeep of

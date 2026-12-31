@@ -117,11 +117,14 @@ def image_facts(docker: str, image: str) -> dict[str, Any]:
 
 
 def missing_image_warning(image: str | None, env: dict[str, Any] | None) -> dict | None:
-    """The run warning for a step that names an `image` but ran on this machine."""
+    """The run warning for a step that names an `image` but ran on this machine,
+    where nothing holds it to the workflow's permissions."""
     if image and env and env.get("where") == MACHINE:
         return {
             "level": "warn",
-            "message": "Ran without its image: Docker isn't installed here.",
+            "message": "Ran with this computer's own tools, not in its image: "
+            "Docker isn't installed here. Its programs could reach your files and "
+            "the internet, whatever the workflow's permissions say.",
         }
     return None
 

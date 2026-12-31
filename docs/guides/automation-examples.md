@@ -10,7 +10,7 @@ file in the project's `_civex/workflows/` folder.
 
 Each reads its records with a **Records** step, works on them in a short script, and
 saves with a **Save** step. The scripts are files of the workflow. A host builds the
-`environment`. A computer uses it when Docker is running, else its own tools, so
+`environment`. A computer uses it when Docker is installed, else its own tools, so
 `python3` has to be installed there. See [Steps](steps.md).
 
 ## Check a loan when it is saved
@@ -71,9 +71,10 @@ two things back, and Save puts each picture in its book's `thumbnail` field. The
 ## Fill in a book from its ISBN, and retry the ones that failed
 
 When a book's ISBN changes, a step looks it up on Open Library and fills in the
-publisher and year. A step has no internet unless `permissions: network:` says so. On a
-host, name the one site it needs, `steps: [openlibrary.org]`. A computer can't limit a
-step to one site, so there it is `any` or nothing.
+publisher and year. A step in an image has no internet unless `permissions: network:` says
+so. On a host, name the one site it needs, `steps: [openlibrary.org]`. A computer can't
+limit a step to one site, so there it is `any` or nothing, and
+[without Docker](workflows.md#on-your-own-computer) nothing limits it.
 
 ```yaml
 --8<-- "_screenshots/loans/fill-from-isbn.yaml"

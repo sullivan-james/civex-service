@@ -63,7 +63,8 @@ def sandboxed_env() -> dict[str, str]:
     """The environment a step starts with on this machine: PATH/HOME and the few
     variables a tool needs to reach a package index, deliberately leaving out
     the rest of civex's own environment (database URL, AI API keys, ...) so a
-    step can't read ambient secrets."""
+    step isn't handed ambient secrets. Not a sandbox: the step runs as the
+    person, and can read any file they can."""
     allowed = (
         "PATH",
         "HOME",
@@ -320,9 +321,10 @@ class LocalStepRunner:
         lookups: bool,
         tty: bool = False,
     ) -> _Start:
-        """The one place a step's sandbox is built, whether it runs or a person
+        """The one place where a step runs is decided, whether it runs or a person
         opens a terminal in it (`tty`): in its image under docker when docker is
-        here, else on this machine, by `bash -e` in the work folder."""
+        here, else on this machine, by `bash -e` in the work folder, where only the
+        image holds it to the workflow's permissions."""
         words = ["bash", "-ec", doc["command"]]
         env = dict(doc["env"])
         socket = None

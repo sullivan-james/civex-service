@@ -107,6 +107,13 @@ def test_records_then_python_then_save(lab) -> None:
     assert _grades(lab.ctx) == {"P3": "low", "P7": "high", "P9": "high"}
     read, work, keep = job.step_executions
     assert read["outputs"]["ports"]["plates"]["count"] == 3
+    # Not in the image it names, and the run says what that means.
+    said = [w["message"] for w in work["outputs"]["warnings"]]
+    assert any(
+        "Docker isn't installed here" in m
+        and "could reach your files and the internet" in m
+        for m in said
+    )
     assert (keep["outputs"]["updated"], keep["outputs"]["created"]) == (3, 0)
     assert {a["action"] for a in job.affected_records} == {"updated"}
     assert job.saving["save"]["saved"] == 3
