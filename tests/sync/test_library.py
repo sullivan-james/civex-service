@@ -105,7 +105,10 @@ def test_a_published_workflow_is_installed_by_a_person_on_another_device(
 
     plan = phone.library_svc.plan_install(WORKFLOW, "tidy-sites")
     assert not plan.blocked
-    assert plan.warnings == ["tidy-sites runs by itself: record_created on encounter."]
+    assert plan.warnings[0] == (
+        "tidy-sites runs by itself: record_created on encounter."
+    )
+    assert "only if you trust" in plan.warnings[1] and len(plan.warnings) == 2
 
     phone.library_svc.install(WORKFLOW, "tidy-sites")
     assert _project_files(phone, "workflows") == ["tidy-sites.yaml"]

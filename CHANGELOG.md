@@ -10,6 +10,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Installing a shared workflow shows its code first.** The plan lists every
+  file of the workflow's folder (version, hash, whether yours stays) and every
+  command it runs, and `civex sync library install` asks whether you trust it.
+  Only the files the workflow was published with are written, at those versions,
+  with their hashes checked. `InstallPlan` has `files` and `commands`.
 - **Bring in files takes folders whose levels are records inside records, and
   several sorts of file at once.** A rule's field may be `recording.start`: the
   record above is found by the values read for it, inside the one above it, or

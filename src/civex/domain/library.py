@@ -371,11 +371,41 @@ class InstallStep:
 
 
 @dataclass
+class InstallFile:
+    """One file of a workflow's own folder, at the version the workflow was published
+    with. `keep`: a different one is here and stays (unless replacing)."""
+
+    name: str  # `steps/<workflow>/...`
+    version: int
+    sha256: str
+    published_by: str | None = None
+    here: str = ABSENT
+    keep: bool = False
+
+    @property
+    def path(self) -> str:
+        return f"_civex/{self.name}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "version": self.version,
+            "sha256": self.sha256,
+            "published_by": self.published_by,
+            "here": self.here,
+            "keep": self.keep,
+        }
+
+
+@dataclass
 class InstallPlan:
     """What installing would do. `blocked` says why it can't (a file edited here,
-    unless replacing)."""
+    unless replacing). `files` are the workflow's own, `commands` the shell commands
+    its steps and environment run: the person decides whether they trust them."""
 
     steps: list[InstallStep]
+    files: list[InstallFile] = field(default_factory=list)
+    commands: list[str] = field(default_factory=list)
     blocked: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -386,6 +416,8 @@ class InstallPlan:
     def to_dict(self) -> dict[str, Any]:
         return {
             "steps": [s.to_dict() for s in self.steps],
+            "files": [f.to_dict() for f in self.files],
+            "commands": list(self.commands),
             "blocked": list(self.blocked),
             "warnings": list(self.warnings),
         }
