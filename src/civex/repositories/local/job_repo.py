@@ -380,6 +380,31 @@ class LocalWorkflowJobRepository:
             out.extend((r[0], r[1]) for r in rows if r[1])
         return out
 
+    def set_kept(self, job_id: uuid.UUID, kept: list[dict]) -> None:
+        row = self._s.get(WorkflowJob, job_id)
+        if row is not None:
+            row.kept = kept
+            self._s.flush()
+
+    def kept_of(
+        self, job_ids: list[uuid.UUID]
+    ) -> list[tuple[uuid.UUID | None, list[dict]]]:
+        """(the record it was about, what it keeps) of those runs that keep
+        something, in chunks."""
+        out: list[tuple[uuid.UUID | None, list[dict]]] = []
+        for i in range(0, len(job_ids), 1000):
+            rows = (
+                self._s.query(WorkflowJob.record_id, WorkflowJob.kept)
+                .filter(
+                    WorkflowJob.id.in_(job_ids[i : i + 1000]),
+                    WorkflowJob.kept.isnot(None),
+                )
+                .order_by(WorkflowJob.created_at, WorkflowJob.id)
+                .all()
+            )
+            out.extend((r[0], r[1]) for r in rows if r[1])
+        return out
+
     def held_before(self, when: datetime) -> list[uuid.UUID]:
         """Runs waiting for review that were held before `when`."""
         rows = (
@@ -1074,6 +1099,7 @@ def _to_dto(row: WorkflowJob) -> WorkflowJobDTO:
         affected_records=row.affected_records,
         warning_count=row.warning_count or 0,
         saving=row.saving,
+        kept=row.kept or [],
         warnings=[
             {
                 "level": w.level,

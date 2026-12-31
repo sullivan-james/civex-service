@@ -3,34 +3,51 @@ import { parse } from 'yaml'
 import {
   cleanSite,
   newStepId,
+  placesOf,
   readDraft,
-  renameRef,
+  renamePort,
   stemFor,
   writeDraft,
 } from './workflowModel'
 
 const HAND_WRITTEN = `# Made by hand
+format: 2
 name: Calculate stats
 description: >
   When a contour file is uploaded.
-record_schema: Selection
+environment:
+  image: python:3.12-slim
+  layers:
+    - pip install numpy
 triggers:
   record_updated:
     schema: Selection
     fields: [contour_file]
+needs:
+  resources: {cpu: 2, timeout: 120}
+permissions:
+  network: {steps: [api.example.com]}
+  secrets: [API_KEY]
+future_key: keep me
 steps:
-  - id: load
-    plugin: civex.load_file
-    timeout: 30 # seconds
+  - id: read
+    uses: civex/records
     config:
-      field: contour_file
+      fields: [contour_file]
+    gives:
+      rows: {slot: records}
+      contours: {slot: files}
 
-  - id: parse
-    plugin: civex.parse_table
-    config:
-      delimiter: ","
-    inputs:
-      bytes: load.bytes
+  - id: stats # the script
+    run: python stats.py
+    timeout: 30 # seconds
+    gets: [rows, contours]
+    gives: {means: table, count: {kind: value, keep: true}}
+  - id: keep
+    uses: civex/save
+    if: count > 0
+    gets: {rows: means}
+    config: {schema: Selection}
 `
 
 function draftOf(content: string) {
@@ -48,21 +65,39 @@ describe('readDraft', () => {
     expect(d.onUpdated).toBe(true)
     expect(d.onCreated).toBe(false)
     expect(d.watchFields).toEqual(['contour_file'])
-    expect(d.steps.map((s) => s.id)).toEqual(['load', 'parse'])
-    expect(d.steps[1].inputs).toEqual({ bytes: 'load.bytes' })
+    expect(d.environment).toEqual({
+      image: 'python:3.12-slim',
+      layers: ['pip install numpy'],
+    })
+    expect(d.resources).toEqual({ cpu: 2, timeout: 120 })
+    expect(d.permissions).toEqual({
+      review: false,
+      network: { setup: [], steps: ['api.example.com'] },
+      secrets: ['API_KEY'],
+      computer: 'own_folder',
+    })
   })
 
-  it('takes the schema from the trigger when record_schema is missing', () => {
-    const d = draftOf(
-      'name: x\ntriggers:\n  record_created:\n    schema: doc\nsteps: []\n',
-    )
-    expect(d.schema).toBe('doc')
-    expect(d.onCreated).toBe(true)
+  it('reads ports in their short and long forms', () => {
+    const [read, stats, keep] = draftOf(HAND_WRITTEN).steps
+    expect(read.gives).toEqual({
+      rows: { slot: 'records' },
+      contours: { slot: 'files' },
+    })
+    expect(stats.run).toBe('python stats.py')
+    expect(stats.gets).toEqual({ rows: 'rows', contours: 'contours' })
+    expect(stats.gives).toEqual({
+      means: { kind: 'table' },
+      count: { kind: 'value', keep: true },
+    })
+    expect(keep.gets).toEqual({ rows: 'means' })
+    expect(keep.condition).toBe('count > 0')
   })
 
-  it('says why it cannot show broken YAML', () => {
-    const r = readDraft('name: [unclosed')
-    expect(r.ok).toBe(false)
+  it('says why it cannot show broken YAML or the old format', () => {
+    expect(readDraft('name: [unclosed').ok).toBe(false)
+    const old = readDraft('name: x\nsteps: []\n')
+    expect(!old.ok && old.problem).toContain('format 2')
   })
 })
 
@@ -71,39 +106,49 @@ describe('writeDraft', () => {
     expect(writeDraft(HAND_WRITTEN, draftOf(HAND_WRITTEN))).toBe(HAND_WRITTEN)
   })
 
+  it('starts a new workflow in format 2', () => {
+    const out = writeDraft('', { ...draftOf(''), name: 'New' })
+    expect(out.startsWith('format: 2\nname: New\n')).toBe(true)
+  })
+
   it('keeps comments and keys the form does not own', () => {
     const d = draftOf(HAND_WRITTEN)
-    d.steps[1].config = { delimiter: 'tab' }
+    d.steps[0].config = { fields: ['label'], where: '' }
     d.enabled = false
     const out = writeDraft(HAND_WRITTEN, d)
     expect(out).toContain('# Made by hand')
     expect(out).toContain('timeout: 30 # seconds')
-    expect(out).toContain('delimiter: tab')
-    expect(parse(out).enabled).toBe(false)
+    const wf = parse(out)
+    expect(wf.steps[0].config).toEqual({ fields: ['label'] })
+    expect(wf.enabled).toBe(false)
+    expect(wf.future_key).toBe('keep me')
   })
 
-  it('reorders, removes and adds steps', () => {
+  it('reorders, removes and adds steps, with ports in their short form', () => {
     const d = draftOf(HAND_WRITTEN)
     d.steps = [
       d.steps[1],
       {
-        id: 'save',
-        plugin: 'civex.save_fields',
+        id: 'more',
+        run: 'python more.py',
+        uses: '',
         config: {},
-        inputs: { updates: 'parse.table' },
+        gets: { means: 'means', n: 'count' },
+        gives: { plot: { kind: 'files' } },
         condition: '',
       },
     ]
     const wf = parse(writeDraft(HAND_WRITTEN, d))
-    expect(wf.steps.map((s: { id: string }) => s.id)).toEqual(['parse', 'save'])
+    expect(wf.steps.map((s: { id: string }) => s.id)).toEqual(['stats', 'more'])
     expect(wf.steps[1]).toEqual({
-      id: 'save',
-      plugin: 'civex.save_fields',
-      inputs: { updates: 'parse.table' },
+      id: 'more',
+      run: 'python more.py',
+      gets: { means: 'means', n: 'count' },
+      gives: { plot: 'files' },
     })
   })
 
-  it('writes triggers from the schema and drops them when none is on', () => {
+  it('writes triggers from the kind of record and drops them when none is on', () => {
     const d = draftOf(HAND_WRITTEN)
     d.onCreated = true
     d.watchFields = []
@@ -116,98 +161,71 @@ describe('writeDraft', () => {
     d.onUpdated = false
     wf = parse(writeDraft(HAND_WRITTEN, d))
     expect(wf.triggers).toBeUndefined()
-    expect(wf.record_schema).toBe('Selection')
   })
 
-  it('writes inputs, conditions and drops blank settings', () => {
-    const d = draftOf('name: x\nsteps: []\n')
-    d.inputs = [{ key: 'files', type: 'files', label: 'Contour files' }]
-    d.steps = [
-      {
-        id: 'match',
-        plugin: 'civex.match_files_to_records',
-        config: { schema: 'Selection', dataset: '' },
-        inputs: { files: '__input__.files' },
-        condition: 'other.ok == True',
-      },
-    ]
-    const wf = parse(writeDraft('name: x\nsteps: []\n', d))
-    expect(wf.inputs).toEqual({
-      files: { type: 'files', label: 'Contour files' },
-    })
-    expect(wf.steps[0].config).toEqual({ schema: 'Selection' })
-    expect(wf.steps[0].if).toBe('other.ok == True')
+  it('runs on computers only without an environment', () => {
+    const d = draftOf(HAND_WRITTEN)
+    expect(placesOf(d)).toEqual(['hub', 'computers'])
+    const out = writeDraft(HAND_WRITTEN, { ...d, environment: null })
+    expect(parse(out).environment).toBeUndefined()
+    expect(placesOf(draftOf(out))).toEqual(['computers'])
   })
 })
 
 describe('names', () => {
-  it('makes step ids that do not clash', () => {
+  it('makes step ids that do not clash and start with a letter', () => {
     expect(newStepId('Read a file', [])).toBe('read_a_file')
     expect(newStepId('Read a file', ['read_a_file'])).toBe('read_a_file_2')
+    expect(newStepId('3D model', [])).toBe('d_model')
   })
   it('makes a file stem from a name', () => {
     expect(stemFor('Fill the date from the name!')).toBe(
       'fill-the-date-from-the-name',
     )
   })
+  it('renames a port everywhere but in quotes and in what a script reads', () => {
+    const steps = draftOf(HAND_WRITTEN).steps
+    steps[2].condition = "count > 0 and count_2 != 'count'"
+    const [, stats, keep] = renamePort(steps, 'count', 'n')
+    expect(Object.keys(stats.gives)).toEqual(['means', 'n'])
+    expect(keep.condition).toBe("n > 0 and count_2 != 'count'")
+    const [, reads] = renamePort(steps, 'rows', 'all')
+    expect(reads.gets).toEqual({ rows: 'all', contours: 'contours' })
+  })
 })
 
 describe('values asked for at start', () => {
   it('reads and writes a default, keeping its type', () => {
     const yaml =
-      'name: w\ninputs:\n  cutoff: {type: value, label: Cutoff, default: 40, description: kept}\nsteps: []\n'
-    const d = { draft: draftOf(yaml) }
-    expect(d.draft.inputs).toEqual([
+      'format: 2\nname: w\ninputs:\n  cutoff: {type: value, label: Cutoff, default: 40, description: kept}\nsteps: []\n'
+    const d = draftOf(yaml)
+    expect(d.inputs).toEqual([
       { key: 'cutoff', type: 'value', label: 'Cutoff', default: 40 },
     ])
-    expect(writeDraft(yaml, d.draft)).toBe(yaml)
-    const changed = writeDraft(yaml, {
-      ...d.draft,
-      inputs: [{ ...d.draft.inputs[0], default: 'high' }],
-    })
-    expect(parse(changed).inputs.cutoff).toEqual({
+    expect(writeDraft(yaml, d)).toBe(yaml)
+    const cutoff = (value: unknown) =>
+      parse(
+        writeDraft(yaml, {
+          ...d,
+          inputs: [{ ...d.inputs[0], default: value }],
+        }),
+      ).inputs.cutoff
+    expect(cutoff('high')).toEqual({
       type: 'value',
       label: 'Cutoff',
       default: 'high',
       description: 'kept',
     })
-    const none = writeDraft(yaml, {
-      ...d.draft,
-      inputs: [{ ...d.draft.inputs[0], default: null }],
-    })
-    expect(parse(none).inputs.cutoff.default).toBeUndefined()
-  })
-})
-
-describe('renameRef', () => {
-  it('renames a value in the saved if: and settings, not other values', () => {
-    const yaml = `name: w
-inputs:
-  cut: {type: value, default: 1}
-steps:
-  - id: save
-    plugin: civex.set_fields
-    if: __input__.cut > 3 and __input__.cut_2 < 1
-    inputs: {x: __input__.cut}
-    config:
-      fields: {note: "over __input__.cut"}
-`
-    const read = readDraft(yaml)
-    if (!read.ok) throw new Error(read.problem)
-    const draft = read.draft
-    const steps = renameRef(draft.steps, '__input__.cut', '__input__.limit')
-    const out = writeDraft(yaml, { ...draft, steps })
-    expect(out).toContain('if: __input__.limit > 3 and __input__.cut_2 < 1')
-    expect(out).toContain('x: __input__.limit')
-    expect(out).toContain('over __input__.limit')
-    expect(out).not.toMatch(/__input__\.cut\b(?!_)/)
+    expect(cutoff(null).default).toBeUndefined()
   })
 })
 
 describe('what starts it after another workflow, and its condition', () => {
-  const FOLLOWS = `name: After
-record_schema: Selection
+  const FOLLOWS = `format: 2
+name: After
 triggers:
+  record_created:
+    schema: Selection
   workflow_finished:
     workflow: Import
   where:
@@ -246,10 +264,14 @@ steps: []
     const off = parse(
       writeDraft(FOLLOWS, { ...read.draft, after: null, onlyWhere: null }),
     )
-    expect(off.triggers).toEqual({ some_later_trigger: { x: 1 } })
+    expect(off.triggers).toEqual({
+      record_created: { schema: 'Selection' },
+      some_later_trigger: { x: 1 },
+    })
     const none = parse(
-      writeDraft('name: A\nsteps: []\n', {
+      writeDraft('format: 2\nname: A\nsteps: []\n', {
         ...read.draft,
+        onCreated: false,
         after: null,
         onlyWhere: { and: [] }, // ticked, nothing chosen yet
       }),
@@ -260,7 +282,7 @@ steps: []
 
 describe('network', () => {
   const withNet = (net: string) =>
-    `name: n\nsteps:\n  - id: s\n    run: "true"\npermissions:\n  network: ${net}\n`
+    `format: 2\nname: n\nsteps:\n  - id: s\n    run: "true"\npermissions:\n  network: ${net}\n`
 
   it.each([
     ['none', { setup: [], steps: 'none' }],

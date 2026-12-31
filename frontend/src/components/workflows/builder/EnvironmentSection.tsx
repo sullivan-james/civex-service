@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { Button, Card, Field, Input } from '../../ui'
-import type { DraftResources, DraftSetup } from '../../../utils/workflowModel'
+import type {
+  DraftEnvironment,
+  DraftResources,
+} from '../../../utils/workflowModel'
 import { DEFAULT_ENVIRONMENT } from '../../../utils/workflowEnvironments'
 import { CommandEditor } from '../editor/CommandEditor'
 import { EnvironmentSelect } from '../editor/EnvironmentSelect'
@@ -27,17 +30,6 @@ export function megabytes(size: string): number {
       : m[2] === 'm'
         ? n
         : Math.ceil(n / 1024 / 1024)
-}
-
-/** "Up to 1 CPU core · 512 MB memory · 2,048 MB scratch · 10 min". */
-export function resourcesLine(r: DraftResources): string {
-  const cpu = r.cpu ?? RESOURCE_DEFAULTS.cpu
-  const mem = megabytes(r.memory ?? RESOURCE_DEFAULTS.memory)
-  const scratch = megabytes(r.scratch ?? RESOURCE_DEFAULTS.scratch)
-  const secs = r.timeout ?? RESOURCE_DEFAULTS.timeout
-  const time =
-    secs % 60 === 0 ? `${secs / 60} min` : `${(secs / 60).toFixed(1)} min`
-  return `Up to ${cpu} CPU core${cpu === 1 ? '' : 's'} · ${mem.toLocaleString('en')} MB memory · ${scratch.toLocaleString('en')} MB scratch · ${time}`
 }
 
 /** The setup commands in a code window, one per line (blank lines and
@@ -76,7 +68,6 @@ function CommandRows({
   )
 }
 
-/** Resources, as one line; Change opens the four numbers. */
 /** What each step may use on the hub: CPU, memory, scratch space, time.
  * Empty is the default, shown greyed. */
 export function ResourcesFields({
@@ -156,9 +147,9 @@ export function ResourcesFields({
   )
 }
 
-/** Environment: what is set up before the steps run, per place. */
+/** Environment: what the commands run in, set up before the steps. */
 export function EnvironmentSection({
-  setup,
+  environment,
   problems = {},
   hasCommands,
   setUp,
@@ -166,36 +157,33 @@ export function EnvironmentSection({
   onChange,
   readOnly = false,
 }: {
-  /** The saved workflow's name, for what its last run set up. */
-  stem: string | null
-  setup: DraftSetup
+  environment: DraftEnvironment | null
   problems?: Record<string, string>
   /** Whether a step runs a command (else there is nothing to set up). */
   hasCommands: boolean
   /** What "Set up now" is doing or printed; null before it ran. */
   setUp?: { running: boolean; output: string | null; ok: boolean | null }
   onSetUp?: () => void
-  onChange: (next: { setup?: DraftSetup }) => void
+  onChange: (environment: DraftEnvironment) => void
   readOnly?: boolean
 }) {
-  // One setup for every place: the environment its commands start from and the
-  // commands. A computer adapts it when the workflow is installed there.
-  const hub = setup.hub ?? { image: DEFAULT_ENVIRONMENT, commands: [] }
-  const write = (next: typeof hub) =>
-    !readOnly && onChange({ setup: { ...setup, hub: next } })
+  // One environment for every place: a computer adapts it when the workflow is installed there.
+  const env = environment ?? { image: DEFAULT_ENVIRONMENT, layers: [] }
+  const write = (next: Partial<DraftEnvironment>) =>
+    !readOnly && onChange({ ...env, ...next })
   return (
     <Card title="Environment">
       <div className="flex flex-col gap-3">
-        {!setup.hub && !hasCommands ? (
+        {!environment && !hasCommands ? (
           <p className="text-sm text-fg-muted">Nothing to set up</p>
         ) : (
           <>
             <EnvironmentSelect
               label="Starts from"
-              value={hub.image}
+              value={env.image}
               none="Choose…"
               error={problems.image}
-              onChange={(image) => write({ ...hub, image })}
+              onChange={(image) => write({ image })}
             />
             <div className="flex flex-col gap-1">
               <h3 className={h}>Setup commands</h3>
@@ -205,9 +193,9 @@ export function EnvironmentSection({
               </p>
               <CommandRows
                 label="Setup commands"
-                commands={hub.commands}
+                commands={env.layers}
                 readOnly={readOnly}
-                onChange={(commands) => write({ ...hub, commands })}
+                onChange={(layers) => write({ layers })}
               />
             </div>
             {!readOnly && onSetUp && hasCommands && (

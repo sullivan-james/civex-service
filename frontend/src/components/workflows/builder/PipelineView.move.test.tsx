@@ -8,22 +8,19 @@ import { flowOf } from '../../../utils/workflowFlow'
 import { ThemeProvider } from '../../../hooks/useTheme'
 import { PipelineView } from './PipelineView'
 
-vi.mock('../../../api/workflows', async (original) => ({
-  ...(await original<typeof import('../../../api/workflows')>()),
-  workflowsApi: { sources: vi.fn().mockResolvedValue([]) },
-}))
 vi.mock('../../../api/records', async (original) => ({
   ...(await original<typeof import('../../../api/records')>()),
   recordsApi: { counts: vi.fn().mockResolvedValue({}) },
 }))
 
-const run = (id: string, inputs: Record<string, string> = {}): DraftStep => ({
+const run = (id: string, gets: Record<string, string> = {}): DraftStep => ({
   id,
-  plugin: '',
+  uses: '',
   config: {},
-  inputs,
+  gets,
+  gives: { [`${id}_out`]: { kind: 'table' } },
   condition: '',
-  run: { command: 'x', files: [] },
+  run: 'x',
 })
 
 describe('moving a step', () => {
@@ -34,7 +31,7 @@ describe('moving a step', () => {
       addEventListener: () => {},
       removeEventListener: () => {},
     })) as unknown as typeof window.matchMedia
-    const steps = [run('a'), run('b', { x: 'a.out' }), run('c')]
+    const steps = [run('a'), run('b', { x: 'a_out' }), run('c')]
     const draft = { ...emptyDraft(), name: 'W', schema: 'r', steps }
     const onMove = vi.fn()
     render(
@@ -45,7 +42,7 @@ describe('moving a step', () => {
               draft={draft}
               kind="Rec"
               plugins={[]}
-              flows={flowOf(draft, [], [])}
+              flows={flowOf(draft, [])}
               loopOf={() => null}
               needs={() => false}
               startNeeds={false}
@@ -65,7 +62,7 @@ describe('moving a step', () => {
     await user.click(screen.getByRole('button', { name: 'More for step 2' }))
     // step 2 uses step 1's result: it can't go above it
     expect(screen.getByRole('menuitem', { name: /Move up/ })).toBeDisabled()
-    expect(screen.getByText('uses Step 1’s out')).toBeInTheDocument()
+    expect(screen.getByText('gets a_out from step 1')).toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: /Move down/ }))
     expect(onMove).toHaveBeenCalledWith(1, 1)
   })

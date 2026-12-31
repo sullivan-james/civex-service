@@ -885,6 +885,9 @@ class WorkflowJob(Base):
     # `review`), "held": [ops], "held_count", "held_until"; once approved,
     # "not_allowed": [...] and "not_allowed_count" for what was left out.
     saving: Mapped[dict[str, Any] | None] = mapped_column(_JSON, nullable=True)
+    # The ports its workflow says `keep: true` of, for people to download:
+    # [{"step", "port", "kind", "files": [{"filename", "sha256", "size"}]}].
+    kept: Mapped[list[dict[str, Any]] | None] = mapped_column(_JSON, nullable=True)
 
     record: Mapped[Record] = relationship("Record")
     warnings: Mapped[list["JobWarning"]] = relationship(
@@ -1119,9 +1122,9 @@ class RecordReference(Base):
 
 
 class FileReference(Base):
-    """A live reference from a record, a workflow job's input or a release to
-    a blob. Maintained by ORM events whenever a record's `data` or a job's
-    `input_data` is written (a release's rows by its repository), and removed by ON DELETE
+    """A live reference from a record, a workflow job (what it was started with
+    and what it kept) or a release to a blob. Maintained by ORM events whenever
+    a record's `data` or a job's `input_data` or `kept` is written (a release's rows by its repository), and removed by ON DELETE
     CASCADE when the owner is purged. GC collects blobs with no row here.
     `sha256` is deliberately not a FK to `stored_objects`: a record may
     reference a blob that hasn't been fetched from the remote yet."""
@@ -1372,14 +1375,16 @@ def _record_updated(mapper: Any, connection: Any, target: Record) -> None:
 
 @event.listens_for(WorkflowJob, "after_insert")
 def _job_inserted(mapper: Any, connection: Any, target: WorkflowJob) -> None:
-    if target.input_data:
-        _sync_file_refs(connection, "job_id", target.id, target.input_data, is_new=True)
+    if target.input_data or target.kept:
+        held = [target.input_data, target.kept]
+        _sync_file_refs(connection, "job_id", target.id, held, is_new=True)
 
 
 @event.listens_for(WorkflowJob, "after_update")
 def _job_updated(mapper: Any, connection: Any, target: WorkflowJob) -> None:
-    if _data_changed(target, "input_data"):
-        _sync_file_refs(connection, "job_id", target.id, target.input_data)
+    if _data_changed(target, "input_data") or _data_changed(target, "kept"):
+        held = [target.input_data, target.kept]
+        _sync_file_refs(connection, "job_id", target.id, held)
 
 
 class SyncMeta(Base):

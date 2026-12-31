@@ -3,13 +3,14 @@ import { checkDraft, placeIssues } from './workflowChecks'
 import { emptyDraft } from './workflowModel'
 import { cronProblem, readRepeat, writeRepeat } from './cron'
 
-const runStep = (over: object = {}) => ({
+const runStep = (run: string) => ({
   id: 'go',
-  plugin: '',
+  uses: '',
   config: {},
-  inputs: {},
+  gets: {},
+  gives: {},
   condition: '',
-  run: { command: 'ls', files: [], ...over },
+  run,
 })
 
 describe('checkDraft', () => {
@@ -19,29 +20,26 @@ describe('checkDraft', () => {
       name: 'A',
       schema: 'rec',
       schedule: { cron: '* *', records: true, where: null, limit: null },
-      setup: {
-        hub: { image: 'a b', commands: [] },
-      },
-      steps: [runStep({ command: ' ' })],
+      environment: { image: 'a b', layers: [] },
+      steps: [runStep(' ')],
     }
-    const p = checkDraft(d, [])
+    const p = checkDraft(d)
     expect(p.cron).toMatch(/five parts/)
     expect(p['go/command']).toBeTruthy()
     expect(p.image).toBeTruthy()
   })
 
-  it('wants one command line, a starting point for the hub, and a known file field', () => {
+  it('wants one command line and an image to start from', () => {
     const d = {
       ...emptyDraft(),
       name: 'A',
       schema: 'rec',
-      setup: { hub: { image: ' ', commands: [] } },
-      steps: [runStep({ command: 'a\nb', files: ['nope'] })],
+      environment: { image: ' ', layers: [] },
+      steps: [runStep('a\nb')],
     }
-    const p = checkDraft(d, ['audio'])
+    const p = checkDraft(d)
     expect(p.image).toMatch(/starts from/)
     expect(p['go/command']).toMatch(/One line/)
-    expect(p['go/files']).toMatch(/nope/)
   })
 })
 

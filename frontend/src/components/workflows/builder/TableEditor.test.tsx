@@ -15,7 +15,7 @@ const schema = {
   ],
 } as unknown as Schema
 
-function renderIt(config: Record<string, unknown>) {
+function renderIt(config: Record<string, unknown>, tested?: string[]) {
   const onChange = vi.fn()
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -23,11 +23,7 @@ function renderIt(config: Record<string, unknown>) {
         config={config}
         schema={schema}
         schemas={[schema]}
-        recordKind=""
-        parts={{ split: false, fields: true }}
-        content=""
-        scripts={{}}
-        index={0}
+        tested={tested}
         onChange={onChange}
       />
     </QueryClientProvider>,
@@ -39,13 +35,13 @@ describe('TableEditor', () => {
   it('marks a column optional and a field as the key, in the settings', async () => {
     const user = userEvent.setup()
     const onChange = renderIt({
-      field_mapping: { No: 'number', Remark: 'note' },
+      columns: { No: 'number', Remark: 'note' },
     })
     await user.click(
       screen.getByRole('checkbox', { name: 'Remark is optional' }),
     )
     expect(onChange).toHaveBeenLastCalledWith({
-      field_mapping: { No: 'number', Remark: 'note' },
+      columns: { No: 'number', Remark: 'note' },
       match_on: [],
       optional_columns: ['Remark'],
     })
@@ -58,11 +54,11 @@ describe('TableEditor', () => {
   it('sends a column nowhere by choosing Not saved', async () => {
     const user = userEvent.setup()
     const onChange = renderIt({
-      field_mapping: { No: 'number', Remark: 'note' },
+      columns: { No: 'number', Remark: 'note' },
     })
     await user.selectOptions(screen.getByLabelText('Field for Remark'), '')
     expect(onChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ field_mapping: { No: 'number' } }),
+      expect.objectContaining({ columns: { No: 'number' } }),
     )
   })
 })
@@ -79,42 +75,22 @@ describe('suggest', () => {
   })
 })
 
-describe('TableEditor with no sample file', () => {
-  function renderSplit(config: Record<string, unknown>) {
-    const onChange = vi.fn()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <TableEditor
-          config={config}
-          schema={schema}
-          schemas={[schema]}
-          recordKind=""
-          parts={{ split: true, fields: true }}
-          content=""
-          scripts={{}}
-          index={0}
-          onChange={onChange}
-        />
-      </QueryClientProvider>,
+describe('the columns listed', () => {
+  it('are those of the last test, each to the field of its name', async () => {
+    const onChange = renderIt({}, ['number', 'spare'])
+    expect(screen.queryByLabelText('Sample file')).toBeNull()
+    expect(screen.getByLabelText('Field for number')).toHaveValue('number')
+    await userEvent.selectOptions(
+      screen.getByLabelText('Field for spare'),
+      'note',
     )
-    return onChange
-  }
-
-  it('offers the separators, found from the file until one is ticked', async () => {
-    const onChange = renderSplit({})
-    expect(screen.getByText('Separators: found from the file')).toBeTruthy()
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Tab' }))
-    expect(onChange).toHaveBeenLastCalledWith({ delimiters: ['\t'] })
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ columns: { number: 'number', spare: 'note' } }),
+    )
   })
 
-  it('goes back to finding them when the last is unticked', async () => {
-    const onChange = renderSplit({ delimiters: [';'] })
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Semicolon' }))
-    expect(onChange).toHaveBeenLastCalledWith({ delimiters: undefined })
-  })
-
-  it('takes a column by name and sends it to a field', async () => {
-    const onChange = renderSplit({})
+  it('takes one by name before any test', async () => {
+    const onChange = renderIt({})
     await userEvent.type(
       screen.getByRole('textbox', { name: 'Column name' }),
       'Count{Enter}',

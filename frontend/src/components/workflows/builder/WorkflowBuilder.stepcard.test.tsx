@@ -25,11 +25,12 @@ import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
 
 const code = (id: string): DraftStep => ({
   id,
-  plugin: '',
+  uses: '',
   config: {},
-  inputs: {},
+  gets: {},
+  gives: {},
   condition: '',
-  run: { command: 'x', files: [] },
+  run: 'x',
 })
 beforeAll(() => {
   window.matchMedia ??= ((q: string) => ({
@@ -73,10 +74,10 @@ function Harness({
       schemas={[]}
       collections={[]}
       errors={new Map()}
-      problems={checkDraft(draft, null)}
+      problems={checkDraft(draft)}
       showMissing={false}
       view={view}
-      content="name: w"
+      content="format: 2"
     />
   )
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { jobsApi, runsApi, type RunRow } from '../api/workflows'
+import { runsApi, type RunRow } from '../api/workflows'
 import {
   Badge,
   Button,
@@ -17,7 +17,7 @@ import { RowList, StateIcon, rowTime } from '../components/jobs/RunRows'
 import { SavePane } from '../components/jobs/RunSavePane'
 import RunRecords from '../components/jobs/RunRecords'
 import RunImpact, { Undo } from '../components/jobs/RunImpact'
-import RunArtifacts from '../components/jobs/RunArtifacts'
+import RunKept from '../components/jobs/RunKept'
 import RunWarnings from '../components/jobs/RunWarnings'
 import RunStats from '../components/jobs/RunStats'
 import { ReviewBar } from '../components/jobs/RunSaving'
@@ -174,11 +174,6 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   // The workflow's page opens only where workflows are offered (on a host,
   // while the project's library is).
   const workflowsOpen = featureOn(useFeatures(), 'workflows')
-  const { data: localArtifacts } = useQuery({
-    queryKey: ['job-artifacts', id],
-    queryFn: () => jobsApi.artifacts(id),
-    enabled: !hosted && !!run && !live,
-  })
   const { data: changes } = useQuery({
     queryKey: ['run-changes', id],
     queryFn: () => runsApi.changes(id),
@@ -248,7 +243,6 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const actionError = (stop.error ?? again.error) as Error | null
   const steps = run.steps ?? []
   const tally = runTally(run, changes)
-  const fields = [...new Set((changes?.fields ?? []).map((x) => x.label))]
   const kept = run.flow_kept !== false
   const when = run.started_at ?? run.created_at
   // Stopped in its setup: nothing after it ran, so running again is setting
@@ -271,10 +265,6 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
     (tally.failed ?? 0) > 0
   const records = hosted && details && steps.length > 0
   const refused = run.not_allowed_count ?? 0
-  const allowAt =
-    wf && workflowsOpen
-      ? `/workflows/${encodeURIComponent(wf.stem)}?tab=settings&page=permissions`
-      : undefined
   const time = rowTime(row, now)
 
   const summary = (
@@ -374,10 +364,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         )}
         {cost && <div>{cost}</div>}
       </dl>
-      <RunArtifacts
-        runId={run.id}
-        artifacts={(hosted ? run.artifacts : localArtifacts) ?? []}
-      />
+      <RunKept runId={run.id} kept={run.kept ?? []} />
       {records ? (
         <section aria-label="What changed">
           <H2>What changed</H2>
@@ -463,26 +450,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         )}
       </div>
     ) : row.kind === 'save' ? (
-      <div className="flex flex-col gap-4">
-        <SavePane
-          run={run}
-          changes={changes}
-          unchanged={tally.unchanged}
-          allowAt={allowAt}
-        />
-        {row.step && !live && (
-          <RunSteps
-            steps={steps}
-            stem={wf?.stem}
-            runId={details ? run.id : undefined}
-            details={details}
-            record={kept ? picked : null}
-            flowKept={kept}
-            fields={fields}
-            only={row.step.step_id}
-          />
-        )}
-      </div>
+      <SavePane run={run} changes={changes} />
     ) : (
       <div className="flex flex-col gap-3">
         {onRecord}
@@ -507,7 +475,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
             details={details}
             record={kept ? picked : null}
             flowKept={kept}
-            fields={fields}
+            trial={run.status === 'review'}
             only={row.step.step_id}
           />
         )}

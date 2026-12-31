@@ -1,6 +1,4 @@
 import type { ReactNode } from 'react'
-import type { Schema } from '../../../api/schemas'
-import type { Collection } from '../../../api/collections'
 import {
   Badge,
   Field,
@@ -12,19 +10,15 @@ import {
   useTabParam,
 } from '../../ui'
 import {
-  allowRule,
-  isCode,
   placesOf,
   type DraftPermissions,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
-import { permissionGaps } from '../../../utils/permissionGaps'
 import type { Problems } from '../../../utils/workflowChecks'
-import { useSample } from '../Sample'
 import {
   ComputerChoice,
-  DataAccess,
   InternetChoice,
+  ReviewChoice,
 } from './PermissionsSection'
 import { SecretsPage } from './SecretsPage'
 import { ResourcesFields } from './EnvironmentSection'
@@ -93,31 +87,25 @@ export function WithProblems({
 export function WorkflowSettings({
   draft,
   onChange,
-  schemas,
-  collections,
   problems,
   onOff,
   extras = {},
 }: {
   draft: WorkflowDraft | null
   onChange: (draft: WorkflowDraft) => void
-  schemas: Schema[]
-  collections: Collection[]
   problems: Problems
   /** Whether it starts by itself: the editor's own switch. */
   onOff?: ReactNode
   /** What the page around adds to General and Access. */
   extras?: { general?: ReactNode; access?: ReactNode }
 }) {
-  const sample = useSample()
-  const gaps = permissionGaps(sample.last?.result)
   const places = draft ? placesOf(draft) : []
   // A page is listed only when it has something on it.
   const shown: SettingsPage[] = [
     ...(draft || onOff || extras.general ? (['general'] as const) : []),
     ...(extras.access ? (['access'] as const) : []),
     ...(draft ? (['permissions', 'internet', 'secrets'] as const) : []),
-    ...(draft?.setup.hub ? (['resources'] as const) : []),
+    ...(draft?.environment ? (['resources'] as const) : []),
     ...(draft && places.includes('computers') ? (['computer'] as const) : []),
   ]
   const tabs = shown.map((id) => ({ id }))
@@ -180,26 +168,12 @@ export function WorkflowSettings({
           {page === 'permissions' && draft && (
             <>
               <p className="text-sm text-fg-muted">
-                What this workflow is allowed to do when it runs. Who may edit,
-                run or approve it is set under Access.
+                Its Save steps say what it changes. Who may edit, run or approve
+                it is set under Access.
               </p>
-              <DataAccess
+              <ReviewChoice
                 permissions={draft.permissions}
-                schemas={schemas}
-                collections={collections}
-                builtinsOnly={!draft.steps.some(isCode)}
                 scheduled={draft.schedule !== null}
-                gaps={gaps}
-                onAllow={(g) =>
-                  onChange(
-                    allowRule(
-                      draft,
-                      { kind: g.kind, collection: g.collection },
-                      g.fields,
-                      g.ops,
-                    ),
-                  )
-                }
                 onChange={perms}
               />
             </>

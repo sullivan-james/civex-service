@@ -36,7 +36,7 @@ function usedBy(steps: DraftStep[]): Map<string, string[]> {
   const out = new Map<string, string[]>()
   for (const s of steps) {
     const title = s.name?.trim() || stepName(s.id)
-    for (const n of new Set(namesIn(s.run?.command ?? ''))) {
+    for (const n of new Set(namesIn(s.run ?? ''))) {
       out.set(n, [...(out.get(n) ?? []), title])
     }
   }

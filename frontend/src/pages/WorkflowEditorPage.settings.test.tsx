@@ -141,7 +141,7 @@ describe('the Settings tab', () => {
 
     await user.click(within(pages).getByRole('tab', { name: 'Permissions' }))
     expect(
-      screen.getByText(/only changes what its steps say/),
+      screen.getByText(/Its Save steps say what it changes/),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('radiogroup', { name: 'Saving changes' }),
@@ -166,9 +166,7 @@ describe('the Settings tab', () => {
     const user = userEvent.setup()
     open(
       nightly({
-        setup: {
-          hub: { image: 'python:3.12-slim', commands: [] },
-        },
+        environment: { image: 'python:3.12-slim', layers: [] },
       }),
     )
     await user.click(await settingsTab())
@@ -298,11 +296,12 @@ describe('the Secrets page', () => {
         steps: [
           {
             id: 'fetch',
-            plugin: '',
+            uses: '',
             config: {},
-            inputs: {},
+            gets: {},
+            gives: {},
             condition: '',
-            run: { command: 'curl -H "Key: $API_KEY" $HOME/x', files: [] },
+            run: 'curl -H "Key: $API_KEY" $HOME/x',
           },
         ],
         permissions: { ...emptyDraft().permissions, secrets: ['OLD_KEY'] },

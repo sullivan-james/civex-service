@@ -27,7 +27,7 @@ export function KindSelect({
         value={draft.schema}
         onChange={(e) => onChange({ schema: e.target.value, watchFields: [] })}
       >
-        <option value="">— choose a kind of record —</option>
+        <option value="">Any kind</option>
         {draft.schema && !schema && (
           <option value={draft.schema}>{draft.schema}</option>
         )}

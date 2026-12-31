@@ -1,4 +1,6 @@
 import { configType, type StepInfo } from '../api/steps'
+import { portsAbove } from './stepPorts'
+import { readDraft } from './workflowModel'
 
 export interface Suggestion {
   /** Text inserted in place of the matched prefix. */
@@ -10,27 +12,14 @@ export interface Suggestion {
 
 /** What the project holds, for completing the names a workflow refers to. */
 export interface ProjectNames {
-  /** Collections (`lookup.from`). */
+  /** Collections. */
   collections: { name: string }[]
-  /** Kinds of record, with their fields (`schema`, `schema.field`). */
+  /** Kinds of record, with their fields (`schema`). */
   schemas: { name: string; fields: { name: string; type: string }[] }[]
 }
 
 export interface AutocompleteContext {
-  kind:
-    | 'plugin'
-    | 'config-key'
-    | 'input-value'
-    | 'collection'
-    | 'schema'
-    | 'context-schema'
-    | 'context-field'
-    | 'lookup-field'
-    | 'lookup-file'
-    | 'context-ref'
-    | 'param-ref'
-    | 'out-ref'
-    | 'in-ref'
+  kind: 'step' | 'config-key' | 'port' | 'collection' | 'schema'
   /** Absolute offsets into the full text the suggestion replaces. */
   replaceFrom: number
   replaceTo: number
@@ -38,7 +27,7 @@ export interface AutocompleteContext {
 
 interface StepBlock {
   id: string
-  plugin: string | null
+  uses: string | null
   startLine: number
   endLine: number
   itemIndent: number
@@ -60,7 +49,7 @@ function indentOf(line: string): number {
   return line.length - line.trimStart().length
 }
 
-/** Finds `- id: <step_id>` list items and the plugin id declared inside each. */
+/** Finds `- id: <step_id>` list items and what each one uses. */
 function parseStepBlocks(lines: string[]): StepBlock[] {
   const stepStartRe = /^(\s*)-\s+id:\s*(.+?)\s*$/
   const starts: { line: number; indent: number; id: string }[] = []
@@ -78,19 +67,19 @@ function parseStepBlocks(lines: string[]): StepBlock[] {
         break
       }
     }
-    let plugin: string | null = null
+    let uses: string | null = null
     for (let j = startLine; j <= endLine; j++) {
-      const pm = /^\s*plugin:\s*(.+?)\s*$/.exec(lines[j])
+      const pm = /^\s*uses:\s*(.+?)\s*$/.exec(lines[j])
       if (pm) {
-        plugin = stripQuotes(pm[1])
+        uses = stripQuotes(pm[1])
         break
       }
     }
-    return { id, plugin, startLine, endLine, itemIndent: indent }
+    return { id, uses, startLine, endLine, itemIndent: indent }
   })
 }
 
-/** Finds a `<key>:` block (e.g. `config:`, `inputs:`) within [startLine, endLine]
+/** Finds a `<key>:` block (e.g. `config:`, `gets:`) within [startLine, endLine]
  * and returns the line range of its (still-nested) children, or null if absent. */
 function findSubBlock(
   lines: string[],
@@ -129,177 +118,14 @@ function lineIndexAtOffset(offsets: number[], cursor: number): number {
   return -1
 }
 
-/** `name: <prefix>` where the value is a schema name (the trigger's, the
- * workflow's `record_schema`, a lookup's) or a collection (`from`). */
-const SCHEMA_KEY = /^\s*(?:record_schema|schema):\s*([\w-]*)$/
-const COLLECTION_KEY = /^\s*from:\s*([\w-]*)$/
-/** `{context.`, `{param.`, `{out.`, `{in.` being typed. */
-const REF = /\{(context|param|out|in)\.([\w-]*)$/
-const REF_KIND = {
-  context: 'context-ref',
-  param: 'param-ref',
-  out: 'out-ref',
-  in: 'in-ref',
-} as const
-
-/** The lines that belong to the `key:` entry a line sits in: from its header to
- * the line before the next at the same depth or less. */
-function entryAround(
-  lines: string[],
-  lineIdx: number,
-  depthsUp: number,
-): { start: number; end: number; indent: number } | null {
-  let idx = lineIdx
-  let indent = indentOf(lines[idx])
-  for (let up = 0; up < depthsUp; up++) {
-    let j = idx - 1
-    while (j >= 0 && (lines[j].trim() === '' || indentOf(lines[j]) >= indent))
-      j--
-    if (j < 0) return null
-    idx = j
-    indent = indentOf(lines[j])
-  }
-  let end = lines.length - 1
-  for (let k = idx + 1; k < lines.length; k++) {
-    if (lines[k].trim() === '') continue
-    if (indentOf(lines[k]) <= indent) {
-      end = k - 1
-      break
-    }
-  }
-  return { start: idx, end, indent }
-}
-
-/** Names the project holds, and the step's own names (`context`, `params`,
- * `outputs`): where one is being typed. Null when nothing here is one. */
-function namesContext(
-  lines: string[],
-  lineIdx: number,
-  upToCursor: string,
-  cursor: number,
-): AutocompleteContext | null {
-  const at = (kind: AutocompleteContext['kind'], prefix: string) => ({
-    kind,
-    replaceFrom: cursor - prefix.length,
-    replaceTo: cursor,
-  })
-  const ref = REF.exec(upToCursor)
-  if (ref) return at(REF_KIND[ref[1] as keyof typeof REF_KIND], ref[2])
-  const group = /^\s*group_by:\s*context\.([\w-]*)$/.exec(upToCursor)
-  if (group) return at('context-ref', group[1])
-  const collection = COLLECTION_KEY.exec(upToCursor)
-  if (collection) return at('collection', collection[1])
-  const schema = SCHEMA_KEY.exec(upToCursor)
-  if (schema) return at('schema', schema[1])
-
-  // `context:` values are `schema.field`.
-  const blocks = parseStepBlocks(lines)
-  const block = blocks.find(
-    (b) => b.startLine <= lineIdx && lineIdx <= b.endLine,
-  )
-  if (!block) return null
-  const contextBlock = findSubBlock(
-    lines,
-    'context',
-    block.startLine,
-    block.endLine,
-  )
-  if (
-    contextBlock &&
-    lineIdx > contextBlock.headerLine &&
-    lineIdx <= contextBlock.lastChildLine
-  ) {
-    const m = /^(\s*)[\w-]+:\s*([\w]*)(?:\.([\w]*))?$/.exec(upToCursor)
-    if (m && m[1].length > contextBlock.headerIndent) {
-      return m[3] !== undefined
-        ? at('context-field', m[3])
-        : at('context-schema', m[2])
-    }
-  }
-
-  // Inside one `lookup:` entry: the keys of `where` are fields, and `file` is
-  // a file field, of the entry's schema.
-  const lookupBlock = findSubBlock(
-    lines,
-    'lookup',
-    block.startLine,
-    block.endLine,
-  )
-  if (
-    lookupBlock &&
-    lineIdx > lookupBlock.headerLine &&
-    lineIdx <= lookupBlock.lastChildLine
-  ) {
-    const file = /^\s*file:\s*([\w-]*)$/.exec(upToCursor)
-    if (file) return at('lookup-file', file[1])
-    const key = /^(\s*)([\w-]*)$/.exec(upToCursor)
-    if (key) {
-      const where = entryAround(lines, lineIdx, 1)
-      if (where && /^\s*where:\s*$/.test(lines[where.start])) {
-        return at('lookup-field', key[2])
-      }
-    }
-  }
-  return null
-}
-
-/** The `schema:` the lookup entry around this line names, if it has one. */
-function lookupSchemaAt(lines: string[], lineIdx: number): string | null {
-  const indent = indentOf(lines[lineIdx])
-  const inWhere = /^\s*where:\s*$/.test(
-    lines[
-      (() => {
-        let j = lineIdx - 1
-        while (
-          j >= 0 &&
-          (lines[j].trim() === '' || indentOf(lines[j]) >= indent)
-        )
-          j--
-        return Math.max(j, 0)
-      })()
-    ],
-  )
-  const entry = entryAround(lines, lineIdx, inWhere ? 2 : 1)
-  if (!entry) return null
-  for (let j = entry.start + 1; j <= entry.end; j++) {
-    const m = /^\s*schema:\s*([\w-]+)\s*$/.exec(lines[j])
-    if (m) return m[1]
-  }
-  return null
-}
-
-/** The keys directly under a step's `key:` block (`context`, `params`,
- * `outputs`), or the `- item`s of `files`. */
-function stepKeys(
-  lines: string[],
-  lineIdx: number,
-  key: string,
-  list = false,
-): string[] {
-  const block = parseStepBlocks(lines).find(
-    (b) => b.startLine <= lineIdx && lineIdx <= b.endLine,
-  )
-  if (!block) return []
-  const sub = findSubBlock(lines, key, block.startLine, block.endLine)
-  if (!sub) return []
-  const names: string[] = []
-  for (let j = sub.headerLine + 1; j <= sub.lastChildLine; j++) {
-    const m = list
-      ? /^\s*-\s+([\w-]+)\s*$/.exec(lines[j])
-      : /^\s*([\w-]+):/.exec(lines[j])
-    if (
-      m &&
-      (list || indentOf(lines[j]) === indentOf(lines[sub.headerLine + 1]))
-    )
-      names.push(m[1])
-  }
-  return names
-}
+const SCHEMA_KEY = /^\s*schema:\s*([\w-]*)$/
+const COLLECTION_KEY = /^\s*collection:\s*([\w-]*)$/
+/** A port being typed in `gets: [a, <prefix>` or `gets: {rows: <prefix>`. */
+const GETS_FLOW = /^\s*gets:\s*[[{](?:.*[\s,:[{])?([\w-]*)$/
 
 function matching(
   names: { name: string; detail?: string }[],
   prefix: string,
-  insertSuffix = '',
 ): Suggestion[] {
   const seen = new Set<string>()
   return names
@@ -310,91 +136,10 @@ function matching(
         !!seen.add(n.name),
     )
     .map((n) => ({
-      insertText: n.name + insertSuffix,
+      insertText: n.name,
       label: n.name,
       detail: n.detail,
     }))
-}
-
-const FILE_TYPES = new Set(['file', 'file_list'])
-
-/** Names the project holds: collections, kinds and their fields. */
-function nameSuggestions(
-  context: AutocompleteContext,
-  names: ProjectNames,
-  text: string,
-  prefix: string,
-): Suggestion[] {
-  const lines = text.split('\n')
-  const offsets = lineStartOffsets(lines)
-  const lineIdx = lineIndexAtOffset(offsets, context.replaceFrom)
-  const fieldsOf = (schema: string | null) =>
-    names.schemas
-      .filter((s) => schema === null || s.name === schema)
-      .flatMap((s) => s.fields)
-  switch (context.kind) {
-    case 'collection':
-      return matching(names.collections, prefix)
-    case 'schema':
-      return matching(names.schemas, prefix)
-    case 'context-schema':
-      return matching(names.schemas, prefix, '.')
-    case 'context-field': {
-      const line = lines[lineIdx].slice(
-        0,
-        context.replaceFrom - offsets[lineIdx],
-      )
-      const schema = /([\w]+)\.$/.exec(line)?.[1] ?? null
-      if (!schema) return []
-      return matching(
-        fieldsOf(schema).map((f) => ({ name: f.name, detail: f.type })),
-        prefix,
-      )
-    }
-    case 'lookup-field': {
-      const schema = lookupSchemaAt(lines, lineIdx)
-      return matching(
-        fieldsOf(schema).map((f) => ({ name: f.name, detail: f.type })),
-        prefix,
-        ': ',
-      )
-    }
-    case 'lookup-file': {
-      const schema = lookupSchemaAt(lines, lineIdx)
-      return matching(
-        fieldsOf(schema)
-          .filter((f) => FILE_TYPES.has(f.type))
-          .map((f) => ({ name: f.name, detail: f.type })),
-        prefix,
-      )
-    }
-    case 'context-ref':
-      return matching(
-        stepKeys(lines, lineIdx, 'context').map((name) => ({ name })),
-        prefix,
-        '}',
-      )
-    case 'param-ref':
-      return matching(
-        stepKeys(lines, lineIdx, 'params').map((name) => ({ name })),
-        prefix,
-        '}',
-      )
-    case 'out-ref':
-      return matching(
-        stepKeys(lines, lineIdx, 'outputs').map((name) => ({ name })),
-        prefix,
-        '}',
-      )
-    case 'in-ref':
-      return matching(
-        stepKeys(lines, lineIdx, 'files', true).map((name) => ({ name })),
-        prefix,
-        '}',
-      )
-    default:
-      return []
-  }
 }
 
 /** Determines what, if anything, should be autocompleted at `cursor`. */
@@ -410,19 +155,20 @@ export function getAutocompleteContext(
   const col = cursor - offsets[lineIdx]
   const upToCursor = line.slice(0, col)
 
-  // `plugin: <prefix>`
-  const pluginMatch = /^\s*plugin:\s*([^\s#]*)$/.exec(upToCursor)
-  if (pluginMatch) {
-    const prefix = pluginMatch[1]
-    return {
-      kind: 'plugin',
-      replaceFrom: cursor - prefix.length,
-      replaceTo: cursor,
-    }
-  }
+  const at = (kind: AutocompleteContext['kind'], prefix: string) => ({
+    kind,
+    replaceFrom: cursor - prefix.length,
+    replaceTo: cursor,
+  })
 
-  const named = namesContext(lines, lineIdx, upToCursor, cursor)
-  if (named) return named
+  const uses = /^\s*(?:-\s+)?uses:\s*([^\s#]*)$/.exec(upToCursor)
+  if (uses) return at('step', uses[1])
+  const collection = COLLECTION_KEY.exec(upToCursor)
+  if (collection) return at('collection', collection[1])
+  const schema = SCHEMA_KEY.exec(upToCursor)
+  if (schema) return at('schema', schema[1])
+  const flow = GETS_FLOW.exec(upToCursor)
+  if (flow) return at('port', flow[1])
 
   const blocks = parseStepBlocks(lines)
   const block = blocks.find(
@@ -444,53 +190,25 @@ export function getAutocompleteContext(
   ) {
     const keyMatch = /^(\s*)([\w-]*)$/.exec(upToCursor)
     if (keyMatch && keyMatch[1].length > configBlock.headerIndent) {
-      const prefix = keyMatch[2]
-      return {
-        kind: 'config-key',
-        replaceFrom: cursor - prefix.length,
-        replaceTo: cursor,
-      }
+      return at('config-key', keyMatch[2])
     }
   }
 
-  // value position (`<input name>: <prefix>`) inside an `inputs:` sub-block
-  const inputsBlock = findSubBlock(
-    lines,
-    'inputs',
-    block.startLine,
-    block.endLine,
-  )
+  // a port in a `gets:` block: `<slot>: <prefix>` or `- <prefix>`
+  const getsBlock = findSubBlock(lines, 'gets', block.startLine, block.endLine)
   if (
-    inputsBlock &&
-    lineIdx > inputsBlock.headerLine &&
-    lineIdx <= inputsBlock.lastChildLine
+    getsBlock &&
+    lineIdx > getsBlock.headerLine &&
+    lineIdx <= getsBlock.lastChildLine
   ) {
-    const valueMatch = /^(\s*)[\w-]+:\s*(\S*)$/.exec(upToCursor)
-    if (valueMatch && valueMatch[1].length > inputsBlock.headerIndent) {
-      const prefix = valueMatch[2]
-      return {
-        kind: 'input-value',
-        replaceFrom: cursor - prefix.length,
-        replaceTo: cursor,
-      }
-    }
+    const value = /^\s*(?:[\w-]+:|-)\s*([\w-]*)$/.exec(upToCursor)
+    if (value) return at('port', value[1])
   }
 
   return null
 }
 
-/** Plugin ids matching whatever's already typed after `plugin:`. */
-function pluginIdSuggestions(
-  plugins: StepInfo[],
-  prefix: string,
-): Suggestion[] {
-  return plugins
-    .filter((p) => p.id.toLowerCase().startsWith(prefix.toLowerCase()))
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((p) => ({ insertText: p.id, label: p.id, detail: p.description }))
-}
-
-/** Config keys declared by the step's own plugin, minus ones already set. */
+/** Config keys of what the step uses, minus ones already set. */
 function configKeySuggestions(
   plugins: StepInfo[],
   text: string,
@@ -504,8 +222,8 @@ function configKeySuggestions(
   const block = blocks.find(
     (b) => b.startLine <= lineIdx && lineIdx <= b.endLine,
   )
-  if (!block?.plugin) return []
-  const plugin = plugins.find((p) => p.id === block.plugin)
+  if (!block?.uses) return []
+  const plugin = plugins.find((p) => p.id === block.uses)
   if (!plugin) return []
 
   const configBlock = findSubBlock(
@@ -540,39 +258,30 @@ function configKeySuggestions(
     }))
 }
 
-/** `step_id.output_name` references to steps declared earlier in the file. */
-function stepOutputSuggestions(
+/** The ports given above the step the cursor is in, read from the text before
+ * it (which is whole even while the step itself is being typed). */
+function portSuggestions(
   plugins: StepInfo[],
   text: string,
   cursor: number,
   prefix: string,
 ): Suggestion[] {
   const lines = text.split('\n')
-  const offsets = lineStartOffsets(lines)
-  const lineIdx = lineIndexAtOffset(offsets, cursor)
-  const blocks = parseStepBlocks(lines)
-  const block = blocks.find(
+  const lineIdx = lineIndexAtOffset(lineStartOffsets(lines), cursor)
+  const block = parseStepBlocks(lines).find(
     (b) => b.startLine <= lineIdx && lineIdx <= b.endLine,
   )
   if (!block) return []
-
-  const suggestions: Suggestion[] = []
-  for (const earlier of blocks) {
-    if (earlier.startLine >= block.startLine || !earlier.plugin) continue
-    const plugin = plugins.find((p) => p.id === earlier.plugin)
-    if (!plugin?.outputs) continue
-    for (const output of plugin.outputs) {
-      const value = `${earlier.id}.${output.name}`
-      if (value.toLowerCase().startsWith(prefix.toLowerCase())) {
-        suggestions.push({
-          insertText: value,
-          label: value,
-          detail: output.type,
-        })
-      }
-    }
-  }
-  return suggestions
+  const above = readDraft(lines.slice(0, block.startLine).join('\n'))
+  if (!above.ok) return []
+  const { steps, inputs } = above.draft
+  return matching(
+    portsAbove(steps.length, steps, inputs, plugins).map((p) => ({
+      name: p.name,
+      detail: p.kind ?? undefined,
+    })),
+    prefix,
+  )
 }
 
 export function getSuggestions(
@@ -583,13 +292,18 @@ export function getSuggestions(
 ): Suggestion[] {
   const prefix = text.slice(context.replaceFrom, context.replaceTo)
   switch (context.kind) {
-    case 'plugin':
-      return pluginIdSuggestions(plugins, prefix)
+    case 'step':
+      return matching(
+        plugins.map((p) => ({ name: p.id, detail: p.description })),
+        prefix,
+      )
     case 'config-key':
       return configKeySuggestions(plugins, text, context.replaceFrom, prefix)
-    case 'input-value':
-      return stepOutputSuggestions(plugins, text, context.replaceFrom, prefix)
-    default:
-      return nameSuggestions(context, names, text, prefix)
+    case 'port':
+      return portSuggestions(plugins, text, context.replaceFrom, prefix)
+    case 'collection':
+      return matching(names.collections, prefix)
+    case 'schema':
+      return matching(names.schemas, prefix)
   }
 }

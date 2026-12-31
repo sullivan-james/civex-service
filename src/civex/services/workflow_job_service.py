@@ -665,6 +665,17 @@ class WorkflowJobService:
         """(status, saving) of those runs whose saving said something."""
         return self._repo.savings_of(job_ids)
 
+    def set_kept(self, job_id: uuid.UUID, kept: list[dict]) -> None:
+        """Keep a run's `keep: true` outputs with it, for as long as it is here:
+        their files are held as a record's are (`FileReference`)."""
+        self._repo.set_kept(job_id, kept)
+
+    def kept_of(
+        self, job_ids: list[uuid.UUID]
+    ) -> list[tuple[uuid.UUID | None, list[dict]]]:
+        """(the record it was about, what it keeps) of those runs."""
+        return self._repo.kept_of(job_ids)
+
     # -- one workflow after another ----------------------------------------------
 
     def _follow(self, job_id: uuid.UUID, *, succeeded: bool, place: str) -> None:

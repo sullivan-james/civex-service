@@ -326,7 +326,9 @@ def abort_upload(body: UploadAbortRequest, ctx: AppContext = Depends(get_ctx)):
     return Response(status_code=204)
 
 
-def _serve(ctx: AppContext, sha256: str, filename: str, request: Request) -> Response:
+def serve_stored(
+    ctx: AppContext, sha256: str, filename: str, request: Request
+) -> Response:
     """The bytes, however this project keeps them: a 307 to storage when it
     hands out URLs and this host offers `direct_files` (a browser follows it;
     a check with HEAD is answered here), the file from disk with Range and
@@ -380,7 +382,7 @@ def download_file(
     """
     ctx.file_svc.check_readable(sha256)
     try:
-        return _serve(ctx, sha256, filename, request)
+        return serve_stored(ctx, sha256, filename, request)
     except FileNotFoundError:
         # "Not there" and "on a drive that isn't plugged in" are different
         # problems with different fixes: say which.
@@ -401,7 +403,7 @@ def download_file(
                 reason, fix = ctx.sync_svc.not_here_reasons([sha256])[sha256]
                 raise HTTPException(404, detail=f"{reason} {fix}")
             ctx.commit()
-            return _serve(ctx, sha256, filename, request)
+            return serve_stored(ctx, sha256, filename, request)
         if offline is not None:
             volume, status = offline
             raise HTTPException(

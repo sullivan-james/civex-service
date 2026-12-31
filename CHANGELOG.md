@@ -10,6 +10,13 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **A run keeps the outputs its workflow says `keep: true` of**, for people to
+  download from its page: `GET /runs/{id}` lists them (`kept`) and `GET
+  /runs/{id}/kept/{port}` gives one (its file, or a zip of several; a folder
+  per record for a run about many). They are stored with the project's files
+  as each step ends, whatever becomes of the run after, and go when the run is
+  deleted. A host serves them with no code of its own; they need what a run's
+  changes need to be seen. Migration `a9d4c1f7e3b2`.
 - `civex doctor` and the Health page find changes the history lacks on a
   project others sync with (made by a script straight in the database, say),
   and repair adds them, so every computer gets them.
@@ -191,6 +198,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **The workflow builder writes format 2.** A step names what it gets and
+  gives, and picks from what the steps above it give; the Save step asks only
+  what its rows or files need; the script tab says where each file is. The
+  YAML editor completes the same names. The builder checks this in the page,
+  from `GET /steps`.
 - **A device that was away for long catches up on what changed**, instead of
   copying the whole project, when the server no longer keeps the details of
   the changes it missed. (`GET /api/sync/v1/changes` replaces
@@ -251,6 +263,10 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- Working out every file reference again (`civex store gc --rebuild-refs`)
+  forgot the files of workflow folders kept in the library, so the next
+  clean-up could delete them.
+- The page of a run made on this computer says what it saved.
 - **A change from the server that couldn't go in was passed over.** It is now
   kept on the device, shown as waiting with its reason, and tried again each
   time anything syncs, so it goes in once its cause clears.

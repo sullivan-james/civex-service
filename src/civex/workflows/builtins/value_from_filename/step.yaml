@@ -8,7 +8,7 @@ config:
       default: "(.+)"
       title: The part of the name to take
       description: A pattern matched against the name; its first group (else all it matched) is taken.
-      x-civex: {kind: pattern, on: files, date_format: date_format, read_as: read_as}
+      x-civex: {kind: pattern, "on": files, date_format: date_format, read_as: read_as}
     read_as:
       enum: [string, integer, float, date, datetime]
       default: string

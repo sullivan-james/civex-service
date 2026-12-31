@@ -1985,6 +1985,8 @@ class WorkflowJobDTO:
     # How its saving went (`WorkflowJob.saving`): what it saved, what approving
     # it left out, and changes held for review. None: nothing to say.
     saving: dict[str, Any] | None = None
+    # The outputs it keeps for people to download (`WorkflowJob.kept`).
+    kept: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def outcome(self) -> str:

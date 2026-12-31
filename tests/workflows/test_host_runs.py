@@ -264,3 +264,68 @@ def test_a_host_hears_how_far_a_runs_save_has_got(host) -> None:
     assert done is not None and done.status == "completed"
     assert told and told[0]["done"] == 0
     assert told[-1]["done"] == told[-1]["total"] > 0
+
+
+_KEEPS = {
+    "format": 2,
+    "name": "plots",
+    "environment": {"image": "img:1"},
+    "triggers": {"record_created": {"schema": "sample"}},
+    "steps": [
+        {
+            "id": "draw",
+            "run": "mkdir -p out/plots/by && echo a > out/plots/a.txt "
+            "&& echo b > out/plots/by/b.txt && echo 7 > out/total.txt "
+            "&& echo x > out/spare.txt",
+            "gives": {
+                "plots": {"kind": "files", "keep": True},
+                "total": {"kind": "value", "keep": True},
+                "spare": "value",
+            },
+        },
+    ],
+}
+
+
+def _run_keeping(host, steps: list[dict], perms: Permissions):
+    _, recs, project, _ = host
+    wf = WorkflowDef.model_validate({**_KEEPS, "steps": steps})
+    ctx = build_context(project(perms))
+    ctx.job_svc.enqueue_run(wf, recs[:1], place="server")
+    ctx.commit()
+    ctx.close()
+    (run,) = run_pending(project(perms), workflows={"plots": wf}, place="server")
+    return run
+
+
+def test_a_run_keeps_what_its_workflow_says_until_it_is_deleted(host) -> None:
+    owner, *_ = host
+    fails = {"id": "then", "run": "exit 3"}
+    may = Permissions.of(p.READ, p.ADD_FILES)
+    run = _run_keeping(host, [*_KEEPS["steps"], fails], may)
+    # Kept whatever became of the run after, and only what says so.
+    assert run.status == "failed"
+    assert {k["port"]: [f["filename"] for f in k["files"]] for k in run.kept} == {
+        "plots": ["a.txt", "by/b.txt"],
+        "total": ["total.txt"],
+    }
+    shas = [f["sha256"] for k in run.kept for f in k["files"]]
+
+    def here() -> list[bool]:
+        owner.gc_svc.run(dry_run=False, grace_days=0)
+        owner.commit()
+        return [owner.file_svc.exists(s) for s in shas]
+
+    assert all(here())
+    owner.gc_svc.rebuild_references()
+    assert all(here())
+    owner.job_svc.delete_runs([run.id])
+    owner.commit()
+    assert not any(here())
+
+
+def test_what_cannot_be_kept_is_a_warning(host) -> None:
+    run = _run_keeping(host, _KEEPS["steps"], Permissions.of(p.READ))
+    assert run.status == "completed" and run.kept == []
+    said = [w["message"] for w in run.warnings]
+    assert sum("wasn't kept" in m for m in said) == 2, said

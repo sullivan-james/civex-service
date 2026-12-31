@@ -166,6 +166,8 @@ def process_job(
                 if failure is None
                 else getattr(failure, "step_executions", None)
             )
+        if wf_ctx is not None and wf_ctx.kept:
+            ctx.job_svc.set_kept(job.id, wf_ctx.kept)
         if isinstance(failure, JobCancelled):
             ctx.job_svc.mark_cancelled(
                 job.id,

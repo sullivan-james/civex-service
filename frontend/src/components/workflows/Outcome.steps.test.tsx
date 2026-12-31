@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Outcome } from './Outcome'
 import type { TrialResult } from '../../api/workflows'
 
-const result = (unapplied: boolean): TrialResult => ({
+const result: TrialResult = {
   ok: true,
   steps: [],
   changes: [
@@ -28,28 +28,21 @@ const result = (unapplied: boolean): TrialResult => ({
   would_start: {},
   error: null,
   log: null,
-  unapplied,
-})
+}
 
 describe('a trial’s steps', () => {
   it('shows them as a run’s: set up once, each step on its own', async () => {
     const { default: userEvent } = await import('@testing-library/user-event')
     const trial: TrialResult = {
-      ...result(true),
+      ...result,
       steps: [
         {
           step_id: 'mark',
-          plugin: 'civex.step',
+          plugin: 'run',
           status: 'success',
-          inputs: {
-            prefix: 'B-',
-            'civex:given': {
-              count: 1,
-              records: [{ id: 'b1', name: 'Book 01', fields: { title: 'A' } }],
-            },
-          },
+          inputs: { books: { kind: 'table', count: 1, columns: ['title'] } },
           outputs: {
-            shelf: 'B-01',
+            ports: { shelf: { kind: 'value', value: 'B-01' } },
             log: ['marked'],
             notes: ['sandbox reused'],
             setup_log: ['Collecting shelfmark'],
@@ -81,11 +74,9 @@ describe('a trial’s steps', () => {
     expect(setup).toHaveTextContent('python:3.12')
     const mark = screen.getByRole('region', { name: 'Step 1' })
     await userEvent.click(within(mark).getAllByRole('button')[0])
-    expect(within(mark).getByText('Book 01')).toBeInTheDocument()
+    expect(within(mark).getByText(/books · 1 row/)).toBeInTheDocument()
     expect(within(mark).getByText('shelf: B-01')).toBeInTheDocument()
     expect(within(mark).queryByText('sandbox reused')).toBeNull()
-    // A value it took is said once, under Got.
-    expect(within(mark).getAllByText(/B-$/)).toHaveLength(1)
     vi.unstubAllGlobals()
   })
 })

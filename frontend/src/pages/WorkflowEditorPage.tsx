@@ -73,13 +73,14 @@ import {
   type WorkflowValidationIssue,
 } from '../utils/workflowValidationErrors'
 import {
+  isCode,
   readDraft,
   stemFor,
   writeDraft,
   type WorkflowDraft,
 } from '../utils/workflowModel'
 import { checkDraft, placeIssues, type Problems } from '../utils/workflowChecks'
-import { fieldsWithInherited } from '../utils/schemaFields'
+import { brokenGets, missingGets } from '../utils/stepPorts'
 import { WORKFLOW_TEMPLATES } from '../utils/workflowTemplates'
 import { missingSettings } from '../utils/pluginSettings'
 import type { StepInfo } from '../api/steps'
@@ -98,23 +99,14 @@ function unfinished(
   plugins: StepInfo[],
   problems: Problems,
 ): number {
-  let n = draft.name.trim() ? 0 : 1
-  if (!draft.schema) n++
-  // Whatever else the checks find (a schedule, an image, no commands).
-  n += Object.keys(problems).filter(
-    (k) => k !== 'name' && k !== 'schema',
-  ).length
-  for (const step of draft.steps) {
-    if (step.run !== undefined) continue
-    const plugin = plugins.find((p) => p.id === step.plugin)
-    if (!step.plugin) {
-      n++
-      continue
-    }
-    n += missingSettings(step, plugin).length
-    n += (plugin?.inputs ?? []).filter(
-      (i) => i.required && !step.inputs[i.name],
-    ).length
+  let n = Object.keys(problems).length
+  for (const [i, step] of draft.steps.entries()) {
+    if (isCode(step)) continue
+    const info = plugins.find((p) => p.id === step.uses)
+    n += info
+      ? missingSettings(step, info).length + missingGets(step, plugins).length
+      : 1
+    n += brokenGets(i, draft.steps, draft.inputs, plugins).length
   }
   return n
 }
@@ -384,7 +376,16 @@ export default function WorkflowEditorPage({
   const read = useMemo(() => readDraft(content ?? ''), [content])
   // One civex can't read (an older format): fixed as text, never run, until saved.
   const cantRead = isNew ? null : (detail?.cant_read ?? null)
-  const draft = read.ok && !cantRead ? read.draft : null
+  // The kind is the one its triggers name. One nothing starts by itself names
+  // none: the kind chosen for it is only what it is tested on, kept here.
+  const [kindChosen, setKindChosen] = useState(params.get('schema') ?? '')
+  const draft = useMemo(
+    () =>
+      read.ok && !cantRead
+        ? { ...read.draft, schema: read.draft.schema || kindChosen }
+        : null,
+    [read, cantRead, kindChosen],
+  )
   // The builder shows only what it can read; otherwise the YAML is the way.
   const effectiveMode: Mode = draft ? mode : 'yaml'
 
@@ -416,21 +417,11 @@ export default function WorkflowEditorPage({
 
   function setDraft(next: WorkflowDraft) {
     setIssues(null)
+    setKindChosen(next.schema)
     setContent((prev) => writeDraft(prev ?? '', next))
   }
 
-  const fileFields = useMemo(() => {
-    const schema = schemas.find((s) => s.name === draft?.schema)
-    return schema
-      ? fieldsWithInherited(schema, schemas, false)
-          .filter((f) => f.dtype === 'file' || f.dtype === 'file_list')
-          .map((f) => f.name)
-      : null
-  }, [schemas, draft?.schema])
-  const checked = useMemo(
-    () => (draft ? checkDraft(draft, fileFields) : {}),
-    [draft, fileFields],
-  )
+  const checked = useMemo(() => (draft ? checkDraft(draft) : {}), [draft])
   const placed = useMemo(() => placeIssues(issues), [issues])
   // What civex said on a save comes beside its field too, until it is edited.
   const problems: Problems = { ...checked, ...placed.fields }
@@ -641,21 +632,9 @@ export default function WorkflowEditorPage({
       schema={draft?.schema ?? ''}
       kind={kind}
       needs={draft?.onUpdated ? draft.watchFields : []}
-      asks={(draft?.steps ?? [])
-        .filter(
-          (x) =>
-            x.plugin.startsWith('civex.files') &&
-            (x.config.source ?? 'run') === 'run',
-        )
-        .map((x) => ({
-          name: x.id,
-          label: typeof x.config.label === 'string' ? x.config.label : x.id,
-        }))
-        .concat(
-          (draft?.inputs ?? [])
-            .filter((i) => i.type === 'files')
-            .map((i) => ({ name: i.key, label: i.label || i.key })),
-        )}
+      asks={(draft?.inputs ?? [])
+        .filter((i) => i.type !== 'value')
+        .map((i) => ({ name: i.key, label: i.label || i.key }))}
       values={(draft?.inputs ?? [])
         .filter((i) => i.type === 'value')
         .map((i) => ({
@@ -728,8 +707,6 @@ export default function WorkflowEditorPage({
             <WorkflowSettings
               draft={draft}
               onChange={setDraft}
-              schemas={schemas}
-              collections={collections}
               problems={problems}
               onOff={onOffRow}
               extras={shell?.settings}

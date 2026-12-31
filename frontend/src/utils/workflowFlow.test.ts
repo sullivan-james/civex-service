@@ -1,34 +1,34 @@
 import { describe, expect, it } from 'vitest'
 import { emptyDraft, type DraftStep } from './workflowModel'
-import { flowOf, startSentence } from './workflowFlow'
+import { flowOf, savesPhrase, startSentence } from './workflowFlow'
 
-const run = (id: string, command: string): DraftStep => ({
+const run = (id: string, more: Partial<DraftStep>): DraftStep => ({
   id,
-  plugin: '',
+  uses: '',
+  run: 'x',
   config: {},
-  inputs: {},
+  gets: {},
+  gives: {},
   condition: '',
-  run: { command, files: [] },
+  ...more,
 })
 
 describe('workflowFlow', () => {
-  it('takes a field of the record as a get from the start', () => {
-    const a = {
-      ...run('one', 'x'),
-      inputs: { audio: '__record__.audio' },
-    }
-    expect(flowOf({ ...emptyDraft(), steps: [a] }, [], [])[0].gets).toEqual([
-      { name: 'audio', from: null, output: 'audio' },
+  it('traces a port to the step that gives it, or to none', () => {
+    const a = run('one', { gives: { calls: { kind: 'table' } } })
+    const b = run('two', { gets: { rows: 'calls', x: 'gone' } })
+    const flows = flowOf({ ...emptyDraft(), steps: [a, b] }, [])
+    expect(flows[1].gets.map((g) => [g.name, g.port?.from])).toEqual([
+      ['rows', 0],
+      ['x', undefined],
     ])
   })
 
-  it('traces a step that gets an earlier step’s output', () => {
-    const a = run('one', 'x')
-    const b = { ...run('two', 'x'), inputs: { rows: 'one.rows' } }
-    const flows = flowOf({ ...emptyDraft(), steps: [a, b] }, [], [])
-    expect(flows[1].gets).toEqual([
-      { name: 'rows', from: 'one', output: 'rows' },
-    ])
+  it('says what its Save steps save', () => {
+    const save = run('s', { run: undefined, uses: 'civex/save' })
+    const d = { ...emptyDraft(), schema: 'call' }
+    expect(savesPhrase(d)).toBe('saves no records')
+    expect(savesPhrase({ ...d, steps: [save] })).toBe('saves calls')
   })
 
   it('says the start as one sentence', () => {

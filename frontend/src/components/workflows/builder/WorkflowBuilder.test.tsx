@@ -13,102 +13,28 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { useState } from 'react'
-import type { StepInfo } from '../../../api/steps'
+import { STEP_INFOS } from '../../../test/stepInfos'
 import type { Schema } from '../../../api/schemas'
 import {
   emptyDraft,
   readDraft,
   writeDraft,
+  type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
 import { checkDraft } from '../../../utils/workflowChecks'
 import { WorkflowBuilder, type BuilderView } from './WorkflowBuilder'
 import { workflowsApi, type Workflow } from '../../../api/workflows'
 
-const plugin = (over: Partial<StepInfo>): StepInfo => ({
-  id: 'x',
-  name: 'X',
-  description: '',
-  category: 'data-sources',
-  capabilities: [],
-  inputs: [],
-  outputs: [],
-  config_schema: { properties: {} },
-  ...over,
+const uses = (id: string, name: string, more: Partial<DraftStep> = {}) => ({
+  id,
+  uses: name,
+  config: {},
+  gets: {},
+  gives: {},
+  condition: '',
+  ...more,
 })
-
-const PLUGINS: StepInfo[] = [
-  plugin({
-    id: 'civex.load_file',
-    name: 'Read a file',
-    outputs: [
-      {
-        name: 'bytes',
-        type: 'bytes',
-        required: true,
-        description: 'The file’s contents.',
-      },
-      {
-        name: 'filename',
-        type: 'string',
-        required: true,
-        description: 'Its name.',
-      },
-    ],
-    config_schema: {
-      properties: {
-        field: {
-          type: 'string',
-          title: 'File field',
-          'x-civex': { kind: 'field', dtypes: ['file'] },
-        } as never,
-      },
-      required: ['field'],
-    },
-  }),
-  plugin({
-    id: 'civex.parse_table',
-    name: 'Read a table from a file',
-    inputs: [
-      {
-        name: 'bytes',
-        type: 'bytes',
-        required: true,
-        description: 'Raw file bytes.',
-      },
-    ],
-    outputs: [
-      {
-        name: 'table',
-        type: 'table',
-        required: true,
-        description: 'The table.',
-      },
-    ],
-    config_schema: {
-      properties: {
-        delimiter: {
-          type: 'string',
-          default: ',',
-          title: 'Columns separated by',
-          'x-civex': {
-            kind: 'choice',
-            choices: [
-              { value: ',', label: 'Commas' },
-              { value: 'tab', label: 'Tabs' },
-            ],
-          },
-        } as never,
-        encoding: {
-          type: 'string',
-          default: 'utf-8',
-          title: 'Text encoding',
-          'x-civex': { advanced: true },
-        } as never,
-      },
-    },
-  }),
-]
 
 const SCHEMAS: Schema[] = [
   {
@@ -183,15 +109,15 @@ function Harness({
         keep(now)
         setDraft(now)
       }}
-      plugins={PLUGINS}
+      plugins={STEP_INFOS}
       schemas={SCHEMAS}
       collections={[]}
       errors={new Map()}
-      problems={checkDraft(draft, null)}
+      problems={checkDraft(draft)}
       showMissing={false}
       view={view}
       stem={stem}
-      content="name: w"
+      content="format: 2"
       test={test}
     />
   )
@@ -234,160 +160,144 @@ async function add(user: ReturnType<typeof userEvent.setup>, item: string) {
 }
 
 describe('WorkflowBuilder', () => {
-  it('names a new step for its action and wires it to the step before', async () => {
+  it('names a new step for what it is and gives it what it needs', async () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Tables', schema: 'recording' })
 
-    await add(user, 'Read a file')
-    await add(user, 'Read a table from a file')
+    await add(user, 'Records')
+    await add(user, 'Table')
+    await add(user, 'Save')
 
-    expect(latest.steps.map((s) => s.id)).toEqual([
-      'read_a_file',
-      'read_a_table_from_a_file',
+    expect(latest.steps.map((s) => [s.id, s.gets])).toEqual([
+      ['records', {}],
+      ['table', { files: 'files' }],
+      ['save', { rows: 'table' }],
     ])
-    expect(latest.steps[1].inputs).toEqual({ bytes: 'read_a_file.bytes' })
   })
 
-  it('offers only the fields a setting can take, by name', async () => {
+  it('asks of a Save what its rows, or its files, need', async () => {
+    const user = userEvent.setup()
+    const draft = {
+      ...emptyDraft(),
+      name: 'x',
+      schema: 'recording',
+      inputs: [{ key: 'photos', type: 'files' as const, label: 'Photos' }],
+    }
+    const first = renderIt({
+      ...draft,
+      steps: [uses('save', 'civex/save', { gets: { files: 'photos' } })],
+    })
+    expect(screen.getByText(/Each file becomes a/)).toBeInTheDocument()
+    const picker = screen.getByLabelText(/Attach files to field/)
+    // Only the fields that hold files, by name.
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['— choose a field —', 'Audio'])
+    await user.selectOptions(picker, 'audio')
+    expect(latest.steps[0].config).toEqual({ file_field: 'audio' })
+    first.unmount()
+
+    renderIt({
+      ...draft,
+      steps: [
+        uses('read', 'civex/records'),
+        uses('save', 'civex/save', { gets: { rows: 'records' } }),
+      ],
+    })
+    expect(screen.getByText(/Each row becomes a/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Attach files to field/)).toBeNull()
+    expect(screen.getByLabelText('Column name')).toBeInTheDocument()
+  })
+
+  it('shows rare settings with the rest', () => {
+    renderIt({
+      ...emptyDraft(),
+      name: 'x',
+      schema: 'recording',
+      steps: [uses('read', 'civex/table')],
+    })
+    expect(screen.getByLabelText(/Text encoding/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^More$/ })).toBeNull()
+  })
+
+  it('renames what a step gives, here and where it is taken', async () => {
     const user = userEvent.setup()
     renderIt({
       ...emptyDraft(),
       name: 'x',
       schema: 'recording',
       steps: [
-        {
-          id: 'read',
-          plugin: 'civex.load_file',
-          config: {},
-          inputs: {},
-          condition: '',
-        },
+        uses('read', 'civex/records'),
+        uses('save', 'civex/save', { gets: { rows: 'records' } }),
       ],
     })
-    const picker = screen.getByLabelText(/File field/)
-    const options = within(picker)
-      .getAllByRole('option')
-      .map((o) => o.textContent)
-    expect(options).toEqual(['— choose a field —', 'Audio'])
-    await user.selectOptions(picker, 'audio')
-    expect(latest.steps[0].config).toEqual({ field: 'audio' })
+    const box = screen.getByLabelText('Name of what it gives 1')
+    await user.clear(box)
+    await user.type(box, 'plates{Enter}')
+    expect(latest.steps[0].gives).toEqual({
+      plates: { slot: 'records' },
+      files: { slot: 'files' },
+    })
+    expect(latest.steps[1].gets).toEqual({ rows: 'plates' })
   })
 
-  it('shows rare settings with the rest and choices as a list', () => {
-    renderIt({
-      ...emptyDraft(),
-      name: 'x',
-      schema: 'recording',
-      steps: [
-        {
-          id: 'parse',
-          plugin: 'civex.parse_table',
-          config: {},
-          inputs: {},
-          condition: '',
-        },
-      ],
+  it('keeps what a script gives with the run', async () => {
+    const user = userEvent.setup()
+    renderIt({ ...emptyDraft(), name: 'x' }, undefined, { yaml: true })
+    await add(user, 'Command')
+    await user.click(screen.getByRole('button', { name: '+ Give something' }))
+    await user.selectOptions(screen.getByLabelText('Kind of results'), 'files')
+    await user.click(screen.getByLabelText('Keep results with the run'))
+    expect(latest.steps[0].gives).toEqual({
+      results: { kind: 'files', keep: true },
     })
-    expect(screen.getByLabelText(/Text encoding/)).toBeVisible()
-    expect(screen.queryByRole('button', { name: /^More$/ })).toBeNull()
-    // The default is shown by its name, not the character.
-    expect(screen.getByLabelText(/Columns separated by/)).toHaveDisplayValue(
-      'Commas',
-    )
   })
 
   it('fills a date pattern and its format together from the dialog', async () => {
     const user = userEvent.setup()
-    const taking = plugin({
-      id: 'civex.extract_from_filename',
-      name: 'Take a value from a file name',
-      config_schema: {
-        properties: {
-          pattern: {
-            type: 'string',
-            title: 'The part of the name to take',
-            'x-civex': {
-              kind: 'pattern',
-              on: 'field',
-              date_format: 'date_format',
-              read_as: 'output_type',
-            },
-          } as never,
-          output_type: { type: 'string', title: 'Read it as' } as never,
-          date_format: { type: 'string', title: 'Date format' } as never,
-        },
-      },
-    })
-    PLUGINS.push(taking)
-    try {
-      renderIt({
-        ...emptyDraft(),
-        name: 'x',
-        schema: 'recording',
-        steps: [
-          {
-            id: 'take',
-            plugin: 'civex.extract_from_filename',
-            config: { output_type: 'date' },
-            inputs: {},
-            condition: '',
-          },
-        ],
-      })
-      await user.click(
-        screen.getByRole('button', {
-          name: 'The part of the name to take',
+    renderIt({
+      ...emptyDraft(),
+      name: 'x',
+      schema: 'recording',
+      steps: [
+        uses('take', 'civex/value_from_filename', {
+          config: { read_as: 'date' },
         }),
-      )
-      await user.click(screen.getByText('Write the pattern yourself'))
-      await user.type(
-        within(screen.getByRole('dialog')).getByLabelText('Pattern'),
-        'YYYYMMDD',
-      )
-      await user.click(screen.getByRole('button', { name: 'Use this pattern' }))
-      // Both settings change in one update: neither undoes the other.
-      expect(latest.steps[0].config).toEqual({
-        output_type: 'date',
-        pattern: '([0-9]{8})',
-        date_format: 'YYYYMMDD',
-      })
-    } finally {
-      PLUGINS.pop()
-    }
+      ],
+    })
+    await user.click(
+      screen.getByRole('button', { name: 'The part of the name to take' }),
+    )
+    await user.click(screen.getByText('Write the pattern yourself'))
+    await user.type(
+      within(screen.getByRole('dialog')).getByLabelText('Pattern'),
+      'YYYYMMDD',
+    )
+    await user.click(screen.getByRole('button', { name: 'Use this pattern' }))
+    // Both settings change in one update: neither undoes the other.
+    expect(latest.steps[0].config).toEqual({
+      read_as: 'date',
+      pattern: '([0-9]{8})',
+      date_format: 'YYYYMMDD',
+    })
   })
 
   it('warns that watching every field can start it again when it saves', async () => {
     const user = userEvent.setup()
-    const saving = plugin({
-      id: 'civex.save_field',
-      name: 'Set a field',
-      capabilities: ['update_record'],
+    renderIt({
+      ...emptyDraft(),
+      name: 'x',
+      schema: 'recording',
+      steps: [uses('set', 'civex/save')],
     })
-    PLUGINS.push(saving)
-    try {
-      renderIt({
-        ...emptyDraft(),
-        name: 'x',
-        schema: 'recording',
-        steps: [
-          {
-            id: 'set',
-            plugin: 'civex.save_field',
-            config: {},
-            inputs: {},
-            condition: '',
-          },
-        ],
-      })
-      await user.click(
-        screen.getByRole('checkbox', { name: /When a Recording changes/ }),
-      )
-      expect(
-        screen.getByText(/can start it again by its own save/),
-      ).toBeInTheDocument()
-    } finally {
-      PLUGINS.pop()
-    }
+    await user.click(
+      screen.getByRole('checkbox', { name: /When a Recording changes/ }),
+    )
+    expect(
+      screen.getByText(/can start it again by its own save/),
+    ).toBeInTheDocument()
   })
 })
 
@@ -396,7 +306,7 @@ describe('the editor: Starts when, Runs for, steps', () => {
     const user = userEvent.setup()
     renderIt({ ...emptyDraft(), name: 'Stats', schema: 'recording' })
     await add(user, 'Command')
-    expect(latest.steps[0].run).toEqual({ command: '', files: [] })
+    expect(latest.steps[0].run).toBe('')
     expect(latest.steps[0].id).toBe('run')
   })
 

@@ -24,6 +24,7 @@ from civex.workflows.pending import Changes, Pending
 
 if TYPE_CHECKING:
     from civex.context import AppContext
+    from civex.workflows.ports import Port
 
 
 @dataclass
@@ -53,6 +54,8 @@ class WorkflowContext:
     changes: Changes = field(default_factory=Changes)
     # Whether the run ended holding its changes for review: nothing was saved.
     held: bool = False
+    # The outputs the run keeps for people to download (`keep_port`).
+    kept: list[dict[str, Any]] = field(default_factory=list)
     # What the running step has asked the project (`step_find.note_lookup`).
     lookups: list[dict[str, Any]] = field(default_factory=list)
     more_lookups: int = 0
@@ -285,6 +288,23 @@ class WorkflowContext:
             return held
         where = str(self._app_ctx.collection_svc.get(collection).id)
         return files.store(path(sha256), where, filename=filename)
+
+    def keep_port(self, step: str, port: Port, path: Callable[[str], Path]) -> None:
+        """Keep `port`, which `step` gave, with the run (`keep: true`): its
+        files are stored now, whatever becomes of the run after."""
+        files = self._app_ctx.file_svc
+        where = str(self.dataset.id) if self.dataset is not None else None
+        kept = []
+        for f in port.files:
+            _, inside, rest = f.path.partition("/")
+            name = rest if inside else port.name + Path(f.path).suffix
+            if files.held_ref(f.sha256, name) is None:
+                files.store(path(f.sha256), where, filename=Path(name).name)
+            kept.append({"filename": name, "sha256": f.sha256, "size": f.size})
+        self.kept.append(
+            {"step": step, "port": port.name, "kind": port.kind, "files": kept}
+        )
+        self.let_go()
 
 
 def one_kind(records: list[RecordDTO]) -> str:

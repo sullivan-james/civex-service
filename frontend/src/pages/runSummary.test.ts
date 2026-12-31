@@ -96,7 +96,9 @@ describe('runStats', () => {
       duration_seconds: 60,
       counts: { records: 25 },
       minutes: 2.5,
+      saving_seconds: 1,
       steps: [
+        step('tidy', { duration_seconds: 1 }),
         step('compute', {
           duration_seconds: 12,
           waited_seconds: 3,
@@ -111,13 +113,12 @@ describe('runStats', () => {
             cpu_seconds: 3,
           },
         }),
-        step('apply', { duration_seconds: 1, plugin: 'civex.apply@1' }),
       ],
     })
     expect(s.phases).toEqual({
       waiting: 3,
       preparing: 4,
-      running: 12,
+      running: 13,
       saving: 1,
     })
     expect(s.perMinute).toBe(25)

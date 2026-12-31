@@ -20,20 +20,12 @@ export function PermissionsGlance({
       : Array.isArray(net.steps)
         ? `Package sites and ${net.steps.length} other site${net.steps.length === 1 ? '' : 's'}`
         : 'Package sites only'
-  const rules = permissions.data.length
   const rows: [string, string, string][] = [
     [
       'Saving',
       permissions.review
         ? 'Changes wait for approval'
         : 'Changes are saved straight away',
-      'permissions',
-    ],
-    [
-      'Records',
-      rules === 0
-        ? 'Can’t change any'
-        : `${rules} rule${rules === 1 ? '' : 's'} for what it may change`,
       'permissions',
     ],
     ['Internet', internet, 'internet'],

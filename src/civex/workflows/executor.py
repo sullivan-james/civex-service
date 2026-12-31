@@ -28,6 +28,7 @@ from civex.domain.coerce import coerce_cell
 from civex.domain.crosswalk.frictionless import Port
 from civex.domain.dtos import ErrorEnvelope, StepExecution
 from civex.domain.exceptions import (
+    CivexError,
     JobCancelled,
     StepExecutionError,
     StepTimeoutError,
@@ -567,9 +568,26 @@ def _run(
             log.info("  [%s] %s", step.id, line)
         gave[step.id] = ran.gave
         have.update(ran.gave)
+        _keep(step, ran, ctx, store)
         log.info("  [%s] ✓ %.3fs", step.id, ran.result.seconds)
         record("success", seconds=ran.result.seconds, outputs=_outputs(ran))
     return done
+
+
+def _keep(
+    step: StepDef, ran: _Ran, ctx: WorkflowContext, store: ports.PortStore
+) -> None:
+    """Keep with the run what `step` gave and says `keep: true` of. A trial
+    keeps nothing. What can't be kept is a warning, not a failure: what the
+    run saves doesn't depend on it."""
+    if ctx.job_id is None:
+        return
+    for name, port in ran.gave.items():
+        if name in step.gives and step.gives[name].keep:
+            try:
+                ctx.keep_port(step.id, port, store.path)
+            except (CivexError, OSError) as e:
+                ran.warnings.append(_warning(f"'{name}' wasn't kept: {e}"))
 
 
 def _why_skipped(

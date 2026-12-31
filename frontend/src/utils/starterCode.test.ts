@@ -1,49 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { starterCode } from './starterCode'
+import { starterCode, type StarterIo } from './starterCode'
 
-const io = {
+const io: StarterIo = {
   gets: [
-    { name: 'table', kind: 'table' as const, from: 'Read table' },
-    { name: 'selection_table_file', kind: 'files' as const },
-    { name: 'threshold', kind: 'value' as const },
+    { name: 'calls', kind: 'table' },
+    { name: 'audio', kind: 'files' },
+    { name: 'cut-off', kind: 'value' },
   ],
   gives: [
-    { name: 'table', kind: 'table' as const },
-    { name: 'label', kind: 'value' as const },
+    { name: 'means', kind: 'table' },
+    { name: 'label', kind: 'value' },
   ],
 }
 
-describe('starter code for a commands step', () => {
-  it('reads each input and writes each result by name, in plain Python', () => {
+describe('starter code for a command', () => {
+  it('reads each port from in/ and writes each to out/, in plain Python', () => {
     const code = starterCode('python', io) as string
-    expect(code).toContain('# table: table (from Read table)')
-    expect(code).toContain('with open(f"{IN}/table.csv", newline="") as f:')
-    expect(code).toContain('table = list(csv.DictReader(f))')
-    expect(code).toContain('os.listdir(f"{IN}/selection_table_file")')
-    expect(code).toContain('threshold = open(f"{IN}/threshold").read().strip()')
-    expect(code).toContain(
-      'with open(f"{OUT}/table.csv", "w", newline="") as f:',
-    )
-    expect(code).toContain('with open(f"{OUT}/label", "w") as f:')
+    expect(code).toContain('with open("in/calls.csv", newline="", encoding')
+    expect(code).toContain('calls = list(csv.DictReader(f))')
+    expect(code).toContain('Path("in/audio").rglob("*")')
+    expect(code).toContain('cut_off = Path("in/cut-off.txt").read_text(')
+    expect(code).toContain('with open("out/means.csv", "w"')
+    expect(code).toContain('w.writerows(calls)')
+    expect(code).toContain('Path("out/label.txt").write_text(')
     // nothing beyond the standard library
-    expect(code.match(/^import .*/gm)).toEqual(['import csv', 'import os'])
+    expect(code.match(/^(import|from) .*/gm)).toEqual([
+      'import csv',
+      'from pathlib import Path',
+    ])
   })
 
   it('follows what the step gets: no table, no csv', () => {
-    const code = starterCode('python', {
-      gets: [{ name: 'n', kind: 'value' }],
-      gives: [],
-    }) as string
+    const code = starterCode('python', { gets: [io.gets[2]], gives: [] })
     expect(code).not.toContain('import csv')
-    expect(code).toContain('n = open(f"{IN}/n").read().strip()')
   })
 
-  it('has shell, R and Node too, and none for a language it does not know', () => {
-    expect(starterCode('shell', io)).toContain('table="$CIVEX_IN/table.csv"')
+  it('has shell and R too, and none for a language it does not know', () => {
+    expect(starterCode('shell', io)).toContain('calls="in/calls.csv"')
     expect(starterCode('r', io)).toContain(
-      'table <- read.csv(file.path(IN, "table.csv"), check.names = FALSE)',
+      'calls <- read.csv("in/calls.csv", check.names = FALSE)',
     )
-    expect(starterCode('node', io)).toContain("path.join(IN, 'table.csv')")
     expect(starterCode('java', io)).toBeNull()
   })
 })

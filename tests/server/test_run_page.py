@@ -5,7 +5,9 @@ changed, one step's inputs and outputs, and undo, the same here and on a host
 from __future__ import annotations
 
 import dataclasses
+import io
 import uuid
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -750,3 +752,60 @@ def test_a_local_run_that_is_saving_says_how_far_and_its_steps_are_done(
         ("t", "completed"),
     ]
     assert run["saving_progress"] == {"done": 2, "total": 7, "save": None}
+
+
+def _keep(job: str, files: dict[str, bytes]) -> None:
+    """`job` keeps `files` as its output `plots`."""
+    ctx = build_local_context(load_config())
+    try:
+        kept = [ctx.file_svc.store_bytes(b, n).to_dict() for n, b in files.items()]
+        ctx.job_svc.set_kept(
+            uuid.UUID(job),
+            [{"step": "s", "port": "plots", "kind": "files", "files": kept}],
+        )
+        ctx.commit()
+    finally:
+        ctx.close()
+
+
+def test_what_a_run_keeps_is_listed_and_downloaded(client: TestClient) -> None:
+    job = _job(_world(client)[0])
+    url = f"/api/runs/{job}"
+    assert client.get(url).json()["kept"] == []
+    assert client.get(f"{url}/kept/plots").status_code == 404
+
+    _keep(job, {"a.txt": b"one"})
+    assert client.get(url).json()["kept"] == [
+        {"step": "s", "port": "plots", "kind": "files", "files": 1, "size": 3}
+    ]
+    got = client.get(f"{url}/kept/plots")
+    assert got.content == b"one" and "a.txt" in got.headers["content-disposition"]
+
+    _keep(job, {"a.txt": b"one", "by/b.txt": b"two"})
+    got = client.get(f"{url}/kept/plots")
+    with zipfile.ZipFile(io.BytesIO(got.content)) as zf:
+        assert {n: zf.read(n) for n in zf.namelist()} == {
+            "a.txt": b"one",
+            "by/b.txt": b"two",
+        }
+
+
+def test_what_a_hosts_run_keeps_has_a_folder_per_record(
+    project_dir: Path, client: TestClient
+) -> None:
+    ids = _world(client)
+    jobs = [_job(i) for i in ids]
+    for n, job in enumerate(jobs):
+        _keep(job, {"a.txt": str(n).encode()})
+    c = _hosted(project_dir, JobsHost(jobs))
+    (kept,) = c.get("/api/runs/r1").json()["kept"]
+    assert (kept["port"], kept["files"], kept["size"]) == ("plots", 2, 2)
+    got = c.get("/api/runs/r1/kept/plots")
+    with zipfile.ZipFile(io.BytesIO(got.content)) as zf:
+        folders = {n.split("/")[0] for n in zf.namelist()}
+        assert len(folders) == 2 and not folders & set(ids)  # names, not ids
+        assert sorted(zf.read(n) for n in zf.namelist()) == [b"0", b"1"]
+
+    hidden = _hosted(project_dir, JobsHost(jobs, details=False))
+    assert hidden.get("/api/runs/r1").json()["kept"] == []
+    assert hidden.get("/api/runs/r1/kept/plots").status_code == 403

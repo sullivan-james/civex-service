@@ -7,14 +7,16 @@ makes (the full job, with every step's input and output, stays under `/jobs`).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from civex.context import AppContext
 from civex.server.deps import get_ctx, get_read_ctx, reads_whole_project
 from civex.domain.features import HOSTED_RUNS
+from civex.server.downloads import new_temp_path, serve, temp_paths
 from civex.server.models import (
     BatchRevertRequest,
     BatchRevertResponse,
@@ -22,6 +24,7 @@ from civex.server.models import (
     SavingProgressResponse,
     RunChangesResponse,
     RunHeldChangeResponse,
+    RunKeptResponse,
     RunNotAllowedResponse,
     SaveStageResponse,
     RunRecordChangeBrief,
@@ -32,6 +35,8 @@ from civex.server.models import (
     WorkflowRunResponse,
     WorkflowRunStepResponse,
 )
+from civex.server.routers.files import serve_stored
+from civex.services.archive import write_zip
 from civex.workflows.hosted_runs import (
     CancelsRuns,
     HostedRuns,
@@ -47,7 +52,9 @@ from civex.workflows.hosted_runs import (
 )
 from civex.workflows import run_steps
 from civex.workflows.progress import RUNS
+from civex.domain.dtos import FileRef
 from civex.domain.exceptions import CivexError
+from civex.domain.file_access import safe_segment
 from civex.domain.permissions import WRITE_RECORDS
 from civex.workflows import review
 from civex.server.models import run_stories
@@ -116,6 +123,7 @@ def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
         if jobs:
             sizes = _batch_sizes(ctx, jobs)
             _add_step_totals(out, _record_totals(ctx, jobs, sizes))
+            out.kept = _kept(ctx, jobs)
             _add_stories(out, ctx.job_svc.step_outputs(jobs[:MAX_STORY_RECORDS]), sizes)
             if len(jobs) > MAX_STORY_RECORDS:
                 for st in out.steps or []:
@@ -252,6 +260,7 @@ def _local_run(ctx: AppContext, run_id: str) -> WorkflowRunResponse:
     process running it says it is on), and the chain it is in."""
     job = _local_job(ctx, run_id)
     out = WorkflowRunResponse.from_dto(job, detail=True)
+    out.kept = _kept(ctx, [job.id])
     wf = ctx.job_svc.find_workflow(job.workflow_name)
     defined = [(s.id, s.uses or "run", s.name) for s in wf.steps] if wf else []
     out.has_setup = any(s.run is not None for s in wf.steps) if wf else False
@@ -333,6 +342,74 @@ def _run_jobs(
     if jobs is None:
         raise HTTPException(403, detail="You can't see what this run did.")
     return jobs, found
+
+
+def _kept(ctx: AppContext, jobs: list[uuid.UUID]) -> list[RunKeptResponse]:
+    """What those runs keep, one row per output however many records."""
+    out: dict[str, RunKeptResponse] = {}
+    for _, kept in ctx.job_svc.kept_of(jobs):
+        for k in kept:
+            row = out.setdefault(
+                k["port"],
+                RunKeptResponse(
+                    step=k["step"], port=k["port"], kind=k["kind"], files=0, size=0
+                ),
+            )
+            row.files += len(k["files"])
+            row.size += sum(f["size"] for f in k["files"])
+    return list(out.values())
+
+
+@router.get("/{run_id}/kept/{port}")
+def download_kept(
+    run_id: str, port: str, request: Request, ctx: AppContext = Depends(get_read_ctx)
+):
+    """An output a run keeps: its file, or a zip of them when there are more
+    (with a folder per record, for a run that was about several)."""
+    jobs, _ = _run_jobs(ctx, run_id)
+    found = [
+        (record, k["files"])
+        for record, kept in ctx.job_svc.kept_of(jobs)
+        for k in kept
+        if k["port"] == port and k["files"]
+    ]
+    if not found:
+        raise HTTPException(404, detail=f"This run keeps no '{port}'.")
+    try:
+        if len(found) == 1 and len(found[0][1]) == 1:
+            (only,) = found[0][1]
+            name = only["filename"].rpartition("/")[2]
+            return serve_stored(ctx, only["sha256"], name, request)
+        with temp_paths() as tmp:
+            zip_path = new_temp_path(".zip")
+            tmp.append(zip_path)
+            write_zip(zip_path, ctx.file_svc, _kept_entries(ctx, found))
+            tmp.remove(zip_path)
+            return serve(zip_path, "application/zip", f"{port}.zip")
+    except FileNotFoundError:
+        raise HTTPException(404, detail=f"The files of '{port}' are no longer here.")
+
+
+def _kept_entries(
+    ctx: AppContext, found: list[tuple[uuid.UUID | None, list[dict[str, Any]]]]
+) -> Iterator[tuple[str, FileRef]]:
+    names: dict[str, str] = {}
+    if len(found) > 1:
+        for r in ctx.record_svc.labels([str(rid) for rid, _ in found if rid]):
+            names[str(r.id)] = safe_segment(r.natural_name)
+    used: set[str] = set()
+    for record, files in found:
+        folder = ""
+        if len(found) > 1:
+            name = names.get(str(record)) or str(record or "run")
+            folder, n = name, 1
+            while folder.casefold() in used:
+                n += 1
+                folder = f"{name}-{n}"
+            used.add(folder.casefold())
+            folder += "/"
+        for f in files:
+            yield folder + f["filename"], FileRef(f["sha256"], f["filename"], f["size"])
 
 
 @router.get("/{run_id}/changes", response_model=RunChangesResponse)

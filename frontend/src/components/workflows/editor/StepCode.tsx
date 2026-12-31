@@ -1,4 +1,4 @@
-import { useEffect, useState, type MutableRefObject } from 'react'
+import { useEffect, useState } from 'react'
 import { workflowsApi } from '../../../api/workflows'
 import { Button, Field, Input } from '../../ui'
 import { languageFor } from '../../../utils/editorLanguages'
@@ -11,7 +11,6 @@ import {
   languageOfFile,
   type StepLanguage,
 } from '../../../utils/stepLanguage'
-import type { DraftRun } from '../../../utils/workflowModel'
 import { useWorkflowFiles } from '../WorkflowFiles'
 import { CommandEditor } from './CommandEditor'
 
@@ -31,6 +30,17 @@ export function freeName(id: string, lang: StepLanguage, taken: string[]) {
   }
 }
 
+/** The files of the workflow's folder, with those edited and not saved yet. */
+export function useTakenFiles(scripts: Record<string, string>): string[] {
+  const { files, folder } = useWorkflowFiles()
+  return [
+    ...files,
+    ...Object.keys(scripts)
+      .filter((p) => folder && p.startsWith(folder))
+      .map((p) => p.slice(folder?.length ?? 0)),
+  ]
+}
+
 /** A command step's code: one Run line. "New script" makes a file in the
  * workflow's folder (`steps/<workflow>/`) with code that works and fills the
  * line; a line that runs one of the workflow's files opens that file here. */
@@ -41,29 +51,23 @@ export function StepCode({
   onScripts,
   error,
   failedLine,
-  insertRef,
   io,
   onChange,
 }: {
   id: string
-  run: DraftRun
+  /** The command. */
+  run: string
   scripts: Record<string, string>
   onScripts: (scripts: Record<string, string>) => void
   error?: string
   failedLine?: number | null
-  insertRef?: MutableRefObject<((text: string) => void) | null>
   /** What the step gets and gives, for the code a new script starts with. */
   io?: StarterIo
-  onChange: (run: DraftRun) => void
+  onChange: (run: string) => void
 }) {
-  const { files, folder, failure } = useWorkflowFiles()
-  const taken = [
-    ...files,
-    ...Object.keys(scripts)
-      .filter((p) => folder && p.startsWith(folder))
-      .map((p) => p.slice(folder?.length ?? 0)),
-  ]
-  const file = fileOfRunLine(run.command, taken)
+  const { folder, failure } = useWorkflowFiles()
+  const taken = useTakenFiles(scripts)
+  const file = fileOfRunLine(run, taken)
   const path = file && folder ? folder + file : null
   const [loaded, setLoaded] = useState<Record<string, string>>({})
   useEffect(() => {
@@ -81,7 +85,7 @@ export function StepCode({
       ...scripts,
       [folder + name]: (io && starterCode(lang.id, io)) || '',
     })
-    onChange({ ...run, command: fileLine(name) })
+    onChange(fileLine(name))
   }
 
   const lang = file ? languageOfFile(file) : null
@@ -92,12 +96,12 @@ export function StepCode({
         <Input
           className="font-mono"
           placeholder="Rscript analyse.R"
-          value={run.command}
+          value={run}
           invalid={!!error}
-          onChange={(e) => onChange({ ...run, command: e.target.value })}
+          onChange={(e) => onChange(e.target.value)}
         />
       </Field>
-      {!run.command.trim() && folder && (
+      {!run.trim() && folder && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-fg-muted">New script</span>
           {NEW_SCRIPT_LANGUAGES.map((l) => (
@@ -113,7 +117,6 @@ export function StepCode({
             label={`${lang.label} code`}
             value={text}
             failedLine={failure?.file === file ? failure.line : failedLine}
-            insertRef={insertRef}
             language={languageFor(file)}
             placeholder={`Write ${lang.label} here`}
             onChange={(code) => onScripts({ ...scripts, [path]: code })}

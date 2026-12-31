@@ -4,26 +4,18 @@ import { workflowsApi } from '../../../api/workflows'
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue'
 import type { Schema } from '../../../api/schemas'
 import type { Collection } from '../../../api/collections'
-import {
-  Button,
-  Checkbox,
-  CheckRow,
-  Field,
-  Input,
-  Modal,
-  ModalBody,
-  ModalHeader,
-  Select,
-  SegmentedControl,
-  Textarea,
-} from '../../ui'
+import { Button, Checkbox, CheckRow, Field, Input, Select } from '../../ui'
 import { PatternFromExampleDialog } from '../../files/PatternFromExample'
-import { FolderBrowser } from '../../settings/FolderBrowser'
-import { useHasFeature } from '../../../hooks/useFeatures'
 import { useExampleFilenames } from '../../../hooks/useExampleFilenames'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 import { displayLabel } from '../../../utils/naming'
-import type { Setting, SettingHint } from '../../../utils/pluginSettings'
+import {
+  titleOf,
+  type Setting,
+  type SettingHint,
+} from '../../../utils/pluginSettings'
+import { WhereFilter } from '../editor/WhereFilter'
+import type { FilterTreeWire } from '../../../utils/filterTree'
 
 /** What a setting's control needs to know beyond its own value: the step's
  * other settings (a field list depends on the schema chosen beside it) and
@@ -34,15 +26,16 @@ export interface SettingContext {
   settings: Setting[]
   schemas: Schema[]
   collections: Collection[]
-  /** Whether the workflow asks for files when it is run. */
-  takesFiles: boolean
 }
 
 interface Props {
   setting: Setting
   value: unknown
   onChange: (value: unknown) => void
-  ctx: SettingContext
+  ctx: SettingContext & {
+    config: Record<string, unknown>
+    settings: Setting[]
+  }
   /** Set several settings of the step at once (a pattern built from an
    * example also fills its date format). */
   onChangeSome: (values: Record<string, unknown>) => void
@@ -53,10 +46,10 @@ function str(v: unknown): string {
   return v === undefined || v === null ? '' : String(v)
 }
 
-/** The schema a `field` setting lists the fields of: the one in the setting
- * it names (`of`), else the workflow's. */
+/** The kind of record a setting is about: the one in the setting it names
+ * (`of`), else the workflow's. */
 function schemaFor(hint: SettingHint, ctx: SettingContext): string {
-  return hint.of ? str(ctx.config[hint.of]) : ctx.schema
+  return (hint.of && str(ctx.config[hint.of])) || ctx.schema
 }
 
 /** A field picker before there is a kind of record to list the fields of:
@@ -83,113 +76,52 @@ function NoKindYet({
   )
 }
 
-/** Fields of the record and what to put in each (`field_values`): a field
- * chosen from the kind, then a value, or another field to copy. */
+/** Fields of the kind of record and the value to put in each
+ * (`field_values`). */
 function FieldValuesControl({
+  setting,
   value,
   onChange,
   ctx,
   id,
 }: Props & { id?: string }) {
-  const schema = ctx.schemas.find((s) => s.name === ctx.schema)
+  const name = schemaFor(setting.hint, ctx)
+  const schema = ctx.schemas.find((s) => s.name === name)
   const rows = Object.entries((value as Record<string, unknown> | null) ?? {})
   if (!schema)
     return (
       <NoKindYet id={id} of={false} value={rows.map(([k]) => k).join(', ')} />
     )
   const fields = fieldsWithInherited(schema, ctx.schemas, false)
-  const labelOf = (name: string) =>
-    fields.find((f) => f.name === name)?.label ??
-    `${name} (not a field of ${ctx.schema})`
-  const set = (next: [string, unknown][]) =>
-    onChange(next.length ? Object.fromEntries(next) : {})
+  const labelOf = (field: string) =>
+    fields.find((f) => f.name === field)?.label ??
+    `${field} (not a field of ${name})`
+  const set = (next: [string, unknown][]) => onChange(Object.fromEntries(next))
   const free = fields.filter((f) => !rows.some(([k]) => k === f.name))
   return (
     <div className="space-y-2" id={id}>
-      {rows.map(([key, v], i) => {
-        const copies = fromField(v)
-        return (
-          <div key={key} className="flex flex-wrap items-center gap-2">
-            <Select
-              size="sm"
-              aria-label="Field"
-              value={key}
-              onChange={(e) =>
-                set(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))
-              }
-            >
-              <option value={key}>{labelOf(key)}</option>
-              {free.map((f) => (
-                <option key={f.name} value={f.name}>
-                  {f.label}
-                </option>
-              ))}
-            </Select>
-            <Select
-              size="sm"
-              aria-label={`How ${labelOf(key)} is set`}
-              value={copies !== null ? 'copy' : 'value'}
-              onChange={(e) =>
-                set(
-                  rows.map((r, j) =>
-                    j === i
-                      ? [
-                          r[0],
-                          e.target.value === 'copy' ? { from_field: '' } : '',
-                        ]
-                      : r,
-                  ),
-                )
-              }
-            >
-              <option value="value">to</option>
-              <option value="copy">copied from</option>
-            </Select>
-            {copies !== null ? (
-              <Select
-                size="sm"
-                aria-label={`${labelOf(key)} copied from`}
-                value={copies}
-                onChange={(e) =>
-                  set(
-                    rows.map((r, j) =>
-                      j === i ? [r[0], { from_field: e.target.value }] : r,
-                    ),
-                  )
-                }
-              >
-                <option value="">— choose a field —</option>
-                {fields
-                  .filter((f) => f.name !== key)
-                  .map((f) => (
-                    <option key={f.name} value={f.name}>
-                      {f.label}
-                    </option>
-                  ))}
-              </Select>
-            ) : (
-              <Input
-                size="sm"
-                aria-label={`${labelOf(key)} value`}
-                value={str(v)}
-                onChange={(e) =>
-                  set(
-                    rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)),
-                  )
-                }
-              />
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={`Don’t set ${labelOf(key)}`}
-              onClick={() => set(rows.filter((_, j) => j !== i))}
-            >
-              Remove
-            </Button>
-          </div>
-        )
-      })}
+      {rows.map(([key, v]) => (
+        <div key={key} className="flex flex-wrap items-center gap-2 text-sm">
+          <span>{labelOf(key)}</span>
+          <Input
+            size="sm"
+            className="w-48"
+            aria-label={`${labelOf(key)} value`}
+            value={str(v)}
+            onChange={(e) =>
+              set(rows.map((r) => (r[0] === key ? [key, e.target.value] : r)))
+            }
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Don’t set ${labelOf(key)}`}
+            onClick={() => set(rows.filter(([k]) => k !== key))}
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
       {free.length > 0 && (
         <Select
           size="sm"
@@ -208,6 +140,22 @@ function FieldValuesControl({
         </Select>
       )}
     </div>
+  )
+}
+
+/** Only some records: the filter the explorer and triggers use. */
+function FilterControl({ setting, value, onChange, ctx }: Props) {
+  const name = schemaFor(setting.hint, ctx)
+  const schema = ctx.schemas.find((s) => s.name === name)
+  if (!schema) return <NoKindYet of={!!setting.hint.of} value={null} />
+  return (
+    <WhereFilter
+      key={name}
+      schema={schema}
+      schemas={ctx.schemas}
+      value={(value as FilterTreeWire | undefined) ?? null}
+      onChange={onChange}
+    />
   )
 }
 
@@ -287,17 +235,9 @@ function FieldsPicker({ setting, value, onChange, ctx }: Props) {
   )
 }
 
-/** The file field the names a pattern reads come from: for a pattern on the
- * names in a field (`on: field`), that field of the workflow's record; for
- * files given at a run (`on: files`), the step's file field, whose existing
- * files are usually named the same way. */
-function exampleSource(
-  setting: Setting,
-  ctx: SettingContext,
-): { schema: string; field: string } {
-  const on = setting.hint.on
-  if (on && on !== 'files')
-    return { schema: ctx.schema, field: str(ctx.config[on]) }
+/** The file field whose files show what names the pattern will meet: the
+ * step's own file field. */
+function exampleSource(ctx: SettingContext): { schema: string; field: string } {
   const fileSetting = ctx.settings.find(
     (s) =>
       s.hint.kind === 'field' &&
@@ -338,14 +278,14 @@ function useFilePreview(
 function PatternControl(props: Props & { id?: string }) {
   const { setting, value, onChange, ctx, onChangeSome, id } = props
   const [open, setOpen] = useState(false)
-  const source = exampleSource(setting, ctx)
+  const source = exampleSource(ctx)
   const examples = useExampleFilenames(source.schema, source.field)
   const matchOn = Array.isArray(ctx.config.match_on)
     ? str(ctx.config.match_on[0])
     : ''
   const preview = useFilePreview(
     examples,
-    str(ctx.config.schema),
+    str(ctx.config.schema) || ctx.schema,
     matchOn,
     str(value),
     ctx.schema,
@@ -410,49 +350,12 @@ function PatternControl(props: Props & { id?: string }) {
   )
 }
 
-/** A folder on the computer civex runs on: typed, or chosen from a list of
- * its folders (a browser can't see them itself). */
-function FolderControl({ value, onChange, id }: Props & { id?: string }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Input
-        size="sm"
-        id={id}
-        value={str(value)}
-        className="min-w-0 flex-1 font-mono"
-        placeholder="/path/to/the/folder"
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <Button size="sm" onClick={() => setOpen(true)}>
-        Choose a folder…
-      </Button>
-      {open && (
-        <Modal onClose={() => setOpen(false)}>
-          <ModalHeader>Choose a folder</ModalHeader>
-          <ModalBody>
-            <FolderBrowser
-              initialPath={str(value)}
-              onSelect={(path) => {
-                onChange(path)
-                setOpen(false)
-              }}
-              onCancel={() => setOpen(false)}
-            />
-          </ModalBody>
-        </Modal>
-      )}
-    </div>
-  )
-}
-
 function Control(props: Props & { id?: string }) {
   const { setting, value, onChange, ctx, id } = props
   const { hint } = setting
-  const has = useHasFeature()
   switch (hint.kind) {
-    case 'folder':
-      return <FolderControl {...props} />
+    case 'filter':
+      return <FilterControl {...props} />
     case 'field_values':
       return <FieldValuesControl {...props} />
     case 'field':
@@ -469,7 +372,11 @@ function Control(props: Props & { id?: string }) {
           value={str(value)}
           onChange={(e) => onChange(e.target.value)}
         >
-          <option value="">— choose a kind of record —</option>
+          <option value="">
+            {setting.required
+              ? '— choose a kind of record —'
+              : 'What the workflow runs on'}
+          </option>
           {ctx.schemas.map((s) => (
             <option key={s.id} value={s.name}>
               {displayLabel(s.name, s.label)}
@@ -504,35 +411,27 @@ function Control(props: Props & { id?: string }) {
           onChange={(e) => onChange(e.target.value)}
         />
       )
-    case 'choice': {
-      const current = str(value === undefined ? setting.default : value)
-      const options = (hint.choices ?? []).filter(
-        (o) => !o.feature || has(o.feature),
-      )
-      return (
-        <Select
-          size="sm"
-          id={id}
-          value={current}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          {!setting.required && setting.default === undefined && (
-            <option value="">—</option>
-          )}
-          {current && !options.some((o) => o.value === current) && (
-            <option value={current}>{current}</option>
-          )}
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </Select>
-      )
-    }
     case 'pattern':
       return <PatternControl {...props} />
   }
+  if (setting.choices)
+    return (
+      <Select
+        size="sm"
+        id={id}
+        value={str(value ?? setting.default)}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {!setting.required && setting.default === undefined && (
+          <option value="">—</option>
+        )}
+        {setting.choices.map((c) => (
+          <option key={c} value={c}>
+            {titleOf(c)}
+          </option>
+        ))}
+      </Select>
+    )
   switch (setting.type) {
     case 'boolean':
       return (
@@ -573,8 +472,6 @@ function Control(props: Props & { id?: string }) {
           }
         />
       )
-    case 'object':
-      return <ObjectControl {...props} />
   }
   return (
     <Input
@@ -588,92 +485,16 @@ function Control(props: Props & { id?: string }) {
   )
 }
 
-/** A mapping setting as `key: value` lines; kept as typed until it reads. */
-function ObjectControl({ value, onChange, id }: Props & { id?: string }) {
-  const initial = Object.entries(
-    (value as Record<string, unknown> | null) ?? {},
-  )
-    .map(([k, v]) => `${k}: ${str(v)}`)
-    .join('\n')
-  const [draft, setDraft] = useState(initial)
-  return (
-    <Textarea
-      id={id}
-      rows={3}
-      value={draft}
-      className="font-mono text-xs"
-      placeholder="column: field"
-      onChange={(e) => {
-        setDraft(e.target.value)
-        const out: Record<string, string> = {}
-        for (const line of e.target.value.split('\n')) {
-          const at = line.indexOf(':')
-          if (at > 0) out[line.slice(0, at).trim()] = line.slice(at + 1).trim()
-        }
-        onChange(Object.keys(out).length ? out : null)
-      }}
-    />
-  )
-}
-
-/** Whether a setting's value is "from this record's field X": any setting
- * of any step may be (`{from_field: x}`). */
-function fromField(value: unknown): string | null {
-  if (
-    value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    'from_field' in value
-  )
-    return str((value as { from_field: unknown }).from_field)
-  return null
-}
-
-/** The settings that are plain text, numbers or a choice may take their
- * value from a field of the record the workflow runs on instead. */
-function canTakeFromField(setting: Setting): boolean {
-  const kind = setting.hint.kind
-  if (kind) return false // (a choice, a field list, a pattern: not a typed value)
-  return ['string', 'integer', 'number', 'boolean', 'any'].includes(
-    setting.type,
-  )
-}
-
 export function SettingControl(props: Props) {
-  const { setting, missing, value, onChange, ctx } = props
-  const field = fromField(value)
-  const takeable = canTakeFromField(setting)
+  const { setting, missing } = props
   return (
-    <>
-      <Field
-        label={setting.title}
-        info={setting.description || undefined}
-        required={setting.required}
-        error={missing ? 'Choose this to finish the step.' : undefined}
-      >
-        {field !== null ? (
-          <FieldPicker
-            {...props}
-            setting={{ ...setting, hint: { kind: 'field' } }}
-            value={field}
-            onChange={(name) => onChange({ from_field: name })}
-            ctx={ctx}
-          />
-        ) : (
-          <Control {...props} />
-        )}
-      </Field>
-      {takeable && (
-        <button
-          type="button"
-          className="-mt-1 self-start text-xs text-accent opacity-60 hover:opacity-100 focus:opacity-100"
-          onClick={() =>
-            onChange(field === null ? { from_field: '' } : undefined)
-          }
-        >
-          {field === null ? 'Use a field of the record' : 'Use a fixed value'}
-        </button>
-      )}
-    </>
+    <Field
+      label={setting.title}
+      info={setting.description || undefined}
+      required={setting.required}
+      error={missing ? 'Choose this to finish the step.' : undefined}
+    >
+      <Control {...props} />
+    </Field>
   )
 }

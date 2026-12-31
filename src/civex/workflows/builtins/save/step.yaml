@@ -69,7 +69,7 @@ config:
       description: >-
         Values put in every record saved. With no rows and no files, the records the
         workflow runs on are the ones saved.
-      x-civex: {kind: field_values}
+      x-civex: {kind: field_values, of: schema}
     value_field:
       type: string
       title: Field for the value
@@ -86,7 +86,7 @@ config:
       description: >-
         For files without a table, the part of a file's name that says which record it
         belongs to (a pattern with one group), compared with the field in Match records by.
-      x-civex: {kind: pattern, on: files, keys: true}
+      x-civex: {kind: pattern, "on": files, keys: true}
 gets:
   - name: rows
     kind: table

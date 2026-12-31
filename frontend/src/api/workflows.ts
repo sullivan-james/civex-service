@@ -2,10 +2,10 @@ import { ApiError, api } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
 import type { SaveStage } from './saveStage'
-import type { DataRule } from '../utils/workflowModel'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
 import { apiUrl, hostFetch } from '../utils/host'
 import { livePoll, onRunChanged } from '../hooks/useLiveUpdates'
+import { filenameOf } from './fileAccess'
 import { fileBatches, filesApi, type FileRef } from './files'
 
 export interface WorkflowInput {
@@ -166,14 +166,6 @@ export interface WorkflowJob {
   not_allowed_count?: number
 }
 
-export interface WorkflowTemplate {
-  id: string
-  title: string
-  description: string
-  workflow: string
-  script: string | null
-}
-
 /** One version of a workflow kept on a host. */
 export interface WorkflowVersionRow {
   version: number
@@ -265,7 +257,6 @@ export const workflowsApi = {
     api.post<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}/use`, {
       version,
     }),
-  templates: () => api.get<WorkflowTemplate[]>('/workflows/templates'),
   /** Source typing a record of `schema`, for completion in step code. */
   types: (schema: string, language: 'python' | 'typescript' = 'python') =>
     api.get<{ language: string; source: string }>(
@@ -510,29 +501,6 @@ export const workflowsApi = {
         record_name: string | null
       }[]
     >('/workflows/preview-files', body),
-  /** Everything step `step` (from 0) could refer to, by where it comes from,
-   * with the last Try's previews: the one chooser's list. */
-  sources: (body: {
-    content: string
-    step: number
-    want?: string | null
-    record_id?: string | null
-    scripts?: Record<string, string>
-    values?: Record<string, unknown>
-  }) => api.post<SourceGroup[]>('/workflows/sources', body),
-  /** The columns of the table a step gets from the last Try, three values each. */
-  inputColumns: (body: {
-    content: string
-    step: number
-    input?: string
-    record_id?: string | null
-    scripts?: Record<string, string>
-  }) =>
-    api.post<{
-      source: string | null
-      rows: number | null
-      columns: { heading: string; values: string[] }[] | null
-    }>('/workflows/input-columns', body),
   /** Remove a file of a workflow's own folder. */
   deleteScript: (path: string) =>
     api.delete<void>(
@@ -720,10 +688,6 @@ export interface TrialResult {
   unapplied?: boolean
   /** Runs its saves would start, by workflow name. */
   would_start: Record<string, number>
-  /** What the workflow's `may_change` would leave out of a run. */
-  not_allowed?: RunNotAllowed[]
-  /** `may_change` entries that would allow all it changed. */
-  wanted?: DataRule[]
   error: ErrorDetails | null
   log: string | null
   /** Files the steps need that are only on the server: the test didn't run
@@ -796,13 +760,13 @@ export interface HostedRun {
 export const isHostedRun = (r: unknown): r is HostedRun =>
   typeof r === 'object' && r !== null && 'record_count' in r
 
-/** A set of files a run kept with `civex artifact upload`. `url` is where the
- * host serves it as a zip; without one it is `/jobs/{id}/artifacts/{name}`. */
-export interface RunArtifact {
-  name: string
+/** An output a run keeps to download, of every record it ran on. */
+export interface RunKept {
+  step: string
+  port: string
+  kind: 'table' | 'files' | 'value'
+  files: number
   size: number
-  files?: number | null
-  url?: string | null
 }
 
 /** One run in `GET /runs`: the host's own runs where it makes them. */
@@ -827,7 +791,7 @@ export interface RunRow {
   total?: number | null
   steps_done?: number | null
   steps_total?: number | null
-  artifacts?: RunArtifact[] | null
+  kept?: RunKept[]
   /** What a host's run came to: `records` it ran on, `changed` it wrote. */
   counts?: Record<string, number>
   /** Where a run that has not ended stands: `queued`, `waiting_for_runner`,
@@ -1122,27 +1086,20 @@ export interface RerunOptions {
   fresh?: boolean
 }
 
-/** Download one artifact: fetched (so the host's sign-in goes with it) and
- * handed to the browser as `<name>.zip`. */
-export async function downloadArtifact(
-  a: RunArtifact,
-  jobId: string,
-): Promise<{ blob: Blob; filename: string }> {
-  const target =
-    a.url ??
-    apiUrl(
-      `/jobs/${encodeURIComponent(jobId)}/artifacts/${encodeURIComponent(a.name)}`,
-    )
-  const res = await hostFetch(target)
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}))
-    throw new ApiError(body.detail ?? 'Download failed', res.status, body)
-  }
-  return { blob: await res.blob(), filename: `${a.name}.zip` }
-}
-
 export const runsApi = {
   get: (id: string) => api.get<RunRow>(`/runs/${encodeURIComponent(id)}`),
+  downloadKept: async (id: string, port: string) => {
+    const res = await hostFetch(
+      apiUrl(
+        `/runs/${encodeURIComponent(id)}/kept/${encodeURIComponent(port)}`,
+      ),
+    )
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}))
+      throw new ApiError(body.detail, res.status, body)
+    }
+    return { blob: await res.blob(), filename: filenameOf(res) }
+  },
   cancel: (id: string) =>
     api.post<RunRow>(`/runs/${encodeURIComponent(id)}/cancel`, {}),
   rerun: (id: string, options: RerunOptions = {}) =>
@@ -1238,8 +1195,6 @@ export const jobsApi = {
     return api.get<{ total: number }>(`/jobs/count${qs ? `?${qs}` : ''}`)
   },
   get: (id: string) => api.get<WorkflowJob>(`/jobs/${id}`),
-  artifacts: (id: string) =>
-    api.get<RunArtifact[]>(`/jobs/${encodeURIComponent(id)}/artifacts`),
   rerun: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/rerun`, {}),
   cancel: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/cancel`, {}),
   /** Repeat several runs in one request. */
@@ -1318,20 +1273,6 @@ export const automationApi = {
   resume: () => api.post<AutomationStatus>('/automation/resume', {}),
 }
 
-/** One thing a step could refer to (`workflows/sources`). */
-export interface SourceEntry {
-  ref: string
-  name: string
-  kind: 'table' | 'files' | 'value' | null
-  preview: string | null
-  /** What the step sees: `$CIVEX_IN/calls.csv`. */
-  sees: string
-  used_by: number
-  available: boolean
-  /** Why it can't be chosen here ("comes later", "needs a table"). */
-  reason: string | null
-}
-
 /** What a step or run does to one kind of record. */
 export interface KindChanges {
   kind: string | null
@@ -1350,40 +1291,6 @@ export interface ChangeRow {
   name: string | null
   op: 'create' | 'update' | 'delete' | 'restore' | string
   values: Record<string, { old: unknown; new: unknown }>
-}
-
-/** What a step did to records in the last Try (`updates` of its result). */
-export interface RecordWrites {
-  records: number
-  fields: string[]
-  created: number
-  deleted: number
-  files: number
-  /** The same per kind of record, with rows for a table. */
-  kinds?: KindChanges[]
-  preview: {
-    record: string
-    name: string | null
-    field: string
-    old: string | null
-    new: string | null
-  }[]
-}
-
-export interface SourceGroup {
-  /** For this sample: ran (and still good), out of date (`stale`) or `new`. */
-  state?: 'ran' | 'stale' | 'new'
-  /** When it ran (seconds since the epoch). */
-  at?: number | null
-  /** What the step did to records, from the last Try. */
-  writes?: RecordWrites | null
-  origin: 'record' | 'step' | 'loop' | 'start'
-  label?: string
-  /** For a step: its number (from 1), id and the name it was given. */
-  step?: number
-  id?: string
-  name?: string
-  entries: SourceEntry[]
 }
 
 export interface RunApproval {

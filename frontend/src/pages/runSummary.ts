@@ -108,9 +108,6 @@ export interface RunStats {
   cpu: { used: number; given: number | null } | null
 }
 
-/** An old run's Save to record step (saving is no longer a step). */
-export const APPLY_PLUGIN = 'civex.apply@1'
-
 export function runStats(run: RunRow): RunStats {
   const steps = run.steps ?? []
   let phases: RunPhases | null = null
@@ -119,10 +116,8 @@ export function runStats(run: RunRow): RunStats {
     for (const s of steps) {
       phases.waiting += s.waited_seconds ?? 0
       phases.preparing += s.prepared_seconds ?? 0
-      if (s.plugin === APPLY_PLUGIN) phases.saving += s.duration_seconds ?? 0
-      else phases.running += s.duration_seconds ?? 0
+      phases.running += s.duration_seconds ?? 0
     }
-    // Saving is the run's own last phase; an old run's Save step counted above.
     phases.saving += run.saving_seconds ?? 0
     if (Object.values(phases).every((v) => v <= 0)) phases = null
   }

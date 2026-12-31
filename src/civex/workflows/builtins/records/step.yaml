@@ -17,6 +17,7 @@ config:
       type: object
       title: Only records where
       description: A filter, written as a trigger's `where` is.
+      x-civex: {kind: filter, of: schema}
     inside_run:
       type: boolean
       default: false
