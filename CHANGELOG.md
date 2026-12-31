@@ -335,6 +335,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A Python that civex starts imports installed packages only**, never a file
+  of the same name in the current folder (`processes.python_command`, `-P`):
+  the terminal, a window of its own, an update, a restart, the upkeep of
+  indexes and the Desktop shortcut. A shortcut made before keeps its old
+  command; make it again in Settings.
 - **A file is asked for only by its SHA-256.** Anything that is not 64 lowercase
   hexadecimal characters is refused wherever a file is named by its hash: the
   store (drives and buckets), records' file fields, the spreadsheet import, the

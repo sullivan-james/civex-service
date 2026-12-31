@@ -104,6 +104,22 @@ def process_namespace() -> str:
     return socket.gethostname()
 
 
+def python_command(
+    *args: str, executable: str | os.PathLike[str] | None = None, isolated: bool = False
+) -> list[str]:
+    """The command that runs Python with `args` (`-m civex.main ...`, `-c ...`),
+    by default this civex's own. Every Python civex starts goes through here
+    (`tests/test_child_python.py`).
+
+    `-P`: only installed packages are imported, never a file that happens to be
+    in the current folder, which for most of these is a project's. `isolated`
+    (`-I`) also leaves out the person's Python settings and packages. A packaged
+    (frozen) civex is its own program and takes neither: its callers start it
+    by its own arguments instead."""
+    flag = "-I" if isolated else "-P"
+    return [str(executable or sys.executable), flag, *args]
+
+
 def no_window_kwargs() -> dict[str, Any]:
     """`Popen` arguments that keep a console program from opening a window of
     its own on Windows. A program started from one with no console (the

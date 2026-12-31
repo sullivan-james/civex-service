@@ -229,7 +229,7 @@ def test_the_window_is_civex_s_own_python_running_the_desktop_module(
     launcher.run_app(tmp_path, ["--project", "/p"], {})
     python = ran[0][0]
     assert python.endswith("pythonw.exe" if sys.platform == "win32" else "bin/python")
-    assert ran[0][1:] == ["-m", "civex.desktop.tray", "--project", "/p"]
+    assert ran[0][1:] == ["-P", "-m", "civex.desktop.tray", "--project", "/p"]
 
 
 def test_the_app_logs_beside_the_launcher(tmp_path: Path) -> None:

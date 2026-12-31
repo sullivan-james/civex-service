@@ -27,6 +27,8 @@ else:
     import struct
     import termios
 
+    from civex.processes import python_command
+
     def _set_winsize(fd: int, rows: int, cols: int) -> None:
         with contextlib.suppress(OSError):
             fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
@@ -136,11 +138,7 @@ else:
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "TERM": "xterm-256color"}
         await serve_pty(
             websocket,
-            [
-                sys.executable,
-                "-c",
-                "from civex.cli.shell import run_shell; run_shell()",
-            ],
+            python_command("-c", "from civex.cli.shell import run_shell; run_shell()"),
             env,
         )
 

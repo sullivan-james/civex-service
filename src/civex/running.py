@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from civex.processes import pid_alive
+from civex.processes import pid_alive, python_command
 
 STOP_HEADER = "X-Civex-Stop"
 STOP_SECONDS = 20  # asked to stop politely, before being made to
@@ -220,7 +220,7 @@ def start_command(record: Running) -> list[str]:
         python = prefix / "Scripts" / "python.exe"
     else:
         python = prefix / "bin" / "python"
-    return [str(python), "-m", "civex.main", *record.argv]
+    return python_command("-m", "civex.main", *record.argv, executable=python)
 
 
 def start(record: Running) -> None:

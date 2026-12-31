@@ -90,6 +90,7 @@ def test_it_starts_again_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
     record = _record(1234)
     command = running.start_command(record)
     assert command[1:] == [
+        "-P",
         "-m",
         "civex.main",
         "serve",

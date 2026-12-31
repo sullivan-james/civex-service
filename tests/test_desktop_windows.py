@@ -69,7 +69,14 @@ def _until(check, seconds: float = 5.0) -> None:
 def test_a_new_window_runs_this_python_with_the_project() -> None:
     assert windows.spawn_command(
         "/p/x", executable="/tools/civex/bin/python", frozen=False, platform="linux"
-    ) == ["/tools/civex/bin/python", "-m", "civex.desktop.tray", "--project", "/p/x"]
+    ) == [
+        "/tools/civex/bin/python",
+        "-P",
+        "-m",
+        "civex.desktop.tray",
+        "--project",
+        "/p/x",
+    ]
 
 
 def test_on_windows_a_new_window_never_opens_a_console(tmp_path: Path) -> None:
@@ -79,7 +86,7 @@ def test_on_windows_a_new_window_never_opens_a_console(tmp_path: Path) -> None:
         "C:/p", executable=str(tmp_path / "python.exe"), frozen=False, platform="win32"
     )
     assert command[0] == str(tmp_path / "pythonw.exe")
-    assert command[1:] == ["-m", "civex.desktop.tray", "--project", "C:/p"]
+    assert command[1:] == ["-P", "-m", "civex.desktop.tray", "--project", "C:/p"]
 
 
 def test_a_frozen_app_is_its_own_program() -> None:

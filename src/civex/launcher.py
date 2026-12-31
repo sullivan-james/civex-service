@@ -23,6 +23,7 @@ import webbrowser
 from pathlib import Path
 
 from civex.domain.exceptions import ConfigError
+from civex.processes import python_command
 
 
 def _platform() -> str:
@@ -123,7 +124,7 @@ def _command() -> list[str]:
     """How to run civex serve from this installation."""
     if getattr(sys, "frozen", False):  # a packaged app: its own executable
         return [sys.executable, "serve", "--open"]
-    return [sys.executable, "-m", "civex.main", "serve", "--open"]
+    return python_command("-m", "civex.main", "serve", "--open")
 
 
 def _quoted(parts: list[str], style: str) -> str:
