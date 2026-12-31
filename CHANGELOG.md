@@ -16,7 +16,8 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   per record for a run about many). They are stored with the project's files
   as each step ends, whatever becomes of the run after, and go when the run is
   deleted. A host serves them with no code of its own; they need what a run's
-  changes need to be seen. Migration `a9d4c1f7e3b2`.
+  changes need to be seen. `save_capabilities` asks a host for `add_files` for a
+  workflow that keeps any. Migration `a9d4c1f7e3b2`.
 - `civex doctor` and the Health page find changes the history lacks on a
   project others sync with (made by a script straight in the database, say),
   and repair adds them, so every computer gets them.

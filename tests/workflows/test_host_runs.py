@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from workflows.may import on_this_machine
@@ -301,7 +302,9 @@ def _run_keeping(host, steps: list[dict], perms: Permissions):
 def test_a_run_keeps_what_its_workflow_says_until_it_is_deleted(host) -> None:
     owner, *_ = host
     fails = {"id": "then", "run": "exit 3"}
-    may = Permissions.of(p.READ, p.ADD_FILES)
+    # What a host lets its run do, no more: it saves nothing but keeps files.
+    (d,), _ = list_definitions({"w": yaml.safe_dump(_KEEPS)})
+    may = Permissions.of(p.READ, *save_capabilities(d))
     run = _run_keeping(host, [*_KEEPS["steps"], fails], may)
     # Kept whatever became of the run after, and only what says so.
     assert run.status == "failed"
