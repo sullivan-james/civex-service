@@ -12,7 +12,7 @@ from civex.domain import file_import as fi
 from civex.domain.exceptions import ValidationError
 from civex.services import file_import_runs as runs, import_preview
 
-from tests.services.test_file_import_folders import NEW, _of, _run, _spec, sea
+from .test_file_import_folders import NEW, _of, _run, _spec, sea
 
 __all__ = ["sea"]
 

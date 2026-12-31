@@ -81,6 +81,10 @@ def previews_app(dist: Path) -> FastAPI:
         import_preview.get(preview_id)  # gone: says so
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(404, detail="A preview doesn't have that.")
+        if not (dist / "index.html").is_file():
+            # A server run from source without `npm run build`: the preview's
+            # API still answers, there is no app to show it in.
+            raise HTTPException(503, detail="The app has not been built.")
         return HTMLResponse(
             render_app_page(
                 dist, base=f"{PATH}/{preview_id}/", boot={"chrome": "embedded"}
