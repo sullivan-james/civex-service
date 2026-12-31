@@ -340,9 +340,10 @@ def _add_missing(engine: Engine, missing: list[str]) -> None:
         from importlib import import_module
 
         history = import_module(
-            "civex.db.migrations.versions.e8b4f2c6a917_history_delta_and_write_order"
+            "civex.db.migrations.versions.b8e5a1c4d7f2_history_numbers_go_on"
         )
         with engine.begin() as conn:
+            conn.execute(text(history._SQLITE_INDEX))
             conn.execute(text(history._SQLITE_TRIGGER))
 
 
