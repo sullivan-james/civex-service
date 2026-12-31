@@ -376,3 +376,39 @@ def test_a_server_behind_where_this_copy_followed_is_reported(project, authority
     report = laptop.sync_svc.sync()
 
     assert report.notice and "backup" in report.notice
+
+
+def _casts(laptop):
+    laptop.schema_svc.create("cast")
+    laptop.schema_svc.add_field("cast", "o2", "float", restrictions={"unit": "m"})
+    laptop.collection_svc.create("sea")
+    laptop.record_svc.add("sea", "cast", {"o2": 1.5})
+    laptop.commit()
+
+
+def test_a_first_upload_says_the_unit_of_every_value(project, authority):
+    laptop = device(project, authority, "laptop")
+    _casts(laptop)
+    connect(laptop)
+    assert laptop.sync_repo.find_open_conflicts() == []
+    assert _records(authority) == _records(laptop) != set()
+
+
+def test_values_refused_on_a_first_upload_without_units_go_in_on_retry(
+    project, authority, monkeypatch
+):
+    """What a first upload that left the units out had refused."""
+    laptop = device(project, authority, "laptop")
+    _casts(laptop)
+    repo = type(laptop.sync_repo)
+    real = repo.stamp_units
+    monkeypatch.setattr(repo, "stamp_units", lambda self, entries, whole=None: entries)
+    connect(laptop)
+    monkeypatch.setattr(repo, "stamp_units", real)
+    assert len(laptop.sync_repo.find_open_conflicts(kind="rejected")) == 1
+    assert _records(authority) == set()
+
+    laptop.sync_svc.resolve_many("retry", kind="rejected")
+    laptop.sync_svc.sync()
+    assert laptop.sync_repo.find_open_conflicts() == []
+    assert _records(authority) == _records(laptop)

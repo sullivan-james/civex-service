@@ -5110,6 +5110,8 @@ class SyncService:
             # Records only: the files they cite follow separately
             # (`send_files`), so an empty authority has the whole project in
             # moments, however large its files.
+            self._repo.stamp_units(batch, whole={e.id for e in batch})
+            self._commit()  # (nothing stays open while the answer is awaited)
             result = _push_split(transport, batch)
             head = result.head_seq
             if any(r.status == DEFERRED for r in result.results):

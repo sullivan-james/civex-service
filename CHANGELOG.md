@@ -271,6 +271,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A first upload lost its records' units, so the server refused them.** A
+  project connected to an empty server sent its records without saying which
+  unit each value was entered in, and every record with a value in a field
+  that has a unit was refused ("entered in no unit"). Records refused this
+  way go in with Retry.
 - **A download counts its bytes as they arrive, and shows its real speed.**
   They were counted when a file had all come and was copied to its drive, so
   one big file looked stuck and the speed was the drive's. Every transfer now
