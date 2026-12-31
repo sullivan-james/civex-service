@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { Page } from './Page'
 
@@ -65,5 +65,20 @@ describe('Page sets the browser tab title', () => {
     expect(document.title).toBe('Runs · civex')
     unmount()
     expect(document.title).toBe('civex')
+  })
+})
+
+describe('Page heading', () => {
+  it('is the end of the trail when the page draws no title of its own', () => {
+    const trail = [{ label: 'Collections', to: '/c' }, { label: 'Import' }]
+    const { rerender } = renderPage(<Page breadcrumbs={trail} />)
+    const h1 = () => screen.getAllByRole('heading', { level: 1 })
+    expect(h1().map((h) => h.textContent)).toEqual(['Import'])
+    const again = (ui: React.ReactNode) =>
+      rerender(<MemoryRouter>{ui}</MemoryRouter>)
+    again(<Page breadcrumbs={trail} title="Sheet" error={<p>No</p>} />)
+    expect(h1().map((h) => h.textContent)).toEqual(['Import'])
+    again(<Page breadcrumbs={trail} title="Sheet" />)
+    expect(h1().map((h) => h.textContent)).toEqual(['Sheet'])
   })
 })

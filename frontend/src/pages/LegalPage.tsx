@@ -12,7 +12,7 @@ import { errorMessage } from '../lib/errors'
 
 function Document({ text }: { text: string }) {
   return (
-    <pre className="whitespace-pre-wrap rounded-lg border border-border bg-canvas p-4 font-mono text-sm text-fg">
+    <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg border border-border bg-canvas p-4 font-mono text-sm text-fg">
       {text}
     </pre>
   )

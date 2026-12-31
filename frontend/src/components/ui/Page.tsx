@@ -23,8 +23,15 @@ function Kind({ kind }: { kind?: string }) {
 }
 
 /** Breadcrumb trail — every item but the last renders as a link; the last
- * is plain text marked `aria-current="page"`. */
-export function Breadcrumb({ trail }: { trail: BreadcrumbItem[] }) {
+ * is plain text marked `aria-current="page"`, and the page's heading when the
+ * page draws no title of its own (`heading`). */
+export function Breadcrumb({
+  trail,
+  heading = false,
+}: {
+  trail: BreadcrumbItem[]
+  heading?: boolean
+}) {
   return (
     <nav
       aria-label="Breadcrumb"
@@ -57,6 +64,9 @@ export function Breadcrumb({ trail }: { trail: BreadcrumbItem[] }) {
                     : 'px-2 py-1 text-fg-muted'
                 }
                 aria-current={isLast ? 'page' : undefined}
+                {...(isLast && heading
+                  ? { role: 'heading', 'aria-level': 1 }
+                  : {})}
               >
                 <Kind kind={item.kind} />
                 {item.label}
@@ -129,7 +139,10 @@ export function Page({
     <div>
       {breadcrumbs && breadcrumbs.length > 0 && (
         <div className="mb-4 -ml-2">
-          <Breadcrumb trail={breadcrumbs} />
+          <Breadcrumb
+            trail={breadcrumbs}
+            heading={!loading && (!title || !!error)}
+          />
         </div>
       )}
       {loading ?? error ?? (

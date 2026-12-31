@@ -15,6 +15,7 @@ import {
   type ToastVariant,
 } from './Toast'
 import { ApiError, ConnectionError } from '../../api/client'
+import { useAboveDialogs } from '../../hooks/useAboveDialogs'
 
 const MAX_VISIBLE = 3
 const DEFAULT_DURATION = 5000
@@ -89,12 +90,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('unhandledrejection', onRejection)
   }, [push])
 
+  const box = useRef<HTMLDivElement>(null)
+  useAboveDialogs(box, toasts[toasts.length - 1]?.id)
+
   return (
     <ToastContext.Provider value={value}>
       {children}
       <div
+        ref={box}
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 sm:bottom-6 sm:right-6"
+        className="fixed inset-auto bottom-4 right-4 z-50 m-0 flex w-80 overflow-visible border-0 bg-transparent p-0 max-w-[calc(100vw-2rem)] flex-col gap-2 sm:bottom-6 sm:right-6"
       >
         {toasts.map((toast) => (
           <Toast key={toast.id} toast={toast} onDismiss={dismiss} />

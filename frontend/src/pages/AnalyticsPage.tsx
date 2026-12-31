@@ -304,7 +304,7 @@ export default function AnalyticsPage() {
       ) : cards.length === 0 ? (
         <EmptyState title="Nothing here yet" />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {cards.map((c) => (
             <div
               key={c.id}

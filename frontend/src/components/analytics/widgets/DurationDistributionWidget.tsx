@@ -52,7 +52,7 @@ export function DurationDistributionWidget({
     >
       {data && (
         <>
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-4">
             <StatTile label="p50" value={stat(data.p50_seconds)} />
             <StatTile label="p90" value={stat(data.p90_seconds)} />
             <StatTile label="p99" value={stat(data.p99_seconds)} />
