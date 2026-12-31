@@ -369,6 +369,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **The app's terminal connects again on a clean install.** Civex now brings the
+  library it needs to speak WebSocket, and the route's feature check works for
+  one.
 - **On Windows a program civex runs by name (Docker, uv, ssh, bash, PostgreSQL's
   tools) is never one in the current folder**, only the system's or one on PATH
   (`processes.program`).
