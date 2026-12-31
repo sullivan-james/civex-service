@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useHasFeature } from './useFeatures'
 import {
   remoteApi,
@@ -272,6 +277,8 @@ export function useInstallPlan(
     queryFn: () => remoteApi.installPlan(item!.kind, item!.name, options),
     enabled: !!item,
     retry: false,
+    // Choosing to replace asks again: what was shown stays until it is answered.
+    placeholderData: keepPreviousData,
   })
 }
 

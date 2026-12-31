@@ -39,11 +39,13 @@ const plugin = item({
 let plans: URLSearchParams[]
 let installs: unknown[]
 let breaks: string[]
+let code: Record<string, unknown>
 
 beforeEach(() => {
   plans = []
   installs = []
   breaks = []
+  code = {}
   onFetch((url, init) => {
     const method = init?.method ?? 'GET'
     if (url.pathname.endsWith('/install') && method === 'GET') {
@@ -63,6 +65,7 @@ beforeEach(() => {
         warnings: [],
         breaks,
         runs_code: true,
+        ...code,
       })
     }
     if (url.pathname.endsWith('/install') && method === 'POST') {
@@ -103,6 +106,36 @@ describe('LibraryInstallDialog', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Install' }))
     await waitFor(() =>
       expect(installs).toEqual([{ version: 3, replace: false, force: false }]),
+    )
+  })
+
+  it('shows what it runs, asks for trust, and installs the version shown', async () => {
+    code = {
+      commands: ['echo hi\u202E'],
+      files: [
+        {
+          path: '_civex/steps/x/make.py',
+          version: 3,
+          sha256: 'b'.repeat(64),
+          published_by: 'laptop',
+          here: 'different',
+          keep: true,
+        },
+      ],
+    }
+    const user = userEvent.setup()
+    renderIt()
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('echo hi\\u{202e}')).toBeTruthy()
+    expect(within(dialog).getByText(/Yours stays/)).toBeTruthy()
+    const install = within(dialog).getByRole('button', { name: 'Install' })
+    expect(install).toBeDisabled()
+    await user.click(within(dialog).getByRole('checkbox', { name: /Replace/ }))
+    await user.click(within(dialog).getByRole('checkbox', { name: /I trust/ }))
+    await waitFor(() => expect(install).toBeEnabled())
+    await user.click(install)
+    await waitFor(() =>
+      expect(installs).toEqual([{ version: 3, replace: true, force: false }]),
     )
   })
 })
