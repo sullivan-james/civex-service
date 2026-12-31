@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from civex.context import AppContext
 from civex.domain import filename_extract
 from civex.domain.exceptions import AlreadyExistsError, ValidationError
+from civex.domain.patterns import SlowPattern
 from civex.server.routers.file_access import report_progress
 from civex.services.progress import Progress
 from civex.server.deps import get_ctx
@@ -84,6 +85,12 @@ def preview_from_filename(body: FromFilenamePreviewRequest):
                 results.append(FromFilenameResult(filename=name, value=got))
             except ValueError as e:
                 results.append(FromFilenameResult(filename=name, error=str(e)))
+            except SlowPattern as e:  # said of the rest too, not tried on each
+                results.extend(
+                    FromFilenameResult(filename=n, error=str(e))
+                    for n in body.filenames[len(results) :]
+                )
+                break
     return FromFilenamePreviewResponse(
         problems=problems, value=value, error=error, results=results
     )
