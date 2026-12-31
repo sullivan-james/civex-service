@@ -73,7 +73,12 @@ export function AnalyticsFilterBar({
         />
       </Field>
 
-      <Field label="To" span={4}>
+      <Field
+        label="To"
+        span={4}
+        // Otherwise every chart just says there is nothing in the range.
+        error={filters.end <= filters.start ? 'To is before From.' : undefined}
+      >
         <DateTimeInput
           value={utcToDatetimeLocal(filters.end)}
           onChange={(next) =>

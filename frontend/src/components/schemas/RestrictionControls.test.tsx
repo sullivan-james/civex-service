@@ -103,6 +103,20 @@ describe('number and bytes controls', () => {
     expect(rules()).toEqual({})
   })
 
+  it('says so when the box holds text it cannot read as a number', () => {
+    render(<Harness d={desc('min', 'number', 'Smallest allowed')} />)
+    const input = screen.getByLabelText('Smallest allowed') as HTMLInputElement
+    // What Safari and Firefox do with "0,5": the box shows it and gives ''.
+    Object.defineProperty(input, 'validity', {
+      configurable: true,
+      get: () => ({ badInput: true }),
+    })
+    fireEvent.input(input, { target: { value: '' } })
+    fireEvent.change(input, { target: { value: '5' } })
+    expect(problems()).toEqual(['Smallest allowed: not a number.'])
+    expect(screen.getByRole('alert')).toHaveTextContent('Not a number.')
+  })
+
   it('converts a size to bytes', async () => {
     render(<Harness d={desc('max_size', 'bytes', 'Largest file')} />)
     await userEvent.type(screen.getByLabelText('Largest file'), '5')
@@ -135,6 +149,16 @@ describe('choices control', () => {
     expect(rules()).toEqual({ choices: ['left', 'right', 'both'] })
     await userEvent.click(screen.getByLabelText('Remove right'))
     expect(rules()).toEqual({ choices: ['left', 'both'] })
+  })
+
+  it('keeps a value typed but not added, and takes each value once', async () => {
+    render(<Harness d={desc('choices', 'choices', 'Allowed values')} />)
+    const input = screen.getByLabelText('New allowed value')
+    await userEvent.type(input, 'up, up, down')
+    // Leaving the box (for Save, say) adds what was typed.
+    await userEvent.tab()
+    expect(rules()).toEqual({ choices: ['up', 'down'] })
+    expect(input).toHaveValue('')
   })
 })
 

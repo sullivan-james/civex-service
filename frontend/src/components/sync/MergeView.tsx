@@ -18,6 +18,7 @@ import {
   inReviewOrder,
   settledLabel,
   takeLabel,
+  withRecordPage,
 } from '../../utils/syncConflicts'
 import { summarise } from '../../utils/restrictions'
 import { AuditValue } from '../audit/AuditValue'
@@ -405,7 +406,7 @@ export function MergeView({
   // The records that have something to settle, for stepping between them.
   const records = useMemo(() => {
     const seen: string[] = []
-    for (const c of inReviewOrder(all ?? []))
+    for (const c of withRecordPage(inReviewOrder(all ?? [])))
       if (!seen.includes(c.entity_id)) seen.push(c.entity_id)
     return seen
   }, [all])

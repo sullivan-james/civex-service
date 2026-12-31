@@ -187,7 +187,7 @@ export function GeoEditor({
       await navigator.clipboard.writeText(text)
       setCopied(`${kind} copied.`)
     } catch {
-      setCopied('Couldn’t copy. Select and copy it from the text below.')
+      setCopied('Couldn’t copy: the browser didn’t allow it.')
     }
   }
 

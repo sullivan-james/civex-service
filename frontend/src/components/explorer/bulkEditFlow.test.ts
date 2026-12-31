@@ -66,7 +66,8 @@ describe('editing many records', () => {
       ).toBe(true),
     )
     g.open()
-    await running
+    // stopped part way: not finished, so the records stay chosen
+    expect(await running).toBe(false)
 
     expect(toast.success).toHaveBeenCalledWith('Stopped: 500 records changed')
     expect(jobs.result.current).toEqual([])
@@ -79,7 +80,7 @@ describe('editing many records', () => {
     })
     const { ctx, toast } = context()
 
-    await editRecords(ctx, BODY)
+    expect(await editRecords(ctx, BODY)).toBe(true)
 
     expect(toast.success).toHaveBeenCalledWith(
       '1,200 records changed, 2 left as they were',
@@ -94,7 +95,8 @@ describe('editing many records', () => {
     })
     const { ctx, toast } = context()
 
-    await editRecords(ctx, BODY)
+    // failed: not finished, so the records stay chosen to try again
+    expect(await editRecords(ctx, BODY)).toBe(false)
 
     expect(toast.error).toHaveBeenCalledWith('Choose a field to set or clear')
   })

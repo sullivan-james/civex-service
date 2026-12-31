@@ -46,20 +46,43 @@ export function NotesPanel({
   const [deleting, setDeleting] = useState<Note | null>(null)
 
   if (isLoading) return <Skeleton className="h-24 w-full" />
-  if (error) return <ErrorState message={errorMessage(error)} />
+  // Only when there is nothing to show: a refresh that fails keeps the notes
+  // (and whatever is being typed) on screen, and says so above them.
+  if (error && !threads) return <ErrorState message={errorMessage(error)} />
 
   const open = (threads ?? []).filter((n) => !n.resolved_at)
   const resolved = (threads ?? []).filter((n) => n.resolved_at)
 
+  // What was sent is cleared; anything typed after it, while it was being
+  // saved, stays.
+  const unsent = (now: string, sent: string) =>
+    now.startsWith(sent) ? now.slice(sent.length) : now
+
   function add() {
-    actions.add.mutate(draft, { onSuccess: () => setDraft('') })
+    const sent = draft
+    actions.add.mutate(sent, {
+      onSuccess: () => setDraft((now) => unsent(now, sent)),
+    })
   }
 
   function reply(thread: Note) {
+    const sent = replies[thread.id] ?? ''
     actions.reply.mutate(
-      { id: thread.id, body: replies[thread.id] ?? '' },
-      { onSuccess: () => setReplies((r) => ({ ...r, [thread.id]: '' })) },
+      { id: thread.id, body: sent },
+      {
+        onSuccess: () =>
+          setReplies((r) => ({
+            ...r,
+            [thread.id]: unsent(r[thread.id] ?? '', sent),
+          })),
+      },
     )
+  }
+
+  // A failed edit's reason belongs to that edit, not to the next one.
+  function edit(next: { id: string; body: string } | null) {
+    actions.edit.reset()
+    setEditing(next)
   }
 
   /** One note or reply: who, when, what it says, Edit for its author and
@@ -85,6 +108,8 @@ export function NotesPanel({
               maxLength={MAX_LENGTH}
               rows={3}
               className="w-full"
+              // Edit is gone once this is open, and focus with it.
+              autoFocus
               onValue={(v) => setEditing({ id: note.id, body: v })}
             />
             <div className="flex gap-2">
@@ -100,11 +125,7 @@ export function NotesPanel({
               >
                 Save
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setEditing(null)}
-              >
+              <Button size="sm" variant="ghost" onClick={() => edit(null)}>
                 Cancel
               </Button>
             </div>
@@ -115,7 +136,9 @@ export function NotesPanel({
             />
           </div>
         ) : (
-          <p className="mt-1 whitespace-pre-wrap text-sm">{note.body}</p>
+          <p className="mt-1 whitespace-pre-wrap break-words text-sm">
+            {note.body}
+          </p>
         )}
         {!isEditing && (
           <div className="mt-1 flex flex-wrap gap-2">
@@ -125,7 +148,7 @@ export function NotesPanel({
                 variant="ghost"
                 disabled={!mayWrite}
                 title={refusal}
-                onClick={() => setEditing({ id: note.id, body: note.body })}
+                onClick={() => edit({ id: note.id, body: note.body })}
               >
                 Edit
               </Button>
@@ -149,9 +172,9 @@ export function NotesPanel({
     const text = replies[note.id] ?? ''
     return (
       <Card key={note.id} className={note.resolved_at ? 'opacity-70' : ''}>
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">{entry(note)}</div>
-          <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 basis-48">{entry(note)}</div>
+          <div className="flex flex-wrap items-center gap-2">
             {note.resolved_at && (
               <Badge variant="success">
                 Resolved{note.resolved_by ? ` by ${note.resolved_by}` : ''}
@@ -223,7 +246,7 @@ export function NotesPanel({
           disabled={!mayWrite}
           onValue={setDraft}
         />
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Button
             size="sm"
             variant="primary"
@@ -233,7 +256,7 @@ export function NotesPanel({
           >
             {actions.add.isPending ? 'Adding…' : 'Add note'}
           </Button>
-          <span className="flex items-center gap-1">
+          <span className="flex flex-wrap items-center gap-1">
             <Button
               size="sm"
               variant="ghost"
@@ -248,6 +271,7 @@ export function NotesPanel({
         </div>
         <FormError message={failed ? errorMessage(failed) : null} />
       </div>
+      {error && <ErrorState message={errorMessage(error)} />}
       {(threads ?? []).length === 0 ? (
         <EmptyState
           title="No notes yet"
@@ -283,7 +307,11 @@ export function NotesPanel({
               onSuccess: () => setDeleting(null),
             })
           }
-          onClose={() => setDeleting(null)}
+          onClose={() => {
+            // So the next delete does not open on this one's failure.
+            actions.remove.reset()
+            setDeleting(null)
+          }}
         />
       )}
     </div>

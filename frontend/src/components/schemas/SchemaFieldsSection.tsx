@@ -1,5 +1,5 @@
 import { countOf } from '../../lib/utils'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { errorMessage } from '../../lib/errors'
 import type { Field, FieldKind, Schema } from '../../api/schemas'
@@ -32,11 +32,16 @@ import { FieldKindPicker } from './FieldKindPicker'
 export function SchemaFieldsSection({
   schema,
   allSchemas,
+  onDirtyChange: tellDirty,
 }: {
   schema: Schema
   allSchemas: Schema[] | undefined
+  /** Told whenever the open form has unsaved edits, so the page can ask
+   * before leaving. */
+  onDirtyChange?: (dirty: boolean) => void
 }) {
-  // What is open: one field's editor, or the add-field card at the end.
+  // What is open: one field's editor (by id: a rename changes its name while
+  // the editor is still open), or the add-field card at the end.
   const [open, setOpen] = useState<string | null>(null)
   const [adding, setAdding] = useState(schema.fields.length === 0)
   const [newKind, setNewKind] = useState<FieldKind | null>(null)
@@ -46,6 +51,10 @@ export function SchemaFieldsSection({
     : why('change_structure')
   const [dirty, setDirty] = useState(false)
   const [formKey, setFormKey] = useState(0)
+  useEffect(() => {
+    tellDirty?.(dirty)
+  }, [dirty, tellDirty])
+  useEffect(() => () => tellDirty?.(false), [tellDirty])
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null)
   const [confirmDeleteField, setConfirmDeleteField] = useState<string | null>(
     null,
@@ -77,9 +86,9 @@ export function SchemaFieldsSection({
     if (dirty) setPendingNav(() => action)
     else action()
   }
-  const toggle = (name: string) =>
+  const toggle = (id: string) =>
     navigate(() => {
-      setOpen((current) => (current === name ? null : name))
+      setOpen((current) => (current === id ? null : id))
       setAdding(false)
       setNewKind(null)
       setDirty(false)
@@ -168,13 +177,13 @@ export function SchemaFieldsSection({
               getKey={(f) => f.id}
               getLabel={(f) => displayLabel(f.name, f.label)}
               disabled={reorderFields.isPending || !!cannotChange}
-              moveButtons={(f) => f.name === open}
+              moveButtons={(f) => f.id === open}
               onReorder={(next) => reorderFields.mutate(next.map((f) => f.id))}
               rowClassName={(f) =>
-                f.name === open ? 'bg-canvas-subtle' : 'hover:bg-canvas-subtle'
+                f.id === open ? 'bg-canvas-subtle' : 'hover:bg-canvas-subtle'
               }
               renderItem={(f) => {
-                const isOpen = f.name === open
+                const isOpen = f.id === open
                 const summary = summarise(f.restrictions, f.type)
                 const target = refTarget(f)
                 return (
@@ -182,7 +191,7 @@ export function SchemaFieldsSection({
                     <div className="flex items-center">
                       <ListButton
                         aria-expanded={isOpen}
-                        onClick={() => toggle(f.name)}
+                        onClick={() => toggle(f.id)}
                         className="flex min-h-16 flex-1 items-center gap-4 px-3 py-3 text-base"
                       >
                         <span className="min-w-0 flex-1">
@@ -191,7 +200,7 @@ export function SchemaFieldsSection({
                               {displayLabel(f.name, f.label)}
                             </span>
                             <span
-                              className="font-mono text-xs text-fg-subtle"
+                              className="font-mono text-xs break-all text-fg-subtle"
                               title="Key — what workflows and CSV headers use"
                             >
                               {f.name}
@@ -308,6 +317,7 @@ export function SchemaFieldsSection({
           body={`Remove the field '${confirmDeleteField}'? Records keep their values for it, and it can be restored.`}
           confirmLabel="Remove field"
           variant="danger"
+          isPending={deleteField.isPending}
           warning={
             deleteField.error
               ? errorMessage(deleteField.error)
@@ -318,10 +328,15 @@ export function SchemaFieldsSection({
               onSuccess: () => {
                 setConfirmDeleteField(null)
                 setOpen(null)
+                setDirty(false)
               },
             })
           }
-          onClose={() => setConfirmDeleteField(null)}
+          onClose={() => {
+            setConfirmDeleteField(null)
+            // Or the next field's question would open with this one's error.
+            deleteField.reset()
+          }}
         />
       )}
     </>

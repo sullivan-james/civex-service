@@ -52,22 +52,33 @@ export default function AiChatBody({
     deleteSession,
   } = session
   const [input, setInput] = useState('')
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // How many approvals are being applied: while any is, the others wait, so
+  // one change is never applied twice (by "Approve all" and its own button).
+  const [applying, setApplying] = useState(0)
+  const onApplying = (on: boolean) => setApplying((n) => n + (on ? 1 : -1))
 
+  // Follows the newest message while the list is read at its end; scrolled up
+  // to read, it stays where it is while an answer arrives.
+  const atEnd = useRef(true)
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [entries])
+    const el = listRef.current
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight
+  }, [entries, showSettings, showHistory])
 
   async function handleSend() {
     const text = input.trim()
     if (!text || busy) return
     setInput('')
+    atEnd.current = true
     await sendMessage(text)
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // Enter that confirms a word being composed (an input method's) is not
+    // "send".
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       handleSend()
     }
@@ -85,6 +96,17 @@ export default function AiChatBody({
       )
 
   const wrapClass = centered ? 'max-w-3xl mx-auto w-full' : ''
+
+  // Said to a screen reader once an answer has settled, not word by word as
+  // it arrives.
+  const last = entries[entries.length - 1]
+  const announced = busy
+    ? 'The assistant is answering.'
+    : pendingEntries.length > 0
+      ? 'The assistant needs your approval.'
+      : last?.kind === 'assistant'
+        ? last.text
+        : ''
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
@@ -114,6 +136,11 @@ export default function AiChatBody({
       )}
 
       <div
+        ref={listRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+        }}
         className={`flex-1 overflow-y-auto px-4 py-4 space-y-3 ${showSettings || showHistory ? 'hidden' : ''}`}
       >
         <div className={`space-y-3 ${wrapClass}`}>
@@ -143,7 +170,8 @@ export default function AiChatBody({
             if (entry.kind === 'user') {
               return (
                 <div key={i} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-2 bg-nav-bg text-nav-fg text-sm whitespace-pre-wrap">
+                  <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-2 bg-nav-bg text-nav-fg text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    <span className="sr-only">You: </span>
                     {entry.text}
                   </div>
                 </div>
@@ -152,7 +180,8 @@ export default function AiChatBody({
             if (entry.kind === 'assistant') {
               return (
                 <div key={i} className="flex justify-start">
-                  <div className="max-w-[95%]">
+                  <div className="max-w-[95%] min-w-0 [overflow-wrap:anywhere]">
+                    <span className="sr-only">Assistant: </span>
                     <AssistantText
                       text={entry.text}
                       streaming={entry.streaming}
@@ -164,8 +193,9 @@ export default function AiChatBody({
             }
             return <ToolCallRow key={i} entry={entry} />
           })}
-
-          <div ref={bottomRef} />
+        </div>
+        <div role="status" className="sr-only">
+          {announced}
         </div>
       </div>
 
@@ -178,6 +208,8 @@ export default function AiChatBody({
               <BulkApprovalBar
                 entries={pendingEntries}
                 onResolve={resolveAndContinue}
+                locked={applying > 0}
+                onApplying={onApplying}
               />
               <div
                 className={`space-y-2 ${pendingEntries.length > 2 ? 'max-h-64 overflow-y-auto pr-1' : ''}`}
@@ -187,6 +219,8 @@ export default function AiChatBody({
                     key={e.id}
                     entry={e}
                     onResolve={resolveAndContinue}
+                    locked={applying > 0}
+                    onApplying={onApplying}
                   />
                 ))}
               </div>
@@ -202,7 +236,6 @@ export default function AiChatBody({
                     onKeyDown={handleKeyDown}
                     placeholder="Ask about your data or describe a workflow…"
                     rows={2}
-                    disabled={busy}
                     className="resize-none"
                   />
                 </Field>

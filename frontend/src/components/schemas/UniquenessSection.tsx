@@ -62,11 +62,14 @@ export function UniquenessSection({ schema }: { schema: Schema }) {
               <Chip
                 key={key.join('\u0000')}
                 removeLabel={`Remove the rule ${describe(key)}`}
-                onRemove={() =>
+                onRemove={() => {
+                  // Each save sends the whole list: one sent before the last
+                  // is in would put back the rule that one took out.
+                  if (save.isPending) return
                   save.mutate(
                     keys.filter((k) => k.join('\u0000') !== key.join('\u0000')),
                   )
-                }
+                }}
               >
                 {describe(key)}
               </Chip>

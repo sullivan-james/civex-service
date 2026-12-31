@@ -50,8 +50,9 @@ export default function AiPage() {
         }
       >
         <div
-          className="rounded-lg border border-border overflow-hidden flex flex-col"
-          style={{ height: 'calc(100vh - 220px)' }}
+          className="rounded-lg border border-border overflow-hidden flex flex-col min-h-80"
+          // dvh: what is left of the screen beside a phone's address bar.
+          style={{ height: 'calc(100dvh - 220px)' }}
         >
           <AiChatBody
             session={session}

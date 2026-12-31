@@ -58,7 +58,9 @@ function ViewNameDialog({
           placeholder="Selections missing a table"
           onValue={setName}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !invalid) onSave(name.trim())
+            // Not twice: a second Enter while the first is being saved
+            // would ask again, and fail on the name just taken.
+            if (e.key === 'Enter' && !invalid && !isPending) onSave(name.trim())
           }}
         />
         {error != null && <FormError message={errorMessage(error)} />}
@@ -121,7 +123,15 @@ export function SavedViewBar({
   error: unknown
 }) {
   const [dialog, setDialog] = useState<Dialog>(null)
+  // Whether this dialog has been tried: `error` may be left from an earlier
+  // one, and a dialog just opened has not failed.
+  const [tried, setTried] = useState(false)
+  const show = (d: Dialog) => {
+    setTried(false)
+    setDialog(d)
+  }
   const close = () => setDialog(null)
+  const shownError = tried ? error : null
   if (views.length === 0 && !hasSelection) return null
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -143,7 +153,7 @@ export function SavedViewBar({
       {activeView && (
         <Menu
           items={[
-            { label: 'Rename…', onClick: () => setDialog('rename') },
+            { label: 'Rename…', onClick: () => show('rename') },
             ...(filesLayout && onFilesLayout
               ? LAYOUTS.filter((l) => l !== filesLayout).map((l) => ({
                   label: `Export files: ${LAYOUT_SHORT[l]}`,
@@ -154,7 +164,7 @@ export function SavedViewBar({
             {
               label: 'Delete…',
               variant: 'danger',
-              onClick: () => setDialog('delete'),
+              onClick: () => show('delete'),
             },
           ]}
           align="left"
@@ -179,7 +189,7 @@ export function SavedViewBar({
         </>
       )}
       {hasSelection && (
-        <Button size="sm" onClick={() => setDialog('save-as')}>
+        <Button size="sm" onClick={() => show('save-as')}>
           <Save size={12} /> Save this filter
         </Button>
       )}
@@ -189,9 +199,12 @@ export function SavedViewBar({
           title="Save this filter"
           confirmLabel="Save"
           isPending={pending}
-          error={error}
+          error={shownError}
           onClose={close}
-          onSave={(name) => onSaveAs(name, close)}
+          onSave={(name) => {
+            setTried(true)
+            onSaveAs(name, close)
+          }}
         />
       )}
       {dialog === 'rename' && activeView && (
@@ -200,9 +213,12 @@ export function SavedViewBar({
           confirmLabel="Rename"
           initialName={activeView.name}
           isPending={pending}
-          error={error}
+          error={shownError}
           onClose={close}
-          onSave={(name) => onRename(name, close)}
+          onSave={(name) => {
+            setTried(true)
+            onRename(name, close)
+          }}
         />
       )}
       {dialog === 'delete' && activeView && (
@@ -212,8 +228,11 @@ export function SavedViewBar({
           confirmLabel="Delete"
           variant="danger"
           isPending={pending}
-          error={error}
-          onConfirm={() => onDelete(close)}
+          error={shownError}
+          onConfirm={() => {
+            setTried(true)
+            onDelete(close)
+          }}
           onClose={close}
         />
       )}

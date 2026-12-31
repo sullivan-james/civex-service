@@ -80,6 +80,21 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+/** Whether a file can no longer be read: it was changed, moved or deleted, or
+ * its drive unplugged, after it was chosen. The browser ends the request the
+ * same way as when the connection drops, so the file itself is asked. */
+async function unreadable(file: File): Promise<boolean> {
+  try {
+    await file.slice(0, 1).arrayBuffer()
+    return false
+  } catch (err) {
+    return (
+      err instanceof DOMException &&
+      (err.name === 'NotFoundError' || err.name === 'NotReadableError')
+    )
+  }
+}
+
 /** A selection in requests, in order: big files alone, straight to storage
  * (`direct`, where the server offers it), the rest in batches through civex. */
 export function uploadPlan(
@@ -155,6 +170,10 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
           stopped: null,
         }
       } catch (err) {
+        // civex could not be reached to start or finish it (`fetch` says so
+        // with a `TypeError`, in the browser's words): a dropped connection.
+        if (err instanceof TypeError)
+          throw new UploadConnectionError('The connection dropped')
         if (!(err instanceof DirectUnavailable)) throw err
         return filesApi.uploadBatch([file], report, collectionId, signal)
       }
@@ -272,6 +291,24 @@ export function useFileUploads(collectionId?: string, sender?: FileSender) {
             } catch (err) {
               if (err instanceof DOMException && err.name === 'AbortError')
                 throw err
+              if (err instanceof UploadConnectionError) {
+                // Not the connection after all: sending it again, now or
+                // from "Try again", would end the same way.
+                let gone = -1
+                for (let k = 0; k < batch.length && gone < 0; k++)
+                  if (await unreadable(batch[k])) gone = k
+                if (gone >= 0) {
+                  const outcome = stop(
+                    first,
+                    `${batch[gone].name} changed or was moved after it was chosen`,
+                  )
+                  tracker.refuse(
+                    origin[first + gone],
+                    'Changed or moved after it was chosen. Choose it again.',
+                  )
+                  return outcome
+                }
+              }
               const again =
                 err instanceof UploadConnectionError &&
                 attempt < RETRY_DELAYS_MS.length

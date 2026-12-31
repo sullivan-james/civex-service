@@ -18,6 +18,8 @@ export default function ToolCallRow({ entry }: { entry: ToolCallEntry }) {
   const safeInput = entry.input ?? {}
   const parsed = parseResult(entry.result)
   const isToolError = parsed?.status === 'error'
+  // What a model sent need not be text: anything else is not drawn as code.
+  const content = parsed?.content ?? safeInput.content
 
   return (
     <Disclosure
@@ -33,11 +35,9 @@ export default function ToolCallRow({ entry }: { entry: ToolCallEntry }) {
       <div className="p-3 space-y-2">
         {/* Content preview */}
         {entry.name === 'save_workflow' &&
-        (parsed?.content ?? safeInput.content) ? (
-          <CodeBlock
-            lang="yaml"
-            code={(parsed?.content ?? safeInput.content) as string}
-          />
+        typeof content === 'string' &&
+        content ? (
+          <CodeBlock lang="yaml" code={content} />
         ) : isActTool ? (
           parsed?.preview ? (
             <pre className="text-fg-muted whitespace-pre-wrap break-words">
@@ -91,7 +91,9 @@ export default function ToolCallRow({ entry }: { entry: ToolCallEntry }) {
 
         {/* Read-only tool results (raw). Act/save tools render status above. */}
         {!isSaveTool && !isActTool && entry.result && (
-          <div className="mt-2 text-fg-muted">{entry.result}</div>
+          <div className="mt-2 text-fg-muted whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {entry.result}
+          </div>
         )}
       </div>
     </Disclosure>

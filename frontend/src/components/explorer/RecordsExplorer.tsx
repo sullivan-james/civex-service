@@ -167,7 +167,9 @@ export function RecordsExplorer({
   // Shown under a record's fields ("Inside this …"): the same tools as a
   // collection, a quieter look (no trail, charts folded, no totals).
   const inside = !!scope.root
-  const { data: collection } = useCollection(dataset ?? '')
+  const { data: collection, error: collectionError } = useCollection(
+    dataset ?? '',
+  )
   const importsFolders = useCanImportFolders()
   const location = useLocation()
 
@@ -190,6 +192,21 @@ export function RecordsExplorer({
     JSON.stringify([listedName, x.rootId, x.query, state.page, state.pageSize]),
   )
   const { selected, allMatching } = picked
+  // A page past the last one (its rows were deleted or moved, or the address
+  // is an old one): go to the last page there is, in place of an empty list
+  // that says nothing matches.
+  const lastPage = Math.max(
+    0,
+    Math.ceil((x.page.data?.total ?? 0) / state.pageSize) - 1,
+  )
+  const pastLastPage =
+    !!x.page.data &&
+    !x.page.isPlaceholderData &&
+    x.page.data.items.length === 0 &&
+    state.page > lastPage
+  useEffect(() => {
+    if (pastLastPage) patch({ page: lastPage })
+  }, [pastLastPage, lastPage, patch])
   /** The records ticked, as an action on them is sent. */
   const chosen = allMatching
     ? { query: x.query, collection: dataset ?? '' }
@@ -331,6 +348,15 @@ export function RecordsExplorer({
   const createView = useCreateView(listedName ?? '')
   const updateView = useUpdateView(listedName ?? '', x.activeView?.name ?? '')
   const deleteView = useDeleteView(listedName ?? '')
+  // The bar shows one failure, of whatever was tried last: an older one, of
+  // something else, is forgotten when the next thing is tried.
+  const forgetViewErrors = () => {
+    createView.reset()
+    updateView.reset()
+    deleteView.reset()
+  }
+  // Save and the files' layout have no dialog to say a failure in.
+  const viewFailed = { onError: (e: Error) => toast.error(errorMessage(e)) }
 
   // Whether the listed records can hold files at all, and what to call the
   // folder their files are opened in: the same view gives the same folder.
@@ -724,6 +750,13 @@ export function RecordsExplorer({
     />
   )
 
+  // The schemas, the counts or the collection could not be read: say so, in
+  // place of a skeleton that never ends or the guide for an empty collection.
+  const loadError =
+    x.loadError ?? (dataset && !collection ? collectionError : null)
+  if (!listed && !allKinds && loadError)
+    return <ErrorState message={errorMessage(loadError)} />
+
   // Until the collection and its counts have answered, nothing is listed and
   // there is no New: a menu opened now would be replaced by the loaded one.
   if (!listed && !allKinds && (!x.countsLoaded || (dataset && !collection)))
@@ -789,14 +822,19 @@ export function RecordsExplorer({
             onClear={() =>
               patch({ view: null, filter: null, sort: [], cols: null })
             }
-            onSave={() =>
-              updateView.mutate({
-                columns: x.columnNames,
-                filter_tree: x.filter,
-                sort: x.sort,
-              })
-            }
-            onSaveAs={(name, done) =>
+            onSave={() => {
+              forgetViewErrors()
+              updateView.mutate(
+                {
+                  columns: x.columnNames,
+                  filter_tree: x.filter,
+                  sort: x.sort,
+                },
+                viewFailed,
+              )
+            }}
+            onSaveAs={(name, done) => {
+              forgetViewErrors()
               createView.mutate(
                 {
                   name,
@@ -811,8 +849,9 @@ export function RecordsExplorer({
                   },
                 },
               )
-            }
-            onRename={(name, done) =>
+            }}
+            onRename={(name, done) => {
+              forgetViewErrors()
               updateView.mutate(
                 { rename: name },
                 {
@@ -822,19 +861,23 @@ export function RecordsExplorer({
                   },
                 },
               )
-            }
-            onDelete={(done) =>
+            }}
+            onDelete={(done) => {
+              forgetViewErrors()
               deleteView.mutate(x.activeView!.name, {
                 onSuccess: () => {
                   done()
                   patch({ view: null })
                 },
               })
-            }
+            }}
             filesLayout={hasFiles ? x.activeView?.files_layout : undefined}
             onFilesLayout={
               hasFiles && x.activeView
-                ? (files_layout) => updateView.mutate({ files_layout })
+                ? (files_layout) => {
+                    forgetViewErrors()
+                    updateView.mutate({ files_layout }, viewFailed)
+                  }
                 : undefined
             }
             pending={
@@ -1163,7 +1206,12 @@ export function RecordsExplorer({
                           total={total}
                           allMatching={allMatching}
                           onSelectAllMatching={picked.selectAllMatching}
-                          onDelete={() => setConfirmDelete(true)}
+                          onDelete={() => {
+                            // Not the failure of an earlier try, on other rows.
+                            deleteMany.reset()
+                            deleteMatching.reset()
+                            setConfirmDelete(true)
+                          }}
                           cannotDelete={mayDelete ? undefined : why('delete')}
                           deleting={
                             deleteMany.isPending || deleteMatching.isPending
@@ -1433,10 +1481,10 @@ export function RecordsExplorer({
           confirmLabel={`Delete ${bulkCount.toLocaleString()}`}
           variant="danger"
           confirmDisabled={!deletePreview.data}
-          warning={
-            deleteMany.error || deleteMatching.error
-              ? errorMessage(deleteMany.error ?? deleteMatching.error)
-              : undefined
+          // Why the delete failed, or why what it would take could not be
+          // worked out (Delete stays off until it has been).
+          error={
+            deleteMany.error ?? deleteMatching.error ?? deletePreview.error
           }
           isPending={deleteMany.isPending || deleteMatching.isPending}
           onConfirm={confirmBulkDelete}

@@ -56,7 +56,7 @@ export function RestoreBatchDialog({
       }
     >
       {error ? (
-        <p className="text-sm text-danger">
+        <p role="alert" className="text-sm text-danger">
           Could not check what would come back.
         </p>
       ) : isLoading || !plan ? (

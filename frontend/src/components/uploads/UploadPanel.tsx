@@ -85,8 +85,17 @@ export function UploadPanel() {
           <IconButton icon={X} onClick={clearFinished} aria-label="Clear" />
         )}
       </header>
+      {/* Said aloud when it starts and when it ends, not at every byte: the
+          bar below carries how far it is for whoever asks. */}
+      <p role="status" className="sr-only">
+        {going
+          ? 'Adding files'
+          : up.failed > 0
+            ? `Finished, ${pluralise(up.failed, 'file')} not added`
+            : `Finished, ${pluralise(up.done, 'file')} added`}
+      </p>
       {going && (
-        <div role="status" aria-live="polite" className="space-y-1 px-3 pb-2">
+        <div className="space-y-1 px-3 pb-2">
           <ProgressBar
             fraction={pct}
             label="Adding files"

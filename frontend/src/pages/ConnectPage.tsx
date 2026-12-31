@@ -41,7 +41,9 @@ export default function ConnectPage() {
   // When connecting began: the status read before that is an old one.
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [target, setTarget] = useState<ReturnType<typeof parseHubAddress>>(null)
-  const [sure, setSure] = useState(false)
+  // The address whose "send this project's data" was ticked: a yes to one
+  // server is not a yes to the next one typed.
+  const [sure, setSure] = useState<string | null>(null)
 
   const s = startedAt && status.dataUpdatedAt >= startedAt ? status.data : null
   const verify =
@@ -130,13 +132,16 @@ export default function ConnectPage() {
             placeholder="https://data.example.org/owner/project"
             className="font-mono"
             autoFocus={!raw}
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            error={
+              raw.trim() && !parsed
+                ? 'Use a web address like https://data.example.org/owner/project, with no user name or password in it.'
+                : undefined
+            }
           />
-          {raw.trim() && !parsed && (
-            <p role="alert" className="text-xs text-danger">
-              Use a web address like https://data.example.org/owner/project,
-              with no user name or password in it.
-            </p>
-          )}
           <Disclosure summary="Have an invite code?">
             <TextField
               label="Invite code"
@@ -166,8 +171,10 @@ export default function ConnectPage() {
                 <label className="flex items-start gap-2">
                   <input
                     type="checkbox"
-                    checked={sure}
-                    onChange={(e) => setSure(e.target.checked)}
+                    checked={sure === parsed.address}
+                    onChange={(e) =>
+                      setSure(e.target.checked ? parsed.address : null)
+                    }
                     className="mt-1"
                   />
                   <span>
@@ -179,9 +186,11 @@ export default function ConnectPage() {
               )}
             </div>
           )}
+          {/* Without these the plan can't be shown, so Connect stays off. */}
+          <Problem of={collections.error ?? schemas.error} />
           <Problem of={connect.error} />
           <Button
-            disabled={!parsed || !loaded || (!empty && !sure)}
+            disabled={!parsed || !loaded || (!empty && sure !== parsed.address)}
             onClick={start}
           >
             {parsed ? `Connect to ${parsed.host}` : 'Connect'}

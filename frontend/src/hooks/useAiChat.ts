@@ -50,7 +50,11 @@ function resultForApi(e: ToolCallEntry): string {
 function toApiMessages(ents: ChatEntry[]): ChatMessage[] {
   const msgs: ChatMessage[] = []
   for (const e of ents) {
-    if (e.kind === 'user' || e.kind === 'assistant') {
+    if (e.kind === 'assistant' && e.error) {
+      // A failure the app reported (no connection, a timeout), not something
+      // the model said: not sent back to it as its own words.
+      continue
+    } else if (e.kind === 'user' || e.kind === 'assistant') {
       msgs.push({ role: e.kind, content: e.text })
     } else if (e.kind === 'tool_call' && e.result !== null) {
       // Preserve the tool call + its result so the model still has it in
@@ -142,6 +146,12 @@ export function useAiChat(initialEntries: ChatEntry[] = []) {
   const controllerRef = useRef<AbortController | null>(null)
   const abortReasonRef = useRef<'user' | 'timeout' | null>(null)
   const isMountedRef = useRef(true)
+  // The entries as last set, for a resolution that arrives before the render
+  // that would show the one before it (two approvals answered at once).
+  const entriesRef = useRef(entries)
+  useEffect(() => {
+    entriesRef.current = entries
+  }, [entries])
 
   useEffect(() => {
     isMountedRef.current = true
@@ -194,13 +204,42 @@ export function useAiChat(initialEntries: ChatEntry[] = []) {
 
     try {
       armStallTimer()
+      let ended = false
       for await (const event of streamChat(msgs, controller.signal)) {
         armStallTimer()
         safeSetEntries((prev) => {
           current = applyEvent(prev, event)
           return current
         })
-        if (event.type === 'done' || event.type === 'error') break
+        if (event.type === 'done' || event.type === 'error') {
+          ended = true
+          break
+        }
+      }
+      // The stream closed without saying it was done (the server stopped, a
+      // proxy cut it): what came stays, no longer shown as still arriving,
+      // and the person is told it is not the whole answer.
+      if (!ended) {
+        safeSetEntries((prev) => {
+          current = [
+            ...prev
+              .filter(
+                (e) => !(e.kind === 'assistant' && e.streaming && !e.text),
+              )
+              .map((e) =>
+                e.kind === 'assistant' && e.streaming
+                  ? { ...e, streaming: false }
+                  : e,
+              ),
+            {
+              kind: 'assistant',
+              text: 'The answer was cut off. Try again.',
+              streaming: false,
+              error: true,
+            },
+          ]
+          return current
+        })
       }
     } catch (err) {
       if (abortReasonRef.current === 'user') {
@@ -258,11 +297,12 @@ export function useAiChat(initialEntries: ChatEntry[] = []) {
     resolutions: ResolvedEntry[],
   ): Promise<ChatEntry[] | undefined> {
     if (busy) return undefined
-    const updated = entries.map((e) => {
+    const updated = entriesRef.current.map((e) => {
       if (e.kind !== 'tool_call') return e
       const r = resolutions.find((x) => x.id === e.id)
       return r ? { ...e, outcome: r.outcome, outcomeLabel: r.outcomeLabel } : e
     })
+    entriesRef.current = updated
     setEntries(updated)
     // A single turn can propose several changes at once, each rendered as its
     // own card (see AiPanel's pendingEntries). Only auto-continue once every

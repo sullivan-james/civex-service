@@ -18,7 +18,7 @@ export function SyncProgressCard({
           <ProgressBar
             fraction={text.fraction}
             label={text.title}
-            className="w-64"
+            className="w-64 max-w-full"
           />
         ) : (
           <Spinner />

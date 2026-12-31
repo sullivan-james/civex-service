@@ -25,6 +25,7 @@ import {
   TextField,
 } from '../ui'
 import { nameError } from '../../utils/naming'
+import { boundsProblem } from '../../utils/restrictions'
 import type { TemplateField } from '../templates/TemplateBuilder'
 import { CONTROLS } from './controlRegistry'
 import { FieldIndexRow } from './FieldIndexRow'
@@ -134,6 +135,8 @@ export function FieldForm(props: FieldFormProps) {
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
+  // A form that goes (its field removed, the kind changed) has no edits left.
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
   // Changing a rule never re-checks what is stored, so before saving: what
   // the rules as they would be make of the values already there.
@@ -154,7 +157,15 @@ export function FieldForm(props: FieldFormProps) {
       ? check.data
       : null
 
-  const problemList = Object.values(problems).filter((p): p is string => !!p)
+  const problemList = [
+    ...Object.values(problems),
+    // The server takes limits the wrong way round, and then no value passes.
+    boundsProblem(rules, type),
+    // A name in another script gives no key, and Add would be off unexplained.
+    mode === 'create' && label.trim() && !name.trim()
+      ? "A key can't be made from this name. Press change beside Key and type one."
+      : null,
+  ].filter((p): p is string => !!p)
   const canSubmit =
     !!name.trim() && !nameError(name.trim()) && problemList.length === 0
 
@@ -167,7 +178,8 @@ export function FieldForm(props: FieldFormProps) {
   }
 
   function submit() {
-    if (!canSubmit) return
+    // Enter in the name box gets here too, with the button's own guards.
+    if (!canSubmit || mutation.isPending || (mode === 'edit' && !dirty)) return
     const built = tidy(rules)
     if (props.mode === 'create') {
       const body: Parameters<typeof addField.mutate>[0] = {

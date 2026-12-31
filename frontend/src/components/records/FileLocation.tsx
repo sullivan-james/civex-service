@@ -136,6 +136,8 @@ function DownloadLink({
       })
       if (!res.ok && res.type !== 'opaqueredirect') {
         const body = await res.json().catch(() => null)
+        // Only words are shown: a refusal can carry a list instead.
+        const detail = typeof body?.detail === 'string' ? body.detail : null
         // On a host the server's words may name a drive or a store: say it
         // as the hub does.
         if (hostedFilesNow() && (res.status === 404 || res.status === 503)) {
@@ -143,7 +145,7 @@ function DownloadLink({
             tone: 'attention',
             text:
               res.status === 404
-                ? missingOnHub(body?.detail)
+                ? missingOnHub(detail)
                 : TEMPORARILY_UNAVAILABLE,
           })
           return
@@ -151,8 +153,7 @@ function DownloadLink({
         setNote({
           tone:
             res.status === 404 || res.status === 503 ? 'attention' : 'error',
-          text:
-            body?.detail ?? `The file couldn't be downloaded (${res.status}).`,
+          text: detail ?? `The file couldn't be downloaded (${res.status}).`,
         })
         return
       }

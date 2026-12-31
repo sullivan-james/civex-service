@@ -73,8 +73,12 @@ export function BulkEditDialog({
    * can stop it), so the dialog is done as soon as it is asked for. */
   function confirm() {
     if (!settled) return
+    // The ticks go once it is done; a failed or stopped edit keeps them, so
+    // the same records can be edited again.
     void editRecords({ toast, qc, problem: () => undefined }, settled).then(
-      onDone,
+      (finished) => {
+        if (finished) onDone()
+      },
     )
     onClose()
   }

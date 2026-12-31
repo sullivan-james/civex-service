@@ -80,6 +80,27 @@ describe('explorer URL state', () => {
     expect(s.page).toBe(0)
     expect(s.pageSize).toBe(50)
   })
+
+  it('ignores a filter that parses but is not a filter', () => {
+    for (const raw of [
+      '{}',
+      '[1,2]',
+      '"x"',
+      '{"and":"x"}',
+      '{"and":[null]}',
+      '{"or":[{"op":"eq"}]}',
+      '{"field":"a"}',
+    ])
+      expect(
+        parseExplorerState(params(`filter=${encodeURIComponent(raw)}`)).filter,
+      ).toBeNull()
+    const nested = { and: [{ or: [{ field: 'a', op: 'eq', value: 1 }] }] }
+    expect(
+      parseExplorerState(
+        params(`filter=${encodeURIComponent(JSON.stringify(nested))}`),
+      ).filter,
+    ).toEqual(nested)
+  })
 })
 
 describe('sameFilter', () => {

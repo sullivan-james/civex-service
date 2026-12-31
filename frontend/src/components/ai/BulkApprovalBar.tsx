@@ -10,9 +10,15 @@ import { applyProposal, isBulkable, parseResult } from './proposals'
 export default function BulkApprovalBar({
   entries,
   onResolve,
+  locked = false,
+  onApplying,
 }: {
   entries: ToolCallEntry[]
   onResolve: (resolutions: ResolvedEntry[]) => void
+  /** One of the approvals is being applied on its own: this waits. */
+  locked?: boolean
+  /** Told when the batch starts and stops being applied. */
+  onApplying?: (on: boolean) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -22,6 +28,7 @@ export default function BulkApprovalBar({
 
   async function approveAll() {
     setBusy(true)
+    onApplying?.(true)
     setError('')
     // Collect every resolution locally and resolve them in one combined call
     // at the end (rather than once per item) -- so the chat only auto-continues
@@ -41,16 +48,25 @@ export default function BulkApprovalBar({
     }
     if (resolutions.length > 0) onResolve(resolutions)
     setBusy(false)
+    onApplying?.(false)
   }
 
   return (
-    <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-canvas px-3 py-2 text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-canvas px-3 py-2 text-xs">
       <span className="text-fg-muted">
         {bulkable.length} changes from this turn can be approved together
       </span>
-      <div className="flex items-center gap-2">
-        {error && <span className="text-danger">{error}</span>}
-        <Button variant="primary" onClick={approveAll} disabled={busy}>
+      <div className="flex flex-wrap items-center gap-2">
+        {error && (
+          <span role="alert" className="text-danger">
+            {error}
+          </span>
+        )}
+        <Button
+          variant="primary"
+          onClick={approveAll}
+          disabled={busy || locked}
+        >
           {busy ? 'Approving…' : `Approve all ${bulkable.length}`}
         </Button>
       </div>

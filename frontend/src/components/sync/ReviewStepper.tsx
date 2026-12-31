@@ -8,7 +8,7 @@ import {
   stepsFrom,
   type ReviewStep,
 } from '../../utils/reviewSession'
-import { inReviewOrder } from '../../utils/syncConflicts'
+import { inReviewOrder, withRecordPage } from '../../utils/syncConflicts'
 import { Button } from '../ui'
 import { StepBadge } from '../ui/StepBadge'
 
@@ -111,7 +111,7 @@ function Session({
     const saved = readReview()
     if (saved?.some((s) => s.id === recordId)) return saved
     if (!active) return null
-    const fresh = stepsFrom(inReviewOrder(conflicts))
+    const fresh = stepsFrom(withRecordPage(inReviewOrder(conflicts)))
     saveReview(fresh)
     return fresh
   })

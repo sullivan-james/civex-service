@@ -9,24 +9,33 @@ import { formatSize } from '../../utils/storage'
 import { useVolumeLabel } from '../../hooks/useStore'
 
 function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
+  const [said, setSaid] = useState<'Copied' | "Couldn't copy" | null>(null)
   return (
-    <Button
-      size="sm"
-      variant="link"
-      aria-label={label}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
-        } catch {
-          /* clipboard unavailable (insecure context): nothing to do */
-        }
-      }}
-    >
-      {copied ? 'Copied' : 'Copy'}
-    </Button>
+    <>
+      <Button
+        size="sm"
+        variant="link"
+        aria-label={label}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(text)
+            setSaid('Copied')
+          } catch {
+            // No clipboard (a page not served over https): say so, and the
+            // text is there to select by hand.
+            setSaid("Couldn't copy")
+          }
+          setTimeout(() => setSaid(null), 1500)
+        }}
+      >
+        {said ?? 'Copy'}
+      </Button>
+      {/* The button is named for what it copies, so what happened is said
+          here for a screen reader. */}
+      <span role="status" className="sr-only">
+        {said}
+      </span>
+    </>
   )
 }
 

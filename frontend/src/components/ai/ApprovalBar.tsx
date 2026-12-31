@@ -13,9 +13,15 @@ import { AlertTriangle } from '../ui/icons'
 export default function ApprovalBar({
   entry,
   onResolve,
+  locked = false,
+  onApplying,
 }: {
   entry: ToolCallEntry
   onResolve: (resolutions: ResolvedEntry[]) => void
+  /** Another approval is being applied: this one waits. */
+  locked?: boolean
+  /** Told when this one starts and stops being applied. */
+  onApplying?: (on: boolean) => void
 }) {
   const parsed = parseResult(entry.result)
   const isSaveTool = isSaveToolName(entry.name)
@@ -29,6 +35,7 @@ export default function ApprovalBar({
 
   async function approve() {
     setBusy(true)
+    onApplying?.(true)
     setError('')
     try {
       const result = await applyProposal(entry, stem)
@@ -37,6 +44,7 @@ export default function ApprovalBar({
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
+      onApplying?.(false)
     }
   }
 
@@ -68,6 +76,9 @@ export default function ApprovalBar({
               value={stem}
               onValue={setStem}
               placeholder="filename-stem"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               size="sm"
             />
           </Field>
@@ -85,13 +96,13 @@ export default function ApprovalBar({
         <Button
           variant={destructive ? 'danger' : 'primary'}
           onClick={approve}
-          disabled={busy || (isSaveTool && !stem.trim())}
+          disabled={busy || locked || (isSaveTool && !stem.trim())}
         >
           {busy ? 'Working…' : approveLabel}
         </Button>
         <Button
           onClick={() => onResolve([{ id: entry.id, outcome: 'cancelled' }])}
-          disabled={busy}
+          disabled={busy || locked}
         >
           Cancel
         </Button>

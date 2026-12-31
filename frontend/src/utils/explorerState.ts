@@ -57,11 +57,25 @@ export function listsAllKinds(
  * is the first column of every list). */
 export const ALL_KINDS_COLUMNS = ['@kind', '@collection', '@updated_at']
 
+/** Whether `v` has the shape of a filter: a condition naming a field and an
+ * operator, or an `and`/`or` list of such. The address is typed and pasted by
+ * people: anything else there (`{}`, a list, `{"and": "x"}`) would break
+ * whatever reads the tree. */
+function isFilterWire(v: unknown): v is FilterTreeWire {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const node = v as Record<string, unknown>
+  if ('and' in node || 'or' in node) {
+    const children = 'and' in node ? node.and : node.or
+    return Array.isArray(children) && children.every(isFilterWire)
+  }
+  return typeof node.field === 'string' && typeof node.op === 'string'
+}
+
 function parseFilter(raw: string | null): FilterTreeWire | null {
   if (!raw) return null
   try {
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed : null
+    const parsed: unknown = JSON.parse(raw)
+    return isFilterWire(parsed) ? parsed : null
   } catch {
     return null
   }

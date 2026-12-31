@@ -38,8 +38,12 @@ export interface GeoMapProps {
 // 7 decimal places is about a centimetre: enough, and free of float noise.
 const round = (n: number) => Math.round(n * 1e7) / 1e7
 
+// Zoomed out, the map has blank bands past the poles: a click there is the pole.
 const toPositions = (coords: number[][]): Position[] =>
-  coords.map(([lon, lat]) => [round(normalizeLon(lon)), round(lat)])
+  coords.map(([lon, lat]) => [
+    round(normalizeLon(lon)),
+    round(Math.max(-90, Math.min(90, lat))),
+  ])
 
 export default function GeoMap(props: GeoMapProps) {
   const host = useRef<HTMLDivElement>(null)
@@ -138,14 +142,24 @@ export default function GeoMap(props: GeoMapProps) {
       }),
     })
     modify.on('modifyend', (e) => {
-      const f = e.features.item(0) as Feature | undefined
+      if (!parts.current) return
+      // The uncertainty circle is drawn from the point, not a shape of its
+      // own: a drag on it is undone by redrawing, never read as positions.
+      const f = (e.features.getArray() as Feature[]).find(
+        (x) => !x.get('uncertainty'),
+      )
       const g = f?.getGeometry()
-      if (!g || !parts.current) return
+      if (!g) {
+        latest.current.onChange(latest.current.draft.positions)
+        return
+      }
       let coords: number[][] = []
       if (g instanceof Point) coords = [g.getCoordinates()]
       else if (g instanceof LineString) coords = g.getCoordinates()
       else if (g instanceof Polygon) coords = g.getCoordinates()[0].slice(0, -1)
-      parts.current.quiet = true
+      // The map already shows the edit, so the redraw is skipped; unless the
+      // point has a circle, which has to follow it.
+      parts.current.quiet = draftSource.getFeatures().length === 1
       latest.current.onChange(toPositions(coords))
     })
     map.addInteraction(modify)
@@ -282,8 +296,10 @@ export default function GeoMap(props: GeoMapProps) {
     <div
       ref={host}
       role="application"
-      aria-label="Map. Click to place or draw; the boxes beside it do the same without a mouse."
-      className="h-80 w-full overflow-hidden rounded-md border border-border sm:h-[26rem]"
+      // Focusable, so the arrow keys move the map and + and - zoom it.
+      tabIndex={0}
+      aria-label="Map. Click to place or draw; the boxes beside it do the same without a mouse. Arrow keys move the map, plus and minus zoom."
+      className="h-80 w-full overflow-hidden rounded-md border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:h-[26rem]"
     />
   )
 }

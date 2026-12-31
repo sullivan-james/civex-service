@@ -10,7 +10,8 @@ import type { BarBreakdownDatum } from './BarBreakdown'
 
 export interface JobSuccessRateSummary {
   /** One point per bucket, `rate` as a 0-100 integer percentage of
-   * completed among settled (completed + failed) runs. */
+   * completed among settled (completed + failed) runs; null where none
+   * has settled. */
   series: TimeSeriesPoint[]
   totalCompleted: number
   totalFailed: number
@@ -42,7 +43,8 @@ export function jobSuccessRateSeries(
       const settled = completed + failed
       return {
         date: bucket,
-        rate: settled === 0 ? 0 : Math.round((completed / settled) * 100),
+        // Nothing settled yet (all still running): a gap, not a 0% day.
+        rate: settled === 0 ? null : Math.round((completed / settled) * 100),
       }
     })
   return { series, totalCompleted, totalFailed }

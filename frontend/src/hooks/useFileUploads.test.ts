@@ -172,6 +172,28 @@ describe('useFileUploads', () => {
     expect(send).toHaveBeenCalledTimes(1) // a refusal isn't sent again
   })
 
+  it('says which file changed or was moved after it was chosen, and does not send again', async () => {
+    send.mockRejectedValue(new UploadConnectionError('The connection dropped'))
+    const moved = file('b')
+    moved.slice = () =>
+      ({
+        arrayBuffer: () =>
+          Promise.reject(new DOMException('gone', 'NotFoundError')),
+      }) as unknown as Blob
+    const { result } = renderHook(() => useFileUploads())
+
+    let outcome!: Awaited<ReturnType<typeof result.current.run>>
+    await act(async () => {
+      outcome = await result.current.run([file('a'), moved])
+    })
+
+    expect(outcome.stopped?.message).toBe(
+      'b changed or was moved after it was chosen',
+    )
+    expect(outcome.stopped?.rest.map((f) => f.name)).toEqual(['a', 'b'])
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
   it('sends a batch again when the connection dropped', async () => {
     vi.useFakeTimers()
     try {

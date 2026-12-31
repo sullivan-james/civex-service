@@ -161,12 +161,21 @@ function PickOne({
   )
 }
 
-export function NumberControl({ desc, rules, set }: ControlProps) {
+export function NumberControl({ desc, rules, set, problem }: ControlProps) {
   const whole = desc.control === 'integer'
   const stored = rules[desc.key]
   const [text, setText] = useState(stored === undefined ? '' : String(stored))
+  // Some browsers let anything be typed into a number box and then give ''
+  // for it ("0,5" where a point is expected): say so, or the rule would be
+  // left out without a word.
+  const [unread, setUnread] = useState(false)
+  useProblem(problem, desc.key, unread ? `${desc.label}: not a number.` : null)
   return (
-    <Shell label={desc.label} help={desc.help}>
+    <Shell
+      label={desc.label}
+      help={desc.help}
+      error={unread ? 'Not a number.' : null}
+    >
       <Input
         size="sm"
         type="number"
@@ -175,8 +184,11 @@ export function NumberControl({ desc, rules, set }: ControlProps) {
         value={text}
         placeholder="none"
         aria-label={desc.label}
-        onValue={(v) => {
+        invalid={unread}
+        onChange={(e) => {
+          const v = e.target.value
           setText(v)
+          setUnread(e.target.validity.badInput)
           const n = whole ? parseInt(v, 10) : parseFloat(v)
           set(desc.key, v === '' || Number.isNaN(n) ? undefined : n)
         }}
@@ -255,10 +267,9 @@ export function ChoicesControl({ desc, rules, set }: ControlProps) {
     : []
   const [text, setText] = useState('')
   function add() {
-    const incoming = text
-      .split(',')
-      .map((c) => c.trim())
-      .filter((c) => c && !choices.includes(c))
+    const incoming = [...new Set(text.split(',').map((c) => c.trim()))].filter(
+      (c) => c && !choices.includes(c),
+    )
     setText('')
     if (incoming.length) set(desc.key, [...choices, ...incoming])
   }
@@ -294,6 +305,8 @@ export function ChoicesControl({ desc, rules, set }: ControlProps) {
               add()
             }
           }}
+          // A value typed but not added would be dropped on Save without a word.
+          onBlur={add}
           className="max-w-xs"
         />
         <Button size="sm" onClick={add} disabled={!text.trim()}>
@@ -459,7 +472,7 @@ export function FromFilenameControl({
             const label = patterns.length > 1 ? `Pattern ${i + 1}` : 'Pattern'
             return (
               <div key={i} className="space-y-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Input
                     size="sm"
                     value={pattern}
@@ -974,7 +987,7 @@ export function FormulaControl({
             onChange={(id) => setRecordId(id ?? undefined)}
             placeholder="The latest record"
             aria-label="Record to try the formula on"
-            className="w-64"
+            className="w-64 max-w-full"
           />
         </div>
         {refused ? (

@@ -13,12 +13,13 @@ import {
   useToast,
 } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
+import { countOf } from '../../lib/utils'
 
 const where = (e: ExportInfo) =>
   e.location === 'project' ? 'The project folder' : e.location
 
 function describe(e: ExportInfo): string {
-  const parts = [`${e.files.toLocaleString()} files`]
+  const parts = [countOf(e.files, 'file')]
   // What it takes up, not how it was made (links, copies).
   if (e.linked != null && e.copied != null) {
     parts.push(
@@ -56,8 +57,14 @@ export function ExportsList() {
                   ? `. ${kept.toLocaleString()} of your own files were left in place.`
                   : '.'),
             )
+          // The first reason, and how many more there were: none goes unsaid.
           if (errors.length > 0)
-            toast.error(`${errors[0].path}: ${errors[0].error}`)
+            toast.error(
+              `${errors[0].path}: ${errors[0].error}` +
+                (errors.length > 1
+                  ? ` ${countOf(errors.length - 1, 'more export')} could not be removed either.`
+                  : ''),
+            )
           setConfirming(null)
         },
         onError: (err) => {

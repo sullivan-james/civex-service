@@ -62,22 +62,41 @@ export function toSaved(
 ): unknown | undefined | null {
   if (isEmpty(draft)) return undefined
   if (field.type === 'integer') {
-    const n = parseInt(draft as string, 10)
-    return Number.isNaN(n) ? null : n
+    // Read whole: "1e5" is 100000, and "12.7" is refused, never cut to 12.
+    const n = typeof draft === 'string' ? Number(draft.trim()) : Number(draft)
+    return Number.isInteger(n) ? n : null
   }
   if (field.type === 'float') {
     const unit = field.restrictions?.unit
     if (typeof unit === 'string' && unit) {
       // "1024 ft" into a metres field: convert, never drop the unit.
       const r = toFieldUnit(String(draft), unit)
-      return 'error' in r ? null : parseFloat(tidy(r.value))
+      if ('error' in r || !Number.isFinite(r.value)) return null
+      return parseFloat(tidy(r.value))
     }
     const n = parseFloat(draft as string)
-    return Number.isNaN(n) ? null : n
+    // Not Infinity either: it would be sent as null, which clears the field.
+    return Number.isFinite(n) ? n : null
   }
   if (field.type === 'geo' && typeof draft === 'string')
     return parseLocation(draft)
   return draft
+}
+
+/** Why a draft `toSaved` could not use was not saved, said under the field. */
+function refusedDraft(field: Field, draft: unknown): string {
+  if (field.type === 'integer') return 'A whole number is needed. Not saved.'
+  if (field.type === 'float') {
+    const unit = field.restrictions?.unit
+    if (typeof unit === 'string' && unit && typeof draft === 'string') {
+      const r = toFieldUnit(draft, unit)
+      if ('error' in r) return `${r.error}. Not saved.`
+    }
+    return "Couldn't read that as a number. Not saved."
+  }
+  if (field.type === 'geo')
+    return "Couldn't read that as a location. Not saved."
+  return "Couldn't read that. Not saved."
 }
 
 /** Attach / replace / remove for file and file_list fields. Picking or
@@ -344,8 +363,14 @@ export function EditableValue({
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<unknown>(value)
+  // Why the last edit was dropped (text that isn't a number, say).
+  const [refused, setRefused] = useState<string | null>(null)
   const editor = useRef<HTMLDivElement>(null)
+  const display = useRef<HTMLDivElement>(null)
   const done = useRef(false)
+  // The edit was ended from the keyboard: focus goes back to the value, not
+  // to the top of the page.
+  const refocus = useRef(false)
   // What the field showed when editing began: a refetch while the editor is
   // open must not hide a change someone else made meanwhile.
   const seen = useRef<unknown>(value)
@@ -353,7 +378,11 @@ export function EditableValue({
   const saveNow = (v: unknown | undefined) => onSave(v, value)
 
   useEffect(() => {
-    if (!editing) return
+    if (!editing) {
+      if (refocus.current) display.current?.focus()
+      refocus.current = false
+      return
+    }
     editor.current
       ?.querySelector<HTMLElement>('input:not([type=hidden]),select,textarea')
       ?.focus()
@@ -361,16 +390,29 @@ export function EditableValue({
 
   function start() {
     done.current = false
+    refocus.current = false
     seen.current = value
+    setRefused(null)
     setDraft(value)
     setEditing(true)
   }
   function finish(next: unknown = draft) {
     if (done.current) return
     done.current = true
+    // A number input holding text that isn't a number reports '' for it,
+    // which would otherwise read as "clear this field".
+    const unread =
+      editor.current?.querySelector('input')?.validity?.badInput === true
     setEditing(false)
-    const saved = toSaved(field, next)
-    if (saved === null || sameValue(saved, value)) return
+    const saved = unread ? null : toSaved(field, next)
+    if (saved === null) {
+      // Dropped, and said so: what is stored stays as it was. (Nothing to
+      // say when nothing was typed over a stored value that reads badly.)
+      if (unread || !sameValue(next, value))
+        setRefused(refusedDraft(field, next))
+      return
+    }
+    if (sameValue(saved, value)) return
     onSave(saved, seen.current)
   }
   function cancel() {
@@ -419,14 +461,27 @@ export function EditableValue({
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) finish()
         }}
+        // A click on one of the editor's own buttons (the calendar, "Edit on
+        // map…") keeps focus in the input: where a click does not focus a
+        // button (Safari), the input's blur would end the edit first.
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) e.preventDefault()
+        }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') cancel()
-          else if (
+          const target = e.target as HTMLElement
+          // Keys pressed in the map dialog are the dialog's own.
+          if (target.closest('dialog')) return
+          if (e.key === 'Escape') {
+            refocus.current = true
+            cancel()
+          } else if (
             e.key === 'Enter' &&
             COMMIT_ON_ENTER.has(field.type) &&
-            !(field.type === 'string' && e.target instanceof HTMLSelectElement)
+            // Enter on a button (the calendar, a tip) presses that button.
+            target instanceof HTMLInputElement
           ) {
             e.preventDefault()
+            refocus.current = true
             finish()
           }
         }}
@@ -440,7 +495,10 @@ export function EditableValue({
             // when focus leaves the row (or on Enter for single-line inputs).
             const choice =
               field.type === 'string' && toInputProps(field).choices?.length
-            if (choice) finish(v)
+            if (choice) {
+              refocus.current = true
+              finish(v)
+            }
           }}
           aria-invalid={undefined}
         />
@@ -448,26 +506,40 @@ export function EditableValue({
     )
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      title="Click to edit"
-      onClick={(e) => {
-        if ((e.target as HTMLElement).closest('a,button')) return
-        start()
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target === e.currentTarget) start()
-      }}
-      className="-mx-2 min-h-8 rounded-md px-2 py-1 cursor-text hover:bg-canvas-inset focus-visible:bg-canvas-inset"
-    >
-      <FieldValue
-        value={value}
-        field={field}
-        referenceLabels={referenceLabels}
-        referenceCollections={referenceCollections}
-      />
-    </div>
+    <>
+      <div
+        ref={display}
+        role="button"
+        tabIndex={0}
+        title="Click to edit"
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('a,button')) return
+          start()
+        }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return
+          if (e.key === 'Enter') start()
+          else if (e.key === ' ') {
+            // A button answers Space too (and the page must not scroll).
+            e.preventDefault()
+            start()
+          }
+        }}
+        className="-mx-2 min-h-8 rounded-md px-2 py-1 cursor-text hover:bg-canvas-inset focus-visible:bg-canvas-inset"
+      >
+        <FieldValue
+          value={value}
+          field={field}
+          referenceLabels={referenceLabels}
+          referenceCollections={referenceCollections}
+        />
+      </div>
+      {refused && (
+        <p role="alert" className="mt-1 font-sans text-xs text-danger">
+          {refused}
+        </p>
+      )}
+    </>
   )
 }
 
@@ -584,12 +656,14 @@ export function RecordFieldGrid({
 }) {
   return (
     <>
-      <dl className="grid grid-cols-[minmax(8rem,14rem)_1fr] items-start gap-x-6 gap-y-3">
+      {/* On a phone a label sits above its value: beside it, the value (and
+          its editor) would be left a third of the screen. */}
+      <dl className="grid grid-cols-1 items-start gap-x-6 gap-y-3 sm:grid-cols-[minmax(8rem,14rem)_1fr]">
         {fields.map((field) => {
           const numeric = field.type === 'integer' || field.type === 'float'
           const hints = restrictionHints(field)
           return (
-            <div key={field.name} className="contents">
+            <div key={field.name} className="min-w-0 sm:contents">
               <dt
                 className={`pt-1 ${marked?.has(field.name) ? '-ml-2 border-l-2 border-attention pl-2' : ''}`}
                 data-marked={marked?.has(field.name) ? 'true' : undefined}

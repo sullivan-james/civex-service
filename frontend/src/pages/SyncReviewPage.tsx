@@ -12,6 +12,7 @@ import {
   inReviewOrder,
   kindLabel,
   takeLabel,
+  withRecordPage,
 } from '../utils/syncConflicts'
 import { saveReview, stepsFrom } from '../utils/reviewSession'
 import {
@@ -155,7 +156,7 @@ export default function SyncReviewPage() {
     )
 
   const startReview = () => {
-    const steps = stepsFrom(items)
+    const steps = stepsFrom(withRecordPage(items))
     if (steps.length === 0) return
     saveReview(steps)
     navigate(`/records/${steps[0].id}?tab=resolve`)
@@ -172,7 +173,7 @@ export default function SyncReviewPage() {
     status && status.open_conflicts > all.length
       ? `Showing the newest ${all.length} of ${status.open_conflicts}; settling these makes room for the rest.`
       : null
-  const records = stepsFrom(items).length
+  const records = stepsFrom(withRecordPage(items)).length
 
   return (
     <Page

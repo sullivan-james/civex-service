@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { auditApi } from '../../api/audit'
 import { importsApi, type ImportSheet } from '../../api/imports'
 import type { Schema } from '../../api/schemas'
+import { useLeaveGuard } from '../../hooks/useLeaveGuard'
 import { useSchemas } from '../../hooks/useSchemas'
 import { errorMessage } from '../../lib/errors'
 import { Button, FormError, ProgressBar, Stepper } from '../ui'
@@ -88,6 +89,10 @@ export function ImportWizard({
   )
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
+  /** The sheet last asked for: an earlier one answering late is not shown. */
+  const sheetAsked = useRef(0)
+  // Leaving part way stops it with some rows in and no way to carry on.
+  const leaveQuestion = useLeaveGuard(phase === 'import')
 
   const schema =
     target.kind === 'existing'
@@ -146,12 +151,14 @@ export function ImportWizard({
   async function pickSheet(name: string) {
     if (!file) return
     setError(null)
+    const asked = ++sheetAsked.current
     try {
       const read = await importsApi.inspect(file.sha256, file.filename, name)
+      if (asked !== sheetAsked.current) return
       setSheet(read)
       suggest(read, schema)
     } catch (e) {
-      setError(errorMessage(e))
+      if (asked === sheetAsked.current) setError(errorMessage(e))
     }
   }
 
@@ -180,7 +187,7 @@ export function ImportWizard({
   async function save(resume?: {
     totals: Totals
     next: number
-    batch: string
+    batch: string | null
   }) {
     if (!choices) return
     setPhase('import')
@@ -284,25 +291,24 @@ export function ImportWizard({
             {(sheet?.total ?? 0).toLocaleString()} rows
           </p>
           <FormError message={error} />
-          {error && done && (
-            <div className="flex gap-2">
+          {/* Also when it never started (its history could not be opened):
+              nothing is in yet, and the same choices are tried again. */}
+          {error && (
+            <div className="flex flex-wrap gap-2">
               <Button
                 variant="primary"
-                onClick={() =>
-                  void save({
-                    totals: done.totals,
-                    next: done.next,
-                    batch: done.batch!,
-                  })
-                }
+                onClick={() => void save(done ?? undefined)}
               >
                 Try again
               </Button>
-              <p className="self-center text-sm text-fg-muted">
-                Rows before {done.next.toLocaleString()} are already in.
-              </p>
+              {done && (
+                <p className="self-center text-sm text-fg-muted">
+                  Rows before {done.next.toLocaleString()} are already in.
+                </p>
+              )}
             </div>
           )}
+          {leaveQuestion}
         </div>
       )}
 

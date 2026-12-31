@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAiChat } from './useAiChat'
 import type {
   ChatEntry,
@@ -12,7 +12,19 @@ import { keep, keptJson } from '../utils/kept'
 const sessionsKey = () => projectKey('civex-ai-sessions')
 const MAX_SESSIONS = 15
 
-const loadSessions = () => keptJson<StoredSession[]>(sessionsKey(), [])
+// What was kept may be from another version, or not ours: only sessions with
+// a list of entries are read, so one bad value cannot take the page down.
+function loadSessions(): StoredSession[] {
+  const stored = keptJson<unknown>(sessionsKey(), [])
+  if (!Array.isArray(stored)) return []
+  return stored.filter(
+    (s): s is StoredSession =>
+      typeof s === 'object' &&
+      s !== null &&
+      Array.isArray((s as StoredSession).entries),
+  )
+}
+const newSessionId = () => `${Date.now()}`
 const saveSessions = (sessions: StoredSession[]) =>
   keep(sessionsKey(), JSON.stringify(sessions))
 
@@ -34,23 +46,47 @@ export function useAiSession() {
   })
   const chat = useAiChat(initialEntries)
   const [sessionId, setSessionId] = useState(
-    () => loadSessions()[0]?.id ?? `${Date.now()}`,
+    () => loadSessions()[0]?.id ?? newSessionId(),
   )
   const [sessions, setSessions] = useState<StoredSession[]>(() =>
     loadSessions(),
   )
 
+  // The chat on screen, for an answer that settles after the person has
+  // moved to another one.
+  const shownRef = useRef(sessionId)
+  useEffect(() => {
+    shownRef.current = sessionId
+  }, [sessionId])
+
+  // Leaving a chat while it is being answered: the answer stops, and what
+  // came so far is kept with that chat.
+  function leaveChat() {
+    if (!chat.busy) return
+    chat.cancel()
+    saveSession(
+      chat.entries.map((e) =>
+        e.kind === 'assistant' ? { ...e, streaming: false } : e,
+      ),
+    )
+  }
+
   function startNewChat() {
+    leaveChat()
     chat.setEntries([])
-    setSessionId(`${Date.now()}`)
+    const id = newSessionId()
+    shownRef.current = id
+    setSessionId(id)
   }
 
   function restoreSession(session: StoredSession) {
+    leaveChat()
     chat.setEntries(
       session.entries.map((e) =>
         e.kind === 'assistant' ? { ...e, streaming: false } : e,
       ),
     )
+    shownRef.current = session.id
     setSessionId(session.id)
   }
 
@@ -71,7 +107,10 @@ export function useAiSession() {
     const hasComplete = finalEntries.some(
       (e) => e.kind === 'assistant' && !e.streaming,
     )
-    if (!hasComplete) return
+    if (hasComplete) saveSession(finalEntries)
+  }
+
+  function saveSession(finalEntries: ChatEntry[]) {
     const firstUser =
       (finalEntries.find((e) => e.kind === 'user') as UserEntry | undefined)
         ?.text ?? ''
@@ -92,13 +131,17 @@ export function useAiSession() {
     })
   }
 
+  // What settles after the person opened another chat is that chat's entries,
+  // not this one's: saving it here would overwrite this one with them.
   async function sendMessage(text: string) {
-    saveIfComplete(await chat.sendMessage(text))
+    const finalEntries = await chat.sendMessage(text)
+    if (shownRef.current === sessionId) saveIfComplete(finalEntries)
   }
 
   async function resolveAndContinue(resolutions: ResolvedEntry[]) {
     const finalEntries = await chat.resolveAndContinue(resolutions)
-    if (finalEntries) saveIfComplete(finalEntries)
+    if (finalEntries && shownRef.current === sessionId)
+      saveIfComplete(finalEntries)
   }
 
   return {

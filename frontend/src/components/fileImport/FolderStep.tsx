@@ -88,7 +88,7 @@ export function FolderStep({
       <section className="space-y-2">
         <Subheading>Folder</Subheading>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-sm text-fg">
+          <span className="min-w-0 font-mono text-sm break-all text-fg">
             {folder || 'No folder chosen'}
           </span>
           <Button

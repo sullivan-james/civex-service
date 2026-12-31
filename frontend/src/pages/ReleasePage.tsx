@@ -52,7 +52,12 @@ import {
   type DataTableColumn,
 } from '../components/ui'
 import { useDriveChoice } from '../hooks/useDriveChoice'
-import { useFeatures, useHostedFiles } from '../hooks/useFeatures'
+import {
+  useFeatures,
+  useHasFeature,
+  useHostedFiles,
+} from '../hooks/useFeatures'
+import { offeredMethod } from '../utils/exportBuilder'
 import { UnreachableList } from '../components/files/UnreachableList'
 import { usePermissions } from '../hooks/useMe'
 import {
@@ -246,22 +251,28 @@ type Form = 'text' | 'bibtex' | 'cff'
 
 function Citation({ name }: { name: string }) {
   const { data, error } = useReleaseCitation(name)
+  const toast = useToast()
   const [form, setForm] = useState<Form>('text')
   const [copied, setCopied] = useState(false)
   const text = data?.[form] ?? ''
+  // There is no clipboard on a page not served securely, and a browser may
+  // refuse: "Copied" is said only once it is, and a failure is said too.
+  async function copy() {
+    try {
+      if (!navigator.clipboard) throw new Error('no clipboard')
+      await navigator.clipboard.writeText(text)
+    } catch {
+      toast.error('Couldn’t copy. Select the text and copy it.')
+      return
+    }
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
   return (
     <Card
       title="Cite it"
       action={
-        <Button
-          size="sm"
-          disabled={!text}
-          onClick={() => {
-            void navigator.clipboard?.writeText(text)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1500)
-          }}
-        >
+        <Button size="sm" disabled={!text} onClick={() => void copy()}>
           {copied ? 'Copied' : 'Copy'}
         </Button>
       }
@@ -298,7 +309,7 @@ function Row({
   children: React.ReactNode
 }) {
   return (
-    <div className="grid grid-cols-[10rem_1fr] gap-2 py-1">
+    <div className="grid gap-x-2 py-1 sm:grid-cols-[10rem_1fr]">
       <dt className="text-fg-muted">{label}</dt>
       <dd className="min-w-0 break-words">{children}</dd>
     </div>
@@ -452,6 +463,7 @@ function Verify({ name }: { name: string }) {
   const verify = useVerifyRelease(name)
   const flow = useFlow()
   const [deep, setDeep] = useState<ReleaseVerify | null>(null)
+  const [reading, setReading] = useState(false)
   const r = deep ?? verify.data
   return (
     <Card
@@ -471,7 +483,14 @@ function Verify({ name }: { name: string }) {
           <Button
             size="sm"
             title="Read every file back against its hash: long for a large release"
-            onClick={() => void deepVerify(flow, name, setDeep)}
+            // One at a time: a second click would read every file twice.
+            disabled={reading}
+            onClick={() => {
+              setReading(true)
+              void deepVerify(flow, name, setDeep).finally(() =>
+                setReading(false),
+              )
+            }}
           >
             Read every file back
           </Button>
@@ -482,7 +501,8 @@ function Verify({ name }: { name: string }) {
         <p className="flex items-center gap-2 text-sm text-fg-muted">
           <Spinner /> Reading the records back…
         </p>
-      ) : verify.error ? (
+      ) : verify.error && !deep ? (
+        // A full read that finished since says more than the check that failed.
         <ErrorState message={errorMessage(verify.error)} />
       ) : r ? (
         r.matches ? (
@@ -523,11 +543,16 @@ function Files({ release }: { release: Release }) {
   const plan = useReleaseFilePlan(release.name)
   const [exporting, setExporting] = useState(false)
   const [method, setMethod] = useState<Method>('link')
+  const has = useHasFeature()
   const p = plan.data
   const files = Number(release.counts.files ?? 0)
+  // What runs is what the dialog shows chosen: a host makes no folders, so
+  // there it is the zip, and nothing at all when the release is too big for one.
+  const chosen = offeredMethod(method, has('volumes'), !!p?.zip_allowed)
 
   function go() {
-    if (method === 'zip') void zipRelease(flow, release.name)
+    if (!chosen) return
+    if (chosen === 'zip') void zipRelease(flow, release.name)
     else void exportRelease(flow, release.name)
     setExporting(false)
   }
@@ -572,13 +597,23 @@ function Files({ release }: { release: Release }) {
           size="md"
           onClose={() => setExporting(false)}
           className="space-y-3"
-          action={{ label: 'Export', onClick: go }}
+          action={{ label: 'Export', onClick: go, disabled: !chosen }}
         >
-          <MethodStep
-            method={method}
-            setMethod={setMethod}
-            zip={!!p?.zip_allowed}
-          />
+          {chosen ? (
+            <MethodStep
+              method={chosen}
+              setMethod={setMethod}
+              zip={!!p?.zip_allowed}
+            />
+          ) : plan.error ? (
+            <ErrorState message={errorMessage(plan.error)} />
+          ) : p ? (
+            <p className="text-sm text-fg-muted">
+              This release is too large to download as one zip.
+            </p>
+          ) : (
+            <Spinner />
+          )}
         </FormDialog>
       )}
     </Card>
@@ -637,6 +672,7 @@ function Changes({ release }: { release: Release }) {
     kind: ComparedKind
     collection?: string
   } | null>(null)
+  const [comparing, setComparing] = useState(false)
   if (isLoading) return <Spinner />
   if (error) return <ErrorState message={errorMessage(error)} />
   if (!data)
@@ -646,7 +682,14 @@ function Changes({ release }: { release: Release }) {
           It holds {pluralise(Number(release.counts.records ?? 0), 'record')}:
           comparing them with the data now takes a while.
         </p>
-        <Button onClick={() => void compareRelease(flow, name)}>
+        <Button
+          // One at a time: a second click would compare it all again.
+          disabled={comparing}
+          onClick={() => {
+            setComparing(true)
+            void compareRelease(flow, name).finally(() => setComparing(false))
+          }}
+        >
           Compare with the data now
         </Button>
       </div>

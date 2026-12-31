@@ -87,6 +87,30 @@ export function summarise(
   return parts.join(' · ')
 }
 
+/** Why a field's lower and upper limits can't both hold (the lower one is
+ * above the upper, so no value would pass), or null. The server doesn't
+ * compare them. */
+export function boundsProblem(
+  restrictions: Restrictions,
+  type: FieldType,
+): string | null {
+  const { min, max } = restrictions
+  let crossed = false
+  if (typeof min === 'number' && typeof max === 'number') crossed = min > max
+  else if (typeof min === 'string' && typeof max === 'string') {
+    if (type === 'datetime') crossed = Date.parse(min) > Date.parse(max)
+    else if (type === 'date') {
+      // A year or a month stands for its whole period: only the part both
+      // give can put one after the other.
+      const shared = Math.min(min.length, max.length)
+      crossed = min.slice(0, shared) > max.slice(0, shared)
+    }
+  }
+  return crossed
+    ? 'The lower limit is above the upper limit, so no value would pass.'
+    : null
+}
+
 /** Derive input props (choices, min/max, accept, etc.) for DynamicField.
  * `timeZone` is the field's effective zone: datetime bounds (UTC instants)
  * are expressed in it so the input's min/max match what the user types. */

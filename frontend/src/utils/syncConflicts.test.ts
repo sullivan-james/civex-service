@@ -7,6 +7,7 @@ import {
   layoutConflicts,
   settledLabel,
   takeLabel,
+  withRecordPage,
 } from './syncConflicts'
 
 function c(id: string, extra: Partial<SyncConflict> = {}): SyncConflict {
@@ -27,6 +28,17 @@ const FIELDS = [
   { id: 'f1', name: 'site' },
   { id: 'f2', name: 'depth' },
 ]
+
+describe('withRecordPage', () => {
+  it('leaves out what has no record page: a schema, a field, a deleted record', () => {
+    const list = [
+      c('1'),
+      c('2', { entity_type: 'schema', entity_id: 's1' }),
+      c('3', { entity_id: 'r2', record_deleted: true }),
+    ]
+    expect(withRecordPage(list).map((x) => x.id)).toEqual(['1'])
+  })
+})
 
 describe('layoutConflicts', () => {
   it('puts a clash under its field and marks it', () => {

@@ -5,7 +5,13 @@ import { Skeleton, ErrorState, EmptyState, Options, SelectField } from '../ui'
 import { errorMessage } from '../../lib/errors'
 import { TimeSeriesChart, type TimeSeriesPoint } from './TimeSeriesChart'
 import { StatTile } from './StatTile'
-import { formatCompactNumber } from './format'
+import { ChartNumbers } from './ChartNumbers'
+import { formatCompactNumber, timeSeriesNumbers } from './format'
+
+const TOKEN_SERIES = [
+  { key: 'input_tokens', label: 'Input tokens' },
+  { key: 'output_tokens', label: 'Output tokens' },
+]
 
 export interface AiTokenUsageWidgetProps {
   filters: AnalyticsFiltersState
@@ -123,11 +129,12 @@ export function AiTokenUsageWidget({ filters }: AiTokenUsageWidgetProps) {
           </div>
           <TimeSeriesChart
             data={points}
-            series={[
-              { key: 'input_tokens', label: 'Input tokens' },
-              { key: 'output_tokens', label: 'Output tokens' },
-            ]}
+            series={TOKEN_SERIES}
             formatValue={formatCompactNumber}
+          />
+          <ChartNumbers
+            label="AI token usage"
+            rows={timeSeriesNumbers(points, TOKEN_SERIES, formatCompactNumber)}
           />
         </>
       )}

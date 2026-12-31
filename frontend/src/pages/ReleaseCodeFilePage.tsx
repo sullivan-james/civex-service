@@ -37,7 +37,14 @@ export default function ReleaseCodeFilePage() {
               Not shown: not text, or over 1 MiB.
             </p>
           ) : (
-            <pre className="overflow-x-auto border border-border text-sm">
+            <pre
+              // Long lines scroll sideways: focusable, so the arrow keys can
+              // scroll it too.
+              tabIndex={0}
+              role="region"
+              aria-label={`Text of ${path}`}
+              className="overflow-x-auto border border-border text-sm focus-visible:outline-2 focus-visible:outline-accent"
+            >
               {data.text.split('\n').map((line, i) => (
                 <div
                   key={i}

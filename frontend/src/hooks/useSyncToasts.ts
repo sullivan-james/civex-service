@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '../components/ui/ToastProvider'
+import { errorMessage } from '../lib/errors'
 import { syncNotice } from '../utils/syncToast'
 import { useRemoteStatus, useSyncNow } from './useRemote'
 
@@ -76,9 +77,17 @@ export function useManualSync() {
         errorAt: data?.last_error_at ?? null,
         at: Date.now(),
       })
-      syncNow.mutate(undefined, { onSettled: after })
+      syncNow.mutate(undefined, {
+        onSettled: after,
+        // The request itself was refused or never arrived: no sync is coming
+        // to answer it, and the status will not say why.
+        onError: (error) => {
+          setAsked(null)
+          toast.error(errorMessage(error))
+        },
+      })
     },
-    [data, syncNow],
+    [data, syncNow, toast],
   )
 
   return { request, spinning: asked !== null || syncNow.isPending }

@@ -51,6 +51,13 @@ export function inReviewOrder(list: SyncConflict[]): SyncConflict[] {
   )
 }
 
+/** Those settled on a record's own page: about a record, and one that is still
+ * there. A schema's or field's has no record page, and a deleted record's page
+ * is not found; both are settled in their row of the review list. */
+export function withRecordPage(list: SyncConflict[]): SyncConflict[] {
+  return list.filter((c) => c.entity_type === 'record' && !c.record_deleted)
+}
+
 /** Where a record's conflicts are shown on its page. */
 export interface ConflictLayout {
   /** A clash, under the field it is about (by field name). */

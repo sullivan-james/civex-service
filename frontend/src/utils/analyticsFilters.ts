@@ -116,6 +116,17 @@ export function applyAnalyticsFilterPatch(
   return next
 }
 
+/** The querystring without any filter: back to the defaults, leaving what
+ * else the page keeps in its address (the chart opened, the collection the
+ * charts are for) as it is. */
+export function clearAnalyticsFilters(
+  params: URLSearchParams,
+): URLSearchParams {
+  const next = new URLSearchParams(params)
+  for (const key of Object.values(PARAM_KEYS)) next.delete(key)
+  return next
+}
+
 /** Translates filter state into the exact query params every `/analytics/*`
  * endpoint accepts, for widget data hooks to spread onto their requests. */
 export function toAnalyticsQueryParams(

@@ -3,6 +3,8 @@ import {
   formatDurationSeconds,
   formatCompactNumber,
   formatBytes,
+  barNumbers,
+  timeSeriesNumbers,
 } from './format'
 
 describe('formatDurationSeconds', () => {
@@ -46,5 +48,36 @@ describe('formatBytes', () => {
     expect(formatBytes(1536)).toBe('1.5 KB')
     expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB')
     expect(formatBytes(2.5 * 1024 * 1024 * 1024)).toBe('2.5 GB')
+  })
+})
+
+describe('a chart as numbers, for a screen reader', () => {
+  it('writes one line per bar', () => {
+    expect(
+      barNumbers(
+        [
+          { label: 'sample', value: 1200 },
+          { label: 'site', value: 3 },
+        ],
+        formatCompactNumber,
+      ),
+    ).toEqual(['sample: 1.2k', 'site: 3'])
+  })
+
+  it('writes one line per date, leaving out a series with a gap there', () => {
+    const rows = timeSeriesNumbers(
+      [
+        { date: '2026-08-01', create: 3, update: 4 },
+        { date: '2026-08-02', create: null, update: 1 },
+        { date: '2026-08-03', create: null, update: null },
+      ],
+      [
+        { key: 'create', label: 'Create' },
+        { key: 'update', label: 'Update' },
+      ],
+    )
+    expect(rows[0]).toMatch(/: Create 3, Update 4$/)
+    expect(rows[1]).toMatch(/: Update 1$/)
+    expect(rows[2]).toMatch(/: nothing$/)
   })
 })

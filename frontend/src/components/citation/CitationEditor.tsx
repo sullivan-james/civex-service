@@ -22,6 +22,7 @@ import { Plus, Trash2 } from '../ui/icons'
 import { useCitationLists } from '../../hooks/useCitation'
 import { usePermissions } from '../../hooks/useMe'
 import { errorMessage } from '../../lib/errors'
+import { useLeaveGuard } from '../../hooks/useLeaveGuard'
 
 const NEW_PERSON: Party = { type: 'person', given: '', family: '' }
 
@@ -55,6 +56,14 @@ export function CitationEditor({
   const allowed = can('release')
   const [draft, setDraft] = useState<Citation>(initial)
   const [keywords, setKeywords] = useState(initial.keywords.join(', '))
+  // What was last saved (or first shown): leaving with anything else typed
+  // asks first, so a long list of authors is not lost to a stray click.
+  const [clean, setClean] = useState(() =>
+    JSON.stringify([initial, initial.keywords.join(', ')]),
+  )
+  const leaveQuestion = useLeaveGuard(
+    JSON.stringify([draft, keywords]) !== clean,
+  )
 
   const set = (patch: Partial<Citation>) =>
     setDraft((d) => ({ ...d, ...patch }))
@@ -75,6 +84,7 @@ export function CitationEditor({
       (saved) => {
         setDraft(saved)
         setKeywords(saved.keywords.join(', '))
+        setClean(JSON.stringify([saved, saved.keywords.join(', ')]))
         toast.success('Citation saved')
       },
       () => undefined,
@@ -117,7 +127,7 @@ export function CitationEditor({
                 />
               </>
             )}
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid gap-3 sm:grid-cols-3">
               <TextField
                 label="Keywords"
                 info="Separated by commas."
@@ -216,6 +226,7 @@ export function CitationEditor({
           )}
         />
       </div>
+      {leaveQuestion}
     </Page>
   )
 }
@@ -228,7 +239,8 @@ function EntriesCard<T>({
   entries,
   added,
   removes,
-  rowClass = 'flex items-end gap-2',
+  // Wraps on a narrow screen, so no field or Remove button is pushed off it.
+  rowClass = 'flex flex-wrap items-end gap-2',
   onChange,
   row,
 }: {
@@ -334,7 +346,7 @@ function PeopleCard({
       onChange={onChange}
       row={(p, set, hideLabel, remove) => (
         <>
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <SelectField
               label="Kind"
               hideLabel={hideLabel}
@@ -406,7 +418,7 @@ function Affiliations({
   return (
     <div className="space-y-2 pl-4">
       {list.map((a, i) => (
-        <div key={i} className="flex items-end gap-2">
+        <div key={i} className="flex flex-wrap items-end gap-2">
           <TextField
             label="Works at"
             value={a.name}
@@ -461,7 +473,7 @@ function LicenceCard({
   const id = licence?.spdx_id ?? OTHER
   return (
     <Card title="Licence">
-      <div className="grid grid-cols-3 gap-3 text-sm">
+      <div className="grid gap-3 text-sm sm:grid-cols-3">
         <SelectField
           label="Licence"
           value={id}
@@ -490,7 +502,7 @@ function LicenceCard({
           </>
         ) : (
           licence?.url && (
-            <p className="col-span-2 self-end text-fg-muted">
+            <p className="min-w-0 self-end break-words text-fg-muted sm:col-span-2">
               <a className="text-accent underline" href={licence.url}>
                 {licence.url}
               </a>

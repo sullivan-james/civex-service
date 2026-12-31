@@ -4,12 +4,15 @@ import type { FileSelection } from '../../api/fileAccess'
 import type { Schema } from '../../api/schemas'
 import { useSaveExportDefinition } from '../../hooks/useExportDefinitions'
 import { useExportPreview } from '../../hooks/useExportPreview'
+import { useHasFeature } from '../../hooks/useFeatures'
+import { useLeaveGuard } from '../../hooks/useLeaveGuard'
 import { errorMessage } from '../../lib/errors'
 import {
   definitionBody,
   draftFrom,
   emptyDraft,
   kindsIn,
+  offeredMethod,
   oneTimeSelection,
   previewSelection,
   type Draft,
@@ -116,9 +119,12 @@ export function ExportBuilder({
   )
   const save = useSaveExportDefinition(attachedTo)
   // How it is handed over, saved with the export and offered again when run.
-  // With no files there is nothing to link to.
-  const method: Method =
+  // With no files there is nothing to link to, and a host makes no folders:
+  // what runs is what the step shows chosen.
+  const has = useHasFeature()
+  const asked: Method =
     !draft.files && draft.method === 'link' ? 'zip' : draft.method
+  const method: Method = offeredMethod(asked, has('volumes')) ?? asked
   const setMethod = (m: Method) => set({ method: m })
   const drive = draft.volume
   const setDrive = (d: string) => set({ volume: d === PROJECT ? null : d })
@@ -131,8 +137,10 @@ export function ExportBuilder({
 
   // What is exported: the saved export itself when it is unchanged, otherwise
   // the choices made here, limited to where the person clicked.
-  const unchanged =
-    !!run?.preset && JSON.stringify(draft) === JSON.stringify(initial)
+  const same = JSON.stringify(draft) === JSON.stringify(initial)
+  const unchanged = !!run?.preset && same
+  // An export being set up on its own page: leaving it half done asks first.
+  const leaveQuestion = useLeaveGuard(!!attach && !same)
   const scopeKinds = run?.preset?.definition
     ? kindsIn(schemas, run.preset.definition.schema_name).map((s) => s.name)
     : undefined
@@ -323,6 +331,7 @@ export function ExportBuilder({
           </>
         )}
       </div>
+      {leaveQuestion}
 
       <div className="flex items-center justify-between border-t border-border pt-6">
         <Button

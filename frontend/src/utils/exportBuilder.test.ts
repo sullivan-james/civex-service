@@ -7,6 +7,7 @@ import {
   draftFrom,
   emptyDraft,
   kindsIn,
+  offeredMethod,
   previewSelection,
   describeTable,
 } from './exportBuilder'
@@ -288,5 +289,28 @@ describe('a table in words', () => {
         all,
       ),
     ).toBe('CSV of Selection in each record’s folder, as its details')
+  })
+})
+
+describe('how an export is handed over, of the ways offered', () => {
+  it('is what was asked for where folders and a zip are both offered', () => {
+    expect(offeredMethod('link', true)).toBe('link')
+    expect(offeredMethod('copy', true)).toBe('copy')
+    expect(offeredMethod('zip', true)).toBe('zip')
+  })
+
+  it('is a zip on a host, which makes no folders, whatever was saved', () => {
+    expect(offeredMethod('link', false)).toBe('zip')
+    expect(offeredMethod('copy', false)).toBe('zip')
+  })
+
+  it('is a folder when the zip is too big to offer', () => {
+    expect(offeredMethod('zip', true, false)).toBe('link')
+    expect(offeredMethod('link', true, false)).toBe('link')
+  })
+
+  it('is nothing when neither is offered', () => {
+    expect(offeredMethod('link', false, false)).toBeNull()
+    expect(offeredMethod('zip', false, false)).toBeNull()
   })
 })

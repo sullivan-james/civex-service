@@ -138,6 +138,51 @@ function UnitInput({
   )
 }
 
+/** A list of tags typed with commas between them. The text is kept as typed
+ * while it is being typed: shown from the list alone, a comma or a space
+ * just typed would vanish, and a second tag could never be started. */
+function TagsInput({
+  id,
+  required,
+  value,
+  onChange,
+  'aria-describedby': ariaDescribedby,
+  'aria-invalid': ariaInvalid,
+}: InputBase & {
+  value: unknown
+  onChange: (value: unknown) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const stored = Array.isArray(value)
+    ? (value as string[]).join(', ')
+    : typeof value === 'string'
+      ? value
+      : ''
+  return (
+    <Input
+      id={id}
+      aria-describedby={ariaDescribedby}
+      aria-invalid={ariaInvalid}
+      required={required}
+      aria-required={required}
+      type="text"
+      value={draft ?? stored}
+      onValue={(text) => {
+        setDraft(text)
+        onChange(
+          text
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        )
+      }}
+      onBlur={() => setDraft(null)}
+      placeholder="Tags, comma-separated"
+      className="w-full"
+    />
+  )
+}
+
 /** A location typed as "latitude, longitude" (or WKT, or GeoJSON). The form
  * value is the GeoJSON object once the text reads as one. Everything a person
  * needs to get it right is shown here: what to type, what it was understood
@@ -180,7 +225,8 @@ function GeoInput({
   const helpId = `${id ?? 'geo'}-help`
   return (
     <div className="space-y-2">
-      <div className="flex items-start gap-2">
+      {/* The button goes under the box where there is no room beside it. */}
+      <div className="flex flex-wrap items-start gap-2">
         <Input
           id={id}
           aria-describedby={[ariaDescribedby, helpId].filter(Boolean).join(' ')}
@@ -197,7 +243,7 @@ function GeoInput({
           }}
           onBlur={() => setDraft(null)}
           placeholder="latitude, longitude  e.g. 56.12, -3.41"
-          className="w-full font-mono"
+          className="min-w-40 flex-1 font-mono"
         />
         <Button size="sm" onClick={() => setMapOpen(true)} className="shrink-0">
           Edit on map…
@@ -482,33 +528,15 @@ export function DynamicField({
       )
     }
 
-    case 'tags': {
-      const tagsVal = Array.isArray(value)
-        ? (value as string[]).join(', ')
-        : ((value as string) ?? '')
+    case 'tags':
       return (
-        <Input
+        <TagsInput
           {...aria}
           required={field.required}
-          aria-required={field.required}
-          type="text"
-          value={tagsVal}
-          onValue={(v) => {
-            const raw = v
-            onChange(
-              raw
-                ? raw
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean)
-                : [],
-            )
-          }}
-          placeholder="Tags, comma-separated"
-          className="w-full"
+          value={value}
+          onChange={onChange}
         />
       )
-    }
 
     case 'reference': {
       const targetSchema = toInputProps(field).targetSchema ?? ''

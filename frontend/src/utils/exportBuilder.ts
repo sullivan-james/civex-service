@@ -46,6 +46,19 @@ export const emptyDraft: Draft = {
   volume: null,
 }
 
+/** The way an export is handed over, of the ways offered here: a server that
+ * makes no folders (a host) hands over a zip whatever was asked for or saved,
+ * and a zip that isn't offered (too big) becomes a folder. Null when neither
+ * is offered. */
+export function offeredMethod(
+  method: ExportMethod,
+  folders: boolean,
+  zip = true,
+): ExportMethod | null {
+  if (method === 'zip') return zip ? 'zip' : folders ? 'link' : null
+  return folders ? method : zip ? 'zip' : null
+}
+
 /** The schema and every kind beneath it, live ones only: where files can be.
  * With no schema named, every live kind. */
 export function kindsIn(schemas: Schema[], schemaName?: string): Schema[] {

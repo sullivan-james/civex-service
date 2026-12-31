@@ -12,6 +12,8 @@ import {
   type Problem,
 } from '../components/files/fileFlows'
 import { useToast } from '../components/ui'
+import { offeredMethod } from '../utils/exportBuilder'
+import { useHasFeature } from './useFeatures'
 
 /** Everything a place that offers exports needs: the flows' context and the two
  * dialogs they can open (the export dialog, and the one that asks what to do
@@ -37,6 +39,7 @@ export function useExportHost({
   const toast = useToast()
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const has = useHasFeature()
   const [problem, setProblem] = useState<Problem | null>(null)
   const [exporting, setExporting] = useState<{ preset?: MenuPreset } | null>(
     null,
@@ -49,10 +52,12 @@ export function useExportHost({
     openExport: (preset) => {
       const def = preset?.definition
       if (!preset || !def) return setExporting({ preset })
-      // Saved with how it is handed over: no questions, it just runs.
-      if (def.method === 'zip')
+      // Saved with how it is handed over: no questions, it just runs. A host
+      // makes no folders, so one saved as a folder is a zip there.
+      const method = offeredMethod(def.method ?? 'link', has('volumes'))
+      if (method === 'zip')
         return void downloadZip(ctx, preset.selection, preset.folderName)
-      if (def.method === 'copy')
+      if (method === 'copy')
         return void copyToDrive(
           ctx,
           preset.selection,
