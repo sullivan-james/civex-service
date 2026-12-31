@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { filesApi } from '../../../api/files'
+import { importsApi } from '../../../api/imports'
 import type { Schema } from '../../../api/schemas'
 import { TableEditor } from './TableEditor'
 import { renderIn } from '../../../test/render'
@@ -95,5 +97,45 @@ describe('the columns listed', () => {
     )
     expect(screen.getByText('Count')).toBeTruthy()
     expect(onChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('matching the values of a column', () => {
+  it('offers a guess to use, and does not show it as chosen', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(filesApi, 'uploadBatch').mockResolvedValue({
+      files: [{ sha256: 'a', filename: 'a.csv', size: 1, volume: 'default' }],
+      stopped: null,
+    } as never)
+    vi.spyOn(importsApi, 'inspect').mockResolvedValue({
+      columns: [{ heading: 'Remark' }],
+      rows: [['yes']],
+    } as never)
+    const choosy = {
+      ...schema,
+      fields: [
+        { name: 'note', label: 'Note', restrictions: { choices: ['Y', 'N'] } },
+      ],
+    } as unknown as Schema
+    const onChange = vi.fn()
+    renderIn(
+      <TableEditor
+        config={{ columns: { Remark: 'note' } }}
+        schema={choosy}
+        schemas={[choosy]}
+        onChange={onChange}
+      />,
+    )
+    await user.upload(
+      screen.getByLabelText('Sample file'),
+      new File(['Remark\nyes\n'], 'a.csv', { type: 'text/csv' }),
+    )
+    await screen.findByText('yes')
+    await user.click(screen.getByRole('button', { name: 'Match values' }))
+    expect(screen.getByLabelText('Value for yes')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'Use Y for yes' }))
+    expect(onChange).toHaveBeenLastCalledWith({
+      value_maps: { Remark: { values: { yes: 'Y' } } },
+    })
   })
 })

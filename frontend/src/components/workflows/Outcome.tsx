@@ -164,9 +164,13 @@ export function Outcome({
   }
 
   return (
-    <div className="space-y-3" role="status">
+    <div className="space-y-3">
+      {/* Only how it went is read out by itself, not every change and log. */}
       {failure ? (
-        <div className="rounded-md border border-danger-subtle-border bg-danger-subtle p-3 text-sm">
+        <div
+          role="status"
+          className="rounded-md border border-danger-subtle-border bg-danger-subtle p-3 text-sm"
+        >
           <p className="font-medium text-danger">
             {failedStep ? `${stepName(failedStep.step_id)} failed: ` : ''}
             {result.error?.message}
@@ -174,7 +178,7 @@ export function Outcome({
           <p className="mt-1 text-fg-muted">{failure.whatToDo}</p>
         </div>
       ) : (
-        <p className="text-sm text-fg">
+        <p role="status" className="text-sm text-fg">
           {said ??
             (summary.length
               ? `It would ${summary.join(' and ')}.`

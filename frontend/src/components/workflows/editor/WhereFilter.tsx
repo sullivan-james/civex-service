@@ -23,16 +23,29 @@ export function WhereFilter({
   value: FilterTreeWire | null
   onChange: (wire: FilterTreeWire | null) => void
 }) {
-  const [root, setRoot] = useState<FilterGroupNode>(() =>
-    wireToRootGroup(value),
-  )
+  // The tree holds what `where` can't yet (a condition half made), so it is
+  // drawn again from the value only when that changed elsewhere (Discard), not
+  // when it comes back from being written here (`ours`).
+  const key = JSON.stringify(value)
+  const [kept, setKept] = useState<{
+    root: FilterGroupNode
+    key: string
+    ours: boolean
+  }>(() => ({ root: wireToRootGroup(value), key, ours: false }))
+  if (kept.key !== key)
+    setKept({
+      root: kept.ours ? kept.root : wireToRootGroup(value),
+      key,
+      ours: false,
+    })
   return (
     <FilterBuilder
-      root={root}
+      root={kept.root}
       fields={filterableFields(schema, schemas)}
       onChange={(next) => {
-        setRoot(next)
-        onChange(toWireFilterTree(next))
+        const wire = toWireFilterTree(next)
+        setKept({ root: next, key, ours: JSON.stringify(wire) !== key })
+        onChange(wire)
       }}
     />
   )

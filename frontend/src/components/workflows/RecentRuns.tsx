@@ -30,6 +30,7 @@ export function RecentRuns({ workflow }: { workflow: string }) {
         getRowId={(j) => j.id}
         rowHref={(j) => `/runs/${j.id}`}
         isLoading={jobs.isLoading}
+        error={jobs.data ? undefined : jobs.error?.message}
         emptyTitle="Not run yet"
       />
       <p className="mt-2 text-sm">

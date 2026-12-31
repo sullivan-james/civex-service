@@ -34,8 +34,7 @@ import { ActivityFeed } from '../components/audit/ActivityFeed'
 import { type CollectionScope } from '../api/collections'
 import { CollectionScopeFields } from '../components/collections/CollectionScopeFields'
 import { inCollection } from '../utils/auditFilter'
-import { errorMessage } from '../lib/errors'
-import { ApiError } from '../api/client'
+import { errorMessage, isGone } from '../lib/errors'
 import { CollectionExportsSection } from '../components/exports/CollectionExportsSection'
 import { Slot } from '../components/host/Slot'
 import { WhoCanEdit } from '../components/host/WhoCanEdit'
@@ -110,8 +109,7 @@ export default function CollectionDetailPage() {
     )
   // A later read that fails leaves the page, and details being edited, as
   // they are; one that says the collection is gone does not.
-  const gone =
-    error instanceof ApiError && (error.status === 404 || error.status === 403)
+  const gone = isGone(error)
   if (!collection || gone)
     return (
       <Page

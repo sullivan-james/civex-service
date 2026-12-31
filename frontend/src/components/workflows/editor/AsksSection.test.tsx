@@ -70,3 +70,17 @@ describe('AsksSection', () => {
     expect(screen.queryByText('default')).toBeNull()
   })
 })
+
+describe('a default typed digit by digit', () => {
+  it('can be a small decimal', async () => {
+    const start = {
+      ...draft,
+      inputs: [{ key: 'cut', type: 'value', label: 'Cut', default: null }],
+    } as unknown as WorkflowDraft
+    render(<Host start={start} />)
+    const box = screen.getByRole('textbox', { name: 'Default for Cut' })
+    await userEvent.type(box, '0.05')
+    expect(box).toHaveValue('0.05')
+    expect(latest().inputs[0]).toMatchObject({ default: 0.05 })
+  })
+})

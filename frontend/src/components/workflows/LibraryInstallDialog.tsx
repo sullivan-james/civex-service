@@ -61,6 +61,7 @@ export function LibraryInstallDialog({
       title={title}
       size="xl"
       onClose={onClose}
+      busy={install.isPending}
       className="space-y-4 text-sm"
       cancel={done ? 'Close' : 'Cancel'}
       action={
@@ -95,7 +96,9 @@ export function LibraryInstallDialog({
             {plan.steps.map((s) => (
               <li key={s.path} className="rounded border border-border p-2">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="font-mono">{s.path}</span>
+                  <span className="font-mono [overflow-wrap:anywhere]">
+                    {s.path}
+                  </span>
                   <span className="text-xs text-fg-muted">
                     {stateOf(s.here, s.local_version, s.item.version)} · v
                     {s.item.version}

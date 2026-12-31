@@ -223,6 +223,7 @@ export function FolderBrowser({
         <section className="flex-1 min-h-0 min-w-0 flex flex-col">
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 sm:flex-nowrap">
             <Button
+              type="button"
               size="sm"
               aria-label="Up one folder"
               disabled={!listing?.parent}
@@ -241,6 +242,7 @@ export function FolderBrowser({
                       <ChevronRight size={12} className="text-fg-muted" />
                     )}
                     <Button
+                      type="button"
                       size="sm"
                       variant="ghost"
                       onClick={() => setPath(c.path)}
@@ -262,6 +264,7 @@ export function FolderBrowser({
               Hidden
             </label>
             <Button
+              type="button"
               size="sm"
               disabled={!here}
               onClick={() => setNaming(naming === null ? '' : null)}
@@ -295,6 +298,7 @@ export function FolderBrowser({
                 Create
               </Button>
               <Button
+                type="button"
                 size="sm"
                 onClick={() => {
                   setNaming(null)
@@ -324,10 +328,14 @@ export function FolderBrowser({
               <div role="alert" className="p-4 space-y-3">
                 <p className="text-sm text-danger">{errorMessage(error)}</p>
                 <div className="flex gap-2">
-                  <Button size="sm" onClick={() => refetch()}>
+                  <Button type="button" size="sm" onClick={() => refetch()}>
                     Try again
                   </Button>
-                  <Button size="sm" onClick={() => setPath(undefined)}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setPath(undefined)}
+                  >
                     Go to home
                   </Button>
                 </div>
@@ -377,8 +385,11 @@ export function FolderBrowser({
             {here ?? '—'}
           </p>
         </div>
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button type="button" onClick={onCancel}>
+          Cancel
+        </Button>
         <Button
+          type="button"
           variant="primary"
           disabled={!here || (!!error && !listing)}
           onClick={() => here && onSelect(here)}

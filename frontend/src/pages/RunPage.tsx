@@ -2,6 +2,7 @@ import { countOf } from '../lib/utils'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { isGone } from '../lib/errors'
 import { runsApi, type RunRow } from '../api/workflows'
 import {
   Badge,
@@ -151,6 +152,12 @@ function StageBadge({ run, now }: { run: RunRow; now: number }) {
  * host's to allow. */
 export default function RunPage({ hosted }: { hosted: boolean }) {
   const { id = '' } = useParams()
+  // Its own page for each run: Run again opens the next one, which starts
+  // with none of what was picked, ticked or refused on this one.
+  return <OneRun key={id} id={id} hosted={hosted} />
+}
+
+function OneRun({ id, hosted }: { id: string; hosted: boolean }) {
   const nav = useNavigate()
   const qc = useQueryClient()
   const [fresh, setFresh] = useState(false)
@@ -167,7 +174,9 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
     queryKey: ['run', id],
     queryFn: () => runsApi.get(id),
     refetchInterval: (q) =>
-      q.state.data && !isActive(q.state.data) ? false : livePoll(POLL_MS),
+      isGone(q.state.error) || (q.state.data && !isActive(q.state.data))
+        ? false
+        : livePoll(POLL_MS),
   })
   const live = !!run && isActive(run)
   const details = !!run && run.may_see_details !== false
@@ -176,7 +185,11 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   // The workflow's page opens only where workflows are offered (on a host,
   // while the project's library is).
   const workflowsOpen = featureOn(useFeatures(), 'workflows')
-  const { data: changes } = useQuery({
+  const {
+    data: changes,
+    error: changesError,
+    isLoading: changesLoading,
+  } = useQuery({
     queryKey: ['run-changes', id],
     queryFn: () => runsApi.changes(id),
     enabled:
@@ -188,7 +201,8 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
   const stop = useMutation({
     mutationFn: async (): Promise<unknown> =>
       hosted ? runsApi.cancel(id) : cancelJob.mutateAsync(id),
-    onSuccess: refresh,
+    // Refused too: it may have ended just before.
+    onSettled: refresh,
   })
   const again = useMutation({
     mutationFn: async (only_failed: boolean) =>
@@ -218,12 +232,16 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
     : [{ label: 'Runs', to: '/runs' }]
 
   const rows = useMemo(() => (run ? runRows(run) : []), [run])
+  // (kept between the timer's ticks: a log can be very long)
+  const log = run?.log
+  const logLines = useMemo(() => (log ? log.split('\n') : []), [log])
   const auto = run ? autoPick(rows, !live, followed) : SUMMARY
   // The row followed so far, so a pause between two steps keeps it.
   if (auto !== followed) setFollowed(auto)
 
   if (isLoading) return <Page breadcrumbs={crumbs} loading={<LoadingState />} />
-  if (error || !run)
+  // A failed refresh keeps the run on screen, with the reason above it.
+  if (!run || isGone(error))
     return (
       <Page
         breadcrumbs={crumbs}
@@ -410,12 +428,12 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         (live || steps.length === 0 ? (
           <section aria-label="Run log" className="flex flex-col gap-2">
             <H2>Log</H2>
-            <LiveLog lines={run.log.split('\n')} />
+            <LiveLog lines={logLines} />
           </section>
         ) : (
           <Disclosure summary="Full log">
             <div className="p-3">
-              <LiveLog lines={run.log.split('\n')} />
+              <LiveLog lines={logLines} />
             </div>
           </Disclosure>
         ))}
@@ -452,7 +470,12 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         )}
       </div>
     ) : row.kind === 'save' ? (
-      <SavePane run={run} changes={changes} />
+      <SavePane
+        run={run}
+        changes={changes}
+        loading={changesLoading}
+        error={changesError}
+      />
     ) : (
       <div className="flex flex-col gap-3">
         {onRecord}
@@ -560,6 +583,7 @@ export default function RunPage({ hosted }: { hosted: boolean }) {
         ) : undefined
       }
     >
+      <Problem of={error} className="mb-3 text-sm" />
       <Problem of={actionError} className="mb-3 text-sm" />
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
         <nav

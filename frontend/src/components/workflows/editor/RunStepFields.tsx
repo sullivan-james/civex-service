@@ -15,7 +15,18 @@ export function readLine(lang: string, name: string): string {
 }
 
 function CopyLine({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'yes' | 'no' | null>(null)
+  // The clipboard is not there on a page served without https, and may refuse.
+  async function copy() {
+    let done: 'yes' | 'no' = 'no'
+    try {
+      await navigator.clipboard.writeText(text)
+      done = 'yes'
+    } catch {
+      // Said on the button.
+    }
+    setCopied(done)
+  }
   return (
     <span className="flex min-w-0 items-center gap-1">
       <code className="min-w-0 truncate">{text}</code>
@@ -23,12 +34,13 @@ function CopyLine({ text }: { text: string }) {
         size="sm"
         variant="ghost"
         aria-label={`Copy ${text}`}
-        onClick={() => {
-          void navigator.clipboard?.writeText(text)
-          setCopied(true)
-        }}
+        onClick={() => void copy()}
       >
-        {copied ? 'Copied' : 'Copy'}
+        {copied === 'yes'
+          ? 'Copied'
+          : copied === 'no'
+            ? 'Could not copy'
+            : 'Copy'}
       </Button>
     </span>
   )

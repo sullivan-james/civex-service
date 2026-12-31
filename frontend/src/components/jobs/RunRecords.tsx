@@ -7,6 +7,7 @@ import {
   Button,
   DataTable,
   Pagination,
+  Problem,
   Select,
   Spinner,
   type DataTableColumn,
@@ -120,7 +121,7 @@ export default function RunRecords({
   const [status, setStatus] = useState(CHANGED)
   const [sort, setSort] = useState('order')
   const [page, setPage] = useState(0)
-  const { data, error, isLoading } = useQuery({
+  const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['run-records', runId, status, sort, page],
     queryFn: () =>
       runsApi.records(runId, {
@@ -134,8 +135,16 @@ export default function RunRecords({
     refetchInterval: live ? () => livePoll(4000) : false,
   })
   if (isLoading) return <Spinner />
-  if (error || !data)
-    return <p className="text-sm text-fg-muted">Could not read its records.</p>
+  if (!data)
+    return (
+      <div className="flex flex-col items-start gap-2 text-sm">
+        <p className="text-fg-muted">Could not read its records.</p>
+        <Problem of={error} />
+        <Button size="sm" disabled={isFetching} onClick={() => refetch()}>
+          Try again
+        </Button>
+      </div>
+    )
   const statuses = Object.entries(data.statuses ?? {})
   const total = statuses.reduce((a, [, n]) => a + n, 0)
   const rows = data.rows ?? []
@@ -218,6 +227,7 @@ export default function RunRecords({
   const none = status === CHANGED && data.total === 0
   return (
     <div className="flex flex-col gap-2 text-sm">
+      <Problem of={error} />
       <div className="flex flex-wrap items-center gap-2">
         {(statuses.length > 1 || data.changed < total) && (
           <Select

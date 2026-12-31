@@ -7,9 +7,12 @@ import { WorkflowHealth } from './WorkflowHealth'
 
 const rerun = vi.fn()
 let jobs: Partial<WorkflowJob>[] = []
+let failure: Error | null = null
 
 vi.mock('../../hooks/useWorkflows', () => ({
-  useJobsPaged: () => ({ jobs: { data: jobs } }),
+  useJobsPaged: () => ({
+    jobs: failure ? { error: failure } : { data: jobs, error: null },
+  }),
   useRerunJob: () => ({
     mutateAsync: rerun,
     isPending: false,
@@ -85,5 +88,17 @@ describe('Needs attention', () => {
     ]
     renderIt()
     expect(screen.queryByText('Needs attention')).toBeNull()
+  })
+})
+
+describe('runs that could not be read', () => {
+  it('are not said to be none', () => {
+    failure = new Error('The connection was lost.')
+    renderIt()
+    failure = null
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The connection was lost.',
+    )
+    expect(screen.queryByText(/Not run yet/)).toBeNull()
   })
 })

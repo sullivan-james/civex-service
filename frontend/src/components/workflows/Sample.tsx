@@ -34,7 +34,7 @@ import { useRecord } from '../../hooks/useRecords'
 import { useFeatures } from '../../hooks/useFeatures'
 import { useStepTrial } from '../../hooks/useWorkflows'
 import { triesOnHost } from '../../utils/features'
-import { Button } from '../ui'
+import { Button, Problem } from '../ui'
 import { Menu, type MenuItem } from '../ui/Menu'
 import { ChevronDown, Play } from '../ui/icons'
 
@@ -56,6 +56,8 @@ interface Value {
    * what the workflow starts on. Null while none is known, and while a
    * made-up record is used instead (it is no record anywhere else). */
   id: string | null
+  /** Why no first record could be found, when it could not be asked for. */
+  unread: unknown
   /** Whether there is something to test on: a real record or a made-up one. */
   canTest: boolean
   /** The record chosen by the person (null: the first one is used). */
@@ -190,6 +192,7 @@ const Ctx = createContext<Value>({
   ...NOT_RUN,
   ...IDLE,
   id: null,
+  unread: null,
   canTest: false,
   chosen: null,
   set: () => {},
@@ -258,11 +261,10 @@ function useFirstRecord(schema: string, needs: string[]) {
                 : null,
             limit: 1,
           })
-          .then(
-            (page) => page.items[0] ?? null,
-            () => null,
-          )
-      return (needs.length ? await ask(true) : null) ?? (await ask(false))
+          .then((page) => page.items[0] ?? null)
+      // (a field that can't be filtered by refuses the first question)
+      const full = needs.length ? await ask(true).catch(() => null) : null
+      return full ?? (await ask(false))
     },
     enabled: !!schema,
     staleTime: 60_000,
@@ -319,6 +321,7 @@ export function SampleProvider({
   const qc = useQueryClient()
   const [madeUp, setMadeUpNow] = useState<MadeUpDraft | null>(null)
   const id = madeUp ? null : (kept.id ?? first.data?.id ?? null)
+  const unread = id || madeUp ? null : first.error
 
   // Another record: nothing has run for it.
   const forget = useCallback(() => setRan(NOT_RUN), [])
@@ -521,6 +524,7 @@ export function SampleProvider({
       ...ran,
       ...going,
       id,
+      unread,
       canTest: !!id || !!madeUp,
       chosen: madeUp ? null : kept.id,
       set,
@@ -546,6 +550,7 @@ export function SampleProvider({
       ran,
       going,
       id,
+      unread,
       kept,
       set,
       madeUp,
@@ -638,12 +643,13 @@ export function SampleBar({
   labelOf?: (field: string) => string
 }) {
   const s = useSample()
-  const { data } = useRecord(s.id)
+  const { data, error } = useRecord(s.id)
   const [making, setMaking] = useState(false)
   if (!s.schema) return null
   const name = s.madeUp
     ? `A made-up ${s.kind} · not saved`
-    : (data?.natural_name ?? (s.id ? '…' : null))
+    : (data?.natural_name ??
+      (error ? 'A record that can’t be read' : s.id ? '…' : null))
   // Said only when the workflow starts on a few fields: with many, any one
   // of them starts it and a record rarely holds them all.
   const missing =
@@ -671,13 +677,10 @@ export function SampleBar({
         <Menu
           items={items}
           button={
-            <Button
-              size="sm"
-              variant="ghost"
-
-              aria-label="Sample record"
-            >
-              <b className="font-semibold">{name ?? `No ${s.kind} yet`}</b>
+            <Button size="sm" variant="ghost" aria-label="Sample record">
+              <b className="font-semibold">
+                {name ?? (s.unread ? 'Choose…' : `No ${s.kind} yet`)}
+              </b>
               <ChevronDown size={14} aria-hidden />
             </Button>
           }
@@ -687,7 +690,7 @@ export function SampleBar({
           return (
             <label
               key={a.name}
-              className="inline-flex cursor-pointer items-center gap-1 rounded border border-border px-2 py-0.5 text-xs hover:bg-canvas-subtle"
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-border px-2 py-0.5 text-xs focus-within:outline-2 focus-within:outline-accent hover:bg-canvas-subtle"
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault()
@@ -754,6 +757,8 @@ export function SampleBar({
           onCancel={() => setMaking(false)}
         />
       )}
+      {/* The record remembered was deleted, say: another is chosen above. */}
+      {!data && <Problem of={error ?? s.unread} />}
       {missing.length > 0 && (
         <p className="text-sm text-attention">
           {name} has no {missing.map(labelOf).join(' or ')}. Choose another.

@@ -34,6 +34,7 @@ export function ColumnsStep({
   place,
   onPlace,
   onSheet,
+  reading,
   onSettings,
   onMatch,
   onIfExists,
@@ -50,6 +51,8 @@ export function ColumnsStep({
   place: { name: string; isNew: boolean }
   onPlace: (p: { name: string; isNew: boolean }) => void
   onSheet: (name: string) => void
+  /** The sheet being read, whose columns are not here yet. */
+  reading: string | null
   onSettings: (s: ColumnSetting[]) => void
   onMatch: (heading: string) => void
   onIfExists: (v: Choices['ifExists']) => void
@@ -62,11 +65,12 @@ export function ColumnsStep({
   const keys = matchable(sheet.columns, settings, schema)
 
   function setOne(i: number, patch: Partial<ColumnSetting>) {
-    onSettings(settings.map((s, j) => (j === i ? { ...s, ...patch } : s)))
+    const next = settings.map((s, j) => (j === i ? { ...s, ...patch } : s))
+    onSettings(next)
     // A column that is left out, or whose type can't be matched, can't match.
     if (
-      patch.goesIn === LEAVE_OUT &&
-      choices.match === sheet.columns[i].heading
+      choices.match === sheet.columns[i].heading &&
+      !matchable(sheet.columns, next, schema).includes(sheet.columns[i])
     )
       onMatch('')
   }
@@ -134,7 +138,7 @@ export function ColumnsStep({
         {sheet.sheets.length > 1 && (
           <SelectField
             label="Sheet"
-            value={sheet.sheet ?? ''}
+            value={reading ?? sheet.sheet ?? ''}
             onValue={onSheet}
           >
             <Options of={sheet.sheets} />
@@ -231,12 +235,18 @@ export function ColumnsStep({
         <Button
           variant="primary"
           onClick={onNext}
-          disabled={problem !== null}
+          disabled={problem !== null || reading !== null}
           title={problem ?? undefined}
         >
           Check
         </Button>
-        {problem && <span className="text-sm text-fg-muted">{problem}</span>}
+        {reading !== null ? (
+          <span role="status" className="text-sm text-fg-muted">
+            Reading the sheet…
+          </span>
+        ) : (
+          problem && <span className="text-sm text-fg-muted">{problem}</span>
+        )}
       </div>
     </div>
   )

@@ -273,3 +273,27 @@ describe('ImportWizard', () => {
     ).toHaveAttribute('href', '/collections/People?schema=people')
   })
 })
+
+describe('choosing another sheet', () => {
+  it('waits for it before a check, so the sheet checked is the one shown', async () => {
+    const two = { ...SHEET, sheets: ['One', 'Two'], sheet: 'One' }
+    let answer = (_r: Response) => {}
+    const others = vi.mocked(fetch).getMockImplementation()!
+    let asked = 0
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://x')
+      if (url.pathname !== '/api/import/inspect') return others(input, init)
+      if (asked++ === 0) return json(two)
+      return new Promise<Response>((resolve) => (answer = resolve))
+    })
+    renderWizard()
+    const user = await chooseFile()
+    await user.selectOptions(screen.getByLabelText('Sheet'), 'Two')
+    expect(screen.getByRole('button', { name: 'Check' })).toBeDisabled()
+    expect(screen.getByLabelText('Sheet')).toHaveValue('Two')
+    answer(json({ ...two, sheet: 'Two' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Check' })).toBeEnabled(),
+    )
+  })
+})

@@ -49,7 +49,7 @@ export function MoveRecordsDialog({
   onClose: () => void
   onMoved: () => void
 }) {
-  const { data: collections } = useCollections()
+  const { data: collections, error: collectionsError } = useCollections()
   const live = useMemo(
     () => (collections ?? []).filter((c) => !c.deleted_at),
     [collections],
@@ -79,7 +79,9 @@ export function MoveRecordsDialog({
       : null
   const plan = useMovePlan(body)
   const kind = listed ? (listed.label ?? listed.name) : 'record'
-  const canMove = !!plan.data?.can_move && !move.isPending
+  // (the plan kept while the next is worked out is for the choice before)
+  const current = !!body && !plan.isPlaceholderData
+  const canMove = !!plan.data?.can_move && current && !move.isPending
 
   function confirm() {
     if (!body) return
@@ -102,7 +104,7 @@ export function MoveRecordsDialog({
       action={{
         label: move.isPending
           ? 'Moving…'
-          : plan.data?.records
+          : current && plan.data?.records
             ? `Move ${plan.data.records.toLocaleString()}`
             : 'Move',
         variant: 'default',
@@ -144,9 +146,10 @@ export function MoveRecordsDialog({
         </Field>
       )}
       <PlanText
-        loading={plan.isLoading || (plan.isFetching && !plan.data)}
-        error={plan.error}
-        waiting={!body}
+        loading={plan.isLoading || !current}
+        // Without the collections there is nowhere to choose.
+        error={plan.error ?? (collections ? null : collectionsError)}
+        waiting={!body && !!collections}
         plan={plan.data}
       />
       <FormError message={move.error ? errorMessage(move.error) : null} />

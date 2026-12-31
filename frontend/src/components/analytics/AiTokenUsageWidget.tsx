@@ -1,7 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useAiTokenUsage } from '../../hooks/useAiTokenUsage'
 import type { AnalyticsFiltersState } from '../../utils/analyticsFilters'
-import { Skeleton, ErrorState, EmptyState, Options, SelectField } from '../ui'
+import {
+  Skeleton,
+  ErrorState,
+  EmptyState,
+  Options,
+  Problem,
+  SelectField,
+} from '../ui'
 import { errorMessage } from '../../lib/errors'
 import { TimeSeriesChart, type TimeSeriesPoint } from './TimeSeriesChart'
 import { StatTile } from './StatTile'
@@ -85,7 +92,7 @@ export function AiTokenUsageWidget({ filters }: AiTokenUsageWidgetProps) {
             Input vs. output tokens over time, from recorded provider calls.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <SelectField
             label="Provider"
             value={provider ?? ''}
@@ -106,16 +113,20 @@ export function AiTokenUsageWidget({ filters }: AiTokenUsageWidgetProps) {
       </div>
 
       {usageQuery.isLoading && <Skeleton className="h-60 w-full" />}
-      {usageQuery.error && (
-        <ErrorState message={errorMessage(usageQuery.error)} />
-      )}
-      {!usageQuery.isLoading && !usageQuery.error && points.length === 0 && (
+      {usageQuery.error &&
+        (usageQuery.data ? (
+          // A failed refresh: what is drawn stays.
+          <Problem of={usageQuery.error} />
+        ) : (
+          <ErrorState message={errorMessage(usageQuery.error)} />
+        ))}
+      {usageQuery.data && points.length === 0 && (
         <EmptyState
           title="No AI usage in range"
           message="Adjust the date range or filters to see token usage."
         />
       )}
-      {!usageQuery.isLoading && !usageQuery.error && points.length > 0 && (
+      {usageQuery.data && points.length > 0 && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:max-w-md">
             <StatTile

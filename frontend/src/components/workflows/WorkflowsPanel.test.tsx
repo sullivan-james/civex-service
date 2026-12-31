@@ -178,3 +178,52 @@ describe('Workflows list', () => {
     expect(within(row).queryByRole('button', { name: 'Run' })).toBeNull()
   })
 })
+
+describe('deleting a workflow', () => {
+  async function askToDelete(answers: Response[]) {
+    const user = userEvent.setup()
+    const others = vi.mocked(fetch).getMockImplementation()!
+    const asked: string[] = []
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method !== 'DELETE') return others(input, init)
+      asked.push(String(input))
+      return answers.shift()!
+    })
+    renderIt()
+    await user.click(
+      within(await rowOf('tidy-sites')).getByRole('button', {
+        name: 'More for tidy-sites',
+      }),
+    )
+    await user.click(await screen.findByText('Delete…'))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    return { user, dialog, asked }
+  }
+
+  it('is not forced after a failure that is no refusal', async () => {
+    const { user, dialog, asked } = await askToDelete([
+      json({ detail: 'Try later.' }, 503),
+      new Response(null, { status: 204 }),
+    ])
+    expect(await within(dialog).findByText(/Try later/)).toBeTruthy()
+    expect(
+      within(dialog).queryByRole('button', { name: 'Delete anyway' }),
+    ).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(asked).toHaveLength(2))
+    expect(asked[1]).not.toContain('force=true')
+  })
+
+  it('can be forced when the server refuses it for its runs', async () => {
+    const { user, dialog, asked } = await askToDelete([
+      json({ detail: 'It has runs going on.' }, 422),
+      new Response(null, { status: 204 }),
+    ])
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Delete anyway' }),
+    )
+    await waitFor(() => expect(asked).toHaveLength(2))
+    expect(asked[1]).toContain('force=true')
+  })
+})

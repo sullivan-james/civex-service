@@ -5,6 +5,7 @@ import {
 } from '../../hooks/useWorkflows'
 import type { FileRef } from '../../api/files'
 import { useFeatures, useHasFeature } from '../../hooks/useFeatures'
+import { useLeaveGuard } from '../../hooks/useLeaveGuard'
 import { triesOnHost } from '../../utils/features'
 import { FolderBrowser } from '../settings/FolderBrowser'
 import { Button, CheckRow, FileDropZone, TextField, Problem } from '../ui'
@@ -48,6 +49,12 @@ export function StartRunForm({
 
   const asked = askedValues(workflow)
   const [given, setGiven] = useState(() => prefilledValues(asked))
+  // Files chosen, or a value changed: a click elsewhere asks first.
+  const leaving = useLeaveGuard(
+    Object.values(fileInputs).some((files) => files.length > 0) ||
+      Object.keys(folders).length > 0 ||
+      JSON.stringify(given) !== JSON.stringify(prefilledValues(asked)),
+  )
   const runPlain = useRunWorkflow()
   const runFiles = useRunWorkflowWithFiles()
 
@@ -104,6 +111,7 @@ export function StartRunForm({
 
   return (
     <div className="max-w-2xl">
+      {leaving}
       <form id="wf-run-form" onSubmit={handleSubmit} className="space-y-4">
         {asked.length > 0 && (
           <div className="flex flex-col gap-2">
@@ -115,23 +123,8 @@ export function StartRunForm({
           const chosen = fileInputs[inputName] ?? []
           const dropzoneLabel = decl.label ?? inputName
           const folder = folders[inputName]
-          if (browsing === inputName) {
-            return (
-              <div key={inputName} className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-fg-muted">
-                  {dropzoneLabel}
-                </span>
-                <FolderBrowser
-                  initialPath={folder?.folder}
-                  onSelect={(path) => {
-                    setFolder(inputName, { folder: path, glob: '*' })
-                    setBrowsing(null)
-                  }}
-                  onCancel={() => setBrowsing(null)}
-                />
-              </div>
-            )
-          }
+          // Chosen below, outside this form.
+          if (browsing === inputName) return null
           if (folder) {
             return (
               <div key={inputName} className="flex flex-col gap-2">
@@ -221,8 +214,29 @@ export function StartRunForm({
 
         <Problem of={error} />
       </form>
+      {browsing !== null && (
+        // Not inside the form: its buttons would start the run.
+        <div className="mt-4 flex flex-col gap-1">
+          <span className="text-xs font-medium text-fg-muted">
+            {workflow.inputs?.[browsing]?.label ?? browsing}
+          </span>
+          <FolderBrowser
+            initialPath={folders[browsing]?.folder}
+            onSelect={(path) => {
+              setFolder(browsing, { folder: path, glob: '*' })
+              setBrowsing(null)
+            }}
+            onCancel={() => setBrowsing(null)}
+          />
+        </div>
+      )}
       <div className="mt-4 flex justify-end gap-2">
-        <Button variant="default" onClick={onCancel} type="button">
+        <Button
+          variant="default"
+          onClick={onCancel}
+          type="button"
+          disabled={isPending}
+        >
           Cancel
         </Button>
         <Button

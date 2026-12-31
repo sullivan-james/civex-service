@@ -187,12 +187,15 @@ export function RunsBar() {
         await (approve ? runsApi.approve(id) : runsApi.reject(id))
     },
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['hosted-runs'] })
       void qc.invalidateQueries({ queryKey: ['records'] })
+      // Not over until the runs decided have left the list, or their buttons
+      // could be pressed again.
+      return qc.invalidateQueries({ queryKey: ['hosted-runs'] })
     },
   })
   const stop = useMutation({
     mutationFn: (id: string) => runsApi.cancel(id),
+    onMutate: () => decide.reset(),
     onSettled: () => qc.invalidateQueries({ queryKey: ['hosted-runs'] }),
   })
   if (!data) return null
@@ -255,27 +258,30 @@ export function RunsBar() {
   const anyLive = shown.some(isLive)
 
   return (
-    <div
-      role="status"
+    <section
       aria-label="Activity"
       className="w-full rounded-lg border border-border bg-canvas text-sm"
     >
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <span className="font-semibold">Activity</span>
         {anyLive && <Loader2 size={14} className="animate-spin text-accent" />}
-        {counts.map((c) => (
-          <span
-            key={c.text}
-            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${c.tone}`}
-          >
-            {c.n.toLocaleString()} {c.text}
-          </span>
-        ))}
+        {/* Only the counts are read out as they change: with the rows, a
+            screen reader would say every record a run gets through. */}
+        <span role="status" className="flex flex-wrap items-center gap-2">
+          {counts.map((c) => (
+            <span
+              key={c.text}
+              className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${c.tone}`}
+            >
+              {c.n.toLocaleString()} {c.text}
+            </span>
+          ))}
+        </span>
         <span className="flex-1" />
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => dismiss(shown.map((r) => r.id))}
+          onClick={() => dismiss([...shown, ...held].map((r) => r.id))}
         >
           Hide
         </Button>
@@ -306,12 +312,13 @@ export function RunsBar() {
                   key={word}
                   size="sm"
                   disabled={decide.isPending}
-                  onClick={() =>
+                  onClick={() => {
+                    stop.reset()
                     decide.mutate({
                       ids: row.runs.map((r) => r.id),
                       approve: word === 'Approve',
                     })
-                  }
+                  }}
                 >
                   {row.runs.length > 1 ? `${word} all` : word}
                 </Button>
@@ -343,8 +350,8 @@ export function RunsBar() {
           </Button>
         </div>
       )}
-      <Problem of={decide.error} className="px-3 pb-2 text-sm" />
-    </div>
+      <Problem of={decide.error ?? stop.error} className="px-3 pb-2 text-sm" />
+    </section>
   )
 }
 

@@ -91,7 +91,7 @@ export function StepChooser({
           <li key={o.key}>
             <button
               type="button"
-              className="flex w-full flex-col rounded px-2 py-1 text-left hover:bg-canvas-subtle focus:bg-canvas-subtle focus:outline-none"
+              className="flex w-full flex-col rounded px-2 py-1 text-left hover:bg-canvas-subtle focus:bg-canvas-subtle"
               onClick={() => onPick(o.pick)}
             >
               <span className="text-sm">{o.name}</span>

@@ -22,6 +22,8 @@ interface Value {
   /** Files that are not editable text, relative to the folder: downloaded, replaced
    * or deleted, never edited. */
   binaries: { path: string; size: number }[]
+  /** Why the files could not be listed, when they could not. */
+  error: unknown
   failure: FailedPlace | null
   setFailure: (f: FailedPlace | null) => void
   /** Forget a file the panel removed or renamed. */
@@ -32,6 +34,7 @@ const Ctx = createContext<Value>({
   files: [],
   folder: null,
   binaries: [],
+  error: null,
   failure: null,
   setFailure: () => {},
   refresh: () => {},
@@ -55,6 +58,7 @@ export function WorkflowFilesProvider({
   const folder = workflow ? `steps/${workflow}/` : null
   const [listed, setListed] = useState<string[]>([])
   const [bins, setBins] = useState<{ path: string; size: number }[]>([])
+  const [error, setError] = useState<unknown>(null)
   const [failure, setFailure] = useState<FailedPlace | null>(null)
   const [tick, setTick] = useState(0)
   useEffect(() => {
@@ -66,8 +70,11 @@ export function WorkflowFilesProvider({
         if (!live) return
         setListed(r.files ?? [])
         setBins(r.binaries ?? [])
+        setError(null)
       })
-      .catch(() => {})
+      .catch((e: unknown) => {
+        if (live) setError(e)
+      })
     return () => {
       live = false
     }
@@ -83,10 +90,11 @@ export function WorkflowFilesProvider({
       binaries: folder
         ? bins.map((b) => ({ path: b.path.slice(folder.length), size: b.size }))
         : [],
+      error,
       failure,
       setFailure,
       refresh: () => setTick((t) => t + 1),
     }
-  }, [listed, bins, scripts, folder, failure])
+  }, [listed, bins, scripts, folder, error, failure])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

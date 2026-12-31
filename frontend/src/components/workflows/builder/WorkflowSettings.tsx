@@ -163,8 +163,8 @@ export function WorkflowSettings({
           {page === 'permissions' && draft && (
             <>
               <p className="text-sm text-fg-muted">
-                Its Save steps say what it changes. Who may edit, run or approve
-                it is set under Access.
+                Its Save steps say what it changes. Who can edit or run it, and
+                who approves its changes, is set under Access.
               </p>
               <ReviewChoice
                 permissions={draft.permissions}

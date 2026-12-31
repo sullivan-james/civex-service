@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { runsApi, type RunRow } from '../api/workflows'
-import { Badge, Page, ProgressBar } from '../components/ui'
+import { Badge, Page, Problem, ProgressBar } from '../components/ui'
 import { runStatusLabel } from '../utils/glossary'
 import JobStatusBadge from '../components/jobs/JobStatusBadge'
 import { LoadingState } from '../components/ui/States'
@@ -139,13 +139,19 @@ export default function HostedRunsPage() {
     <Page
       title="Runs"
       loading={isLoading ? <LoadingState /> : undefined}
-      error={error instanceof Error ? error.message : undefined}
+      // (a failed refresh keeps the list, with the reason above it)
+      error={!data && error ? error.message : undefined}
     >
+      <Problem of={error} />
       {runs.length === 0 ? (
         <p className="text-sm text-fg-muted">No runs yet.</p>
       ) : (
         <>
-          <div className="mb-3 flex gap-2" role="group" aria-label="Show runs">
+          <div
+            className="mb-3 flex flex-wrap gap-2"
+            role="group"
+            aria-label="Show runs"
+          >
             {FILTERS.map((f) => (
               <button
                 key={f.id}
@@ -165,30 +171,31 @@ export default function HostedRunsPage() {
           {shown.length === 0 ? (
             <p className="text-sm text-fg-muted">Nothing here.</p>
           ) : (
-            <table className="w-full text-left">
-              <thead className="text-xs text-fg-muted">
-                <tr>
-                  {[
-                    'Workflow',
-                    'Status',
-                    'Started by',
-                    'Records',
-                    'Started',
-                    'Took',
-                    '',
-                  ].map((h) => (
-                    <th key={h} className="px-3 py-2 font-medium">
-                      {h}
-                    </th>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="text-xs text-fg-muted">
+                  <tr>
+                    {[
+                      'Workflow',
+                      'Status',
+                      'Started by',
+                      'Records',
+                      'Started',
+                      'Took',
+                    ].map((h) => (
+                      <th key={h} className="px-3 py-2 font-medium">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((r) => (
+                    <Row key={r.id} run={r} now={now} />
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r) => (
-                  <Row key={r.id} run={r} now={now} />
-                ))}
-              </tbody>
-            </table>
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}

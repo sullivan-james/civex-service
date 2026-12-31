@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -168,5 +169,41 @@ describe('a pattern', () => {
     expect(screen.queryByText(/Advanced/)).toBeNull()
     await userEvent.type(box, '1')
     expect(onChange).toHaveBeenLastCalledWith('sel_1')
+  })
+})
+
+describe('a setting typed by hand', () => {
+  const setting = (type: string): Setting => ({
+    key: 'x',
+    title: 'X',
+    description: '',
+    type,
+    required: false,
+    default: undefined,
+    hint: {},
+  })
+  function Host({ type, said }: { type: string; said: (v: unknown) => void }) {
+    const [value, setValue] = useState<unknown>(null)
+    return (
+      <SettingControl
+        setting={setting(type)}
+        value={value}
+        onChange={(v) => {
+          said(v)
+          setValue(v)
+        }}
+        onChangeSome={() => {}}
+        ctx={{ ...ctx({}), settings: [setting(type)] }}
+      />
+    )
+  }
+
+  it('takes a list with its commas as they are typed', async () => {
+    const said = vi.fn()
+    renderIn(<Host type="array" said={said} />)
+    const box = screen.getByRole('textbox')
+    await userEvent.type(box, 'one, two')
+    expect(box).toHaveValue('one, two')
+    expect(said).toHaveBeenLastCalledWith(['one', 'two'])
   })
 })

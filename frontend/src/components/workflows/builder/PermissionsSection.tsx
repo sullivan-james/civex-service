@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Button, IconButton, Input, SegmentedControl } from '../../ui'
+import { useState, type KeyboardEvent } from 'react'
+import { Button, IconButton, Input, Problem, SegmentedControl } from '../../ui'
 import { X } from '../../ui/icons'
 import {
   cleanSite,
@@ -103,11 +103,9 @@ export function SiteList({
         <Button size="sm" type="submit" disabled={!typed.trim()}>
           Add
         </Button>
-        {bad && (
-          <span className="text-sm text-danger">
-            A site's name only, like example.com or *.example.com
-          </span>
-        )}
+        <Problem
+          of={bad && "A site's name only, like example.com or *.example.com"}
+        />
       </form>
     </div>
   )
@@ -163,6 +161,24 @@ export function InternetChoice({
       text: 'Anything on the public internet.',
     },
   ]
+  // One stop for Tab, and the arrow keys choose, as in any radio group.
+  const byKey = (e: KeyboardEvent<HTMLButtonElement>, at: number) => {
+    const step =
+      e.key === 'ArrowRight' || e.key === 'ArrowDown'
+        ? 1
+        : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+          ? -1
+          : 0
+    if (!step) return
+    e.preventDefault()
+    const next = (at + step + options.length) % options.length
+    const radios =
+      e.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
+        '[role="radio"]',
+      )
+    radios?.[next]?.focus()
+    choose(options[next].value)
+  }
   return (
     <div className="flex flex-col gap-3">
       <div
@@ -170,13 +186,15 @@ export function InternetChoice({
         aria-label="Internet"
         className="grid grid-cols-1 gap-2 sm:grid-cols-3"
       >
-        {options.map((o) => (
+        {options.map((o, i) => (
           <button
             key={o.value}
             type="button"
             role="radio"
             aria-checked={reach === o.value}
-            aria-label={o.value === 'sites' ? 'Only these sites' : o.title}
+            aria-label={o.title}
+            tabIndex={reach === o.value ? 0 : -1}
+            onKeyDown={(e) => byKey(e, i)}
             onClick={() => choose(o.value)}
             className={`flex flex-col gap-1 rounded-md border p-3 text-left text-sm ${reach === o.value ? 'border-accent bg-accent-subtle' : 'border-border hover:bg-canvas-subtle'}`}
           >

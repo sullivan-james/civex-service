@@ -78,7 +78,7 @@ afterEach(() => {
 })
 
 function renderIt() {
-  return renderIn(<TaskStatusBar />, { toasts: false })
+  return renderIn(<TaskStatusBar />)
 }
 
 describe('the status bar, for workflow runs', () => {
@@ -86,7 +86,7 @@ describe('the status bar, for workflow runs', () => {
     const { container } = renderIt()
     await waitFor(() => expect(calls.length).toBeGreaterThan(0))
     await new Promise((r) => setTimeout(r, 20))
-    expect(container).toBeEmptyDOMElement()
+    expect(container).toHaveTextContent(/^$/)
   })
 
   it('says automation is paused, so a pause is not forgotten, and can resume it', async () => {

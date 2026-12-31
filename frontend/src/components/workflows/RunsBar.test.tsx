@@ -144,7 +144,7 @@ describe('the runs bar', () => {
     ])
     cancel.mockResolvedValue(run({ status: 'cancelled' }))
     show()
-    const bar = await screen.findByRole('status', { name: 'Activity' })
+    const bar = await screen.findByRole('region', { name: 'Activity' })
     expect(bar).toHaveTextContent(
       'Classify whistles · Setting up · 0 of 120 records',
     )
@@ -168,7 +168,7 @@ describe('the runs bar', () => {
     noteRunsStarted(['local'])
     await qc.invalidateQueries({ queryKey: ['hosted-runs'] })
     expect(
-      await screen.findByRole('status', { name: 'Activity' }),
+      await screen.findByRole('region', { name: 'Activity' }),
     ).toHaveTextContent('Queued')
   })
 
@@ -201,7 +201,7 @@ describe('the runs bar', () => {
     await userEvent
       .setup()
       .click(await screen.findByRole('button', { name: 'Hide' }))
-    expect(screen.queryByRole('status', { name: 'Activity' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull()
   })
 
   it('closes a run that is still going, and it stays closed', async () => {
@@ -213,21 +213,47 @@ describe('the runs bar', () => {
       .click(
         await screen.findByRole('button', { name: 'Close Classify whistles' }),
       )
-    expect(screen.queryByRole('status', { name: 'Activity' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull()
     list.mockResolvedValue([run({ id: 'g', status: 'failed' })])
     await qc.invalidateQueries({ queryKey: ['hosted-runs'] })
-    expect(screen.queryByRole('status', { name: 'Activity' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull()
   })
 
   it('shows a failed run in red on its own, the card stays plain', async () => {
     noteRunsStarted(['f'])
     list.mockResolvedValue([run({ id: 'f', status: 'failed' })])
     show()
-    const bar = await screen.findByRole('status', { name: 'Activity' })
+    const bar = await screen.findByRole('region', { name: 'Activity' })
     expect(bar).not.toHaveClass('bg-danger-subtle')
     expect(bar.querySelector('.bg-danger-subtle')).not.toBeNull()
     expect(
       screen.getByRole('link', { name: 'View Classify whistles' }),
     ).toHaveAttribute('href', '/runs/f')
+  })
+})
+
+describe('what goes wrong in the bar', () => {
+  it('says why a run could not be stopped', async () => {
+    list.mockResolvedValue([run({ mine: true })])
+    cancel.mockRejectedValue(new Error('It could not be reached.'))
+    noteRunsStarted(['r1'])
+    show()
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: /^(Stop|Cancel)/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'It could not be reached.',
+    )
+  })
+
+  it('hides runs that hold changes too', async () => {
+    list.mockResolvedValue([
+      run({ status: 'review', mine: true, held_count: 10 }),
+    ])
+    show()
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Hide' }))
+    expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull()
   })
 })

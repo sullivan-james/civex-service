@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -57,5 +58,48 @@ describe('moving a step', () => {
     expect(screen.getByText('gets a_out from step 1')).toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: /Move down/ }))
     expect(onMove).toHaveBeenCalledWith(1, 1)
+  })
+})
+
+describe('after a step is moved', () => {
+  it('keeps the keyboard on that step', async () => {
+    window.matchMedia ??= ((q: string) => ({
+      matches: false,
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    function Host() {
+      const [steps, setSteps] = useState([run('a'), run('b'), run('c')])
+      const draft = { ...emptyDraft(), name: 'W', schema: 'r', steps }
+      return (
+        <PipelineView
+          draft={draft}
+          kind="Rec"
+          plugins={[]}
+          flows={flowOf(draft, [])}
+          needs={() => false}
+          startNeeds={false}
+          focus={null}
+          onFocus={() => {}}
+          base="/w"
+          content=""
+          scripts={{}}
+          schemas={[]}
+          onMove={(i, by) => {
+            const next = [...steps]
+            next.splice(i + by, 0, ...next.splice(i, 1))
+            setSteps(next)
+          }}
+        />
+      )
+    }
+    renderIn(<Host />, { theme: true })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'More for step 1' }))
+    await user.click(screen.getByRole('menuitem', { name: /Move down/ }))
+    expect(
+      screen.getByRole('button', { name: 'More for step 2' }),
+    ).toHaveFocus()
   })
 })

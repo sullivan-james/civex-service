@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClient } from '@tanstack/react-query'
 import { Route, Routes } from 'react-router'
 import RunPage from './RunPage'
 import { renderIn } from '../test/render'
@@ -480,5 +481,47 @@ describe('RunPage', () => {
       await screen.findByLabelText('Step 2')
       expect(screen.queryByRole('link', { name: /rec-9/ })).toBeNull()
     })
+  })
+})
+
+describe('a run that can no longer be read', () => {
+  function open(status: number) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const good = answer()
+    let failing = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        failing ? json({ detail: 'Not now.' }, status) : good(input, init),
+      ),
+    )
+    renderIn(
+      <Routes>
+        <Route path="/runs/:id" element={<RunPage hosted={false} />} />
+      </Routes>,
+      { at: '/runs/run-1', client },
+    )
+    return async () => {
+      failing = true
+      await client.invalidateQueries({ queryKey: ['run', 'run-1'] })
+    }
+  }
+
+  it('stays on screen when a refresh fails, and says why', async () => {
+    const fail = open(500)
+    await screen.findByRole('navigation', { name: 'Run' })
+    await fail()
+    expect(await screen.findByText(/Not now/)).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Run' })).toBeInTheDocument()
+  })
+
+  it('is replaced once it is gone', async () => {
+    const fail = open(404)
+    await screen.findByRole('navigation', { name: 'Run' })
+    await fail()
+    expect(await screen.findByText(/Not now/)).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Run' })).toBeNull()
   })
 })

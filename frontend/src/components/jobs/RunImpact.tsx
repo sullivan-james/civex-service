@@ -1,6 +1,11 @@
 import { countOf } from '../../lib/utils'
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { runsApi, type RunChanges } from '../../api/workflows'
 import { Button, Checkbox, Spinner, Problem } from '../ui'
 import { ChangesSummary, type KindChanges } from '../workflows/ChangesSummary'
@@ -48,6 +53,9 @@ export function Undo({ runId }: { runId: string }) {
     queryKey: ['run-undo', runId, force],
     queryFn: () => runsApi.planUndo(runId, force),
     enabled: asked,
+    // Ticking "Undo those too" keeps the box on screen while it is worked out
+    // again; Undo waits for the answer.
+    placeholderData: keepPreviousData,
   })
   const undo = useMutation({
     mutationFn: () => runsApi.undo(runId, force),
@@ -70,10 +78,29 @@ export function Undo({ runId }: { runId: string }) {
       </Button>
     )
   const p = plan.data
+  const keep = () => {
+    setAsked(false)
+    setForce(false)
+    undo.reset()
+  }
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm">
       {plan.error ? (
-        <p className="text-danger">{(plan.error as Error).message}</p>
+        <>
+          <Problem of={plan.error} className="" />
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={plan.isFetching}
+              onClick={() => plan.refetch()}
+            >
+              Try again
+            </Button>
+            <Button size="sm" onClick={keep}>
+              Keep
+            </Button>
+          </div>
+        </>
       ) : !p ? (
         <Spinner />
       ) : (
@@ -98,12 +125,14 @@ export function Undo({ runId }: { runId: string }) {
             <Button
               size="sm"
               variant="danger"
-              disabled={p.applied === 0 || undo.isPending}
+              disabled={
+                p.applied === 0 || undo.isPending || plan.isPlaceholderData
+              }
               onClick={() => undo.mutate()}
             >
               {undo.isPending ? 'Undoing…' : 'Undo'}
             </Button>
-            <Button size="sm" onClick={() => setAsked(false)}>
+            <Button size="sm" disabled={undo.isPending} onClick={keep}>
               Keep
             </Button>
           </div>
@@ -122,7 +151,7 @@ export default function RunImpact({
   runId: string
   canUndo: boolean
 }) {
-  const { data, error, isLoading } = useQuery({
+  const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['run-changes', runId],
     queryFn: () => runsApi.changes(runId),
   })
@@ -131,8 +160,14 @@ export default function RunImpact({
       <h2 className="mb-2 text-sm font-semibold text-fg">What it changed</h2>
       {isLoading ? (
         <Spinner />
-      ) : error || !data ? (
-        <p className="text-sm text-fg-muted">Could not read what it changed.</p>
+      ) : !data ? (
+        <div className="flex flex-col items-start gap-2 text-sm">
+          <p className="text-fg-muted">Could not read what it changed.</p>
+          <Problem of={error} />
+          <Button size="sm" disabled={isFetching} onClick={() => refetch()}>
+            Try again
+          </Button>
+        </div>
       ) : data.total === 0 ? (
         <p className="text-sm text-fg-muted">Nothing.</p>
       ) : (

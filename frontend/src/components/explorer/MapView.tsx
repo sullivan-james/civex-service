@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router'
 import type { RecordSelectionBody } from '../../api/records'
 import { useRecordPoints } from '../../hooks/useRecords'
 import { useMapSettings } from '../../hooks/useMapSettings'
-import { ErrorState, Skeleton, Options, SelectField } from '../ui'
+import { ErrorState, Problem, Skeleton, Options, SelectField } from '../ui'
 import { errorMessage } from '../../lib/errors'
 import { displayLabel } from '../../utils/naming'
 import type { FilterableField } from '../../utils/hierarchy'
@@ -91,7 +91,9 @@ export function MapView({
           </p>
         )}
       </div>
-      {error ? (
+      {/* A failed refresh: the points drawn stay. */}
+      {data && <Problem of={error} />}
+      {error && !data ? (
         <ErrorState message={errorMessage(error)} />
       ) : isLoading || !data ? (
         <Skeleton className={compact ? 'h-48' : 'h-[28rem]'} />

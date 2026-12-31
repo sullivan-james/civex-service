@@ -66,7 +66,8 @@ export function BulkEditDialog({
   const toast = useToast()
   const qc = useQueryClient()
   const kind = displayLabel(listed.name, listed.label)
-  const current = settledKey === bodyKey
+  // The plan on screen is for the values chosen now, not the ones before.
+  const current = settledKey === bodyKey && !plan.isPlaceholderData
   const canApply = !!plan.data?.can_apply && current
 
   /** The edit runs as a job (the status bar shows how far it has got, and

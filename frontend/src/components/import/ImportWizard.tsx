@@ -7,7 +7,7 @@ import type { Schema } from '../../api/schemas'
 import { useLeaveGuard } from '../../hooks/useLeaveGuard'
 import { useSchemas } from '../../hooks/useSchemas'
 import { errorMessage } from '../../lib/errors'
-import { Button, FormError, ProgressBar, Stepper } from '../ui'
+import { Button, FormError, Problem, ProgressBar, Stepper } from '../ui'
 import { ColumnsStep } from './ColumnsStep'
 import { FileStep } from './FileStep'
 import { ReviewStep } from './ReviewStep'
@@ -57,7 +57,7 @@ export function ImportWizard({
   /** Where "See the records" goes. */
   recordsHref: (kind: string, collection: string) => string
 }) {
-  const { data: schemas } = useSchemas()
+  const { data: schemas, error: schemasError } = useSchemas()
   const queryClient = useQueryClient()
   const topLevel = useMemo(
     () => (schemas ?? []).filter((s) => !s.parent_id && !s.deleted_at),
@@ -91,6 +91,8 @@ export function ImportWizard({
   useEffect(() => () => abort.current?.abort(), [])
   /** The sheet last asked for: an earlier one answering late is not shown. */
   const sheetAsked = useRef(0)
+  /** The sheet being read: until it is here, the columns are another's. */
+  const [reading, setReading] = useState<string | null>(null)
   // Leaving part way stops it with some rows in and no way to carry on.
   const leaveQuestion = useLeaveGuard(phase === 'import')
 
@@ -123,6 +125,8 @@ export function ImportWizard({
   }
 
   function startFrom(read: ImportSheet, name: string, sha256: string) {
+    sheetAsked.current++
+    setReading(null)
     setFile({ sha256, filename: name })
     // Chosen here: a new collection named from the file, unless one is picked.
     if (!collection) setPlace({ name: nameFromFile(name), isNew: true })
@@ -152,6 +156,7 @@ export function ImportWizard({
     if (!file) return
     setError(null)
     const asked = ++sheetAsked.current
+    setReading(name)
     try {
       const read = await importsApi.inspect(file.sha256, file.filename, name)
       if (asked !== sheetAsked.current) return
@@ -159,6 +164,8 @@ export function ImportWizard({
       suggest(read, schema)
     } catch (e) {
       if (asked === sheetAsked.current) setError(errorMessage(e))
+    } finally {
+      if (asked === sheetAsked.current) setReading(null)
     }
   }
 
@@ -236,9 +243,13 @@ export function ImportWizard({
     <div className="max-w-5xl space-y-6">
       <Stepper steps={STEPS} activeIndex={PHASES.indexOf(phase)} />
 
-      {phase === 'file' && (
-        <FileStep collectionId={collectionId} onRead={startFrom} />
-      )}
+      {/* Without the kinds there are, every file would go in a new one. */}
+      {phase === 'file' &&
+        (!schemas && schemasError ? (
+          <Problem of={schemasError} />
+        ) : (
+          <FileStep collectionId={collectionId} onRead={startFrom} />
+        ))}
 
       {phase === 'columns' && choices && (
         <ColumnsStep
@@ -249,6 +260,7 @@ export function ImportWizard({
           place={place}
           onPlace={setPlace}
           onSheet={pickSheet}
+          reading={reading}
           onSettings={setSettings}
           onMatch={setMatch}
           onIfExists={setIfExists}

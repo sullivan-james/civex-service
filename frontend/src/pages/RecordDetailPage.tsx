@@ -48,7 +48,7 @@ import { recordTrail } from '../utils/recordTrail'
 import { recordTarget } from '../utils/navTargets'
 import { recordRecent } from '../hooks/usePins'
 import { formatRecent, countOf } from '../lib/utils'
-import { errorMessage } from '../lib/errors'
+import { errorMessage, isGone } from '../lib/errors'
 import { ApiError } from '../api/client'
 import { RecordMissing } from '../components/records/RecordMissing'
 import type { Field as SchemaField } from '../api/schemas'
@@ -193,8 +193,7 @@ export default function RecordDetailPage() {
     )
   // Asked again every few seconds: one failed answer leaves the page, and what
   // is being typed on it, as they are.
-  const gone =
-    error instanceof ApiError && (error.status === 404 || error.status === 403)
+  const gone = isGone(error)
   if (!record || gone)
     return (
       <Page

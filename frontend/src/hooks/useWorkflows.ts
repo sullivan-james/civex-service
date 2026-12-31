@@ -195,7 +195,10 @@ export const useRerunJobs = () => useAction(jobsApi.rerunMany, { stale: RUNS })
 export const useDeleteJobs = () =>
   useAction(jobsApi.deleteMany, { stale: RUNS })
 
-export const useCancelJob = () => useAction(jobsApi.cancel, { stale: RUNS })
+/** Not over until the lists have been read again (refused too: the run may
+ * have just ended), so a run stopped can't be stopped a second time. */
+export const useCancelJob = () =>
+  useAction(jobsApi.cancel, { reload: RUNS, always: true })
 
 /** The fields a run filter may test, from the server. */
 export function useRunFilterFields() {
@@ -241,11 +244,18 @@ export const useStopAutomation = () =>
 export const useResumeAutomation = () =>
   useAction(automationApi.resume, { stale: RUNS })
 
-/** The newest run of each workflow, by name, among the latest runs. */
-export function useLastRuns(): Map<string, WorkflowJob> {
+/** How many of the latest runs are read for each workflow's last one. */
+const LATEST = 200
+
+/** The newest run of each workflow, by name, among the latest runs. `all`:
+ * these are every run there is, so a workflow not among them has never run. */
+export function useLastRuns(): {
+  last: Map<string, WorkflowJob>
+  all: boolean
+} {
   const { data } = useQuery({
     queryKey: ['jobs', 'latest'],
-    queryFn: () => jobsApi.list(undefined, undefined, 0, 200),
+    queryFn: () => jobsApi.list(undefined, undefined, 0, LATEST),
     refetchInterval: 10000,
   })
   const last = new Map<string, WorkflowJob>()
@@ -254,7 +264,7 @@ export function useLastRuns(): Map<string, WorkflowJob> {
     if (!seen || job.created_at > seen.created_at)
       last.set(job.workflow_name, job)
   }
-  return last
+  return { last, all: data !== undefined && data.length < LATEST }
 }
 
 /** "Run this step": a Try narrowed to one step on a record (the one changed

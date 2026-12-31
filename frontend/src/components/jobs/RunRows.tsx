@@ -12,7 +12,11 @@ export function StateIcon({ state }: { state: RowState }) {
   switch (state) {
     case 'running':
       return (
-        <span className={`${box} text-attention`} aria-label="In progress">
+        <span
+          className={`${box} text-attention`}
+          role="img"
+          aria-label="In progress"
+        >
           <Spinner size={16} />
         </span>
       )
@@ -20,6 +24,7 @@ export function StateIcon({ state }: { state: RowState }) {
       return (
         <span
           className={`${box} bg-success-emphasis text-fg-on-emphasis`}
+          role="img"
           aria-label="Done"
         >
           <Check size={11} strokeWidth={3} />
@@ -29,6 +34,7 @@ export function StateIcon({ state }: { state: RowState }) {
       return (
         <span
           className={`${box} bg-danger-emphasis text-fg-on-emphasis`}
+          role="img"
           aria-label="Failed"
         >
           <X size={11} strokeWidth={3} />
@@ -36,13 +42,21 @@ export function StateIcon({ state }: { state: RowState }) {
       )
     case 'warning':
       return (
-        <span className={`${box} text-attention`} aria-label="Needs a look">
+        <span
+          className={`${box} text-attention`}
+          role="img"
+          aria-label="Needs a look"
+        >
           <AlertTriangle size={15} />
         </span>
       )
     case 'skipped':
       return (
-        <span className={`${box} text-fg-subtle`} aria-label="Skipped">
+        <span
+          className={`${box} text-fg-subtle`}
+          role="img"
+          aria-label="Skipped"
+        >
           <Minus size={15} />
         </span>
       )
@@ -56,6 +70,7 @@ export function StateIcon({ state }: { state: RowState }) {
       return (
         <span
           className={`${box} border-2 border-fg-subtle`}
+          role="img"
           aria-label="Waiting"
         />
       )

@@ -5,16 +5,21 @@ import { useHasFeature } from '../../hooks/useFeatures'
 import { Chip, Problem } from '../ui'
 
 /** The host's rules for a workflow (who may run it, whose runs wait for
- * approval), or undefined where the host keeps none. */
-export function useWorkflowRules(stem: string): Rules | undefined {
+ * approval): neither rules nor error where the host keeps none. `error` is
+ * only a failure to read them, which is worth saying. */
+export function useWorkflowRules(stem: string): {
+  rules?: Rules
+  error: Error | null
+} {
   const has = useHasFeature()
-  const { data } = useQuery({
+  const { data, error } = useQuery({
     queryKey: ['workflows', stem, 'rules'],
     queryFn: () => workflowsApi.rules(stem),
     enabled: has('hosted_runs'),
     retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2,
   })
-  return data
+  const none = error instanceof ApiError && error.status < 500
+  return { rules: data, error: none ? null : error }
 }
 
 /** Each rule as a list of the groups it can name, ticked when chosen. */

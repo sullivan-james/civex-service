@@ -2,6 +2,7 @@ import { useLicense, usePolicies } from '../hooks/useLegal'
 import {
   ErrorState,
   Page,
+  Problem,
   Skeleton,
   TabNav,
   TabPanel,
@@ -34,6 +35,7 @@ export default function LegalPage() {
         <Skeleton className="h-64 w-full" />
       ) : (
         <>
+          <Problem of={policies.error} />
           <TabNav
             label="Documents"
             tabs={docs}

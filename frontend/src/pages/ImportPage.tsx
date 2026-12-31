@@ -2,8 +2,8 @@ import { useParams, useSearchParams } from 'react-router'
 import { useCollection, useCollections } from '../hooks/useCollections'
 import { usePermissions } from '../hooks/useMe'
 import { ImportWizard } from '../components/import/ImportWizard'
-import { DetailSkeleton, ErrorState, Page } from '../components/ui'
-import { errorMessage } from '../lib/errors'
+import { DetailSkeleton, ErrorState, Page, Problem } from '../components/ui'
+import { errorMessage, isGone } from '../lib/errors'
 
 /** "Import spreadsheet": a full page for bringing a CSV or Excel file in as
  * records. At `/collections/:id/import` it goes into that collection; at
@@ -18,7 +18,10 @@ export default function ImportPage() {
   const { can, why, canSomewhere } = usePermissions()
   const collection = id ? one.data : undefined
   const loading = id ? one.isLoading : all.isLoading
-  const error = id ? one.error : all.error
+  const failed = id ? one.error : all.error
+  // A failed refresh keeps the import: it holds the file read, what was chosen
+  // and, once going, how far it has got.
+  const error = (id ? one.data : all.data) && !isGone(failed) ? null : failed
   const allowed = id
     ? can('write_records', collection?.id)
     : canSomewhere('write_records') && can('change_structure')
@@ -47,6 +50,7 @@ export default function ImportPage() {
         ) : undefined
       }
     >
+      <Problem of={error ? null : failed} />
       {(id ? collection : all.data) && (
         <ImportWizard
           collection={collection?.name}

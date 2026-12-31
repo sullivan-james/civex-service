@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { workflowsApi } from '../../../api/workflows'
-import { Button, Field, TextField } from '../../ui'
+import { Button, Field, Problem, TextField } from '../../ui'
 import { languageFor } from '../../../utils/editorLanguages'
 import { starterCode, type StarterIo } from '../../../utils/starterCode'
 import {
@@ -65,18 +65,21 @@ export function StepCode({
   io?: StarterIo
   onChange: (run: string) => void
 }) {
-  const { folder, failure } = useWorkflowFiles()
+  const { folder, failure, error: listError, refresh } = useWorkflowFiles()
   const taken = useTakenFiles(scripts)
   const file = fileOfRunLine(run, taken)
   const path = file && folder ? folder + file : null
   const [loaded, setLoaded] = useState<Record<string, string>>({})
+  // Files that could not be read: said, never shown as empty, since typing in
+  // an empty box and saving would replace what the file holds.
+  const [unread, setUnread] = useState<Record<string, unknown>>({})
   useEffect(() => {
-    if (path && !(path in scripts) && !(path in loaded))
+    if (path && !(path in scripts) && !(path in loaded) && !(path in unread))
       workflowsApi
         .getScript(path)
         .then((r) => setLoaded((l) => ({ ...l, [path]: r.content ?? '' })))
-        .catch(() => setLoaded((l) => ({ ...l, [path]: '' })))
-  }, [path, scripts, loaded])
+        .catch((e: unknown) => setUnread((u) => ({ ...u, [path]: e })))
+  }, [path, scripts, loaded, unread])
 
   function newScript(lang: StepLanguage) {
     if (!folder) return
@@ -105,22 +108,50 @@ export function StepCode({
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-fg-muted">New script</span>
           {NEW_SCRIPT_LANGUAGES.map((l) => (
-            <Button key={l.id} size="sm" onClick={() => newScript(l)}>
+            <Button
+              key={l.id}
+              size="sm"
+              // Unlisted, the name it takes could be another file's.
+              disabled={!!listError}
+              onClick={() => newScript(l)}
+            >
               {l.label}
             </Button>
           ))}
         </p>
       )}
+      {!run.trim() && folder && !!listError && (
+        <div className="flex flex-col items-start gap-2 text-sm">
+          <Problem of={listError} />
+          <Button type="button" size="sm" onClick={refresh}>
+            Try again
+          </Button>
+        </div>
+      )}
       {file && path && lang && (
         <Field label={<code className="text-sm">{file}</code>}>
-          <CommandEditor
-            label={`${lang.label} code`}
-            value={text}
-            failedLine={failure?.file === file ? failure.line : failedLine}
-            language={languageFor(file)}
-            placeholder={`Write ${lang.label} here`}
-            onChange={(code) => onScripts({ ...scripts, [path]: code })}
-          />
+          {path in scripts || path in loaded ? (
+            <CommandEditor
+              label={`${lang.label} code`}
+              value={text}
+              failedLine={failure?.file === file ? failure.line : failedLine}
+              language={languageFor(file)}
+              placeholder={`Write ${lang.label} here`}
+              onChange={(code) => onScripts({ ...scripts, [path]: code })}
+            />
+          ) : path in unread ? (
+            <div className="flex flex-col items-start gap-2">
+              <Problem of={unread[path]} />
+              <Button
+                size="sm"
+                onClick={() => setUnread(({ [path]: _gone, ...rest }) => rest)}
+              >
+                Try again
+              </Button>
+            </div>
+          ) : (
+            <p className="text-sm text-fg-muted">Loading…</p>
+          )}
         </Field>
       )}
     </div>

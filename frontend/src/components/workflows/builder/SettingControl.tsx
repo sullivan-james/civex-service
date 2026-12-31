@@ -23,6 +23,7 @@ import {
   type SettingHint,
 } from '../../../utils/pluginSettings'
 import { WhereFilter } from '../editor/WhereFilter'
+import { TypedInput } from '../TypedInput'
 import type { FilterTreeWire } from '../../../utils/filterTree'
 
 /** What a setting's control needs to know beyond its own value: the step's
@@ -421,30 +422,32 @@ function Control(props: Props & { id?: string }) {
     case 'integer':
     case 'number':
       return (
-        <Input
+        <TypedInput
           size="sm"
           id={id}
           type="number"
-          value={str(value)}
+          value={value}
+          toText={str}
+          read={(v) => (v === '' ? null : Number(v))}
           placeholder={str(setting.default)}
-          onValue={(v) => onChange(v === '' ? null : Number(v))}
+          onRead={onChange}
         />
       )
     case 'array':
       return (
-        <Input
+        <TypedInput
           size="sm"
           id={id}
-          value={Array.isArray(value) ? value.join(', ') : str(value)}
-          placeholder="One, another, …"
-          onValue={(text) =>
-            onChange(
-              text
-                .split(',')
-                .map((v) => v.trim())
-                .filter(Boolean),
-            )
+          value={value}
+          toText={(v) => (Array.isArray(v) ? v.join(', ') : str(v))}
+          read={(text) =>
+            text
+              .split(',')
+              .map((v) => v.trim())
+              .filter(Boolean)
           }
+          placeholder="One, another, …"
+          onRead={onChange}
         />
       )
   }

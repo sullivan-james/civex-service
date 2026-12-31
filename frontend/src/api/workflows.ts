@@ -218,6 +218,14 @@ export interface WorkflowSecret {
   updated_at: string | null
 }
 
+/** The version of each script as last read or saved here: what a save of it
+ * is based on. A server that keeps no versions gives none. */
+const scriptVersions = new Map<string, number>()
+function keepVersion(path: string, version: number | null | undefined) {
+  if (version == null) scriptVersions.delete(path)
+  else scriptVersions.set(path, version)
+}
+
 export const workflowsApi = {
   /** The secrets that have a value; 501 where no host keeps them. */
   secrets: () =>
@@ -422,10 +430,15 @@ export const workflowsApi = {
 
   /** A step script (`run.script`) under `_civex/`; `content` is null when
    * there is no such file yet. */
-  getScript: (path: string) =>
-    api.get<{ path: string; content: string | null }>(
-      url`/workflows/scripts/${path.split('/')}`,
-    ),
+  getScript: async (path: string) => {
+    const read = await api.get<{
+      path: string
+      content: string | null
+      version?: number | null
+    }>(url`/workflows/scripts/${path.split('/')}`)
+    keepVersion(path, read.version)
+    return read
+  },
   /** The files of a workflow's own folder (`steps/<stem>/`), which each of
    * its steps runs beside; paths as `getScript` takes them. */
   files: (stem: string) =>
@@ -437,8 +450,8 @@ export const workflowsApi = {
     }>(url`/workflows/${stem}/files`),
   /** Save a file of a workflow's folder from the file itself (streamed): text or
    * not is decided by what it holds. Over a limit the answer says it in MB. */
-  uploadFile: (path: string, file: Blob) =>
-    request<{
+  uploadFile: async (path: string, file: Blob) => {
+    const saved = await request<{
       path: string
       binary: boolean
       size: number
@@ -447,15 +460,26 @@ export const workflowsApi = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: file,
-    }),
+    })
+    keepVersion(saved.path, saved.version)
+    return saved
+  },
   /** The bytes of a file of the workflow's folder, to save. */
   downloadFile: async (path: string) =>
     (await api.file(url`/workflows/files/${path.split('/')}`)).blob,
-  saveScript: (path: string, content: string) =>
-    api.put<{ path: string; content: string }>(
-      url`/workflows/scripts/${path.split('/')}`,
-      { content },
-    ),
+  /** Refused (409) when someone saved the file since it was read here. */
+  saveScript: async (path: string, content: string) => {
+    const saved = await api.put<{
+      path: string
+      content: string
+      version?: number | null
+    }>(url`/workflows/scripts/${path.split('/')}`, {
+      content,
+      base_version: scriptVersions.get(path),
+    })
+    keepVersion(path, saved.version)
+    return saved
+  },
 
   /** Which record each example file name would be attached to by Save as
    * records (files), with the step's own matching; nothing is changed. */
@@ -475,8 +499,10 @@ export const workflowsApi = {
       }[]
     >('/workflows/preview-files', body),
   /** Remove a file of a workflow's own folder. */
-  deleteScript: (path: string) =>
-    api.delete<void>(url`/workflows/scripts/${path.split('/')}`),
+  deleteScript: async (path: string) => {
+    await api.delete<void>(url`/workflows/scripts/${path.split('/')}`)
+    scriptVersions.delete(path)
+  },
 
   runWithFiles: async (
     name: string,

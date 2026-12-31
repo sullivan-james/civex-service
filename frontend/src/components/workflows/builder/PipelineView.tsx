@@ -48,6 +48,25 @@ export function StepNumber({ n }: { n: number }) {
   )
 }
 
+/** What a step is doing, with its seconds: they are drawn, and not read out,
+ * or a screen reader would say the line again every second. */
+function Going({ shown, said }: { shown: string; said: string }) {
+  if (shown === said)
+    return (
+      <span className="text-xs text-fg-muted" role="status">
+        {said}
+      </span>
+    )
+  return (
+    <span className="text-xs text-fg-muted">
+      <span aria-hidden>{shown}</span>
+      <span role="status" className="sr-only">
+        {said}
+      </span>
+    </span>
+  )
+}
+
 /** Whether a step has run for the sample: ✓ ran (and how long it took),
  * ● out of date (the workflow changed since), ✗ failed, ○ not run. */
 function StepState({
@@ -116,23 +135,31 @@ function StepState({
         )}
       </span>
     ) : (
-      <span className="text-xs text-fg-muted" role="status">
-        {text}
-      </span>
+      <Going
+        shown={text}
+        said={
+          live.state === 'preparing'
+            ? builds
+              ? 'Setting up, first run only'
+              : 'Starting'
+            : live.state === 'running'
+              ? 'Testing'
+              : text
+        }
+      />
     )
   }
-  if (running)
-    return (
-      <span className="text-xs text-fg-muted" role="status">
-        {stage === 'queued'
-          ? `Waiting to start… ${secs.toFixed(0)} s`
-          : stage === 'waiting_for_runner'
-            ? `Waiting for a runner… ${secs.toFixed(0)} s`
-            : stage === 'preparing'
-              ? `Starting… ${secs.toFixed(0)} s`
-              : `Testing… ${secs.toFixed(0)} s`}
-      </span>
-    )
+  if (running) {
+    const doing =
+      stage === 'queued'
+        ? 'Waiting to start'
+        : stage === 'waiting_for_runner'
+          ? 'Waiting for a runner'
+          : stage === 'preparing'
+            ? 'Starting'
+            : 'Testing'
+    return <Going shown={`${doing}… ${secs.toFixed(0)} s`} said={doing} />
+  }
   const [mark, text] =
     ran && stale
       ? ['●', 'Out of date']
@@ -257,6 +284,22 @@ export function PipelineView({
     const hit = flows[lower]?.gets.find((g) => g.port?.from === upper)
     return hit ? `gets ${hit.port?.name} from step ${upper + 1}` : null
   }
+  // Moving or removing a step draws the cards anew, which would drop the
+  // keyboard to the top of the page: it goes back to the menu of the step moved
+  // (of the one now in its place when removed), or to Add a step.
+  const flow = useRef<HTMLDivElement | null>(null)
+  const refocus = useRef<number | null>(null)
+  useEffect(() => {
+    if (refocus.current === null) return
+    const menus =
+      flow.current?.querySelectorAll<HTMLElement>('[data-more] button')
+    const buttons = flow.current?.querySelectorAll<HTMLElement>('button')
+    const to = menus?.length
+      ? menus[Math.min(refocus.current, menus.length - 1)]
+      : buttons?.[buttons.length - 1]
+    refocus.current = null
+    to?.focus()
+  }, [draft.steps])
   const sample = useSample()
   const key = runKey(content, scripts)
   const fieldLabel = (f: string) => {
@@ -274,13 +317,19 @@ export function PipelineView({
               label: 'Move up',
               disabled: up !== null,
               hint: up ?? undefined,
-              onClick: () => onMove(i, -1),
+              onClick: () => {
+                refocus.current = i - 1
+                onMove(i, -1)
+              },
             },
             {
               label: 'Move down',
               disabled: down !== null,
               hint: down ?? undefined,
-              onClick: () => onMove(i, 1),
+              onClick: () => {
+                refocus.current = i + 1
+                onMove(i, 1)
+              },
             },
           ]
         : []),
@@ -289,7 +338,10 @@ export function PipelineView({
             {
               label: 'Remove step',
               variant: 'danger' as const,
-              onClick: () => onRemove(i),
+              onClick: () => {
+                refocus.current = i
+                onRemove(i)
+              },
             },
           ]
         : []),
@@ -307,7 +359,7 @@ export function PipelineView({
       openRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [selected])
   return (
-    <div className="flex flex-col gap-1">
+    <div ref={flow} className="flex flex-col gap-1">
       {(
         [
           ['start', 'Starts', Play, sentence, startNeeds],
@@ -473,15 +525,17 @@ export function PipelineView({
                       Edit
                     </Link>
                     {(onMove || onRename || onRemove) && (
-                      <Menu
-                        items={moveItems(i)}
-                        button={
-                          <IconButton
-                            icon={MoreVertical}
-                            aria-label={`More for step ${i + 1}`}
-                          />
-                        }
-                      />
+                      <span data-more>
+                        <Menu
+                          items={moveItems(i)}
+                          button={
+                            <IconButton
+                              icon={MoreVertical}
+                              aria-label={`More for step ${i + 1}`}
+                            />
+                          }
+                        />
+                      </span>
                     )}
                   </span>
                 }
