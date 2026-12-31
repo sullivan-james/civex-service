@@ -43,9 +43,11 @@ def test_an_editable_or_old_frozen_copy_cannot() -> None:
 
 
 def test_uv_installs_need_uv(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(updates.shutil, "which", lambda name: None)
+    monkeypatch.setattr(updates, "find_program", lambda name: None)
+    monkeypatch.setattr(updates, "program", lambda name: name)
     assert "isn't on PATH" in updates.why_not("uv", from_app=False)
-    monkeypatch.setattr(updates.shutil, "which", lambda name: "/bin/" + name)
+    monkeypatch.setattr(updates, "find_program", lambda name: "/bin/" + name)
+    monkeypatch.setattr(updates, "program", lambda name: name)
     assert updates.why_not("uv", from_app=False) == ""
 
 
@@ -266,7 +268,8 @@ def test_the_apps_uv_is_found_where_the_launcher_said(
     home.mkdir()
     monkeypatch.setenv("CIVEX_APP_HOME", str(home))
     monkeypatch.delenv("CIVEX_UV_BIN", raising=False)
-    monkeypatch.setattr(updates.shutil, "which", lambda name: "/usr/bin/uv")
+    monkeypatch.setattr(updates, "find_program", lambda name: "/usr/bin/uv")
+    monkeypatch.setattr(updates, "program", lambda name: name)
     assert updates.app_uv() == Path("/usr/bin/uv")  # nothing recorded: any uv
 
     uv = tmp_path / "somewhere" / "uv"

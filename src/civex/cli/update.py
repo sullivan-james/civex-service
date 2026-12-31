@@ -8,7 +8,6 @@ opened (see ``ensure_schema_current``), so there's nothing to run afterwards.
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 import urllib.error
@@ -18,7 +17,7 @@ import typer
 from civex import __version__, running
 from civex.cli.utils import fail
 from civex.console import console
-from civex.processes import python_command
+from civex.processes import find_program, program, python_command
 
 # The rules live in civex.updates, shared with the app's Updates page; these
 # names are imported here so the command (and its tests) read them from one
@@ -70,8 +69,15 @@ def repair_command(installer: str, version: str) -> list[str]:
     For uv, `>=` and not `==`: uv records the requirement a tool was installed
     with, and `uv tool upgrade` keeps to it, so `==` pinned the install and
     every later `civex update` quietly did nothing."""
-    if installer == "uv" and shutil.which("uv"):
-        return ["uv", "tool", "install", "--force", "--reinstall", f"civex>={version}"]
+    if installer == "uv" and find_program("uv"):
+        return [
+            program("uv"),
+            "tool",
+            "install",
+            "--force",
+            "--reinstall",
+            f"civex>={version}",
+        ]
     if installer == "app":
         uv = app_uv()
         return [

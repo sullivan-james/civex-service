@@ -34,6 +34,7 @@ from civex.docker_manager import (
     volume_exists,
 )
 from civex.domain.exceptions import ValidationError
+from civex.processes import program
 
 if TYPE_CHECKING:
     from civex.db.migrate import ProgressCallback
@@ -224,12 +225,12 @@ def start_docker_container(name: str, port: int) -> tuple[bool, str]:
     status = container_status(name)
     if status is not None:
         if status != "running":
-            subprocess.run(["docker", "start", name], capture_output=True)
+            subprocess.run([program("docker"), "start", name], capture_output=True)
         return True, ""
 
     result = subprocess.run(
         [
-            "docker",
+            program("docker"),
             "run",
             "-d",
             "--name",
@@ -259,7 +260,7 @@ def wait_for_docker_postgres(port: int, timeout: int = 60) -> bool:
     while time.time() < deadline:
         try:
             result = subprocess.run(
-                ["pg_isready", "-h", "localhost", "-p", str(port), "-q"],
+                [program("pg_isready"), "-h", "localhost", "-p", str(port), "-q"],
                 capture_output=True,
                 timeout=3,
             )
@@ -284,12 +285,16 @@ def teardown_docker_container(name: str) -> tuple[bool, str]:
     if not container_exists(name):
         return True, ""
 
-    subprocess.run(["docker", "stop", name], capture_output=True)
-    result = subprocess.run(["docker", "rm", name], capture_output=True, text=True)
+    subprocess.run([program("docker"), "stop", name], capture_output=True)
+    result = subprocess.run(
+        [program("docker"), "rm", name], capture_output=True, text=True
+    )
     if result.returncode != 0:
         return False, result.stderr.strip()
 
-    subprocess.run(["docker", "volume", "rm", f"{name}-pgdata"], capture_output=True)
+    subprocess.run(
+        [program("docker"), "volume", "rm", f"{name}-pgdata"], capture_output=True
+    )
     return True, ""
 
 
@@ -304,7 +309,7 @@ def teardown_docker_container(name: str) -> tuple[bool, str]:
 def pg_port_open(host: str, port: int, timeout: float = 2.0) -> bool:
     try:
         result = subprocess.run(
-            ["pg_isready", "-h", host, "-p", str(port)],
+            [program("pg_isready"), "-h", host, "-p", str(port)],
             capture_output=True,
             timeout=timeout,
         )
@@ -357,7 +362,7 @@ def build_socket_url(
 
 def create_pg_db(dbname: str, port: int, owner: str) -> tuple[bool, str]:
     result = subprocess.run(
-        ["createdb", dbname, "-p", str(port), "-O", owner],
+        [program("createdb"), dbname, "-p", str(port), "-O", owner],
         capture_output=True,
         text=True,
     )
@@ -366,7 +371,7 @@ def create_pg_db(dbname: str, port: int, owner: str) -> tuple[bool, str]:
 
 def create_pg_user(user: str, port: int) -> tuple[bool, str]:
     result = subprocess.run(
-        ["createuser", "--superuser", user, "-p", str(port)],
+        [program("createuser"), "--superuser", user, "-p", str(port)],
         capture_output=True,
         text=True,
     )

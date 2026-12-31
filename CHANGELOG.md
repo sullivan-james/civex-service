@@ -351,6 +351,12 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **On Windows a program civex runs by name (Docker, uv, ssh, bash, PostgreSQL's
+  tools) is never one in the current folder**, only the system's or one on PATH
+  (`processes.program`).
+- **A Desktop shortcut goes to the project's folder whatever characters its name
+  has**, and a name a shortcut can't hold (a line break) is refused with the
+  reason. Shortcuts made before keep their old text: make them again in Settings.
 - **What a workflow's permissions hold on your own computer is said as it is.**
   In an image with Docker its programs see only their work folder and have no
   internet unless allowed any site. Without Docker, or with no image, they run

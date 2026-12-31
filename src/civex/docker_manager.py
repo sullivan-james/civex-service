@@ -15,12 +15,14 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 
+from civex.processes import program
+
 
 def docker_available() -> bool:
     """Return True if Docker is installed and the current user can reach the socket."""
     try:
         result = subprocess.run(
-            ["docker", "info"],
+            [program("docker"), "info"],
             capture_output=True,
             timeout=15,
         )
@@ -35,7 +37,7 @@ def docker_error_hint() -> str:
     """Return a human-readable reason why Docker isn't usable."""
     try:
         result = subprocess.run(
-            ["docker", "info"],
+            [program("docker"), "info"],
             capture_output=True,
             text=True,
             timeout=15,
@@ -71,7 +73,7 @@ def container_name(project_name: str) -> str:
 def container_status(name: str) -> str | None:
     """Docker's raw status string ('running', 'exited', ...), or None if missing."""
     result = subprocess.run(
-        ["docker", "inspect", "--format", "{{.State.Status}}", name],
+        [program("docker"), "inspect", "--format", "{{.State.Status}}", name],
         capture_output=True,
         text=True,
     )
@@ -84,7 +86,7 @@ def container_host_port(name: str) -> int | None:
     """The host port a running container publishes PostgreSQL on, or None --
     read-only, unlike starting the container to find out."""
     result = subprocess.run(
-        ["docker", "port", name, "5432/tcp"], capture_output=True, text=True
+        [program("docker"), "port", name, "5432/tcp"], capture_output=True, text=True
     )
     if result.returncode != 0 or not result.stdout.strip():
         return None
@@ -100,7 +102,7 @@ def container_exists(name: str) -> bool:
 
 def volume_exists(volume_name: str) -> bool:
     result = subprocess.run(
-        ["docker", "volume", "inspect", volume_name], capture_output=True
+        [program("docker"), "volume", "inspect", volume_name], capture_output=True
     )
     return result.returncode == 0
 
@@ -110,7 +112,7 @@ def wait_for_container_postgres(name: str, timeout: int = 60) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         result = subprocess.run(
-            ["docker", "exec", name, "pg_isready", "-U", "postgres"],
+            [program("docker"), "exec", name, "pg_isready", "-U", "postgres"],
             capture_output=True,
             timeout=5,
         )
@@ -155,7 +157,7 @@ def ensure_container_running(project_name: str) -> ContainerRecoveryResult:
 
     if status is not None:
         result = subprocess.run(
-            ["docker", "start", name], capture_output=True, text=True
+            [program("docker"), "start", name], capture_output=True, text=True
         )
         if result.returncode == 0 and wait_for_container_postgres(name):
             return ContainerRecoveryResult(ContainerRecoveryOutcome.READY, name)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -128,11 +129,23 @@ def _command() -> list[str]:
 
 
 def _quoted(parts: list[str], style: str) -> str:
-    if style in ("windows", "wsl"):
-        return " ".join(f'"{p}"' for p in parts)
+    """`parts` as one command of the shortcut's own kind of file, each of them
+    exactly the text it is, whatever characters it has."""
+    if style in ("windows", "wsl"):  # in a .bat, %NAME% is replaced inside quotes
+        return " ".join('"' + p.replace("%", "%%") + '"' for p in parts)
+    if style == "macos":
+        return " ".join(shlex.quote(p) for p in parts)
+    # A .desktop file's Exec: quoted for its own rules, the backslashes doubled
+    # again for the file's, and % is %%.
     return " ".join(
-        '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"' for p in parts
-    )
+        '"' + re.sub(r'(["`$\\])', r"\\\1", p).replace("\\", "\\\\") + '"'
+        for p in parts
+    ).replace("%", "%%")
+
+
+def _entry(text: str) -> str:
+    """`text` as a value of a .desktop file, where a backslash starts an escape."""
+    return text.replace("\\", "\\\\")
 
 
 def create_shortcut(project_root: Path) -> Path:
@@ -141,24 +154,31 @@ def create_shortcut(project_root: Path) -> Path:
     path = shortcut_path(project_root)
     kind = _platform()
     cmd = _quoted(_command(), kind)
+    folder = _quoted([str(project_root)], kind)
+    never = r"[\x00-\x1f\x7f]" if kind in ("linux", "macos") else r'[\x00-\x1f\x7f"]'
+    if re.search(never, str(project_root)):
+        raise ConfigError(
+            "The project folder's name has a character a shortcut can't hold (a "
+            "line break, say): rename the folder, then make the shortcut."
+        )
     title = f"Civex - {project_root.name}"
     if kind == "linux":
         text = (
             "[Desktop Entry]\n"
             "Type=Application\n"
-            f"Name={title}\n"
+            f"Name={_entry(title)}\n"
             "Comment=Start Civex for this project and open it in the browser\n"
-            f"Path={project_root}\n"
+            f"Path={_entry(str(project_root))}\n"
             f"Exec={cmd}\n"
             "Terminal=true\n"
         )
     elif kind == "macos":
-        text = f'#!/bin/bash\ncd "{project_root}" || exit 1\nexec {cmd}\n'
+        text = f"#!/bin/bash\ncd {folder} || exit 1\nexec {cmd}\n"
     elif kind == "wsl":
         # A Windows double-click that runs civex inside WSL, in the project.
-        text = f'@echo off\r\nwsl.exe --cd "{project_root}" -e {cmd}\r\npause\r\n'
+        text = f"@echo off\r\nwsl.exe --cd {folder} -e {cmd}\r\npause\r\n"
     else:
-        text = f'@echo off\r\ncd /d "{project_root}"\r\n{cmd}\r\npause\r\n'
+        text = f"@echo off\r\ncd /d {folder}\r\n{cmd}\r\npause\r\n"
     path.write_text(text, encoding="utf-8", newline="")
     if kind in ("linux", "macos"):
         path.chmod(0o755)

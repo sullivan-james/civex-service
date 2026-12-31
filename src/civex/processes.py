@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -120,6 +121,42 @@ def python_command(
     return [str(executable or sys.executable), flag, *args]
 
 
+def find_program(name: str) -> str | None:
+    """Where the program `name` is, as `shutil.which` finds it, except that on
+    Windows the current folder (usually a project's) is never looked in: the
+    system's folders, then those of PATH."""
+    if sys.platform != "win32" or os.path.dirname(name):
+        return shutil.which(name)
+    system = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    folders = [os.path.join(system, "System32"), system]
+    folders += os.environ.get("PATH", "").split(os.pathsep)
+    kinds = [".exe", *os.environ.get("PATHEXT", "").lower().split(";")]
+    if os.path.splitext(name)[1].lower() in kinds:
+        kinds = [""]
+    for folder in folders:
+        folder = folder.strip('"')
+        if not os.path.isabs(folder):  # ".", or an empty entry: where we are
+            continue
+        for kind in filter(None, kinds) if kinds != [""] else kinds:
+            found = os.path.join(folder, name + kind)
+            if os.path.isfile(found):
+                return found
+    return None
+
+
+def program(name: str) -> str:
+    """The first word of a command that runs the program `name`. On Windows its
+    whole path (`find_program`), because a bare name is looked for in the current
+    folder first; FileNotFoundError when it isn't installed, as starting it would
+    say. Elsewhere the name, which is only looked for on PATH."""
+    if sys.platform != "win32":
+        return name
+    found = find_program(name)
+    if found is None:
+        raise FileNotFoundError(f"{name} is not installed, or not on PATH")
+    return found
+
+
 def no_window_kwargs() -> dict[str, Any]:
     """`Popen` arguments that keep a console program from opening a window of
     its own on Windows. A program started from one with no console (the
@@ -148,7 +185,7 @@ def terminate_tree(proc: subprocess.Popen, grace_seconds: float = 2.0) -> None:
     signal for a console child, so `taskkill /T /F` ends the whole tree."""
     if sys.platform == "win32":
         subprocess.run(
-            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            [program("taskkill"), "/PID", str(proc.pid), "/T", "/F"],
             capture_output=True,
             check=False,
             **no_window_kwargs(),

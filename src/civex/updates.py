@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from civex import __version__
-from civex.processes import python_command
+from civex.processes import find_program, program, python_command
 
 _PYPI_URL = "https://pypi.org/pypi/civex/json"
 
@@ -148,7 +148,7 @@ def app_uv() -> Path | None:
     for candidate in _app_uv_candidates():
         if candidate.is_file():
             return candidate
-    found = shutil.which("uv")
+    found = find_program("uv")
     return Path(found) if found else None
 
 
@@ -283,8 +283,8 @@ def upgrade_command(
     isn't on PATH (pip is always present in a pipx venv; uv tool venvs may
     not have it, so that case is reported by `why_not` instead).
     """
-    if installer in ("app", "uv") and (installer == "app" or shutil.which("uv")):
-        uv = str(app_uv() or "uv") if installer == "app" else "uv"
+    if installer in ("app", "uv") and (installer == "app" or find_program("uv")):
+        uv = str(app_uv() or "uv") if installer == "app" else program("uv")
         if target:
             default = "civex[desktop]" if installer == "app" else "civex"
             return [
@@ -297,8 +297,13 @@ def upgrade_command(
                 f"{_tool_requirement(default)}>={target}",
             ]
         return [uv, "tool", "upgrade", "civex"]
-    if installer == "pipx" and shutil.which("pipx"):
-        return ["pipx", "upgrade", *(["--pip-args=--pre"] if pre else []), "civex"]
+    if installer == "pipx" and find_program("pipx"):
+        return [
+            program("pipx"),
+            "upgrade",
+            *(["--pip-args=--pre"] if pre else []),
+            "civex",
+        ]
     if target:
         return python_command("-m", "pip", "install", "--upgrade", f"civex>={target}")
     return python_command(
@@ -348,7 +353,7 @@ def why_not(installer: str, *, from_app: bool) -> str:
                 "The desktop app is open and using this copy of civex: close it "
                 "first, or update from the app (Settings > Updates)."
             )
-    if installer == "uv" and not shutil.which("uv"):
+    if installer == "uv" and not find_program("uv"):
         return "civex was installed with uv, but `uv` isn't on PATH here."
     if from_app and installer != "desktop":
         if os.environ.get("CIVEX_ALLOW_REMOTE"):
