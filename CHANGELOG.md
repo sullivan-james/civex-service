@@ -254,7 +254,7 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   never in place of one you have.** The app's import and `civex bundle import`
   used to keep each on or off as it was and replaced a file of the same name;
   now one whose name is taken (its file's or its `name:`) is left out and the
-  import says so. Turn one on with its switch or `civex workflow enable`.
+  import says so, as is one this civex can't read. Turn one on with its switch or `civex workflow enable`.
   `--workflows-off` is still accepted. What a workflow's text says is read again
   after it is switched, however it is written.
 - **Crash reports are turned on only by your own environment**
