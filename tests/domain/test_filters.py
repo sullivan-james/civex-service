@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from civex.domain import filters
 from civex.domain.exceptions import ValidationError
 from civex.domain.filters import (
     FilterCondition,
@@ -83,3 +84,25 @@ def test_map_leaves_rewrites_every_condition_and_keeps_the_shape():
 def test_structural_errors(raw, message):
     with pytest.raises(ValidationError, match=message):
         parse_filter_tree(raw)
+
+
+def test_a_filter_has_a_size_nobody_needs_more_than() -> None:
+    leaf = {"field": "age", "op": "eq", "value": 1}
+    parse_filter_tree({"and": [leaf] * filters.MAX_CONDITIONS})
+    parse_filter_tree({"field": "a", "op": "in", "value": [1] * filters.MAX_VALUES})
+    deep: dict = leaf
+    for _ in range(filters.MAX_DEPTH):
+        deep = {"and": [deep]}
+    parse_filter_tree(deep)
+    much = {"field": "a", "op": "in", "value": [1] * (filters.MAX_VALUES // 2 + 1)}
+    for tree in (
+        {"and": [leaf] * (filters.MAX_CONDITIONS + 1)},
+        {"or": [much, much]},
+        {"and": [deep]},
+    ):
+        with pytest.raises(ValidationError, match="at most"):
+            parse_filter_tree(tree)
+    for _ in range(5000):
+        deep = {"and": [deep]}
+    with pytest.raises(ValidationError):
+        parse_filter_tree(deep)

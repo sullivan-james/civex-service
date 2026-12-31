@@ -63,6 +63,8 @@ class SshAddress:
         host = (
             f"{parts.username}@{parts.hostname}" if parts.username else parts.hostname
         )
+        if host.startswith("-"):  # ssh would read it as an option
+            raise SyncError("That is not the name of a computer", retryable=False)
         civex = urllib.parse.parse_qs(parts.query).get("civex", [None])[0]
         return cls(host=host, port=parts.port, path=path, civex=civex)
 

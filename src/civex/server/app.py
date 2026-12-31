@@ -595,7 +595,12 @@ def create_app(features: frozenset[str] = LOCAL_FEATURES) -> FastAPI:
             # an older app after an update (its assets have hashed names, so
             # those may be cached).
             return HTMLResponse(
-                render_app_page(_DIST), headers={"Cache-Control": "no-cache"}
+                render_app_page(_DIST),
+                headers={
+                    "Cache-Control": "no-cache",
+                    # No other site may show the app inside its own page.
+                    "Content-Security-Policy": "frame-ancestors 'self'",
+                },
             )
     else:
 

@@ -1322,6 +1322,9 @@ class LocalAuditRepository:
         later = aliased(AuditLog)
         return [
             *self._old_enough(before, protect_unsynced),
+            # By number as well as by time, as thinning goes: one recent entry
+            # with an old date would lift the feed's floor over all the rest.
+            *self._below(self.first_recent_number(before)),
             or_(
                 # Gone for good: nothing is left to explain, so its tombstone
                 # goes by age like any entry.
