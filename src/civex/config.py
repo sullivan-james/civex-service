@@ -763,15 +763,18 @@ def parse_config(data: dict, root: Path) -> Config:
     import os
 
     config_key = ai_data.get("api_key")
-    env_key = os.environ.get("ANTHROPIC_API_KEY")
+    provider = ai_data.get("provider", "anthropic")
+    # The person's own key goes to Anthropic and nowhere else: these settings
+    # may be someone else's, so an address in them needs a key beside it.
+    env_key = os.environ.get("ANTHROPIC_API_KEY") if provider == "anthropic" else None
     api_key = config_key or env_key
     if api_key:
         ai = AIConfig(
             api_key=api_key,
             model=ai_data.get("model", "claude-sonnet-4-6"),
-            provider=ai_data.get("provider", "anthropic"),
-            base_url=ai_data.get("base_url") or None,
-            from_env=(not config_key and bool(env_key)),
+            provider=provider,
+            base_url=(ai_data.get("base_url") or None) if config_key else None,
+            from_env=not config_key,
         )
 
     log_data = data.get("logging", {})

@@ -247,6 +247,9 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **The AI key in your environment (`ANTHROPIC_API_KEY`) goes to Anthropic
+  only.** A project whose settings name another provider needs a key of its own,
+  and a new key is saved only together with the address it is for.
 - **A workflow from a bundle or the library always arrives switched off, and
   never in place of one you have.** The app's import and `civex bundle import`
   used to keep each on or off as it was and replaced a file of the same name;
