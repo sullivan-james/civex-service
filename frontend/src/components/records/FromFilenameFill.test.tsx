@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { act, render, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, waitFor } from '@testing-library/react'
 import { useEffect, useState } from 'react'
 import { schemasApi } from '../../api/schemas'
 import type { Field } from '../../api/schemas'
 import { FromFilenameFill } from './FromFilenameFill'
+import { renderIn } from '../../test/render'
 
 const start = {
   id: 'start',
@@ -41,10 +41,8 @@ describe('a field filled from the attached file name', () => {
       async ({ filename }) =>
         ({ value: filename.slice(0, 8), error: null, problems: [] }) as never,
     )
-    const { getByTestId } = render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Form initial={{ audio: { filename: '20210218-080000.wav' } }} />
-      </QueryClientProvider>,
+    const { getByTestId } = renderIn(
+      <Form initial={{ audio: { filename: '20210218-080000.wav' } }} />,
     )
     await waitFor(() =>
       expect(getByTestId('start').textContent).toBe('20210218'),

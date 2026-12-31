@@ -1,14 +1,11 @@
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { useAsked } from './useAsked'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   releasesApi,
   type ComparedKind,
   type ReleaseMetadata,
 } from '../api/releases'
+import { useAction } from './useAction'
 
 export function useReleases() {
   return useQuery({ queryKey: ['releases'], queryFn: releasesApi.list })
@@ -22,13 +19,8 @@ export function useReleaseCodeFile(name: string, path: string) {
   })
 }
 
-export function useRelease(name: string) {
-  return useQuery({
-    queryKey: ['releases', name],
-    queryFn: () => releasesApi.get(name),
-    enabled: !!name,
-  })
-}
+export const useRelease = (name: string) =>
+  useAsked(['releases'], name, releasesApi.get)
 
 /** What yanking would give up (asked when the dialog opens). */
 export function useYankPlan(name: string) {
@@ -59,13 +51,10 @@ export function useReleaseCitation(name: string) {
 /** The release compared with the data now. Inline for a typical release; a
  * large one (`compare_in_background`) waits for `compareRelease`, whose job
  * puts its answer here. Any record edit refreshes it (keyed under records). */
-export function useReleaseComparison(name: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ['records', 'release-compare', name],
-    queryFn: () => releasesApi.compare(name),
-    enabled: !!name && enabled,
+export const useReleaseComparison = (name: string, enabled: boolean) =>
+  useAsked(['records', 'release-compare'], name, releasesApi.compare, {
+    enabled,
   })
-}
 
 export function useComparedRecords(
   name: string,
@@ -105,42 +94,27 @@ export function useRecordDifferences(name: string, id: string | null) {
   })
 }
 
-export function useCorrectRelease(name: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (body: ReleaseMetadata) => releasesApi.correct(name, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['releases'] }),
+export const useCorrectRelease = (name: string) =>
+  useAction((body: ReleaseMetadata) => releasesApi.correct(name, body), {
+    reload: ['releases'],
   })
-}
 
-export function useConfirmReleaseCode(name: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({ hash, include }: { hash: string; include: string[] }) =>
-      releasesApi.confirmCode(name, hash, include),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['releases'] }),
+export const useConfirmReleaseCode = (name: string) =>
+  useAction(
+    (v: { hash: string; include: string[] }) =>
+      releasesApi.confirmCode(name, v.hash, v.include),
+    { reload: ['releases'] },
+  )
+
+export const useWithdrawRelease = (name: string) =>
+  useAction((reason: string) => releasesApi.withdraw(name, reason), {
+    reload: ['releases'],
   })
-}
 
-export function useWithdrawRelease(name: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (reason: string) => releasesApi.withdraw(name, reason),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['releases'] }),
+export const useYankRelease = (name: string) =>
+  useAction((reason: string) => releasesApi.yank(name, reason), {
+    stale: ['releases', 'store'],
   })
-}
 
-export function useYankRelease(name: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (reason: string) => releasesApi.yank(name, reason),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['releases'] })
-      void qc.invalidateQueries({ queryKey: ['store'] })
-    },
-  })
-}
-
-export function useVerifyRelease(name: string) {
-  return useMutation({ mutationFn: () => releasesApi.verify(name) })
-}
+export const useVerifyRelease = (name: string) =>
+  useAction(() => releasesApi.verify(name))

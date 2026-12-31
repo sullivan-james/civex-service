@@ -2,12 +2,12 @@ import { describe, it, expect, vi } from 'vitest'
 import { useCallback, useState } from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { schemasApi } from '../../api/schemas'
 import { recordsApi, type CivexRecord } from '../../api/records'
 import { CONTROLS } from './controlRegistry'
 import type { ControlContext, Rules } from './RestrictionControls'
 import type { RestrictionDescriptor } from '../../api/schemas'
+import { Providers } from '../../test/render'
 
 const ctx: ControlContext = {
   schemaName: 's',
@@ -50,7 +50,7 @@ function Harness({
   )
   const Control = CONTROLS[d.control]
   return (
-    <QueryClientProvider client={queryClient}>
+    <Providers>
       <Control
         desc={d}
         rules={rules}
@@ -62,13 +62,9 @@ function Harness({
       <output data-testid="problems">
         {JSON.stringify(Object.values(problems).filter(Boolean))}
       </output>
-    </QueryClientProvider>
+    </Providers>
   )
 }
-
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: false } },
-})
 vi.spyOn(schemasApi, 'previewName').mockResolvedValue({
   name: 'preview',
   error: null,

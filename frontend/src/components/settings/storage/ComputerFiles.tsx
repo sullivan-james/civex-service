@@ -1,3 +1,4 @@
+import { countOf } from '../../../lib/utils'
 import { useEffect, useState } from 'react'
 import type { FreeUp } from '../../../api/remote'
 import {
@@ -40,7 +41,7 @@ export function ComputerFilesDefault() {
       <span className="text-fg-muted">
         {s.files_to_fetch === 0
           ? 'Every file this computer keeps is here.'
-          : `${s.files_to_fetch.toLocaleString()} file${s.files_to_fetch === 1 ? '' : 's'} this computer keeps ${s.files_to_fetch === 1 ? "isn't" : "aren't"} downloaded yet. They download in the background while Civex is running.`}
+          : `${countOf(s.files_to_fetch, 'file')} this computer keeps ${s.files_to_fetch === 1 ? "isn't" : "aren't"} downloaded yet. They download in the background while Civex is running.`}
       </span>
       {missing > 0 && (
         <span className="text-fg-muted">
@@ -71,10 +72,10 @@ export function ComputerFilesCell({ collectionId }: { collectionId: string }) {
         aria-label={`Which of ${row.name}'s files this computer keeps`}
         value={row.chosen ? row.mode : ''}
         disabled={setMode.isPending}
-        onChange={(e) =>
+        onValue={(v) =>
           setMode.mutate({
             id: row.id,
-            mode: (e.target.value || null) as 'keep' | 'opened' | null,
+            mode: (v || null) as 'keep' | 'opened' | null,
           })
         }
       >

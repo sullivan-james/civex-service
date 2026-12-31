@@ -3,9 +3,8 @@ import {
   useHistoryStorage,
   useReclaimHistoryStorage,
 } from '../../../hooks/useAudit'
-import { errorMessage } from '../../../lib/errors'
 import { formatBytes } from '../../../utils/format'
-import { Button, Card, ConfirmDialog, ProgressBar } from '../../ui'
+import { Button, Card, ConfirmDialog, ProgressBar, Problem } from '../../ui'
 
 /** How history is stored: older history being converted to what-changed form
  * (in the background, by itself), and the room in the database file that is no
@@ -80,11 +79,7 @@ export function HistoryStorageCard() {
             . Try again when nothing else is using the project.
           </p>
         )}
-        {reclaim.error && (
-          <p role="alert" className="text-xs text-danger">
-            {errorMessage(reclaim.error)}
-          </p>
-        )}
+        <Problem of={reclaim.error} className="text-xs" />
       </div>
       {confirm && (
         <ConfirmDialog

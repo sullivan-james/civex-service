@@ -16,6 +16,7 @@ import urllib.error
 import typer
 
 from civex import __version__, running
+from civex.cli.utils import fail
 from civex.console import console
 
 # The rules live in civex.updates, shared with the app's Updates page; these
@@ -166,8 +167,7 @@ def update(
         latest = latest_version(pre=pre)
         newer = Version(latest) > Version(__version__)
     except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
-        console.print(f"[error]Couldn't check PyPI for updates: {e}[/error]")
-        raise typer.Exit(1)
+        fail(f"Couldn't check PyPI for updates: {e}")
     except InvalidVersion:
         # Local build with a non-PEP-440 version: can't compare, so let the
         # installer decide.
@@ -255,8 +255,7 @@ def _stop_others(yes: bool) -> list:
     try:
         return stop_others(others)
     except RuntimeError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
 
 
 def _warn_if_shadowed(expected: str) -> None:

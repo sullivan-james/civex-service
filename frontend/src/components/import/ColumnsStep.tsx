@@ -4,11 +4,12 @@ import { displayLabel } from '../../utils/naming'
 import {
   Button,
   DataTable,
-  Field,
   FormError,
-  Input,
   SegmentedControl,
   Select,
+  Options,
+  SelectField,
+  TextField,
 } from '../ui'
 import {
   IMPORT_TYPES,
@@ -82,76 +83,62 @@ export function ColumnsStep({
       <div className="flex flex-wrap items-end gap-4">
         {places && (
           <>
-            <Field label="Collection">
-              <Select
-                value={place.isNew ? NEW_KIND : place.name}
-                onChange={(e) =>
-                  onPlace(
-                    e.target.value === NEW_KIND
-                      ? { name: '', isNew: true }
-                      : { name: e.target.value, isNew: false },
-                  )
-                }
-              >
-                {places.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-                <option value={NEW_KIND}>A new collection</option>
-              </Select>
-            </Field>
+            <SelectField
+              label="Collection"
+              value={place.isNew ? NEW_KIND : place.name}
+              onValue={(v) =>
+                onPlace(
+                  v === NEW_KIND
+                    ? { name: '', isNew: true }
+                    : { name: v, isNew: false },
+                )
+              }
+            >
+              <Options of={places} />
+              <option value={NEW_KIND}>A new collection</option>
+            </SelectField>
             {place.isNew && (
-              <Field label="Collection name">
-                <Input
-                  value={place.name}
-                  onChange={(e) =>
-                    onPlace({ name: e.target.value, isNew: true })
-                  }
-                />
-              </Field>
+              <TextField
+                label="Collection name"
+                value={place.name}
+                onValue={(v) => onPlace({ name: v, isNew: true })}
+              />
             )}
           </>
         )}
-        <Field label="Put the rows in">
-          <Select
-            value={target.kind === 'existing' ? target.name : NEW_KIND}
-            onChange={(e) =>
-              onTarget(
-                e.target.value === NEW_KIND
-                  ? { kind: 'new', label: '' }
-                  : { kind: 'existing', name: e.target.value },
-              )
-            }
-          >
-            {topLevel.map((s) => (
-              <option key={s.id} value={s.name}>
-                {displayLabel(s.name, s.label)}
-              </option>
-            ))}
-            <option value={NEW_KIND}>A new kind of record</option>
-          </Select>
-        </Field>
+        <SelectField
+          label="Put the rows in"
+          value={target.kind === 'existing' ? target.name : NEW_KIND}
+          onValue={(v) =>
+            onTarget(
+              v === NEW_KIND
+                ? { kind: 'new', label: '' }
+                : { kind: 'existing', name: v },
+            )
+          }
+        >
+          <Options
+            of={topLevel}
+            by={(s) => [s.name, displayLabel(s.name, s.label)]}
+          />
+          <option value={NEW_KIND}>A new kind of record</option>
+        </SelectField>
         {target.kind === 'new' && (
-          <Field label="Name">
-            <Input
-              value={target.label}
-              onChange={(e) => onTarget({ kind: 'new', label: e.target.value })}
-              aria-label="Name of the new kind of record"
-            />
-          </Field>
+          <TextField
+            label="Name"
+            value={target.label}
+            onValue={(v) => onTarget({ kind: 'new', label: v })}
+            aria-label="Name of the new kind of record"
+          />
         )}
         {sheet.sheets.length > 1 && (
-          <Field label="Sheet">
-            <Select
-              value={sheet.sheet ?? ''}
-              onChange={(e) => onSheet(e.target.value)}
-            >
-              {sheet.sheets.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </Select>
-          </Field>
+          <SelectField
+            label="Sheet"
+            value={sheet.sheet ?? ''}
+            onValue={onSheet}
+          >
+            <Options of={sheet.sheets} />
+          </SelectField>
         )}
       </div>
 
@@ -184,14 +171,13 @@ export function ColumnsStep({
                   size="sm"
                   aria-label={`Where ${c.label} goes`}
                   value={settings[i].goesIn}
-                  onChange={(e) => setOne(i, { goesIn: e.target.value })}
+                  onValue={(v) => setOne(i, { goesIn: v })}
                 >
                   <option value={NEW_FIELD}>A new field</option>
-                  {(schema?.fields ?? []).map((f) => (
-                    <option key={f.id} value={f.name}>
-                      {displayLabel(f.name, f.label)}
-                    </option>
-                  ))}
+                  <Options
+                    of={schema?.fields ?? []}
+                    by={(f) => [f.name, displayLabel(f.name, f.label)]}
+                  />
                   <option value={LEAVE_OUT}>Leave out</option>
                 </Select>
               )
@@ -207,13 +193,9 @@ export function ColumnsStep({
                   size="sm"
                   aria-label={`What ${c.label} holds`}
                   value={settings[i].dtype}
-                  onChange={(e) => setOne(i, { dtype: e.target.value })}
+                  onValue={(v) => setOne(i, { dtype: v })}
                 >
-                  {IMPORT_TYPES.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
+                  <Options of={IMPORT_TYPES} />
                 </Select>
               ) : null
             },
@@ -222,19 +204,14 @@ export function ColumnsStep({
       />
 
       <div className="space-y-3">
-        <Field label="A row is a record already saved when this matches">
-          <Select
-            value={choices.match}
-            onChange={(e) => onMatch(e.target.value)}
-          >
-            <option value="">Nothing: every row is a new record</option>
-            {keys.map((c) => (
-              <option key={c.heading} value={c.heading}>
-                {c.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <SelectField
+          label="A row is a record already saved when this matches"
+          value={choices.match}
+          onValue={onMatch}
+        >
+          <option value="">Nothing: every row is a new record</option>
+          <Options of={keys} by={(c) => [c.heading, c.label]} />
+        </SelectField>
         {choices.match && (
           <SegmentedControl
             label="If a matching record is saved"

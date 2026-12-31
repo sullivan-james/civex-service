@@ -25,6 +25,8 @@ import {
   Input,
   Select,
   Skeleton,
+  Options,
+  Problem,
 } from '../../ui'
 import { X } from '../../ui/icons'
 import { errorMessage } from '../../../lib/errors'
@@ -43,16 +45,17 @@ function VolumeOptions({ volumes }: { volumes: VolumeStats[] }) {
   return (
     <>
       <option value={NONE}>General write order</option>
-      {volumes
-        .filter((v) => v.kind !== 'tracked') // never a home: only read
-        .map((v) => (
-          <option key={v.name} value={v.name}>
-            {driveName(v)}
-            {v.state !== 'online'
+      <Options
+        of={volumes.filter((v) => v.kind !== 'tracked')}
+        by={(v) => [
+          v.name,
+          `${driveName(v)}${
+            v.state !== 'online'
               ? ` (${STATE_LABEL[v.state].toLowerCase()})`
-              : ''}
-          </option>
-        ))}
+              : ''
+          }`,
+        ]}
+      />
     </>
   )
 }
@@ -164,15 +167,11 @@ function HomeCell({
         aria-label={`Home drive for ${collection.name}`}
         value={placement?.volume ?? NONE}
         disabled={pending}
-        onChange={(e) => changeHome(e.target.value)}
+        onValue={changeHome}
       >
         <VolumeOptions volumes={volumes} />
       </Select>
-      {error != null && (
-        <p role="alert" className="mt-1 text-xs text-danger">
-          {errorMessage(error)}
-        </p>
-      )}
+      <Problem of={error} className="mt-1 text-xs" />
     </>
   )
 }
@@ -192,7 +191,7 @@ function PolicyCell({
       aria-label={`If the home drive of ${collection.name} can't take a file`}
       value={placement.on_unavailable}
       disabled={pending}
-      onChange={(e) => changePolicy(e.target.value as PlacementPolicy)}
+      onValue={(v) => changePolicy(v as PlacementPolicy)}
     >
       <option value="spill">Use the write order</option>
       <option value="fail">Refuse the upload</option>
@@ -299,7 +298,7 @@ export function CollectionsTab({
           aria-label="Filter collections"
           placeholder="Filter collections"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onValue={setQuery}
           className="w-64"
         />
         <InfoTip>
@@ -326,7 +325,7 @@ export function CollectionsTab({
             size="sm"
             aria-label="Home drive for the selected collections"
             value={bulkVolume}
-            onChange={(e) => setBulkVolume(e.target.value)}
+            onValue={setBulkVolume}
             className="w-56"
           >
             <VolumeOptions volumes={volumes} />

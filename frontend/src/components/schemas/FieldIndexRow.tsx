@@ -1,8 +1,7 @@
 import { useFieldIndex, useSetFieldIndex } from '../../hooks/useFieldIndex'
 import { useHasFeature } from '../../hooks/useFeatures'
 import { usePermissions } from '../../hooks/useMe'
-import { errorMessage } from '../../lib/errors'
-import { CheckRow } from '../ui'
+import { CheckRow, Problem } from '../ui'
 
 const EXPLAIN =
   'Makes sorting and filtering by this field faster on this computer, and ' +
@@ -43,11 +42,7 @@ export function FieldIndexRow({
         disabled={locked || !allowed || set.isPending}
         onChange={(on) => set.mutate(on)}
       />
-      {set.error && (
-        <p role="alert" className="mt-1 text-sm text-danger">
-          {errorMessage(set.error)}
-        </p>
-      )}
+      <Problem of={set.error} className="mt-1 text-sm" />
     </div>
   )
 }

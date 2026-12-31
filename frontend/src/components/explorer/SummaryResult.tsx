@@ -1,8 +1,6 @@
 import type { RecordSummary, SummaryRow } from '../../api/records'
 import { useFieldTypes } from '../../hooks/useFieldTypes'
-import { DataTable, ErrorState, type DataTableColumn } from '../ui'
-import { SummaryChart } from './SummaryChart'
-import { errorMessage } from '../../lib/errors'
+import { DataTable, type DataTableColumn } from '../ui'
 import type { FilterTreeWire } from '../../utils/filterTree'
 import { compareSummaryCells, formatSummaryValue } from '../../utils/summary'
 
@@ -10,35 +8,20 @@ const TOTAL_ID = '__total'
 
 type Row = { id: string; row: SummaryRow | null; cells: unknown[] }
 
-/** A summary drawn as a table (groups, their measures, a total) or a chart,
- * without the controls that chose it: the explorer's Summary shows it under
- * its sentence, and an analysis card on the Analytics page shows it alone.
- * Sorting, the chart's measure and drilling into a group are offered only
- * when their handlers are given. */
+/** A summary as a table: groups, their measures, a total. A row lists its
+ * records when `onDrill` is given. */
 export function SummaryResult({
   data,
   isLoading = false,
   isFetching = false,
-  error,
-  show,
   sort,
-  onSort,
-  chartMeasure,
-  onChartMeasure,
   onDrill,
-  dense = true,
 }: {
   data: RecordSummary | undefined
   isLoading?: boolean
   isFetching?: boolean
-  error?: unknown
-  show: 'table' | 'chart'
   sort: { column: string; direction: 'asc' | 'desc' } | null
-  onSort?: (column: string) => void
-  chartMeasure: string | null
-  onChartMeasure?: (key: string) => void
   onDrill?: (where: FilterTreeWire) => void
-  dense?: boolean
 }) {
   const types = useFieldTypes()
   const measureHelp = new Map(
@@ -72,7 +55,6 @@ export function SummaryResult({
     ...groupCols.map<DataTableColumn<Row>>((c, i) => ({
       key: c.key,
       header: c.label,
-      sortable: !!onSort,
       render: (r) =>
         r.row === null ? (
           i === 0 ? (
@@ -95,7 +77,6 @@ export function SummaryResult({
       header: c.unit ? `${c.label} (${c.unit})` : c.label,
       headerTitle: measureHelp.get(c.measure),
       align: 'right',
-      sortable: !!onSort,
       render: (r) => (
         <span className={r.row === null ? 'font-semibold' : undefined}>
           {formatSummaryValue(r.cells[groupCols.length + i])}
@@ -117,48 +98,31 @@ export function SummaryResult({
         </p>
       )}
       <div className={isFetching && data ? 'opacity-70' : undefined}>
-        {show === 'chart' ? (
-          error ? (
-            <ErrorState message={errorMessage(error)} />
-          ) : data ? (
-            <SummaryChart
-              summary={data}
-              measureKey={chartMeasure}
-              onMeasure={onChartMeasure}
-              onDrill={onDrill}
-            />
-          ) : (
-            <p className="text-sm text-fg-muted">Working it out…</p>
-          )
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={rows}
-            getRowId={(r) => r.id}
-            isLoading={isLoading}
-            error={error ? errorMessage(error) : undefined}
-            emptyTitle="Nothing to summarise"
-            sort={
-              sort ? { key: sort.column, direction: sort.direction } : undefined
-            }
-            onSortChange={onSort}
-            onRowClick={
-              onDrill
-                ? (r) => {
-                    if (r.row?.where) onDrill(r.row.where)
-                  }
-                : undefined
-            }
-            rowClassName={(r) =>
-              r.row === null
-                ? 'border-t-2 border-border'
-                : r.row.where && onDrill
-                  ? 'cursor-pointer'
-                  : ''
-            }
-            dense={dense}
-          />
-        )}
+        <DataTable
+          columns={columns}
+          rows={rows}
+          getRowId={(r) => r.id}
+          isLoading={isLoading}
+          emptyTitle="Nothing to summarise"
+          sort={
+            sort ? { key: sort.column, direction: sort.direction } : undefined
+          }
+          onRowClick={
+            onDrill
+              ? (r) => {
+                  if (r.row?.where) onDrill(r.row.where)
+                }
+              : undefined
+          }
+          rowClassName={(r) =>
+            r.row === null
+              ? 'border-t-2 border-border'
+              : r.row.where && onDrill
+                ? 'cursor-pointer'
+                : ''
+          }
+          dense
+        />
       </div>
     </div>
   )

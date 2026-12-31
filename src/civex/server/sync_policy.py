@@ -132,10 +132,6 @@ def deadlines(
         local_settings(session, lock_timeout=LOCK_TIMEOUT_MS)
 
 
-def is_busy(error: BaseException) -> bool:
-    return is_busy_error(error)
-
-
 # ----------------------------------------------------------------------
 # Wire encoding
 # ----------------------------------------------------------------------

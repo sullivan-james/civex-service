@@ -1,5 +1,7 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { dbApi, type MoveTarget } from '../api/db'
+import { useAsked } from './useAsked'
+import { useQuery } from '@tanstack/react-query'
+import { dbApi } from '../api/db'
+import { useAction } from './useAction'
 
 const KEY = ['db', 'status']
 
@@ -10,37 +12,15 @@ export function useDbStatus() {
   })
 }
 
-export function useMigrateDb() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: dbApi.migrate,
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useMigrateDb = () => useAction(dbApi.migrate, { reload: [KEY] })
 
-export function useSetDbUrl() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: dbApi.setUrl,
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useSetDbUrl = () => useAction(dbApi.setUrl, { reload: [KEY] })
 
-export function useSetupDockerDb() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: dbApi.setupDocker,
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useSetupDockerDb = () =>
+  useAction(dbApi.setupDocker, { reload: [KEY] })
 
-export function useTeardownDockerDb() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: dbApi.teardownDocker,
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
-}
+export const useTeardownDockerDb = () =>
+  useAction(dbApi.teardownDocker, { reload: [KEY] })
 
 export function useDbSummary() {
   return useQuery({
@@ -56,39 +36,21 @@ export function useDbMoves() {
   })
 }
 
-export function useTestConnection() {
-  return useMutation({ mutationFn: (t: MoveTarget) => dbApi.testConnection(t) })
-}
+export const useTestConnection = () => useAction(dbApi.testConnection)
 
-export function usePreflightMove() {
-  return useMutation({ mutationFn: (t: MoveTarget) => dbApi.preflightMove(t) })
-}
+export const usePreflightMove = () => useAction(dbApi.preflightMove)
 
-export function useStartMove() {
-  return useMutation({ mutationFn: (t: MoveTarget) => dbApi.startMove(t) })
-}
+export const useStartMove = () => useAction(dbApi.startMove)
 
 /** Polls a running move every half second, and stops once it has ended. */
-export function useMoveJob(id: string | null) {
-  return useQuery({
-    queryKey: ['db', 'move', id],
-    queryFn: () => dbApi.getMove(id!),
-    enabled: !!id,
+export const useMoveJob = (id: string | null) =>
+  useAsked(['db', 'move'], id, dbApi.getMove, {
     refetchInterval: (query) =>
       query.state.data && query.state.data.status !== 'running' ? false : 500,
   })
-}
 
-export function useCancelMove() {
-  return useMutation({ mutationFn: (id: string) => dbApi.cancelMove(id) })
-}
+export const useCancelMove = () => useAction(dbApi.cancelMove)
 
 /** After a move or a revert the project is on a different database, so
  * everything the app has cached came from the old one. */
-export function useRevertMove() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) => dbApi.revertMove(id),
-    onSuccess: () => qc.invalidateQueries(),
-  })
-}
+export const useRevertMove = () => useAction(dbApi.revertMove, { reload: [[]] })

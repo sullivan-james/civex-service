@@ -36,37 +36,49 @@ export function SyncBadge({ entry }: { entry: AuditLogEntry }) {
   )
 }
 
-function Clash({ c }: { c: SyncConflict }) {
+/** The two values side by side, as the merge view has them. */
+function Sides({
+  left,
+  right,
+  dtype,
+  titles,
+}: {
+  left: unknown
+  right: unknown
+  dtype: string | null
+  titles?: [string, string]
+}) {
+  const heading = (title: string | undefined) =>
+    title && (
+      <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-fg-muted">
+        {title}
+      </div>
+    )
   return (
-    <div className="space-y-2">
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div className="min-w-0 rounded-md border border-accent-subtle-border bg-accent-subtle p-2 text-sm">
-          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-fg-muted">
-            Kept (theirs)
-            {c.theirs_actor
-              ? ` · ${byWhom(c.theirs_actor, c.theirs_device)}`
-              : ''}
-          </div>
-          <DiffValue
-            value={c.theirs}
-            other={c.yours}
-            dtype={c.dtype}
-            side="left"
-          />
-        </div>
-        <div className="min-w-0 rounded-md border border-success-muted bg-success-subtle p-2 text-sm">
-          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-fg-muted">
-            Yours
-          </div>
-          <DiffValue
-            value={c.yours}
-            other={c.theirs}
-            dtype={c.dtype}
-            side="right"
-          />
-        </div>
+    <div className="grid gap-2 sm:grid-cols-2">
+      <div className="min-w-0 rounded-md border border-accent-subtle-border bg-accent-subtle p-2 text-sm">
+        {heading(titles?.[0])}
+        <DiffValue value={left} other={right} dtype={dtype} side="left" />
+      </div>
+      <div className="min-w-0 rounded-md border border-success-muted bg-success-subtle p-2 text-sm">
+        {heading(titles?.[1])}
+        <DiffValue value={right} other={left} dtype={dtype} side="right" />
       </div>
     </div>
+  )
+}
+
+function Clash({ c }: { c: SyncConflict }) {
+  const by = c.theirs_actor
+    ? ` · ${byWhom(c.theirs_actor, c.theirs_device)}`
+    : ''
+  return (
+    <Sides
+      left={c.theirs}
+      right={c.yours}
+      dtype={c.dtype}
+      titles={[`Kept (theirs)${by}`, 'Yours']}
+    />
   )
 }
 
@@ -79,24 +91,7 @@ function Attempt({ c }: { c: SyncConflict }) {
           <div className="text-xs font-medium text-fg-muted">
             {ch.field_label}
           </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <div className="min-w-0 rounded-md border border-accent-subtle-border bg-accent-subtle p-2 text-sm">
-              <DiffValue
-                value={ch.before}
-                other={ch.after}
-                dtype={ch.dtype}
-                side="left"
-              />
-            </div>
-            <div className="min-w-0 rounded-md border border-success-muted bg-success-subtle p-2 text-sm">
-              <DiffValue
-                value={ch.after}
-                other={ch.before}
-                dtype={ch.dtype}
-                side="right"
-              />
-            </div>
-          </div>
+          <Sides left={ch.before} right={ch.after} dtype={ch.dtype} />
         </div>
       ))}
     </div>

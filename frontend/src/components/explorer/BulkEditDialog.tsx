@@ -20,15 +20,7 @@ import {
   type ChangeRow,
 } from '../records/fieldChangeRows'
 import { editRecords } from './bulkEditFlow'
-import {
-  Button,
-  FormError,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  Spinner,
-} from '../ui'
+import { FormDialog, FormError, Spinner } from '../ui'
 import { useToast } from '../ui/ToastProvider'
 
 /** Set (or clear) one or more fields on every chosen record at once: the
@@ -88,41 +80,35 @@ export function BulkEditDialog({
   }
 
   return (
-    <Modal onClose={onClose} size="md">
-      <ModalHeader onClose={onClose}>
-        Edit {pluralise(count, kind.toLowerCase())}
-      </ModalHeader>
-      <ModalBody>
-        <div className="space-y-4">
-          {fields.length === 0 && (
-            <p className="text-sm text-fg-muted">
-              A {kind} has no fields of its own that can be set here.
-            </p>
-          )}
-          <FieldChanges
-            fields={fields}
-            rows={rows}
-            onRows={setRows}
-            clearable
-          />
-          <PlanText
-            waiting={!bodyKey}
-            loading={!plan.data}
-            stale={!current || plan.isFetching}
-            error={plan.error}
-            plan={plan.data}
-          />
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button onClick={confirm} disabled={!canApply}>
-          {plan.data?.changing && current
+    <FormDialog
+      title={<>Edit {pluralise(count, kind.toLowerCase())}</>}
+      size="md"
+      onClose={onClose}
+      className="space-y-4"
+      action={{
+        label:
+          plan.data?.changing && current
             ? `Change ${plan.data.changing.toLocaleString()}`
-            : 'Change'}
-        </Button>
-      </ModalFooter>
-    </Modal>
+            : 'Change',
+        variant: 'default',
+        disabled: !canApply,
+        onClick: confirm,
+      }}
+    >
+      {fields.length === 0 && (
+        <p className="text-sm text-fg-muted">
+          A {kind} has no fields of its own that can be set here.
+        </p>
+      )}
+      <FieldChanges fields={fields} rows={rows} onRows={setRows} clearable />
+      <PlanText
+        waiting={!bodyKey}
+        loading={!plan.data}
+        stale={!current || plan.isFetching}
+        error={plan.error}
+        plan={plan.data}
+      />
+    </FormDialog>
   )
 }
 

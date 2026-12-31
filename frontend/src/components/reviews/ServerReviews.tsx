@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { remoteApi } from '../../api/remote'
 import type { RunRow } from '../../api/workflows'
-import { Button } from '../ui'
+import { Button, Problem } from '../ui'
 import { ApprovalFacts } from '../jobs/ApprovalBar'
 import { useHasFeature } from '../../hooks/useFeatures'
 
@@ -37,11 +37,7 @@ export function ServerReviews() {
           />
         ))}
       </ul>
-      {decide.error && (
-        <p role="alert" className="text-sm text-danger">
-          {(decide.error as Error).message}
-        </p>
-      )}
+      <Problem of={decide.error} />
     </section>
   )
 }

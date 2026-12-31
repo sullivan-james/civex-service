@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import String, and_, cast, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from civex.domain.chunks import chunks
 from civex.db.live_notes import note_run
 from civex.db.models import (
     JobAffectedRecord,
@@ -148,6 +149,18 @@ def _order(sort: str | None) -> list:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _asked(
+    q: Any, start: datetime | None, end: datetime | None, equal: dict[Any, Any] = {}
+) -> Any:
+    """`q` for runs made in `[start, end)`, and where each column of `equal` is
+    its value; what is None is not asked."""
+    if start is not None:
+        q = q.filter(WorkflowJob.created_at >= start)
+    if end is not None:
+        q = q.filter(WorkflowJob.created_at < end)
+    return q.filter(*(c == value for c, value in equal.items() if value is not None))
 
 
 class LocalWorkflowJobRepository:
@@ -294,21 +307,7 @@ class LocalWorkflowJobRepository:
         step_executions: list[dict] | None = None,
         affected_records: list[dict] | None = None,
     ) -> None:
-        row = self._s.query(WorkflowJob).filter_by(id=job_id).first()
-        if row and row.status == "cancelled":
-            # Cancelled while its last step ran: it stays cancelled.
-            self._keep_cancelled(row, log, step_executions, affected_records)
-            self._s.flush()
-        elif row:
-            row.status = "completed"
-            row.finished_at = _now()
-            row.log = log
-            row.affected_records = affected_records or None
-            _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
-            row.warning_count = _replace_warnings(self._s, job_id, step_executions)
-            _replace_affected_schemas(self._s, job_id, affected_records)
-            _replace_affected_records(self._s, job_id, affected_records)
-            self._s.flush()
+        self._finish(job_id, "completed", log, step_executions, affected_records)
 
     def mark_failed(
         self,
@@ -318,28 +317,45 @@ class LocalWorkflowJobRepository:
         step_executions: list[dict] | None = None,
         affected_records: list[dict] | None = None,
     ) -> None:
+        self._finish(
+            job_id, "failed", log, step_executions, affected_records, error_details
+        )
+
+    def _finish(
+        self,
+        job_id: uuid.UUID,
+        status: str,
+        log: str | None,
+        step_executions: list[dict] | None,
+        affected_records: list[dict] | None,
+        error_details: dict | None = None,
+    ) -> None:
         row = self._s.query(WorkflowJob).filter_by(id=job_id).first()
-        if row and row.status == "cancelled":
+        if row is None:
+            return
+        if row.status == "cancelled":
+            # Cancelled while its last step ran: it stays cancelled.
             self._keep_cancelled(row, log, step_executions, affected_records)
             self._s.flush()
-        elif row:
-            row.status = "failed"
-            row.finished_at = _now()
+            return
+        row.status = status
+        row.finished_at = _now()
+        if error_details is not None:
             # `error` and `error_details["message"]` are the same string --
             # writing both here, in the one place a job is marked failed, is
             # what keeps them from disagreeing (CIVEX-171).
             row.error = error_details["message"][:2000]
             row.error_details = error_details
-            row.log = log
-            # A failed run may still have created/updated records before the
-            # step that failed -- same partial-progress contract as
-            # step_executions, so the audit trail doesn't hide real writes.
-            row.affected_records = affected_records or None
-            _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
-            row.warning_count = _replace_warnings(self._s, job_id, step_executions)
-            _replace_affected_schemas(self._s, job_id, affected_records)
-            _replace_affected_records(self._s, job_id, affected_records)
-            self._s.flush()
+        row.log = log
+        # A failed run may still have created/updated records before the step
+        # that failed -- same partial-progress contract as step_executions, so
+        # the audit trail doesn't hide real writes.
+        row.affected_records = affected_records or None
+        _replace_step_executions(self._s, job_id, step_executions, self._keep_flow)
+        row.warning_count = _replace_warnings(self._s, job_id, step_executions)
+        _replace_affected_schemas(self._s, job_id, affected_records)
+        _replace_affected_records(self._s, job_id, affected_records)
+        self._s.flush()
 
     def set_saving(
         self,
@@ -368,11 +384,11 @@ class LocalWorkflowJobRepository:
     def savings_of(self, job_ids: list[uuid.UUID]) -> list[tuple[str, dict]]:
         """(status, saving) of those runs that have a `saving`, in chunks."""
         out: list[tuple[str, dict]] = []
-        for i in range(0, len(job_ids), 1000):
+        for part in chunks(job_ids, 1000):
             rows = (
                 self._s.query(WorkflowJob.status, WorkflowJob.saving)
                 .filter(
-                    WorkflowJob.id.in_(job_ids[i : i + 1000]),
+                    WorkflowJob.id.in_(part),
                     WorkflowJob.saving.isnot(None),
                 )
                 .all()
@@ -392,11 +408,11 @@ class LocalWorkflowJobRepository:
         """(the record it was about, what it keeps) of those runs that keep
         something, in chunks."""
         out: list[tuple[uuid.UUID | None, list[dict]]] = []
-        for i in range(0, len(job_ids), 1000):
+        for part in chunks(job_ids, 1000):
             rows = (
                 self._s.query(WorkflowJob.record_id, WorkflowJob.kept)
                 .filter(
-                    WorkflowJob.id.in_(job_ids[i : i + 1000]),
+                    WorkflowJob.id.in_(part),
                     WorkflowJob.kept.isnot(None),
                 )
                 .order_by(WorkflowJob.created_at, WorkflowJob.id)
@@ -543,8 +559,8 @@ class LocalWorkflowJobRepository:
             return 0
         runs = 0
         # In chunks: SQLite allows only so many parameters in one statement.
-        for start in range(0, len(ids), 500):
-            criteria = [WorkflowJob.id.in_(ids[start : start + 500])]
+        for part in chunks(ids, 500):
+            criteria = [WorkflowJob.id.in_(part)]
             runs += self._s.query(WorkflowJob).filter(*criteria).count()
             bulk_delete_jobs(self._s, *criteria)
         self._s.expire_all()
@@ -663,7 +679,7 @@ class LocalWorkflowJobRepository:
         step, how many runs it ended in each status, the seconds they took in
         all and the longest, and one error. A chunk of runs per query."""
         out: dict[str, dict[str, Any]] = {}
-        for i in range(0, len(job_ids), _STEP_CHUNK):
+        for part in chunks(job_ids, _STEP_CHUNK):
             rows = (
                 self._s.query(
                     StepExecution.step_id,
@@ -675,7 +691,7 @@ class LocalWorkflowJobRepository:
                     func.max(StepExecution.duration_seconds),
                     func.max(StepExecution.error),
                 )
-                .filter(StepExecution.job_id.in_(job_ids[i : i + _STEP_CHUNK]))
+                .filter(StepExecution.job_id.in_(part))
                 .group_by(
                     StepExecution.step_id, StepExecution.plugin, StepExecution.status
                 )
@@ -708,7 +724,7 @@ class LocalWorkflowJobRepository:
         many records (a batch), their ids (no log, no steps), in the order
         given. A chunk of runs per query."""
         rows: dict[uuid.UUID, dict[str, Any]] = {}
-        for i in range(0, len(job_ids), _STEP_CHUNK):
+        for part in chunks(job_ids, _STEP_CHUNK):
             for jid, rid, status, started, finished, detail in (
                 self._s.query(
                     WorkflowJob.id,
@@ -718,7 +734,7 @@ class LocalWorkflowJobRepository:
                     WorkflowJob.finished_at,
                     WorkflowJob.trigger_detail,
                 )
-                .filter(WorkflowJob.id.in_(job_ids[i : i + _STEP_CHUNK]))
+                .filter(WorkflowJob.id.in_(part))
                 .all()
             ):
                 many = [str(x) for x in (detail or {}).get("record_ids") or []]
@@ -837,10 +853,7 @@ class LocalWorkflowJobRepository:
             .join(WorkflowJob, StepExecution.job_id == WorkflowJob.id)
             .filter(StepExecution.status == "failed")
         )
-        if start is not None:
-            q = q.filter(WorkflowJob.created_at >= start)
-        if end is not None:
-            q = q.filter(WorkflowJob.created_at < end)
+        q = _asked(q, start, end)
         rows = q.group_by(day, StepExecution.plugin).all()
         if bucket is None:
             totals: dict[str, int] = {}
@@ -862,16 +875,16 @@ class LocalWorkflowJobRepository:
         needed."""
         day = day_bucket(WorkflowJob.created_at)
         q = self._s.query(day, WorkflowJob.status, func.count(WorkflowJob.id))
-        if start is not None:
-            q = q.filter(WorkflowJob.created_at >= start)
-        if end is not None:
-            q = q.filter(WorkflowJob.created_at < end)
-        if workflow_name is not None:
-            q = q.filter(WorkflowJob.workflow_name == workflow_name)
-        if trigger is not None:
-            q = q.filter(WorkflowJob.trigger == trigger)
-        if status is not None:
-            q = q.filter(WorkflowJob.status == status)
+        q = _asked(
+            q,
+            start,
+            end,
+            {
+                WorkflowJob.workflow_name: workflow_name,
+                WorkflowJob.trigger: trigger,
+                WorkflowJob.status: status,
+            },
+        )
         rows = q.group_by(day, WorkflowJob.status).order_by(day).all()
         return [(d, s, count) for d, s, count in rows]
 
@@ -887,16 +900,16 @@ class LocalWorkflowJobRepository:
         widget. Filters directly on `workflow_jobs` columns, no join
         needed."""
         q = self._s.query(WorkflowJob.trigger, func.count(WorkflowJob.id))
-        if start is not None:
-            q = q.filter(WorkflowJob.created_at >= start)
-        if end is not None:
-            q = q.filter(WorkflowJob.created_at < end)
-        if workflow_name is not None:
-            q = q.filter(WorkflowJob.workflow_name == workflow_name)
-        if status is not None:
-            q = q.filter(WorkflowJob.status == status)
-        if trigger is not None:
-            q = q.filter(WorkflowJob.trigger == trigger)
+        q = _asked(
+            q,
+            start,
+            end,
+            {
+                WorkflowJob.workflow_name: workflow_name,
+                WorkflowJob.trigger: trigger,
+                WorkflowJob.status: status,
+            },
+        )
         rows = q.group_by(WorkflowJob.trigger).all()
         return [(t, count) for t, count in rows]
 
@@ -916,14 +929,12 @@ class LocalWorkflowJobRepository:
             .join(WorkflowJob, StepExecution.job_id == WorkflowJob.id)
             .filter(StepExecution.duration_seconds.isnot(None))
         )
-        if plugin is not None:
-            q = q.filter(StepExecution.plugin == plugin)
-        if status is not None:
-            q = q.filter(StepExecution.status == status)
-        if start is not None:
-            q = q.filter(WorkflowJob.created_at >= start)
-        if end is not None:
-            q = q.filter(WorkflowJob.created_at < end)
+        q = _asked(
+            q,
+            start,
+            end,
+            {StepExecution.plugin: plugin, StepExecution.status: status},
+        )
         return [d for (d,) in q.all() if d is not None]
 
 

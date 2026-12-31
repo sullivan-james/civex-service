@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, useNavigate } from 'react-router'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { useNavigate } from 'react-router'
 import { fakeServer } from './files/testSupport'
-import { ToastProvider } from './ui/ToastProvider'
 import { clearSlots, register } from '../utils/slots'
 import { onNavigate } from '../utils/navigation'
 import Layout from './Layout'
+import { renderIn } from '../test/render'
 
 afterEach(() => {
   clearSlots()
@@ -25,18 +24,14 @@ function Go() {
 
 function renderLayout(path = '/collections') {
   fakeServer({ '/api/collections': [], '/api/store/transfers': [] })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <Go />
-          <Layout>
-            <p>the page</p>
-          </Layout>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <>
+      <Go />
+      <Layout>
+        <p>the page</p>
+      </Layout>
+    </>,
+    { at: path },
   )
 }
 

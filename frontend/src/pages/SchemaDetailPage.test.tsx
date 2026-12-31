@@ -1,12 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { ToastProvider } from '../components/ui'
+import { Route, Routes, useLocation } from 'react-router'
 import { setFieldTypesForTest } from '../hooks/useFieldTypes'
 import { schemasApi, type Schema } from '../api/schemas'
 import SchemaDetailPage from './SchemaDetailPage'
+import { renderIn } from '../test/render'
 
 const schema = {
   id: 's1',
@@ -26,17 +25,12 @@ function Where() {
 }
 
 function renderPage(path = '/schemas/s1') {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="/schemas/:id" element={<SchemaDetailPage />} />
-            <Route path="/exports" element={<Where />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route path="/schemas/:id" element={<SchemaDetailPage />} />
+      <Route path="/exports" element={<Where />} />
+    </Routes>,
+    { at: path },
   )
 }
 

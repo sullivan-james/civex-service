@@ -148,9 +148,6 @@ def check_dependencies() -> Check:
     )
 
 
-_PYTHON_NAMES = ("python.exe", "python", "python3", "pypy3", "pypy")
-
-
 def run_install_checks() -> list[Check]:
     from civex import __version__
 

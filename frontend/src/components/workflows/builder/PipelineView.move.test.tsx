@@ -1,12 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { emptyDraft, type DraftStep } from '../../../utils/workflowModel'
 import { flowOf } from '../../../utils/workflowFlow'
-import { ThemeProvider } from '../../../hooks/useTheme'
 import { PipelineView } from './PipelineView'
+import { renderIn } from '../../../test/render'
 
 vi.mock('../../../api/records', async (original) => ({
   ...(await original<typeof import('../../../api/records')>()),
@@ -34,29 +32,23 @@ describe('moving a step', () => {
     const steps = [run('a'), run('b', { x: 'a_out' }), run('c')]
     const draft = { ...emptyDraft(), name: 'W', schema: 'r', steps }
     const onMove = vi.fn()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ThemeProvider>
-          <MemoryRouter>
-            <PipelineView
-              draft={draft}
-              kind="Rec"
-              plugins={[]}
-              flows={flowOf(draft, [])}
-              loopOf={() => null}
-              needs={() => false}
-              startNeeds={false}
-              focus={null}
-              onFocus={() => {}}
-              base="/w"
-              content=""
-              scripts={{}}
-              schemas={[]}
-              onMove={onMove}
-            />
-          </MemoryRouter>
-        </ThemeProvider>
-      </QueryClientProvider>,
+    renderIn(
+      <PipelineView
+        draft={draft}
+        kind="Rec"
+        plugins={[]}
+        flows={flowOf(draft, [])}
+        needs={() => false}
+        startNeeds={false}
+        focus={null}
+        onFocus={() => {}}
+        base="/w"
+        content=""
+        scripts={{}}
+        schemas={[]}
+        onMove={onMove}
+      />,
+      { theme: true },
     )
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'More for step 2' }))

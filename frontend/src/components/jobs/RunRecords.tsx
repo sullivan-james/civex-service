@@ -10,9 +10,10 @@ import {
   Select,
   Spinner,
   type DataTableColumn,
+  Options,
 } from '../ui'
 import { stepStatusLabel } from '../../utils/glossary'
-import { formatElapsed } from '../../pages/hostedRuns'
+import { formatElapsed, STATUS_VARIANT } from '../../pages/hostedRuns'
 import { livePoll } from '../../hooks/useLiveUpdates'
 
 /** Rows a page. */
@@ -21,13 +22,6 @@ export const RECORDS_PAGE = 50
 const SHOWN_FIELDS = 3
 /** The filter for records the run changed or that failed. */
 const CHANGED = 'changed'
-
-const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
-  completed: 'success',
-  success: 'success',
-  failed: 'danger',
-  running: 'accent',
-}
 
 const show = (v: unknown): string => {
   if (v === null || v === undefined || v === '') return '—'
@@ -193,7 +187,7 @@ export default function RunRecords({
       key: 'status',
       header: 'Status',
       render: (r) => (
-        <Badge variant={VARIANT[r.status] ?? 'default'}>
+        <Badge variant={STATUS_VARIANT[r.status] ?? 'default'}>
           {stepStatusLabel(r.status)}
         </Badge>
       ),
@@ -229,8 +223,8 @@ export default function RunRecords({
           <Select
             aria-label="Show"
             value={status}
-            onChange={(e) => {
-              setStatus(e.target.value)
+            onValue={(v) => {
+              setStatus(v)
               setPage(0)
             }}
           >
@@ -238,19 +232,21 @@ export default function RunRecords({
               Changed or failed ({data.changed.toLocaleString()})
             </option>
             <option value="">All {total.toLocaleString()}</option>
-            {statuses.map(([s, n]) => (
-              <option key={s} value={s}>
-                {stepStatusLabel(s)} ({n.toLocaleString()})
-              </option>
-            ))}
+            <Options
+              of={statuses}
+              by={([s, n]) => [
+                s,
+                `${stepStatusLabel(s)} (${n.toLocaleString()})`,
+              ]}
+            />
           </Select>
         )}
         {total > 1 && (
           <Select
             aria-label="Sort"
             value={sort}
-            onChange={(e) => {
-              setSort(e.target.value)
+            onValue={(v) => {
+              setSort(v)
               setPage(0)
             }}
           >

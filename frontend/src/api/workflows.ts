@@ -1,11 +1,9 @@
-import { ApiError, api } from './client'
+import { api, request, url, query } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 import type { BatchRevert } from './audit'
 import type { SaveStage } from './saveStage'
 import { queryBody, type FileUpload, type RecordSelection } from './records'
-import { apiUrl, hostFetch } from '../utils/host'
 import { livePoll, onRunChanged } from '../hooks/useLiveUpdates'
-import { filenameOf } from './fileAccess'
 import { fileBatches, filesApi, type FileRef } from './files'
 
 export interface WorkflowInput {
@@ -127,14 +125,6 @@ export interface RunNote {
   record: string | null
 }
 
-/** A note with the run it came from, as listed for one record. */
-export interface RecordRunWarning extends RunNote {
-  job_id: string
-  workflow_name: string
-  status: string
-  finished_at: string | null
-}
-
 export interface WorkflowJob {
   id: string
   workflow_name: string
@@ -235,48 +225,38 @@ export const workflowsApi = {
       .get<{ secrets: WorkflowSecret[] }>('/workflows/secrets')
       .then((r) => r.secrets),
   setSecret: (name: string, value: string) =>
-    api.put<void>(`/workflows/secrets/${encodeURIComponent(name)}`, { value }),
-  deleteSecret: (name: string) =>
-    api.delete<void>(`/workflows/secrets/${encodeURIComponent(name)}`),
+    api.put<void>(url`/workflows/secrets/${name}`, { value }),
   /** The host's rules for it (who may run it, whose runs wait for approval). */
   rules: (stem: string) =>
-    api.get<WorkflowRules>(`/workflows/${encodeURIComponent(stem)}/rules`),
+    api.get<WorkflowRules>(url`/workflows/${stem}/rules`),
   setRules: (stem: string, chosen: Record<string, string[]>) =>
-    api.put<WorkflowRules>(`/workflows/${encodeURIComponent(stem)}/rules`, {
+    api.put<WorkflowRules>(url`/workflows/${stem}/rules`, {
       chosen,
     }),
   /** Its versions and every change of which one runs. */
   history: (stem: string) =>
-    api.get<WorkflowHistory>(`/workflows/${encodeURIComponent(stem)}/history`),
+    api.get<WorkflowHistory>(url`/workflows/${stem}/history`),
   version: (stem: string, version: number) =>
     api.get<WorkflowVersion>(
       `/workflows/${encodeURIComponent(stem)}/versions/${version}`,
     ),
   /** Make `version` the one that runs. */
   use: (stem: string, version: number) =>
-    api.post<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}/use`, {
+    api.post<WorkflowDetail>(url`/workflows/${stem}/use`, {
       version,
     }),
-  /** Source typing a record of `schema`, for completion in step code. */
-  types: (schema: string, language: 'python' | 'typescript' = 'python') =>
-    api.get<{ language: string; source: string }>(
-      `/workflows/types/${encodeURIComponent(schema)}?language=${language}`,
-    ),
   list: () => api.get<Workflow[]>('/workflows'),
   /** Let a workflow the host stopped (after repeated failures) start again. */
   startAgain: (stem: string) =>
-    api.post<void>(`/workflows/${encodeURIComponent(stem)}/start-again`, {}),
-  get: (stem: string) =>
-    api.get<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`),
+    api.post<void>(url`/workflows/${stem}/start-again`, {}),
+  get: (stem: string) => api.get<WorkflowDetail>(url`/workflows/${stem}`),
   save: (stem: string, content: string, baseVersion?: number | null) =>
-    api.put<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`, {
+    api.put<WorkflowDetail>(url`/workflows/${stem}`, {
       content,
       base_version: baseVersion ?? null,
     }),
   delete: (stem: string, force = false) =>
-    api.delete<void>(
-      `/workflows/${encodeURIComponent(stem)}${force ? '?force=true' : ''}`,
-    ),
+    api.delete<void>(url`/workflows/${stem}` + query({ force })),
   /** One run of a workflow per record (or per batch), in one request: for
    * the ticked records, or every record a list's query shows. */
   /** `values`: what it asks for when started, by name (left out: defaults). */
@@ -285,7 +265,7 @@ export const workflowsApi = {
     selection: RecordSelection,
     values?: Record<string, unknown>,
   ) =>
-    api.post<RerunResult>(`/workflows/${encodeURIComponent(name)}/run-many`, {
+    api.post<RerunResult>(url`/workflows/${name}/run-many`, {
       ...('ids' in selection
         ? { record_ids: selection.ids }
         : queryBody(selection.query, selection.collection)),
@@ -299,17 +279,14 @@ export const workflowsApi = {
      * takes them (`storeForTest`). */
     inputs?: Record<string, FileRef[]>,
   ) =>
-    api.post<WorkflowJob | HostedRun>(
-      `/workflows/${encodeURIComponent(name)}/run`,
-      {
-        record_id,
-        ...(values && Object.keys(values).length > 0 ? { values } : {}),
-        ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}),
-      },
-    ),
+    api.post<WorkflowJob | HostedRun>(url`/workflows/${name}/run`, {
+      record_id,
+      ...(values && Object.keys(values).length > 0 ? { values } : {}),
+      ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}),
+    }),
 
   setEnabled: (stem: string, enabled: boolean) =>
-    api.patch<WorkflowDetail>(`/workflows/${encodeURIComponent(stem)}`, {
+    api.patch<WorkflowDetail>(url`/workflows/${stem}`, {
       enabled,
     }),
   /** Try it on these records, or with none named on the `sample` records
@@ -360,9 +337,7 @@ export const workflowsApi = {
   /** How far the test started with `watch` has got, step by step; empty
    * when it isn't running (yet, or any more). */
   watchTry: (watch: string) =>
-    api.get<TrialLive>(
-      `/workflows/try-many/${encodeURIComponent(watch)}/steps`,
-    ),
+    api.get<TrialLive>(url`/workflows/try-many/${watch}/steps`),
 
   /** Try it where the host runs workflows: ask the host for a trial (it runs on
    * the host's runner, nothing is applied or kept), then poll it until it has
@@ -435,7 +410,7 @@ export const workflowsApi = {
    * there is no such file yet. */
   getScript: (path: string) =>
     api.get<{ path: string; content: string | null }>(
-      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
+      url`/workflows/scripts/${path.split('/')}`,
     ),
   /** The files of a workflow's own folder (`steps/<stem>/`), which each of
    * its steps runs beside; paths as `getScript` takes them. */
@@ -445,42 +420,26 @@ export const workflowsApi = {
       files: string[]
       /** Files that are not editable text (a JAR, a model). */
       binaries: { path: string; size: number; version: number | null }[]
-    }>(`/workflows/${encodeURIComponent(stem)}/files`),
+    }>(url`/workflows/${stem}/files`),
   /** Save a file of a workflow's folder from the file itself (streamed): text or
    * not is decided by what it holds. Over a limit the answer says it in MB. */
-  uploadFile: async (path: string, file: Blob) => {
-    const res = await hostFetch(
-      apiUrl(
-        `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
-      ),
-      {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
-      },
-    )
-    const body = await res.json().catch(() => ({}))
-    if (!res.ok) throw new ApiError(body.detail, res.status, body)
-    return body as {
+  uploadFile: (path: string, file: Blob) =>
+    request<{
       path: string
       binary: boolean
       size: number
       version: number | null
-    }
-  },
+    }>(url`/workflows/files/${path.split('/')}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    }),
   /** The bytes of a file of the workflow's folder, to save. */
-  downloadFile: async (path: string) => {
-    const res = await hostFetch(
-      apiUrl(
-        `/workflows/files/${path.split('/').map(encodeURIComponent).join('/')}`,
-      ),
-    )
-    if (!res.ok) throw new ApiError('Could not download the file', res.status)
-    return res.blob()
-  },
+  downloadFile: async (path: string) =>
+    (await api.file(url`/workflows/files/${path.split('/')}`)).blob,
   saveScript: (path: string, content: string) =>
     api.put<{ path: string; content: string }>(
-      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
+      url`/workflows/scripts/${path.split('/')}`,
       { content },
     ),
 
@@ -503,9 +462,7 @@ export const workflowsApi = {
     >('/workflows/preview-files', body),
   /** Remove a file of a workflow's own folder. */
   deleteScript: (path: string) =>
-    api.delete<void>(
-      `/workflows/scripts/${path.split('/').map(encodeURIComponent).join('/')}`,
-    ),
+    api.delete<void>(url`/workflows/scripts/${path.split('/')}`),
 
   runWithFiles: async (
     name: string,
@@ -527,18 +484,7 @@ export const workflowsApi = {
         form.append(inputName, file)
       }
     }
-    const res = await hostFetch(
-      apiUrl(`/workflows/${encodeURIComponent(name)}/run`),
-      {
-        method: 'POST',
-        body: form,
-      },
-    )
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new ApiError(body.detail, res.status, body)
-    }
-    return res.json()
+    return api.upload<WorkflowJob>(url`/workflows/${name}/run`, form)
   },
 }
 
@@ -713,14 +659,6 @@ export interface RunQuery {
   sort?: string
   /** The same filter tree the records explorer uses, over run fields. */
   filter?: FilterTreeWire | null
-}
-
-function setRunQuery(p: URLSearchParams, q?: RunQuery) {
-  if (q?.workflow) p.set('workflow', q.workflow)
-  if (q?.trigger) p.set('trigger', q.trigger)
-  if (q?.search) p.set('search', q.search)
-  if (q?.sort) p.set('sort', q.sort)
-  if (q?.filter) p.set('filter', JSON.stringify(q.filter))
 }
 
 /** Which runs a bulk action covers: those ticked, or every run the list
@@ -1087,34 +1025,17 @@ export interface RerunOptions {
 }
 
 export const runsApi = {
-  get: (id: string) => api.get<RunRow>(`/runs/${encodeURIComponent(id)}`),
-  downloadKept: async (id: string, port: string) => {
-    const res = await hostFetch(
-      apiUrl(
-        `/runs/${encodeURIComponent(id)}/kept/${encodeURIComponent(port)}`,
-      ),
-    )
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new ApiError(body.detail, res.status, body)
-    }
-    return { blob: await res.blob(), filename: filenameOf(res) }
-  },
-  cancel: (id: string) =>
-    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/cancel`, {}),
+  get: (id: string) => api.get<RunRow>(url`/runs/${id}`),
+  downloadKept: (id: string, port: string) =>
+    api.file(url`/runs/${id}/kept/${port}`),
+  cancel: (id: string) => api.post<RunRow>(url`/runs/${id}/cancel`, {}),
   rerun: (id: string, options: RerunOptions = {}) =>
-    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/rerun`, options),
+    api.post<RunRow>(url`/runs/${id}/rerun`, options),
   /** Save, or drop, what a run waiting for review holds. */
-  approve: (id: string) =>
-    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/approve`, {}),
-  reject: (id: string) =>
-    api.post<RunRow>(`/runs/${encodeURIComponent(id)}/reject`, {}),
-  list: (workflow?: string) =>
-    api.get<RunRow[]>(
-      `/runs${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`,
-    ),
-  changes: (id: string) =>
-    api.get<RunChanges>(`/runs/${encodeURIComponent(id)}/changes`),
+  approve: (id: string) => api.post<RunRow>(url`/runs/${id}/approve`, {}),
+  reject: (id: string) => api.post<RunRow>(url`/runs/${id}/reject`, {}),
+  list: (workflow?: string) => api.get<RunRow[]>(`/runs${query({ workflow })}`),
+  changes: (id: string) => api.get<RunChanges>(url`/runs/${id}/changes`),
   /** A run's records, a page at a time. */
   records: (
     id: string,
@@ -1126,12 +1047,7 @@ export const runsApi = {
       changed?: boolean
     } = {},
   ) => {
-    const p = new URLSearchParams()
-    for (const [k, v] of Object.entries(q))
-      if (v !== undefined && v !== '') p.set(k, String(v))
-    return api.get<RunRecords>(
-      `/runs/${encodeURIComponent(id)}/records${p.size ? `?${p}` : ''}`,
-    )
+    return api.get<RunRecords>(url`/runs/${id}/records` + query(q))
   },
   /** One step's inputs and outputs (on many records: `record`'s, else a
    * failed one's, else the first). */
@@ -1144,57 +1060,46 @@ export const runsApi = {
         /** Too big to keep: only the names of what it took in and gave. */
         names_only?: boolean
       }
-    >(
-      `/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}${
-        record ? `?record=${encodeURIComponent(record)}` : ''
-      }`,
-    ),
+    >(url`/runs/${id}/steps/${step}` + query({ record })),
   planUndo: (id: string, force = false) =>
     api.get<BatchRevert>(`/runs/${encodeURIComponent(id)}/undo?force=${force}`),
   undo: (id: string, force = false) =>
-    api.post<BatchRevert>(`/runs/${encodeURIComponent(id)}/undo`, { force }),
+    api.post<BatchRevert>(url`/runs/${id}/undo`, { force }),
 }
 
 export const jobsApi = {
-  /** What runs flagged about one record (`civex warn --record`), newest run
-   * first: for showing beside the record. */
-  warningsFor: (recordId: string, limit = 50) =>
-    api.get<RecordRunWarning[]>(
-      `/jobs/warnings?record_id=${encodeURIComponent(recordId)}&limit=${limit}`,
-    ),
   list: (
     status?: string,
     recordId?: string,
     offset?: number,
     limit?: number,
     affectedRecordId?: string,
-    query?: RunQuery,
-  ) => {
-    const p = new URLSearchParams()
-    if (status) p.set('status', status)
-    if (recordId) p.set('record_id', recordId)
-    if (affectedRecordId) p.set('affected_record_id', affectedRecordId)
-    setRunQuery(p, query)
-    if (offset !== undefined) p.set('offset', String(offset))
-    if (limit !== undefined) p.set('limit', String(limit))
-    const qs = p.toString()
-    return api.get<WorkflowJob[]>(`/jobs${qs ? `?${qs}` : ''}`)
-  },
+    asked?: RunQuery,
+  ) =>
+    api.get<WorkflowJob[]>(
+      `/jobs${query({
+        status,
+        record_id: recordId,
+        affected_record_id: affectedRecordId,
+        ...asked,
+        offset,
+        limit,
+      })}`,
+    ),
   count: (
     status?: string,
     recordId?: string,
     affectedRecordId?: string,
-    query?: RunQuery,
-  ) => {
-    const p = new URLSearchParams()
-    if (status) p.set('status', status)
-    if (recordId) p.set('record_id', recordId)
-    if (affectedRecordId) p.set('affected_record_id', affectedRecordId)
-    setRunQuery(p, query)
-    const qs = p.toString()
-    return api.get<{ total: number }>(`/jobs/count${qs ? `?${qs}` : ''}`)
-  },
-  get: (id: string) => api.get<WorkflowJob>(`/jobs/${id}`),
+    asked?: RunQuery,
+  ) =>
+    api.get<{ total: number }>(
+      `/jobs/count${query({
+        status,
+        record_id: recordId,
+        affected_record_id: affectedRecordId,
+        ...asked,
+      })}`,
+    ),
   rerun: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/rerun`, {}),
   cancel: (id: string) => api.post<WorkflowJob>(`/jobs/${id}/cancel`, {}),
   /** Repeat several runs in one request. */
@@ -1204,9 +1109,7 @@ export const jobsApi = {
     api.post<DeleteRunsResult>('/jobs/delete', which),
   filterFields: () => api.get<RunFilterField[]>('/jobs/filter-fields'),
   failureGroups: (filter?: FilterTreeWire | null) =>
-    api.get<FailureGroup[]>(
-      `/jobs/failure-groups${filter ? `?filter=${encodeURIComponent(JSON.stringify(filter))}` : ''}`,
-    ),
+    api.get<FailureGroup[]>(`/jobs/failure-groups${query({ filter })}`),
   drain: () => api.post<{ status: string }>('/jobs/drain', {}),
 }
 

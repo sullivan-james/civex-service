@@ -21,6 +21,7 @@ hash to their name is refused.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 import shutil
@@ -33,6 +34,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Protocol
 
 from civex import __version__
+from civex.domain.chunks import chunks
 from civex.domain import bundle as spec
 from civex.domain import units
 from civex.domain.field_descriptors import COMPUTED_DTYPES
@@ -43,6 +45,7 @@ from civex.domain.bundle import (
     Manifest,
     RecordLine,
 )
+from civex.domain.design import schemas_written
 from civex.domain.exceptions import (
     AlreadyExistsError,
     CivexError,
@@ -133,23 +136,7 @@ class BundlePlan:
     largest_file: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "schemas": self.schemas,
-            "collections": list(self.collections),
-            "records": self.records,
-            "files": self.files,
-            "file_bytes": self.file_bytes,
-            "files_unreachable": self.files_unreachable,
-            "files_not_on_server": self.files_not_on_server,
-            "workflows": self.workflows,
-            "include_files": self.include_files,
-            "omitted_files": self.omitted_files,
-            "omitted_bytes": self.omitted_bytes,
-            "omitted_by_kind": self.omitted_by_kind,
-            "omitted_by_reason": self.omitted_by_reason,
-            "kept_by_kind": self.kept_by_kind,
-            "largest_file": self.largest_file,
-        }
+        return dataclasses.asdict(self)
 
 
 @dataclass
@@ -160,7 +147,7 @@ class Skipped:
     reason: str
 
     def to_dict(self) -> dict[str, str]:
-        return {"id": self.id, "reason": self.reason}
+        return dataclasses.asdict(self)
 
 
 @dataclass
@@ -194,23 +181,7 @@ class ImportResult:
             self.skipped.append(Skipped(record_id, reason))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "schemas_new": self.schemas_new,
-            "schemas_existing": list(self.schemas_existing),
-            "collections_new": self.collections_new,
-            "collections_existing": list(self.collections_existing),
-            "records_added": self.records_added,
-            "records_existing": self.records_existing,
-            "records_skipped": self.records_skipped,
-            "skipped": [s.to_dict() for s in self.skipped],
-            "files_added": self.files_added,
-            "files_missing": self.files_missing,
-            "files_refused": self.files_refused,
-            "workflows": self.workflows,
-            "workflow_files": self.workflow_files,
-            "workflows_dropped": self.workflows_dropped,
-            "members_skipped": [s.to_dict() for s in self.members_skipped],
-        }
+        return dataclasses.asdict(self)
 
 
 class BundleService:
@@ -222,8 +193,8 @@ class BundleService:
         file_svc: FileService,
         commit: Callable[[], None],
         civex_dir: Path | None,
-        batch: Callable[..., Any] | None = None,
-        after_bulk_write: Callable[[], None] | None = None,
+        batch: Callable[..., Any],
+        after_bulk_write: Callable[[], None],
     ) -> None:
         self._schemas = schema_svc
         self._datasets = collection_svc
@@ -241,16 +212,16 @@ class BundleService:
         # not in `_civex/workflows`, so a bundle reads and writes them through
         # the service there. The text files of each workflow's folder go
         # through it everywhere.
-        self.workflows: WorkflowService | None = None
+        self.workflows: WorkflowService
         self.workflows_in_library = False
         # Injected by the context when this project follows a server: fetches
         # files not on a drive here (`SyncService.fetch_files`), so an export
         # from a computer that downloads files when opened carries them.
-        self.fetch_missing: Callable[[list[str]], Any] | None = None
+        self.fetch_missing: Callable[[list[str]], Any]
         # Injected by the context: this project's id (`sync_meta.project_id`),
         # written into every bundle, and where a copy records its origin.
-        self.project_id: Callable[[], uuid.UUID] | None = None
-        self.set_derived_from: Callable[[dict[str, Any]], None] | None = None
+        self.project_id: Callable[[], uuid.UUID]
+        self.set_derived_from: Callable[[dict[str, Any]], None]
         self._cited: dict[str, int] = {}
 
         # `index_svc.after_bulk_write`: the planner's statistics, refreshed
@@ -315,7 +286,7 @@ class BundleService:
                     missing=missing,
                 ),
                 workflows=workflows,
-                project_id=str(self.project_id()) if self.project_id else None,
+                project_id=str(self.project_id()),
             )
             zf.writestr(spec.MANIFEST, json.dumps(manifest.to_dict(), indent=1))
         return plan
@@ -493,8 +464,8 @@ class BundleService:
         """The records to write, a page at a time: the chosen ones (the records
         above them first), else every record of each collection."""
         if chosen is not None:
-            for at in range(0, len(chosen), 500):
-                yield chosen[at : at + 500]
+            for part in chunks(chosen, 500):
+                yield part
             return
         for dataset in datasets:
             # As kept: the bundle holds the records, and asks no drive where
@@ -590,38 +561,7 @@ class BundleService:
         return [by_name[n] for n in options.collections]
 
     def _export_schemas(self) -> list[dict[str, Any]]:
-        schemas = self._schemas.list_all()
-        names = {s.id: s.name for s in schemas}
-        return spec.sort_schemas(
-            [
-                {
-                    "id": str(s.id),
-                    "name": s.name,
-                    "label": s.label,
-                    "description": s.description,
-                    "term": s.term,
-                    "parent": names.get(s.parent_id) if s.parent_id else None,
-                    "display_template": s.display_template,
-                    "unique_keys": s.unique_key_names,
-                    "charts": s.charts,
-                    "fields": [
-                        {
-                            "id": str(f.id),
-                            "name": f.name,
-                            "label": f.label,
-                            "description": f.description,
-                            "term": f.term,
-                            "type": f.dtype,
-                            "required": f.required,
-                            "restrictions": f.restrictions,
-                            "default_value": f.default_value,
-                        }
-                        for f in s.fields
-                    ],
-                }
-                for s in schemas
-            ]
-        )
+        return spec.sort_schemas(schemas_written(self._schemas.list_all()))
 
     def stream_file(self, sha: str) -> Iterator[bytes] | None:
         """A stored file's bytes in chunks (an empty file is one empty chunk),
@@ -640,8 +580,6 @@ class BundleService:
         """A file on no drive here, downloaded from the server this project
         follows (when it follows one), then written. `absent` collects those
         the server hasn't got either."""
-        if self.fetch_missing is None:
-            return False
         try:
             report = self.fetch_missing([sha])
         except Exception:  # noqa: BLE001 — unreachable server: left out, as before
@@ -653,16 +591,13 @@ class BundleService:
         """Copy one stored file into the bundle, uncompressed (media rarely
         compresses, and this keeps the import a plain copy). False when its
         bytes can't be read here (on no drive, or one that isn't reachable)."""
-        try:
-            chunks = self._files.stream(sha)
-            first = next(chunks, b"")
-        except (FileNotFoundError, OSError, VolumeUnavailableError):
+        chunks = self.stream_file(sha)
+        if chunks is None:
             return False
         info = zipfile.ZipInfo(spec.FILES_DIR + sha)
         info.compress_type = zipfile.ZIP_STORED
         try:
             with zf.open(info, "w", force_zip64=True) as out:
-                out.write(first)
                 for chunk in chunks:
                     out.write(chunk)
         except (FileNotFoundError, OSError, VolumeUnavailableError):
@@ -684,7 +619,7 @@ class BundleService:
     def _workflow_stems(self) -> list[str]:
         """The workflows a bundle carries: the library's on a host, else the
         files of `_civex/workflows`."""
-        if self.workflows_in_library and self.workflows is not None:
+        if self.workflows_in_library:
             return [Path(i["filename"]).stem for i in self.workflows.list_raw()]
         if self._civex_dir is None:
             return []
@@ -699,7 +634,7 @@ class BundleService:
         """Write the workflows, each with the text files of its own folder
         (`steps/<workflow>/...`); returns how many workflows went in."""
         stems: list[str] = []
-        if self.workflows_in_library and self.workflows is not None:
+        if self.workflows_in_library:
             for item in self.workflows.list_raw():
                 zf.writestr(spec.WORKFLOWS_DIR + item["filename"], item["content"])
                 stems.append(Path(item["filename"]).stem)
@@ -709,17 +644,16 @@ class BundleService:
             ):
                 zf.write(p, spec.WORKFLOWS_DIR + p.name)
                 stems.append(p.stem)
-        if self.workflows is not None:
-            for stem in stems:
-                for path in self.workflows.list_files(stem):
-                    if not path.startswith(spec.STEPS_DIR):
-                        continue
-                    try:
-                        text = self.workflows.read_script(path)
-                    except ValidationError:
-                        continue  # not a text file: a bundle carries text only
-                    if text is not None:
-                        zf.writestr(path, text)
+        for stem in stems:
+            for path in self.workflows.list_files(stem):
+                if not path.startswith(spec.STEPS_DIR):
+                    continue
+                try:
+                    text = self.workflows.read_script(path)
+                except ValidationError:
+                    continue  # not a text file: a bundle carries text only
+                if text is not None:
+                    zf.writestr(path, text)
         return len(stems)
 
     # -- import ------------------------------------------------------------
@@ -756,18 +690,13 @@ class BundleService:
             manifest = self._manifest(zf)
             # (asked before anything is read in, recorded once all of it is)
             origin = self._origin(zf, manifest) if copy else None
-            if self._batch is not None:
-                with self._batch("import", label or path.name):
-                    self._import(
-                        zf, manifest, result, progress, install_code, workflows_off
-                    )
-            else:
+            with self._batch("import", label or path.name):
                 self._import(
                     zf, manifest, result, progress, install_code, workflows_off
                 )
-        if origin is not None and self.set_derived_from is not None:
+        if origin is not None:
             self.set_derived_from(origin)
-        if self._after_bulk_write is not None and result.records_added:
+        if result.records_added:
             self._after_bulk_write()
         return result
 
@@ -775,8 +704,8 @@ class BundleService:
         """Where a copy made from this bundle comes from (`derived_from`, set
         by `import_bundle` once the copy is whole: the one place a project's
         origin is set). A bundle of this very project is refused."""
-        ours = str(self.project_id()) if self.project_id else None
-        if manifest.project_id is not None and manifest.project_id == ours:
+        ours = str(self.project_id())
+        if manifest.project_id == ours:
             raise ValidationError(
                 "This bundle is of this project: a copy is made into a new one"
             )
@@ -1152,7 +1081,7 @@ class BundleService:
         if not install_code:
             result.workflows_dropped += len(names)
             return
-        in_library = self.workflows_in_library and self.workflows is not None
+        in_library = self.workflows_in_library
         if not in_library and self._civex_dir is None:
             return
         here = set(self._workflow_stems()) if in_library else set()
@@ -1173,7 +1102,7 @@ class BundleService:
                 text = set_enabled_text(text, False)
                 problem = _still_on(text)
             if problem is None and in_library:
-                assert self.workflows is not None and text is not None
+                assert text is not None
                 try:
                     self.workflows.save(stem, text)
                     self._commit()
@@ -1197,7 +1126,6 @@ class BundleService:
         if workflows_off and in_library:
             # Saving a file of a workflow's folder makes a new version of it:
             # whatever was saved, the one that runs is off.
-            assert self.workflows is not None
             for stem in written:
                 self.workflows.set_enabled(stem, False)
                 self._commit()
@@ -1208,7 +1136,7 @@ class BundleService:
         """The text files of the folders of the workflows just written
         (`steps/<workflow>/...`), through the workflow service; a file of any
         other folder is left out."""
-        if self.workflows is None or not written:
+        if not written:
             return
         for member in zf.namelist():
             parts = member.split("/")

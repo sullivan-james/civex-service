@@ -163,11 +163,6 @@ export function describeDefinition(
     .join(' · ')
 }
 
-/** A draft that starts from a saved export, to run it with changes. */
-export function draftFromSaved(def: ExportDefinition): Draft {
-  return draftFrom(def)
-}
-
 /** Where a one-off export is being asked for, and so what it is limited to: the
  * records it was started from. */
 export type ExportContext = FileSelection

@@ -10,14 +10,12 @@ import { formatInstantDate } from '../../utils/dates'
 export function AuditChangeSummary({
   changes,
   action,
-  max = 3,
 }: {
   changes: AuditChange[]
   action: string
-  max?: number
 }) {
   if (!changes.length) return null
-  const shown = changes.slice(0, max)
+  const shown = changes.slice(0, 3)
   const more = changes.length - shown.length
   return (
     <>

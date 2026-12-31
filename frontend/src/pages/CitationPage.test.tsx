@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../components/ui/ToastProvider'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { fakeServer } from '../components/files/testSupport'
 import type { Citation } from '../api/citation'
 import CitationPage from './CitationPage'
+import { renderIn } from '../test/render'
+import { json } from '../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -38,23 +37,9 @@ function renderPage() {
   const calls = fakeServer({
     '/api/citation/lists': LISTS,
     '/api/citation': (body: Record<string, unknown>, method: string) =>
-      new Response(
-        JSON.stringify(method === 'PATCH' ? { ...CITED, ...body } : CITED),
-        {
-          headers: { 'content-type': 'application/json' },
-        },
-      ),
+      json(method === 'PATCH' ? { ...CITED, ...body } : CITED),
   })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <CitationPage />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  renderIn(<CitationPage />)
   return calls
 }
 

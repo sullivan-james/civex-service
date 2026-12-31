@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Card, IconButton, Input, SegmentedControl } from '../../ui'
+import { Button, IconButton, Input, SegmentedControl } from '../../ui'
 import { X } from '../../ui/icons'
 import {
   cleanSite,
@@ -8,78 +8,16 @@ import {
   type Network,
 } from '../../../utils/workflowModel'
 
-const h = 'text-xs font-semibold uppercase text-fg-subtle'
-
-/** Permissions: whether changes wait to be approved, the internet, secrets
- * and, on computers, what it can reach. The workflow's Settings show each part
- * on a page of its own; this keeps them together where one page holds the
- * whole workflow. */
-export function PermissionsSection({
-  permissions,
-  onComputers,
-  onChange,
-  readOnly = false,
-}: {
-  permissions: DraftPermissions
-  /** It can run on computers. */
-  onComputers: boolean
-  onChange: (next: Partial<DraftPermissions>) => void
-  readOnly?: boolean
-}) {
-  return (
-    <Card title="Permissions">
-      <div className="flex flex-col gap-4">
-        <section aria-label="Saving" className="flex flex-col gap-2">
-          <h3 className={h}>Saving</h3>
-          <ReviewChoice
-            permissions={permissions}
-            onChange={onChange}
-            readOnly={readOnly}
-          />
-        </section>
-        <section aria-label="Internet" className="flex flex-col gap-2">
-          <h3 className={h}>Internet</h3>
-          <InternetChoice
-            permissions={permissions}
-            onChange={onChange}
-            readOnly={readOnly}
-          />
-        </section>
-        <section aria-label="Secrets" className="flex flex-col gap-2">
-          <h3 className={h}>Secrets</h3>
-          <Secrets
-            names={permissions.secrets}
-            readOnly={readOnly}
-            onChange={(secrets) => onChange({ secrets })}
-          />
-        </section>
-        {onComputers && (
-          <section aria-label="This computer" className="flex flex-col gap-2">
-            <h3 className={h}>This computer</h3>
-            <ComputerChoice
-              permissions={permissions}
-              onChange={onChange}
-              readOnly={readOnly}
-            />
-          </section>
-        )}
-      </div>
-    </Card>
-  )
-}
-
 /** Whether what its Save steps change waits for someone to approve it. */
 export function ReviewChoice({
   permissions,
   onChange,
-  readOnly = false,
   scheduled = false,
 }: {
   permissions: DraftPermissions
   /** It also starts on a schedule. */
   scheduled?: boolean
   onChange: (next: Partial<DraftPermissions>) => void
-  readOnly?: boolean
 }) {
   return (
     <div className="flex flex-col gap-1">
@@ -91,7 +29,7 @@ export function ReviewChoice({
           { value: 'now', label: 'Save straight away' },
           { value: 'ask', label: 'Wait for approval' },
         ]}
-        onChange={(v) => !readOnly && onChange({ review: v === 'ask' })}
+        onChange={(v) => onChange({ review: v === 'ask' })}
       />
       <p className="text-xs text-fg-muted">
         {permissions.review
@@ -110,12 +48,10 @@ export function SiteList({
   sites,
   label,
   onChange,
-  readOnly = false,
 }: {
   sites: string[]
   label: string
   onChange: (sites: string[]) => void
-  readOnly?: boolean
 }) {
   const [typed, setTyped] = useState('')
   const [bad, setBad] = useState(false)
@@ -136,47 +72,43 @@ export function SiteList({
               className="flex items-center gap-1 rounded border border-border px-2 py-0.5 font-mono text-xs"
             >
               {site}
-              {!readOnly && (
-                <IconButton
-                  icon={X}
-                  size="sm"
-                  aria-label={`Remove ${site}`}
-                  onClick={() => onChange(sites.filter((x) => x !== site))}
-                />
-              )}
+              <IconButton
+                icon={X}
+                size="sm"
+                aria-label={`Remove ${site}`}
+                onClick={() => onChange(sites.filter((x) => x !== site))}
+              />
             </li>
           ))}
         </ul>
       )}
-      {!readOnly && (
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            add()
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          add()
+        }}
+      >
+        <Input
+          size="sm"
+          aria-label={`Add a site: ${label}`}
+          className="w-64 font-mono"
+          placeholder="example.com"
+          value={typed}
+          onValue={(v) => {
+            setTyped(v)
+            setBad(false)
           }}
-        >
-          <Input
-            size="sm"
-            aria-label={`Add a site: ${label}`}
-            className="w-64 font-mono"
-            placeholder="example.com"
-            value={typed}
-            onChange={(e) => {
-              setTyped(e.target.value)
-              setBad(false)
-            }}
-          />
-          <Button size="sm" type="submit" disabled={!typed.trim()}>
-            Add
-          </Button>
-          {bad && (
-            <span className="text-sm text-danger">
-              A site's name only, like example.com or *.example.com
-            </span>
-          )}
-        </form>
-      )}
+        />
+        <Button size="sm" type="submit" disabled={!typed.trim()}>
+          Add
+        </Button>
+        {bad && (
+          <span className="text-sm text-danger">
+            A site's name only, like example.com or *.example.com
+          </span>
+        )}
+      </form>
     </div>
   )
 }
@@ -189,17 +121,15 @@ export function InternetChoice({
   permissions,
   onChange,
   onComputers = false,
-  readOnly = false,
 }: {
   permissions: DraftPermissions
   onChange: (next: Partial<DraftPermissions>) => void
   /** It also runs on computers, where only "any site" gives steps internet. */
   onComputers?: boolean
-  readOnly?: boolean
 }) {
   const net = permissions.network
   const set = (next: Partial<Network>) =>
-    !readOnly && onChange({ network: { ...net, ...next } })
+    onChange({ network: { ...net, ...next } })
   // "Only these sites" with none added yet writes nothing, so it is held here.
   const [choosing, setChoosing] = useState(false)
   const reach: StepsReach = Array.isArray(net.steps)
@@ -247,7 +177,6 @@ export function InternetChoice({
             role="radio"
             aria-checked={reach === o.value}
             aria-label={o.value === 'sites' ? 'Only these sites' : o.title}
-            disabled={readOnly}
             onClick={() => choose(o.value)}
             className={`flex flex-col gap-1 rounded-md border p-3 text-left text-sm ${reach === o.value ? 'border-accent bg-accent-subtle' : 'border-border hover:bg-canvas-subtle'}`}
           >
@@ -260,7 +189,6 @@ export function InternetChoice({
         <SiteList
           label="Sites it may reach"
           sites={sites}
-          readOnly={readOnly}
           onChange={(list) =>
             set({ steps: list.length ? list : 'none', setup: list })
           }
@@ -281,11 +209,9 @@ export function InternetChoice({
 export function ComputerChoice({
   permissions,
   onChange,
-  readOnly = false,
 }: {
   permissions: DraftPermissions
   onChange: (next: Partial<DraftPermissions>) => void
-  readOnly?: boolean
 }) {
   return (
     <div className="flex flex-col gap-2">
@@ -297,78 +223,9 @@ export function ComputerChoice({
           { value: 'own_folder', label: 'Only its own folder' },
           { value: 'everything', label: 'Everything' },
         ]}
-        onChange={(computer) => !readOnly && onChange({ computer })}
+        onChange={(computer) => onChange({ computer })}
       />
       <p className="text-xs text-fg-muted">On Windows: always Everything</p>
-    </div>
-  )
-}
-
-/** The secrets its steps get, by name. */
-export function Secrets({
-  names,
-  readOnly,
-  onChange,
-}: {
-  names: string[]
-  readOnly: boolean
-  onChange: (names: string[]) => void
-}) {
-  const [typed, setTyped] = useState('')
-  const name = typed
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_]/g, '_')
-  const add = () => {
-    if (name && !names.includes(name)) onChange([...names, name])
-    setTyped('')
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      {names.length === 0 && readOnly && (
-        <p className="text-sm text-fg-muted">None</p>
-      )}
-      {names.length > 0 && (
-        <ul className="flex flex-wrap gap-2">
-          {names.map((n) => (
-            <li
-              key={n}
-              className="flex items-center gap-1 rounded border border-border px-2 py-0.5 font-mono text-xs"
-            >
-              {n}
-              {!readOnly && (
-                <IconButton
-                  icon={X}
-                  size="sm"
-                  aria-label={`Remove ${n}`}
-                  onClick={() => onChange(names.filter((x) => x !== n))}
-                />
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {!readOnly && (
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            add()
-          }}
-        >
-          <Input
-            size="sm"
-            aria-label="Secret name"
-            className="w-48 font-mono"
-            placeholder="API_KEY"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-          <Button size="sm" type="submit" disabled={!name}>
-            Add
-          </Button>
-        </form>
-      )}
     </div>
   )
 }

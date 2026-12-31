@@ -1,26 +1,20 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import {
   MAX_RECENTS,
   pinsKey,
   recentsKey,
   parseTargets,
-  pushRecent,
-  readPins,
-  readRecents,
+  recordRecent,
   targetKeys,
   togglePin,
   type NavTarget,
 } from './pins'
 
-function memoryStorage(initial: Record<string, string> = {}) {
-  const data = { ...initial }
-  return {
-    getItem: (k: string) => data[k] ?? null,
-    setItem: (k: string, v: string) => {
-      data[k] = v
-    },
-  }
-}
+const pinned = () => parseTargets(localStorage.getItem(pinsKey()))
+const recents = () => parseTargets(localStorage.getItem(recentsKey()))
+
+beforeEach(() => localStorage.clear())
+afterEach(() => vi.restoreAllMocks())
 
 const collection = (id: string): NavTarget => ({
   key: targetKeys.collection(id),
@@ -31,12 +25,11 @@ const collection = (id: string): NavTarget => ({
 
 describe('pins', () => {
   it('pins in the order added and unpins on a second toggle', () => {
-    const s = memoryStorage()
-    togglePin(s, collection('a'))
-    togglePin(s, collection('b'))
-    expect(readPins(s).map((p) => p.label)).toEqual(['a', 'b'])
-    togglePin(s, collection('a'))
-    expect(readPins(s).map((p) => p.label)).toEqual(['b'])
+    togglePin(collection('a'))
+    togglePin(collection('b'))
+    expect(pinned().map((p) => p.label)).toEqual(['a', 'b'])
+    togglePin(collection('a'))
+    expect(pinned().map((p) => p.label)).toEqual(['b'])
   })
 
   it('shrugs off a corrupt or hostile store', () => {
@@ -45,39 +38,31 @@ describe('pins', () => {
     expect(
       parseTargets(JSON.stringify([{ key: 1 }, collection('ok')])),
     ).toEqual([collection('ok')])
-    expect(readPins(memoryStorage({ [pinsKey()]: 'nope' }))).toEqual([])
   })
 
   it('survives storage that throws', () => {
-    const broken = {
-      getItem: () => {
-        throw new Error('blocked')
-      },
-      setItem: () => {
-        throw new Error('blocked')
-      },
+    const blocked = () => {
+      throw new Error('blocked')
     }
-    expect(readPins(broken)).toEqual([])
-    expect(() => togglePin(broken, collection('a'))).not.toThrow()
-    expect(() => pushRecent(broken, collection('a'))).not.toThrow()
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    expect(() => togglePin(collection('a'))).not.toThrow()
+    expect(() => recordRecent(collection('a'))).not.toThrow()
   })
 })
 
 describe('recents', () => {
   it('moves a reopened item to the front without duplicating it', () => {
-    const s = memoryStorage()
-    pushRecent(s, collection('a'))
-    pushRecent(s, collection('b'))
-    pushRecent(s, collection('a'))
-    expect(readRecents(s).map((r) => r.label)).toEqual(['a', 'b'])
+    recordRecent(collection('a'))
+    recordRecent(collection('b'))
+    recordRecent(collection('a'))
+    expect(recents().map((r) => r.label)).toEqual(['a', 'b'])
   })
 
   it('keeps only the most recent few', () => {
-    const s = memoryStorage()
-    for (let i = 0; i < MAX_RECENTS + 5; i++) pushRecent(s, collection(`c${i}`))
-    const recents = readRecents(s)
-    expect(recents).toHaveLength(MAX_RECENTS)
-    expect(recents[0].label).toBe(`c${MAX_RECENTS + 4}`)
-    expect(s.getItem(recentsKey())).not.toBeNull()
+    for (let i = 0; i < MAX_RECENTS + 5; i++) recordRecent(collection(`c${i}`))
+    const kept = recents()
+    expect(kept).toHaveLength(MAX_RECENTS)
+    expect(kept[0].label).toBe(`c${MAX_RECENTS + 4}`)
   })
 })

@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastProvider } from '../ui'
 import { schemasApi, type Schema } from '../../api/schemas'
 import { fieldsWithInherited } from '../../utils/schemaFields'
 import { NamingSection } from './NamingSection'
+import { Providers, renderIn } from '../../test/render'
 
 const field = (name: string, type = 'string') =>
   ({
@@ -58,13 +57,7 @@ describe('NamingSection', () => {
       .spyOn(schemasApi, 'update')
       .mockResolvedValue({ ...child, display_template: '{subject}' })
     const user = userEvent.setup()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ToastProvider>
-          <NamingSection schema={child} allSchemas={[parent, child]} />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
+    renderIn(<NamingSection schema={child} allSchemas={[parent, child]} />)
     const save = screen.getByRole('button', { name: 'Save' })
     expect(save).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Subject' }))
@@ -78,11 +71,9 @@ describe('NamingSection', () => {
 
   it('says which field names records while no template is set', () => {
     const wrap = (schema: Schema) => (
-      <QueryClientProvider client={new QueryClient()}>
-        <ToastProvider>
-          <NamingSection schema={schema} allSchemas={[parent, child]} />
-        </ToastProvider>
-      </QueryClientProvider>
+      <Providers>
+        <NamingSection schema={schema} allSchemas={[parent, child]} />
+      </Providers>
     )
     const { unmount } = render(wrap(child))
     expect(screen.getByLabelText('Record name')).toHaveAttribute(

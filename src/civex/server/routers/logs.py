@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from civex import fs_open, logs
 from civex.config import find_project_root
-from civex.domain.exceptions import NotFoundError
 from civex.domain.hosts import is_loopback
 
 router = APIRouter(prefix="/logs", tags=["logs"])
@@ -50,10 +49,7 @@ def _civex_dir() -> Path | None:
 
 
 def _find(log_id: str) -> logs.LogSource:
-    try:
-        return logs.find(_civex_dir(), log_id)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    return logs.find(_civex_dir(), log_id)
 
 
 @router.get("", response_model=list[LogSourceResponse])

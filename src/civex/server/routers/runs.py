@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from civex.context import AppContext
+from civex.server.deps import parse_id
 from civex.server.deps import get_ctx, get_read_ctx, reads_whole_project
 from civex.domain.features import HOSTED_RUNS
 from civex.server.downloads import new_temp_path, serve, temp_paths
@@ -159,10 +160,7 @@ def _host_jobs(
 
 
 def _local_job(ctx: AppContext, run_id: str):
-    try:
-        job = ctx.job_svc.get_job(uuid.UUID(run_id))
-    except ValueError:
-        raise HTTPException(400, detail="Invalid run ID")
+    job = ctx.job_svc.get_job(parse_id(run_id, "run"))
     if job is None:
         raise HTTPException(404, detail=f"Run '{run_id}' not found")
     return job
@@ -669,10 +667,7 @@ def run_step(
         return _kept_step(hosted, run_id, step_id, record, found.flow_hours)
     record_id = None
     if record:
-        try:
-            record_id = uuid.UUID(record)
-        except ValueError:
-            raise HTTPException(400, detail="Invalid record ID")
+        record_id = parse_id(record, "record")
     job_id = ctx.job_svc.job_with_step(jobs, step_id, record_id) if jobs else None
     job = ctx.job_svc.get_job(job_id) if job_id else None
     step = (
@@ -734,10 +729,7 @@ def _undo_chunks(ctx: AppContext, run_id: str, force: bool, dry_run: bool):
     runs it made, as one event (the host says whether it may be asked)."""
     hosted = _hosted(ctx)
     if hosted is None:
-        try:
-            uuid.UUID(run_id)
-        except ValueError:
-            raise HTTPException(400, detail="Invalid run ID")
+        parse_id(run_id, "run")
         batch = ctx.history_svc.batch_of_run(run_id)
         if batch is None:
             raise HTTPException(

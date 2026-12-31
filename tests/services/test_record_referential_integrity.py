@@ -187,7 +187,7 @@ def test_find_dangling_references_surfaces_preexisting_violations(
 
     # Bypass RecordService.delete() entirely, straight through the repository,
     # to simulate a dangling reference left over from before this ticket.
-    ctx.record_svc._records.delete(patient.id)
+    ctx.record_svc._records.delete_many([patient.id])
     ctx.commit()
 
     dangling = ctx.record_svc.find_dangling_references()

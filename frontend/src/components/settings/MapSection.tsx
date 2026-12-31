@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { errorMessage } from '../../lib/errors'
 import { settingsApi } from '../../api/settings'
 import { setMapSettings, useMapSettings } from '../../hooks/useMapSettings'
-import { Button, Field, Input, Skeleton } from '../ui'
+import { Button, Skeleton, TextField, Problem } from '../ui'
 
 const SAMPLE = 'https://tile.example.org/{z}/{x}/{y}.png'
 
@@ -31,34 +31,24 @@ function MapForm({ url, credit }: { url: string; credit: string }) {
 
   return (
     <div className="max-w-xl space-y-3">
-      <Field
+      <TextField
         label="Map tile URL"
         info={`An XYZ tile server with {z}, {x} and {y}, for example ${SAMPLE}. Leave empty to use only the built-in coastlines.`}
-      >
-        <Input
-          value={tileUrl}
-          onChange={(e) => setTileUrl(e.target.value)}
-          placeholder="Built-in coastlines only"
-          className="font-mono"
-        />
-      </Field>
+        value={tileUrl}
+        onValue={setTileUrl}
+        placeholder="Built-in coastlines only"
+        className="font-mono"
+      />
       {tileUrl.trim() && (
-        <Field
+        <TextField
           label="Credit shown on the map"
           info="Plain text, as the tile provider asks for it."
-        >
-          <Input
-            value={attribution}
-            onChange={(e) => setAttribution(e.target.value)}
-            placeholder="© OpenStreetMap contributors"
-          />
-        </Field>
+          value={attribution}
+          onValue={setAttribution}
+          placeholder="© OpenStreetMap contributors"
+        />
       )}
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="text-xs" />
       <Button size="sm" disabled={!dirty || saving} onClick={() => void save()}>
         {saving ? 'Saving…' : 'Save'}
       </Button>

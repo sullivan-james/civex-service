@@ -1,22 +1,20 @@
 import { useState } from 'react'
-import { useUploadCollection } from '../../hooks/uploadCollection'
-import { useFileUploads } from '../../hooks/useFileUploads'
 import type { Field } from '../../api/schemas'
 import { utcToZonedLocal, datetimeInputToWire } from '../../utils/dates'
 import { useFieldTimeZone } from './timeZoneContext'
 import { precisionHelp } from '../../utils/partialDates'
-import { formatBytes, toInputProps } from '../../utils/restrictions'
+import { toInputProps } from '../../utils/restrictions'
 import {
   Button,
   Checkbox,
   DateInput,
   DateTimeInput,
-  FileDropZone,
-  IconButton,
   InfoTip,
   Input,
   Select,
   Textarea,
+  Options,
+  Problem,
 } from '../ui'
 import { displayLabel } from '../../utils/naming'
 import {
@@ -36,16 +34,12 @@ import {
 import { LocatorMap } from '../ui/LocatorMap'
 import { GeoEditorModal } from '../geo/GeoEditorModal'
 import { useMapSettings } from '../../hooks/useMapSettings'
-import { Paperclip, X } from '../ui/icons'
 import {
   RecordSearchPicker,
   MultiRecordSearchPicker,
 } from './RecordSearchPicker'
 
 import type { FileRef } from '../../api/files'
-import { FileLink, FileLocationChip } from './FileLocation'
-import { acceptProblem } from '../../utils/fileChecks'
-import { fileListOf } from '../../utils/recordValues'
 
 export type { FileRef }
 
@@ -59,188 +53,6 @@ interface Props {
   /** Overrides the default "Required"/"Optional" hint on text and number
    * inputs, for callers (a filter) where neither word makes sense. */
   placeholder?: string
-}
-
-function validateFileSize(
-  file: File,
-  maxSize: number | undefined,
-): string | null {
-  if (maxSize !== undefined && file.size > maxSize) {
-    return `File too large (${(file.size / 1024).toFixed(0)} KB) — max ${formatBytes(maxSize)}`
-  }
-  return null
-}
-
-function FileField({
-  field,
-  value,
-  onChange,
-  id,
-  'aria-describedby': ariaDescribedby,
-  'aria-invalid': ariaInvalid,
-}: Props) {
-  const [error, setError] = useState<string | null>(null)
-  const collectionId = useUploadCollection()
-  const { uploading, run } = useFileUploads(collectionId)
-  const ref = value as FileRef | null | undefined
-  const { accept, maxSize } = toInputProps(field)
-
-  async function handleFiles(files: File[]) {
-    const file = files[0]
-    if (!file) return
-    const problem =
-      validateFileSize(file, maxSize) ??
-      acceptProblem(file.name, file.type, accept)
-    if (problem) {
-      setError(problem)
-      return
-    }
-    setError(null)
-    try {
-      // Cancelling just stops: there is nothing to say about what you chose.
-      const { refs } = await run([file], (rest) => void handleFiles(rest))
-      if (refs[0]) onChange(refs[0])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't add the file")
-    }
-  }
-
-  return (
-    <div className="space-y-1">
-      {ref && (
-        <div className="flex items-center gap-2 text-xs text-fg-muted">
-          <span
-            className="inline-flex items-center gap-1"
-            title={
-              ref.resolved_filename && ref.resolved_filename !== ref.filename
-                ? `Original: ${ref.filename}`
-                : undefined
-            }
-          >
-            <Paperclip size={12} /> {ref.resolved_filename ?? ref.filename}
-          </span>
-          <span>({(ref.size / 1024).toFixed(1)} KB)</span>
-          <FileLink
-            file={ref}
-            className="text-accent hover:underline"
-            whenUnavailable={
-              <span className="text-fg-subtle">Unavailable</span>
-            }
-          >
-            Download
-          </FileLink>
-          <FileLocationChip file={ref} />
-        </div>
-      )}
-      <FileDropZone
-        id={id}
-        aria-describedby={ariaDescribedby}
-        aria-invalid={ariaInvalid}
-        required={field.required && !ref}
-        accept={accept}
-        disabled={uploading}
-        onFiles={(files) => void handleFiles(files)}
-      >
-        {ref ? (
-          <span>
-            Drop a file here or <span className="text-accent">browse</span> to
-            replace it
-          </span>
-        ) : undefined}
-      </FileDropZone>
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
-    </div>
-  )
-}
-
-function FileListField({
-  field,
-  value,
-  onChange,
-  id,
-  'aria-describedby': ariaDescribedby,
-  'aria-invalid': ariaInvalid,
-}: Props) {
-  const [error, setError] = useState<string | null>(null)
-  const collectionId = useUploadCollection()
-  const { uploading, run } = useFileUploads(collectionId)
-  const existing = fileListOf<FileRef>(value)
-  const { accept, maxSize } = toInputProps(field)
-
-  async function handleFiles(files: File[]) {
-    if (!files.length) return
-    for (const file of files) {
-      const problem =
-        validateFileSize(file, maxSize) ??
-        acceptProblem(file.name, file.type, accept)
-      if (problem) {
-        setError(`${file.name}: ${problem}`)
-        return
-      }
-    }
-    setError(null)
-    try {
-      // Files that finished are kept, whether the batch was cancelled or
-      // stopped on one that couldn't be added (`UploadStopped` offers the rest).
-      const { refs } = await run(files, (rest) => void handleFiles(rest))
-      if (refs.length) onChange([...existing, ...refs])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't add the file")
-    }
-  }
-
-  function remove(sha256: string) {
-    onChange(existing.filter((r) => r.sha256 !== sha256))
-  }
-
-  return (
-    <div className="space-y-2">
-      {existing.map((ref) => (
-        <div
-          key={ref.sha256}
-          className="flex items-center gap-2 text-xs text-fg-muted"
-        >
-          <span
-            className="truncate"
-            title={
-              ref.resolved_filename && ref.resolved_filename !== ref.filename
-                ? `Original: ${ref.filename}`
-                : undefined
-            }
-          >
-            {ref.resolved_filename ?? ref.filename} (
-            {(ref.size / 1024).toFixed(1)} KB)
-          </span>
-          <FileLocationChip file={ref} />
-          <IconButton
-            icon={X}
-            variant="danger"
-            onClick={() => remove(ref.sha256)}
-            aria-label={`Remove ${ref.filename}`}
-          />
-        </div>
-      ))}
-      <FileDropZone
-        id={id}
-        aria-describedby={ariaDescribedby}
-        aria-invalid={ariaInvalid}
-        required={field.required && existing.length === 0}
-        multiple
-        accept={accept}
-        disabled={uploading}
-        onFiles={(files) => void handleFiles(files)}
-      />
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
-    </div>
-  )
 }
 
 interface InputBase {
@@ -292,8 +104,8 @@ function UnitInput({
           type="text"
           inputMode="decimal"
           value={shown}
-          onChange={(e) => {
-            const text = e.target.value
+          onValue={(v) => {
+            const text = v
             setDraft(text)
             const r = text.trim() === '' ? null : toFieldUnit(text, unit)
             if (r === null) onChange('')
@@ -377,8 +189,8 @@ function GeoInput({
           aria-required={required}
           type="text"
           value={shown}
-          onChange={(e) => {
-            const text = e.target.value
+          onValue={(v) => {
+            const text = v
             setDraft(text)
             if (text.trim() === '') return onChange('')
             onChange(parseLocation(text) ?? text)
@@ -445,11 +257,7 @@ function GeoInput({
             <span className="font-mono">56.12, -3.41</span>.
           </p>
         )}
-        {problem && (
-          <p role="alert" className="text-danger">
-            {problem}
-          </p>
-        )}
+        <Problem of={problem} className="" />
         {(shapes.length > 0 || box) && (
           <p>
             Allowed:{' '}
@@ -480,43 +288,35 @@ export function DynamicField({
   placeholder,
 }: Props) {
   const timeZone = useFieldTimeZone(field)
+  const aria = {
+    id,
+    'aria-describedby': ariaDescribedby,
+    'aria-invalid': ariaInvalid,
+  }
+  const control = {
+    ...aria,
+    required: field.required,
+    'aria-required': field.required,
+    value: (value as string) ?? '',
+    onChange: (e: { target: { value: string } }) => onChange(e.target.value),
+  }
+  const hint = placeholder ?? (field.required ? 'Required' : 'Optional')
   switch (field.type) {
     case 'string': {
       const { choices, maxLength } = toInputProps(field)
       if (choices && choices.length) {
         return (
-          <Select
-            id={id}
-            aria-describedby={ariaDescribedby}
-            aria-invalid={ariaInvalid}
-            required={field.required}
-            aria-required={field.required}
-            value={(value as string) ?? ''}
-            onChange={(e) => onChange(e.target.value)}
-            className="w-full"
-          >
+          <Select {...control} className="w-full">
             {!field.required && <option value="">— optional —</option>}
-            {choices.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
+            <Options of={choices} />
           </Select>
         )
       }
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           type="text"
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={
-            placeholder ?? (field.required ? 'Required' : 'Optional')
-          }
+          placeholder={hint}
           maxLength={maxLength}
           className="w-full"
         />
@@ -527,20 +327,12 @@ export function DynamicField({
       const { min: rMin, max: rMax } = toInputProps(field)
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           type="number"
           step="1"
           min={rMin}
           max={rMax}
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={
-            placeholder ?? (field.required ? 'Required' : 'Optional')
-          }
+          placeholder={hint}
           className="w-full"
         />
       )
@@ -551,9 +343,7 @@ export function DynamicField({
       if (unit)
         return (
           <UnitInput
-            id={id}
-            aria-describedby={ariaDescribedby}
-            aria-invalid={ariaInvalid}
+            {...aria}
             required={field.required}
             value={value}
             onChange={onChange}
@@ -564,20 +354,12 @@ export function DynamicField({
         )
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           type="number"
           step="any"
           min={rMin}
           max={rMax}
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={
-            placeholder ?? (field.required ? 'Required' : 'Optional')
-          }
+          placeholder={hint}
           className="w-full"
         />
       )
@@ -586,9 +368,7 @@ export function DynamicField({
     case 'geo':
       return (
         <GeoInput
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
           required={field.required}
           value={value}
           onChange={onChange}
@@ -601,9 +381,7 @@ export function DynamicField({
       const { minDate, maxDate, precision } = toInputProps(field)
       return (
         <DateInput
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
           required={field.required}
           value={(value as string) ?? ''}
           min={minDate}
@@ -632,9 +410,7 @@ export function DynamicField({
       return (
         <div>
           <DateTimeInput
-            id={id}
-            aria-describedby={ariaDescribedby}
-            aria-invalid={ariaInvalid}
+            {...aria}
             required={field.required}
             value={local}
             min={rMin}
@@ -658,9 +434,7 @@ export function DynamicField({
           className="flex items-center gap-2 text-sm text-fg cursor-pointer select-none"
         >
           <Checkbox
-            id={id}
-            aria-describedby={ariaDescribedby}
-            aria-invalid={ariaInvalid}
+            {...aria}
             checked={(value as boolean) ?? false}
             onChange={(e) => onChange(e.target.checked)}
           />
@@ -675,14 +449,8 @@ export function DynamicField({
     case 'longtext':
       return (
         <Textarea
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           rows={4}
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           className="w-full resize-y"
         />
@@ -691,14 +459,8 @@ export function DynamicField({
     case 'url':
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
+          {...control}
           type="url"
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
           placeholder={
             placeholder ??
             (field.required ? 'https://example.com' : 'Optional URL')
@@ -715,9 +477,7 @@ export function DynamicField({
           schemaName={targetSchema}
           value={listVal}
           onChange={onChange}
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
         />
       )
     }
@@ -728,15 +488,13 @@ export function DynamicField({
         : ((value as string) ?? '')
       return (
         <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
           required={field.required}
           aria-required={field.required}
           type="text"
           value={tagsVal}
-          onChange={(e) => {
-            const raw = e.target.value
+          onValue={(v) => {
+            const raw = v
             onChange(
               raw
                 ? raw
@@ -752,18 +510,6 @@ export function DynamicField({
       )
     }
 
-    case 'file':
-      return (
-        <FileField
-          field={field}
-          value={value}
-          onChange={onChange}
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-        />
-      )
-
     case 'reference': {
       const targetSchema = toInputProps(field).targetSchema ?? ''
       return (
@@ -771,9 +517,7 @@ export function DynamicField({
           schemaName={targetSchema}
           value={value as string | undefined}
           onChange={onChange}
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
+          {...aria}
           required={field.required}
           placeholder={
             targetSchema ? `Search ${targetSchema} records…` : 'Record ID'
@@ -782,31 +526,7 @@ export function DynamicField({
       )
     }
 
-    case 'file_list':
-      return (
-        <FileListField
-          field={field}
-          value={value}
-          onChange={onChange}
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-        />
-      )
-
     default:
-      return (
-        <Input
-          id={id}
-          aria-describedby={ariaDescribedby}
-          aria-invalid={ariaInvalid}
-          required={field.required}
-          aria-required={field.required}
-          type="text"
-          value={(value as string) ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full"
-        />
-      )
+      return <Input {...control} type="text" className="w-full" />
   }
 }

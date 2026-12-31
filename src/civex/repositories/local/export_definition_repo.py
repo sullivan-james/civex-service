@@ -86,42 +86,17 @@ class LocalExportDefinitionRepository:
         self._s.flush()
         return _to_dto(row)
 
-    _SENTINEL = object()
-
     def update(
-        self,
-        id: uuid.UUID,
-        name: str | None = None,
-        holder_id=_SENTINEL,
-        fields=_SENTINEL,
-        filter_tree=_SENTINEL,
-        files_layout=_SENTINEL,
-        include_files=_SENTINEL,
-        tables=_SENTINEL,
-        method=_SENTINEL,
-        volume=_SENTINEL,
+        self, id: uuid.UUID, name: str | None = None, **values: Any
     ) -> ExportDefinitionDTO:
+        """Set what is given (`holder_id` and the export's other columns)."""
         row = self._s.query(ExportDefinition).filter_by(id=id).first()
         if row is None:
             raise NotFoundError(f"Export '{id}' not found")
         if name is not None:
             row.name = name
-        if holder_id is not self._SENTINEL:
-            row.holder_schema_id = holder_id
-        if fields is not self._SENTINEL:
-            row.fields = fields
-        if filter_tree is not self._SENTINEL:
-            row.filter_tree = filter_tree
-        if files_layout is not self._SENTINEL:
-            row.files_layout = files_layout
-        if include_files is not self._SENTINEL:
-            row.include_files = include_files
-        if tables is not self._SENTINEL:
-            row.tables = tables
-        if method is not self._SENTINEL:
-            row.method = method
-        if volume is not self._SENTINEL:
-            row.volume = volume
+        for column, value in values.items():
+            setattr(row, "holder_schema_id" if column == "holder_id" else column, value)
         self._s.flush()
         return _to_dto(row)
 

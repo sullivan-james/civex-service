@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ThemeProvider } from '../../hooks/useTheme'
 import { SampleBar, SampleChoice, SampleProvider, useSample } from './Sample'
+import { renderIn } from '../../test/render'
 
 const tryOnHost = vi.hoisted(() => vi.fn())
 const uploadBatch = vi.hoisted(() => vi.fn())
@@ -66,21 +64,16 @@ function show() {
     addEventListener: () => {},
     removeEventListener: () => {},
   })) as unknown as typeof window.matchMedia
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ThemeProvider>
-        <MemoryRouter>
-          <SampleProvider
-            stem="w"
-            schema="sel"
-            kind="Selection"
-            asks={[{ name: 'scans', label: 'Scans' }]}
-          >
-            <SampleBar base="/w" content="v1" scripts={{}} />
-          </SampleProvider>
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>,
+  renderIn(
+    <SampleProvider
+      stem="w"
+      schema="sel"
+      kind="Selection"
+      asks={[{ name: 'scans', label: 'Scans' }]}
+    >
+      <SampleBar base="/w" content="v1" scripts={{}} />
+    </SampleProvider>,
+    { theme: true },
   )
 }
 
@@ -140,15 +133,11 @@ describe('choosing the sample', () => {
     localStorage.clear()
     const done = vi.fn()
     const user = userEvent.setup()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <SampleProvider stem="w" schema="sel" kind="Selection" asks={[]}>
-            <SampleChoice onDone={done} />
-            <Chosen />
-          </SampleProvider>
-        </MemoryRouter>
-      </QueryClientProvider>,
+    renderIn(
+      <SampleProvider stem="w" schema="sel" kind="Selection" asks={[]}>
+        <SampleChoice onDone={done} />
+        <Chosen />
+      </SampleProvider>,
     )
     expect(
       screen.getByText(

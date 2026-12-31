@@ -1,5 +1,5 @@
 import type { Schema } from '../../../api/schemas'
-import { Select } from '../../ui'
+import { Select, Options } from '../../ui'
 import { displayLabel } from '../../../utils/naming'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
 
@@ -34,14 +34,13 @@ export function SaveSentence({
           size="sm"
           aria-label="Kind of record"
           value={kind}
-          onChange={(e) => onChange({ schema: e.target.value, match_on: [] })}
+          onValue={(v) => onChange({ schema: v, match_on: [] })}
         >
           {!schema && <option value={kind}>{kind || '— choose —'}</option>}
-          {schemas.map((s) => (
-            <option key={s.id} value={s.name}>
-              {displayLabel(s.name, s.label)}
-            </option>
-          ))}
+          <Options
+            of={schemas}
+            by={(s) => [s.name, displayLabel(s.name, s.label)]}
+          />
         </Select>
       </p>
       {schema && (
@@ -51,26 +50,20 @@ export function SaveSentence({
             size="sm"
             aria-label="Matched by"
             value={keys.length > 1 ? keys.join() : (keys[0] ?? '')}
-            onChange={(e) =>
-              onChange({ match_on: e.target.value ? [e.target.value] : [] })
-            }
+            onValue={(v) => onChange({ match_on: v ? [v] : [] })}
           >
             <option value="">key</option>
             {keys.length > 1 && (
               <option value={keys.join()}>{keys.join(' and ')}</option>
             )}
-            {fields.map((f) => (
-              <option key={f.name} value={f.name}>
-                {f.label}
-              </option>
-            ))}
+            <Options of={fields} by={(f) => [f.name, f.label]} />
           </Select>
           exists,
           <Select
             size="sm"
             aria-label="When it exists"
             value={String(config.if_exists ?? 'update')}
-            onChange={(e) => onChange({ if_exists: e.target.value })}
+            onValue={(v) => onChange({ if_exists: v })}
           >
             <option value="update">update it</option>
             <option value="skip">leave it as it is</option>

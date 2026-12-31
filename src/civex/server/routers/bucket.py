@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from civex.context import AppContext
-from civex.domain.dtos import BucketCheck, BucketStatus
+from civex.server.models import FromDTO
 from civex.server.deps import get_ctx, reads_whole_project
 from civex.services.bucket_service import settings_of
 
@@ -52,7 +52,7 @@ class BucketSettingsRequest(BaseModel):
         )
 
 
-class BucketStatusResponse(BaseModel):
+class BucketStatusResponse(FromDTO):
     bucket: str | None = Field(
         description="The bucket this project's files are kept in; null when "
         "they are kept on drives."
@@ -75,33 +75,11 @@ class BucketStatusResponse(BaseModel):
     )
     blocked: str | None = Field(description="Why not, in plain words.")
 
-    @classmethod
-    def from_dto(cls, s: BucketStatus) -> BucketStatusResponse:
-        return cls(
-            bucket=s.bucket,
-            prefix=s.prefix,
-            region=s.region,
-            endpoint=s.endpoint,
-            profile=s.profile,
-            direct=s.direct,
-            bucket_files=s.bucket_files,
-            bucket_bytes=s.bucket_bytes,
-            drive_files=s.drive_files,
-            drive_bytes=s.drive_bytes,
-            left_on_drives=s.left_on_drives,
-            can_switch=s.can_switch,
-            blocked=s.blocked,
-        )
 
-
-class BucketCheckResponse(BaseModel):
+class BucketCheckResponse(FromDTO):
     ok: bool = Field(description="Whether the bucket can be used.")
     problems: list[str] = Field(description="What stops it being used.")
     warnings: list[str] = Field(description="Worth knowing; doesn't stop it.")
-
-    @classmethod
-    def from_dto(cls, c: BucketCheck) -> BucketCheckResponse:
-        return cls(ok=c.ok, problems=c.problems, warnings=c.warnings)
 
 
 @router.get("", response_model=BucketStatusResponse)

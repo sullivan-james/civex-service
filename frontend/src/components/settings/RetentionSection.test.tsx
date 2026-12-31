@@ -1,16 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../ui/ToastProvider'
 import RetentionSection from './RetentionSection'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 let settings: Record<string, unknown>
 let report: Record<string, unknown>
@@ -47,38 +40,25 @@ beforeEach(() => {
   report = emptyReport
   purged = 0
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
-      if (url.pathname === '/api/settings/retention') {
-        if (init?.method === 'PATCH') settings = { ...settings, ...body }
-        return json(settings)
-      }
-      if (url.pathname === '/api/retention/purged-history')
-        return json({ dry_run: body.dry_run, entries: purged })
-      if (url.pathname === '/api/retention/run')
-        return json({ ...report, dry_run: body.dry_run })
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    calls.push({ method: init?.method ?? 'GET', path: url.pathname, body })
+    if (url.pathname === '/api/settings/retention') {
+      if (init?.method === 'PATCH') settings = { ...settings, ...body }
+      return json(settings)
+    }
+    if (url.pathname === '/api/retention/purged-history')
+      return json({ dry_run: body.dry_run, entries: purged })
+    if (url.pathname === '/api/retention/run')
+      return json({ ...report, dry_run: body.dry_run })
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())
 
 function renderSection() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <RetentionSection />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<RetentionSection />)
 }
 
 describe('RetentionSection', () => {

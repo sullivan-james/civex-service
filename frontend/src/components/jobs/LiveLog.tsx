@@ -4,11 +4,9 @@ import { useLayoutEffect, useRef } from 'react'
  * up, it stays where it is. */
 export default function LiveLog({
   lines,
-  label = 'Log',
   empty,
 }: {
   lines: string[]
-  label?: string
   /** Said while there is nothing yet. */
   empty?: string
 }) {
@@ -22,7 +20,7 @@ export default function LiveLog({
   return (
     <pre
       ref={ref}
-      aria-label={label}
+      aria-label="Log"
       onScroll={(e) => {
         const el = e.currentTarget
         atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24

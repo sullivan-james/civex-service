@@ -46,6 +46,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from civex.domain.chunks import chunks
 from civex.domain.ids import row_id
 from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
 
@@ -379,7 +380,7 @@ class Record(Base):
         Index("ix_records_dataset_created", "dataset_id", "created_at"),
         Index("ix_records_dataset_parent", "dataset_id", "parent_record_id"),
         Index("ix_records_deleted_at", "deleted_at"),
-        # list_children / recursive delete-restore-purge look children up by
+        # recursive delete-restore-purge looks children up by
         # parent alone (no dataset_id), which the composite index above can't
         # serve because it leads with dataset_id.
         Index("ix_records_parent", "parent_record_id"),
@@ -1230,59 +1231,60 @@ def _sync_file_refs(
         )
     fresh = wanted - have
     if fresh:
-        other = "job_id" if owner == "record_id" else "record_id"
-        # Each points at the file's newest copy: the one an upload just wrote
-        # (or reused, on the collection's own drive when it has one). None
-        # until a copy is here; recording one then points at it.
-        stored = cast(Table, StoredObject.__table__)
-        newest: dict[str, str] = {}
+        _insert_file_refs(connection, owner, [(owner_id, fresh)])
+
+
+def _insert_file_refs(
+    connection: Any, owner: str, files: list[tuple[uuid.UUID, set[str]]]
+) -> None:
+    """Rows for the files each owner (`record_id` or `job_id`) cites. Each
+    points at the file's newest copy: the one an upload just wrote (or reused,
+    on the collection's own drive when it has one). None until a copy is here;
+    recording one then points at it."""
+    stored = cast(Table, StoredObject.__table__)
+    every = sorted({sha for _, shas in files for sha in shas})
+    newest: dict[str, str] = {}
+    for part in chunks(every, 5000):
         for sha, volume in connection.execute(
             select(stored.c.sha256, stored.c.volume)
-            .where(stored.c.sha256.in_(sorted(fresh)))
+            .where(stored.c.sha256.in_(part))
             .order_by(stored.c.created_at, stored.c.volume)
         ):
             newest[sha] = volume
-        connection.execute(
-            insert(table),
-            [
-                {
-                    "id": row_id(),
-                    "sha256": sha,
-                    owner: owner_id,
-                    other: None,
-                    "volume": newest.get(sha),
-                }
-                for sha in sorted(fresh)
-            ],
-        )
+    connection.execute(
+        insert(cast(Table, FileReference.__table__)),
+        [
+            {
+                "id": row_id(),
+                "sha256": sha,
+                "record_id": None,
+                "job_id": None,
+                "volume": newest.get(sha),
+                owner: owner_id,
+            }
+            for owner_id, shas in files
+            for sha in sorted(shas)
+        ],
+    )
 
 
-def _sync_record_refs(
-    connection: Any, record_id: uuid.UUID, data: Any, *, is_new: bool = False
-) -> None:
-    """Make the record's record_references rows match its data's references.
-    `is_new`: just inserted, so there is nothing to read back or remove."""
+def _sync_record_refs(connection: Any, record_id: uuid.UUID, data: Any) -> None:
+    """Make the record's record_references rows match its data's references."""
     from civex.domain.references import collect_record_refs
 
     table = cast(Table, RecordReference.__table__)
     wanted = collect_record_refs(data)
-    if is_new and not wanted:
-        return
     if not wanted:
         connection.execute(delete(table).where(table.c.record_id == record_id))
         return
-    have: set[tuple[uuid.UUID, uuid.UUID]] = (
-        set()
-        if is_new
-        else {
-            (row[0], row[1])
-            for row in connection.execute(
-                select(table.c.field_id, table.c.target_id).where(
-                    table.c.record_id == record_id
-                )
+    have: set[tuple[uuid.UUID, uuid.UUID]] = {
+        (row[0], row[1])
+        for row in connection.execute(
+            select(table.c.field_id, table.c.target_id).where(
+                table.c.record_id == record_id
             )
-        }
-    )
+        )
+    }
     for field_id, target_id in have - wanted:
         connection.execute(
             delete(table).where(
@@ -1327,34 +1329,7 @@ def insert_record_refs(connection: Any, records: list[tuple[uuid.UUID, Any]]) ->
         if cited := collect_record_refs(data):
             refs.append((record_id, cited))
     if files:
-        table = cast(Table, FileReference.__table__)
-        stored = cast(Table, StoredObject.__table__)
-        every = sorted({sha for _, shas in files for sha in shas})
-        # Each points at the file's newest copy: the one an upload just wrote
-        # (or reused, on the collection's own drive when it has one). None
-        # until a copy is here; recording one then points at it.
-        newest: dict[str, str] = {}
-        for at in range(0, len(every), 5000):
-            for sha, volume in connection.execute(
-                select(stored.c.sha256, stored.c.volume)
-                .where(stored.c.sha256.in_(every[at : at + 5000]))
-                .order_by(stored.c.created_at, stored.c.volume)
-            ):
-                newest[sha] = volume
-        connection.execute(
-            insert(table),
-            [
-                {
-                    "id": row_id(),
-                    "sha256": sha,
-                    "record_id": record_id,
-                    "job_id": None,
-                    "volume": newest.get(sha),
-                }
-                for record_id, shas in files
-                for sha in sorted(shas)
-            ],
-        )
+        _insert_file_refs(connection, "record_id", files)
     if refs:
         connection.execute(
             insert(cast(Table, RecordReference.__table__)),

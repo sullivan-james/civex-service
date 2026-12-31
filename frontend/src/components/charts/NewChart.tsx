@@ -5,11 +5,11 @@ import {
   Button,
   Card,
   Chip,
-  Field,
-  Input,
   SegmentedControl,
-  Select,
   Subheading,
+  Options,
+  SelectField,
+  TextField,
 } from '../ui'
 import {
   CHART_TYPES,
@@ -151,47 +151,34 @@ export function NewChart({
             <Subheading>What</Subheading>
             {type !== 'map' && (
               <div className="space-y-2">
-                <Field label="Show">
-                  <Select
-                    value={show}
-                    onChange={(e) => setShow(e.target.value)}
-                  >
-                    {shows.map((s) => (
-                      <option key={s.value} value={s.value}>
-                        {s.value === 'count'
-                          ? `How many ${plural(kind)}`
-                          : s.label}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+                <SelectField label="Show" value={show} onValue={setShow}>
+                  <Options
+                    of={shows}
+                    by={(s) => [
+                      s.value,
+                      s.value === 'count'
+                        ? `How many ${plural(kind)}`
+                        : s.label,
+                    ]}
+                  />
+                </SelectField>
                 {needs && (
-                  <Field label="Of" hideLabel>
-                    <Select
-                      aria-label="Of"
-                      value={ofValue}
-                      onChange={(e) => setOf(e.target.value)}
-                    >
-                      {ofChoices.map((c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
+                  <SelectField
+                    label="Of"
+                    hideLabel
+                    aria-label="Of"
+                    value={ofValue}
+                    onValue={setOf}
+                  >
+                    <Options of={ofChoices} />
+                  </SelectField>
                 )}
               </div>
             )}
             <div className="space-y-2">
-              <Field label="For each">
-                <Select value={by} onChange={(e) => setBy(e.target.value)}>
-                  {each.map((b) => (
-                    <option key={b.value} value={b.value}>
-                      {b.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+              <SelectField label="For each" value={by} onValue={setBy}>
+                <Options of={each} />
+              </SelectField>
               {how === 'period' && (
                 <SegmentedControl
                   size="sm"
@@ -205,14 +192,13 @@ export function NewChart({
                 />
               )}
               {how === 'steps' && (
-                <Field label="In steps of">
-                  <Input
-                    type="number"
-                    min={0}
-                    value={steps}
-                    onChange={(e) => setSteps(e.target.value)}
-                  />
-                </Field>
+                <TextField
+                  label="In steps of"
+                  type="number"
+                  min={0}
+                  value={steps}
+                  onValue={setSteps}
+                />
               )}
             </div>
           </section>
@@ -228,14 +214,13 @@ export function NewChart({
                 label: CHART_TYPES[t],
               }))}
             />
-            <Field label="Title">
-              <Input
-                value={title}
-                placeholder={named}
-                maxLength={200}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </Field>
+            <TextField
+              label="Title"
+              value={title}
+              placeholder={named}
+              maxLength={200}
+              onValue={setTitle}
+            />
           </section>
           <div className="flex gap-2 border-t border-border pt-4">
             <Button

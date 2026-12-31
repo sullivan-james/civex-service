@@ -14,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, aliased
 
+from civex.domain.chunks import chunks
 from civex.db.models import (
     AuditLog,
     FileReference,
@@ -25,7 +26,7 @@ from civex.db.models import (
 from civex.domain.citation import Citation
 from civex.domain.release_views import DEFAULT as DEFAULT_VIEWS
 from civex.domain.dtos import ReleaseDTO
-from civex.repositories.local._ids import prefix_span
+from civex.repositories.local._ids import one_by_prefix
 
 _WRITABLE = frozenset(c.name for c in Release.__table__.columns) - {"id"}
 _CHUNK = 500
@@ -48,17 +49,8 @@ class LocalReleaseRepository:
         return _to_dto(row) if row is not None else None
 
     def get_by_prefix(self, prefix: str) -> ReleaseDTO | None:
-        """A release by id or the start of it (4 hex digits at least), when
-        exactly one matches."""
-        try:
-            return self.get(uuid.UUID(prefix))
-        except ValueError:
-            pass
-        span = prefix_span(prefix)
-        if span is None or len(prefix.replace("-", "")) < 4:
-            return None
-        rows = self._s.query(Release).filter(Release.id.between(*span)).limit(2).all()
-        return _to_dto(rows[0]) if len(rows) == 1 else None
+        row = one_by_prefix(self._s, Release, prefix)
+        return _to_dto(row) if row is not None else None
 
     def list_all(self) -> list[ReleaseDTO]:
         """Every release, newest first."""
@@ -79,10 +71,8 @@ class LocalReleaseRepository:
         for records), each pointing at the copy its records point at. No
         record or file is read. Returns how many files it owns."""
         if record_ids is not None:
-            for i in range(0, len(record_ids), _CHUNK):
-                self._own_from(
-                    release_id, FileReference.record_id.in_(record_ids[i : i + _CHUNK])
-                )
+            for part in chunks(record_ids, _CHUNK):
+                self._own_from(release_id, FileReference.record_id.in_(part))
         else:
             cond: Any = Record.deleted_at.is_(None)
             if collections is not None:
@@ -145,8 +135,7 @@ class LocalReleaseRepository:
             )
         )
         wanted = sorted(set(shas) - have)
-        for i in range(0, len(wanted), _CHUNK):
-            chunk = wanted[i : i + _CHUNK]
+        for chunk in chunks(wanted, _CHUNK):
             newest: dict[str, str] = {}
             for sha, volume in self._s.execute(
                 select(StoredObject.sha256, StoredObject.volume)
@@ -185,11 +174,11 @@ class LocalReleaseRepository:
             }
         wanted = list(dict.fromkeys(shas))
         out: dict[str, str | None] = dict.fromkeys(wanted)
-        for at in range(0, len(wanted), 500):
+        for part in chunks(wanted, 500):
             for sha, volume in self._s.execute(
                 select(FileReference.sha256, FileReference.volume).where(
                     FileReference.release_id == release_id,
-                    FileReference.sha256.in_(wanted[at : at + 500]),
+                    FileReference.sha256.in_(part),
                 )
             ):
                 out[sha] = volume
@@ -219,36 +208,6 @@ class LocalReleaseRepository:
                 .limit(limit)
             )
         )
-
-    def owned_summary(self, release_id: uuid.UUID) -> dict[str, Any]:
-        """Where a release's files are, from the catalog: per drive (None: no
-        copy here) how many and their bytes, and how many have no copy here
-        whose bytes were checked (`unverified`). One grouped query."""
-        rows = self._s.execute(
-            select(
-                FileReference.volume,
-                func.count(),
-                func.coalesce(func.sum(StoredObject.size), 0),
-                func.count().filter(
-                    StoredObject.sha256.is_not(None)
-                    & StoredObject.verified_at.is_(None)
-                ),
-            )
-            .select_from(FileReference)
-            .outerjoin(
-                StoredObject,
-                (StoredObject.sha256 == FileReference.sha256)
-                & (StoredObject.volume == FileReference.volume),
-            )
-            .where(FileReference.release_id == release_id)
-            .group_by(FileReference.volume)
-        ).all()
-        return {
-            "by_volume": [
-                {"volume": v, "files": int(n), "bytes": int(b), "unverified": int(u)}
-                for v, n, b, u in rows
-            ],
-        }
 
     def cited_by_drive(
         self,
@@ -280,8 +239,8 @@ class LocalReleaseRepository:
                 found.setdefault(volume, {})[sha] = int(size or 0)
 
         if record_ids is not None:
-            for i in range(0, len(record_ids), _CHUNK):
-                add(FileReference.record_id.in_(record_ids[i : i + _CHUNK]))
+            for part in chunks(record_ids, _CHUNK):
+                add(FileReference.record_id.in_(part))
         else:
             cond: Any = Record.deleted_at.is_(None)
             if collections is not None:
@@ -309,8 +268,8 @@ class LocalReleaseRepository:
                 out[cid] = out.get(cid, 0) + int(n)
 
         if record_ids is not None:
-            for i in range(0, len(record_ids), _CHUNK):
-                add(Record.id.in_(record_ids[i : i + _CHUNK]))
+            for part in chunks(record_ids, _CHUNK):
+                add(Record.id.in_(part))
         elif collections is not None:
             add(Record.dataset_id.in_(collections))
         else:
@@ -322,10 +281,10 @@ class LocalReleaseRepository:
         every copy here is unchecked (`verified_at` empty). Per 500 files."""
         recorded: set[str] = set()
         checked: set[str] = set()
-        for i in range(0, len(shas), _CHUNK):
+        for part in chunks(shas, _CHUNK):
             for sha, verified in self._s.execute(
                 select(StoredObject.sha256, StoredObject.verified_at).where(
-                    StoredObject.sha256.in_(shas[i : i + _CHUNK])
+                    StoredObject.sha256.in_(part)
                 )
             ):
                 recorded.add(sha)

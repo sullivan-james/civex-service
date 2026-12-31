@@ -1,10 +1,5 @@
-import {
-  keepPreviousData,
-  type QueryClient,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { KEEP, useAsked } from './useAsked'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   transfersApi,
   type Transfer,
@@ -12,15 +7,12 @@ import {
 } from '../api/transfers'
 import { isBusy } from '../utils/transfers'
 import { livePoll } from './useLiveUpdates'
+import { refreshKeys, useAction } from './useAction'
 
 const KEY = ['store', 'transfers']
 
 /** Everything that says how much is where: a move changes all of it. */
-function refreshStorage(qc: QueryClient) {
-  qc.invalidateQueries({ queryKey: ['store', 'volumes'] })
-  qc.invalidateQueries({ queryKey: ['store', 'collection'] })
-  qc.invalidateQueries({ queryKey: ['file-listing'] })
-}
+const STORAGE = [['store', 'volumes'], ['store', 'collection'], 'file-listing']
 
 /** Whether a move that was under way has stopped since the last look. */
 export function someEnded(
@@ -42,7 +34,7 @@ export function useTransfers() {
     queryFn: async () => {
       const before = qc.getQueryData<Transfer[]>(KEY)
       const now = await transfersApi.list()
-      if (someEnded(before, now)) refreshStorage(qc)
+      if (someEnded(before, now)) void refreshKeys(qc, STORAGE)
       return now
     },
     refetchInterval: (q) =>
@@ -51,28 +43,15 @@ export function useTransfers() {
 }
 
 /** What a transfer would do; re-asked as the form changes, never changes anything. */
-export function useTransferPreview(spec: TransferSpec | null) {
-  return useQuery({
-    queryKey: [...KEY, 'preview', spec],
-    queryFn: () => transfersApi.preview(spec as TransferSpec),
-    enabled: spec !== null,
-    placeholderData: keepPreviousData,
+export const useTransferPreview = (spec: TransferSpec | null) =>
+  useAsked([...KEY, 'preview'], spec, transfersApi.preview, {
+    ...KEEP,
     retry: false,
   })
-}
 
-function useAction<A>(fn: (arg: A) => Promise<Transfer>) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: KEY })
-      refreshStorage(qc)
-    },
-  })
-}
+const MOVED = { stale: [KEY, ...STORAGE] }
 
-export const useStartTransfer = () => useAction(transfersApi.start)
-export const usePauseTransfer = () => useAction(transfersApi.pause)
-export const useResumeTransfer = () => useAction(transfersApi.resume)
-export const useCancelTransfer = () => useAction(transfersApi.cancel)
+export const useStartTransfer = () => useAction(transfersApi.start, MOVED)
+export const usePauseTransfer = () => useAction(transfersApi.pause, MOVED)
+export const useResumeTransfer = () => useAction(transfersApi.resume, MOVED)
+export const useCancelTransfer = () => useAction(transfersApi.cancel, MOVED)

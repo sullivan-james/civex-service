@@ -9,18 +9,15 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import format_bytes, get_ctx
+from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
-from civex.domain.sync import SyncError
 from civex.domain.exceptions import CivexError
 from civex.domain.file_access import (
     EXPORT_MODES,
     FilePlan,
     FileSelection,
-    FilesUnavailableError,
     LAYOUT_TREE,
     LAYOUTS,
-    LinksNotPossibleError,
 )
 from civex.domain.query import RecordQuery
 from civex.domain.tables import FORMATS, TableSpec
@@ -50,18 +47,13 @@ def _selection(
     )
     if table:
         if table not in FORMATS:
-            console.print(
-                f"[error]--table must be one of: {', '.join(FORMATS)}[/error]"
-            )
-            raise typer.Exit(1)
+            fail(f"--table must be one of: {', '.join(FORMATS)}")
         selection.tables = [TableSpec(table, columns or None)]
     elif columns:
-        console.print("[error]--column needs --table FORMAT.[/error]")
-        raise typer.Exit(1)
+        fail("--column needs --table FORMAT.")
     if no_files:
         if not selection.tables:
-            console.print("[error]--no-files needs --table FORMAT.[/error]")
-            raise typer.Exit(1)
+            fail("--no-files needs --table FORMAT.")
         selection.files = False
     return selection
 
@@ -81,53 +73,32 @@ def _files_selection(
         # An export saved with a schema: its kind, fields, filter and layout. The
         # collection (--in) and/or record (--under) it is run on are given here.
         if "/" not in export:
-            console.print("[error]--export is `schema/name`, e.g. site/photos.[/error]")
-            raise typer.Exit(1)
+            fail("--export is `schema/name`, e.g. site/photos.")
         schema_name, _, export_name = export.partition("/")
         ctx = get_ctx()
-        try:
-            definition = ctx.export_def_svc.get(schema_name, export_name)
-            run = ctx.export_def_svc.selection(
-                definition, collection=collection, within=under
-            )
-        except CivexError as e:
-            console.print(f"[error]{escape(str(e))}[/error]")
-            raise typer.Exit(1)
-        finally:
-            ctx.close()
+        definition = ctx.export_def_svc.get(schema_name, export_name)
+        run = ctx.export_def_svc.selection(
+            definition, collection=collection, within=under
+        )
         if layout:
             run.layout = layout
         return run
     if view:
         # A saved view is a preset: its filter, its file columns and its layout.
         if "/" not in view:
-            console.print("[error]--view is `schema/view`, e.g. sample/photos.[/error]")
-            raise typer.Exit(1)
+            fail("--view is `schema/view`, e.g. sample/photos.")
         schema_name, _, view_name = view.partition("/")
         ctx = get_ctx()
-        try:
-            selection = ctx.view_svc.file_selection(schema_name, view_name)
-        except CivexError as e:
-            console.print(f"[error]{escape(str(e))}[/error]")
-            raise typer.Exit(1)
-        finally:
-            ctx.close()
+        selection = ctx.view_svc.file_selection(schema_name, view_name)
         if selection is None:
-            console.print(
-                f"[error]The view '{escape(view)}' has no file columns.[/error]"
-            )
-            raise typer.Exit(1)
+            fail(f"The view '{view}' has no file columns.")
         selection.query.collection = collection
         selection.query.within = under
         if layout:
             selection.layout = layout
         return selection
     if not (collection or schema or under):
-        console.print(
-            "[error]Say which files: give --in, --schema, --under, --view or "
-            "--export.[/error]"
-        )
-        raise typer.Exit(1)
+        fail("Say which files: give --in, --schema, --under, --view or --export.")
     return FileSelection(
         query=RecordQuery(
             collection=collection,
@@ -248,20 +219,12 @@ def files_list(
         collection, schema, under, field, where, search, view, layout, export
     )
     ctx = get_ctx()
-    try:
-        plan = ctx.file_access_svc.plan(selection, with_sources=paths)
-        label = ctx.config.store_config.label_of
-        if on or name:
-            picked = ctx.file_access_svc.chosen(selection, on, name)
-            keep = {(i.record_id, i.field, i.sha256) for i in picked}
-            plan.items = [
-                i for i in plan.items if (i.record_id, i.field, i.sha256) in keep
-            ]
-    except CivexError as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    plan = ctx.file_access_svc.plan(selection, with_sources=paths)
+    label = ctx.config.store_config.label_of
+    if on or name:
+        picked = ctx.file_access_svc.chosen(selection, on, name)
+        keep = {(i.record_id, i.field, i.sha256) for i in picked}
+        plan.items = [i for i in plan.items if (i.record_id, i.field, i.sha256) in keep]
 
     if paths:
         for item in plan.items:
@@ -297,14 +260,12 @@ def _missing_picked(pool: list[str], pick: str | None) -> list[str]:
         return pool
     found = [s for s in pool if pick and s.startswith(pick)]
     if not found:
-        console.print(f"[error]No such missing file: '{escape(pick or '')}'.[/error]")
-        raise typer.Exit(1)
+        fail(f"No such missing file: '{pick or ''}'.")
     if len(found) > 1:
-        console.print(
-            f"[error]'{escape(pick or '')}' starts {len(found)} missing files: "
-            "give more of the hash, or `all`.[/error]"
+        fail(
+            f"'{pick or ''}' starts {len(found)} missing files: "
+            "give more of the hash, or `all`."
         )
-        raise typer.Exit(1)
     return found
 
 
@@ -339,56 +300,47 @@ def files_missing(
     is and named.
     """
     if sum(o is not None for o in (ignore, unignore, remove)) > 1:
-        console.print("[error]Give one of --ignore, --unignore, --remove.[/error]")
-        raise typer.Exit(1)
+        fail("Give one of --ignore, --unignore, --remove.")
     if dry_run and remove is None:
-        console.print("[error]--dry-run goes with --remove.[/error]")
-        raise typer.Exit(1)
+        fail("--dry-run goes with --remove.")
     ctx = get_ctx()
-    try:
-        svc = ctx.sync_svc
-        if unignore is not None:
-            held = sorted(svc.ignored_missing())
-            n = svc.unignore_missing(_missing_picked(held, unignore))
-            console.print(f"Warning again about {n} file(s).")
-            return
-        report = svc.missing_files(include_ignored=remove is not None)
-        if not report.server_checked:
+    svc = ctx.sync_svc
+    if unignore is not None:
+        held = sorted(svc.ignored_missing())
+        n = svc.unignore_missing(_missing_picked(held, unignore))
+        console.print(f"Warning again about {n} file(s).")
+        return
+    report = svc.missing_files(include_ignored=remove is not None)
+    if not report.server_checked:
+        console.print(
+            "[warning]The server couldn't be asked, so this is only what is "
+            "missing here.[/warning]"
+        )
+    if ignore is not None:
+        n = svc.ignore_missing(_missing_picked(report.shas, ignore))
+        console.print(f"Ignoring {n} file(s).")
+        return
+    if remove is not None:
+        pool = sorted(set(report.shas) | set(report.ignored))
+        result = svc.remove_missing(_missing_picked(pool, remove), dry_run=dry_run)
+        verb = "Would clear" if dry_run else "Cleared"
+        console.print(f"{verb} the files from {result.changed} record(s).")
+        for g in result.groups:
             console.print(
-                "[warning]The server couldn't be asked, so this is only what is "
-                "missing here.[/warning]"
+                f"  {escape(g.collection or '-')} / "
+                f"{escape(g.schema)}.{escape(g.field)}: "
+                f"{g.records} record(s), {g.files} file(s)"
             )
-        if ignore is not None:
-            n = svc.ignore_missing(_missing_picked(report.shas, ignore))
-            console.print(f"Ignoring {n} file(s).")
-            return
-        if remove is not None:
-            pool = sorted(set(report.shas) | set(report.ignored))
-            result = svc.remove_missing(_missing_picked(pool, remove), dry_run=dry_run)
-            verb = "Would clear" if dry_run else "Cleared"
-            console.print(f"{verb} the files from {result.changed} record(s).")
-            for g in result.groups:
-                console.print(
-                    f"  {escape(g.collection or '-')} / "
-                    f"{escape(g.schema)}.{escape(g.field)}: "
-                    f"{g.records} record(s), {g.files} file(s)"
-                )
-            if result.skipped_count:
-                console.print(
-                    f"[warning]{result.skipped_count} record(s) left as they are:"
-                    "[/warning]"
-                )
-                for sk in result.skipped:
-                    name = sk.name or str(sk.record_id)
-                    console.print(f"  {escape(name)}: {escape(sk.reason)}")
-            if not dry_run and result.changed:
-                console.print("[dim]Undo it from Activity (one event).[/dim]")
-            return
-    except CivexError as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+        if result.skipped_count:
+            console.print(
+                f"[warning]{result.skipped_count} record(s) left as they are:[/warning]"
+            )
+            for sk in result.skipped:
+                name = sk.name or str(sk.record_id)
+                console.print(f"  {escape(name)}: {escape(sk.reason)}")
+        if not dry_run and result.changed:
+            console.print("[dim]Undo it from Activity (one event).[/dim]")
+        return
     if not report.shas and not report.ignored:
         console.print("[dim]No missing files.[/dim]")
         return
@@ -477,10 +429,7 @@ def files_export(
     remove`.
     """
     if mode not in EXPORT_MODES:
-        console.print(
-            f"[error]--mode must be one of: {', '.join(EXPORT_MODES)}[/error]"
-        )
-        raise typer.Exit(1)
+        fail(f"--mode must be one of: {', '.join(EXPORT_MODES)}")
     selection = _selection(
         collection,
         schema,
@@ -499,32 +448,25 @@ def files_export(
         "-".join(p for p in (collection, schema, under and under[:8]) if p) or "files"
     )
     ctx = get_ctx()
-    try:
-        svc = ctx.file_access_svc
-        plan = svc.plan(selection, fetch=True)
-        if not plan.items and not plan.tables:
-            console.print("[dim]Nothing to export.[/dim]")
-            return
-        if not plan.complete:
-            _print_unreachable(plan)
-            go = allow_partial or (
-                sys.stdin.isatty()
-                and typer.confirm(f"Export the {plan.available} available file(s)?")
-            )
-            if not go:
-                console.print("[error]Nothing was exported.[/error]")
-                raise typer.Exit(1)
-        if dest is not None:
-            result = svc.export(selection, dest, mode, allow_partial=True, plan=plan)
-        else:
-            result = svc.export_managed(
-                selection, folder_name, mode, to, allow_partial=True, plan=plan
-            )
-    except (LinksNotPossibleError, FilesUnavailableError, CivexError) as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    svc = ctx.file_access_svc
+    plan = svc.plan(selection, fetch=True)
+    if not plan.items and not plan.tables:
+        console.print("[dim]Nothing to export.[/dim]")
+        return
+    if not plan.complete:
+        _print_unreachable(plan)
+        go = allow_partial or (
+            sys.stdin.isatty()
+            and typer.confirm(f"Export the {plan.available} available file(s)?")
+        )
+        if not go:
+            fail("Nothing was exported.")
+    if dest is not None:
+        result = svc.export(selection, dest, mode, allow_partial=True, plan=plan)
+    else:
+        result = svc.export_managed(
+            selection, folder_name, mode, to, allow_partial=True, plan=plan
+        )
 
     where_text = f" on {result.location}" if result.location else ""
     console.print(
@@ -599,21 +541,15 @@ def files_download(
         if not plan.complete:
             _print_unreachable(plan)
             if not allow_partial:
-                console.print("[error]Nothing was written.[/error]")
-                raise typer.Exit(1)
+                fail("Nothing was written.")
         download = build_download(
             ctx.file_access_svc, ctx.file_svc, selection, plan, scratch, output.stem
         )
         shutil.move(str(download.path), output)
     except FileNotFoundError as e:
-        console.print(f"[error]A file is no longer stored: {escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    except CivexError as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
+        fail(f"A file is no longer stored: {str(e)}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-        ctx.close()
     console.print(f"[success]Wrote {output}[/success]")
 
 
@@ -658,44 +594,38 @@ def files_gather(
         collection, schema, under, field, where, search, view, None, export
     )
     ctx = get_ctx()
-    try:
-        svc = ctx.file_access_svc
-        to = svc.drive_key(to)  # a key or a label: the key from here on
-        shown = svc.volume_label(to)
-        items = svc.chosen(selection, on, name)
-        if dry_run:  # the move's usual preview; nothing is downloaded or moved
-            p = svc.plan_move(items, to)
-            shas = svc.shas_to_move(items, to)
-            if p.from_server:
-                console.print(
-                    f"{p.from_server} file(s) would be downloaded from the server "
-                    f"straight onto '{escape(shown)}'."
-                )
-            if p.copied:
-                console.print(
-                    f"[dim]{p.copied} file(s) would be copied, not moved: other "
-                    "records still use the copies they come from.[/dim]"
-                )
-            if p.repointed:
-                console.print(
-                    f"[dim]{p.repointed} file(s) are on '{escape(shown)}' already: "
-                    "these records will use those copies (nothing copied).[/dim]"
-                )
-            if p.freed_bytes:
-                console.print(
-                    f"[dim]{format_bytes(p.freed_bytes)} freed on other drives: "
-                    "copies nothing will use any more.[/dim]"
-                )
-            if shas:
-                _start(svc.move_spec(shas, to, _records_of(items)), True)
-            return
-        shas, downloaded, plan = svc.to_move(items, to)
-        ctx.commit()
-    except CivexError as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    svc = ctx.file_access_svc
+    to = svc.drive_key(to)  # a key or a label: the key from here on
+    shown = svc.volume_label(to)
+    items = svc.chosen(selection, on, name)
+    if dry_run:  # the move's usual preview; nothing is downloaded or moved
+        p = svc.plan_move(items, to)
+        shas = svc.shas_to_move(items, to)
+        if p.from_server:
+            console.print(
+                f"{p.from_server} file(s) would be downloaded from the server "
+                f"straight onto '{escape(shown)}'."
+            )
+        if p.copied:
+            console.print(
+                f"[dim]{p.copied} file(s) would be copied, not moved: other "
+                "records still use the copies they come from.[/dim]"
+            )
+        if p.repointed:
+            console.print(
+                f"[dim]{p.repointed} file(s) are on '{escape(shown)}' already: "
+                "these records will use those copies (nothing copied).[/dim]"
+            )
+        if p.freed_bytes:
+            console.print(
+                f"[dim]{format_bytes(p.freed_bytes)} freed on other drives: "
+                "copies nothing will use any more.[/dim]"
+            )
+        if shas:
+            _start(svc.move_spec(shas, to, _records_of(items)), True)
+        return
+    shas, downloaded, plan = svc.to_move(items, to)
+    ctx.commit()
     if downloaded:
         console.print(
             f"Downloaded {downloaded} file(s) from the server onto '{escape(shown)}'."
@@ -739,18 +669,12 @@ def files_fetch(
         collection, schema, under, field, where, search, view, None, None
     )
     ctx = get_ctx()
-    try:
-        items = ctx.file_access_svc.chosen(selection, "server", name)
-        if not items:
-            console.print("[dim]All of them are on this computer.[/dim]")
-            return
-        report = ctx.file_access_svc.download(items)
-        ctx.commit()
-    except (CivexError, SyncError) as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    items = ctx.file_access_svc.chosen(selection, "server", name)
+    if not items:
+        console.print("[dim]All of them are on this computer.[/dim]")
+        return
+    report = ctx.file_access_svc.download(items)
+    ctx.commit()
     console.print(f"[success]Downloaded {report['fetched']} file(s).[/success]")
     for group in report["absent_where"]:
         console.print(
@@ -783,33 +707,27 @@ def files_free(
         collection, schema, under, field, where, search, view, None, None
     )
     ctx = get_ctx()
-    try:
-        svc = ctx.file_access_svc
-        items = svc.chosen(selection, on, name)
-        counted = svc.free_up(items, dry_run=True)
-        kept = []
-        if counted.kept_shared:
-            kept.append(f"{counted.kept_shared} in a collection kept on this computer")
-        if counted.not_on_server:
-            kept.append(f"{counted.not_on_server} the server hasn't got yet")
-        if not counted.files:
-            console.print(
-                "Nothing to remove" + (f" (kept: {'; '.join(kept)})." if kept else ".")
-            )
-            return
+    svc = ctx.file_access_svc
+    items = svc.chosen(selection, on, name)
+    counted = svc.free_up(items, dry_run=True)
+    kept = []
+    if counted.kept_shared:
+        kept.append(f"{counted.kept_shared} in a collection kept on this computer")
+    if counted.not_on_server:
+        kept.append(f"{counted.not_on_server} the server hasn't got yet")
+    if not counted.files:
         console.print(
-            f"Removes {counted.files} file(s), {format_bytes(counted.bytes)}"
-            + (f"; keeps {'; '.join(kept)}" if kept else "")
-            + "."
+            "Nothing to remove" + (f" (kept: {'; '.join(kept)})." if kept else ".")
         )
-        if not yes and not typer.confirm("Remove them?"):
-            return
-        done = svc.free_up(items, dry_run=False)
-    except (CivexError, SyncError) as e:
-        console.print(f"[error]{escape(str(e))}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+        return
+    console.print(
+        f"Removes {counted.files} file(s), {format_bytes(counted.bytes)}"
+        + (f"; keeps {'; '.join(kept)}" if kept else "")
+        + "."
+    )
+    if not yes and not typer.confirm("Remove them?"):
+        return
+    done = svc.free_up(items, dry_run=False)
     console.print(
         f"[success]Freed {format_bytes(done.bytes)} ({done.files} file(s)).[/success]"
     )
@@ -830,10 +748,7 @@ def exports_list() -> None:
     can't be listed until it is plugged in.
     """
     ctx = get_ctx()
-    try:
-        exports = ctx.file_access_svc.list_exports()
-    finally:
-        ctx.close()
+    exports = ctx.file_access_svc.list_exports()
     if not exports:
         console.print("[dim]No exports.[/dim]")
         return
@@ -873,62 +788,58 @@ def exports_remove(
     are left (and so is the folder).
     """
     if not (names or all_ or older_than is not None):
-        console.print("[error]Say which: names, --all or --older-than.[/error]")
-        raise typer.Exit(1)
+        fail("Say which: names, --all or --older-than.")
     ctx = get_ctx()
-    try:
-        svc = ctx.file_access_svc
-        listed = svc.list_exports()
-        chosen: list[str] = []
-        cutoff = (
-            (datetime.now(timezone.utc) - timedelta(days=older_than)).isoformat()
-            if older_than is not None
-            else None
-        )
-        for e in listed:
-            if (
-                all_
-                or f"{e.location}/{e.name}" in (names or [])
-                or e.path in (names or [])
-                or (cutoff and e.updated and e.updated < cutoff)
-            ):
-                chosen.append(e.path)
-        # A path that isn't in the listing (an export made with an explicit
-        # folder) is still removable if it carries civex's marker.
-        listed_paths = {e.path for e in listed}
-        chosen += [
-            n
-            for n in (names or [])
-            if "/" in n and n not in listed_paths and Path(n).is_absolute()
-        ]
-        if not chosen:
-            console.print("[dim]Nothing matches.[/dim]")
-            return
-        if not yes:
-            console.print(f"Remove {len(chosen)} export folder(s)?")
-            for path in chosen:
-                console.print(f"  {escape(path)}")
-            if not typer.confirm("Remove them?"):
-                raise typer.Exit(1)
-        failed = 0
+    svc = ctx.file_access_svc
+    listed = svc.list_exports()
+    chosen: list[str] = []
+    cutoff = (
+        (datetime.now(timezone.utc) - timedelta(days=older_than)).isoformat()
+        if older_than is not None
+        else None
+    )
+    for e in listed:
+        if (
+            all_
+            or f"{e.location}/{e.name}" in (names or [])
+            or e.path in (names or [])
+            or (cutoff and e.updated and e.updated < cutoff)
+        ):
+            chosen.append(e.path)
+    # A path that isn't in the listing (an export made with an explicit
+    # folder) is still removable if it carries civex's marker.
+    listed_paths = {e.path for e in listed}
+    chosen += [
+        n
+        for n in (names or [])
+        if "/" in n and n not in listed_paths and Path(n).is_absolute()
+    ]
+    if not chosen:
+        console.print("[dim]Nothing matches.[/dim]")
+        return
+    if not yes:
+        console.print(f"Remove {len(chosen)} export folder(s)?")
         for path in chosen:
-            try:
-                r = svc.remove_export(path)
-            except CivexError as e:
-                console.print(f"[error]{escape(path)}: {escape(str(e))}[/error]")
-                failed += 1
-                continue
-            note = f", freed {format_bytes(r.freed_bytes)}" if r.freed_bytes else ""
-            kept = (
-                f"; kept {r.kept_files} file(s) that aren't the export's"
-                if r.kept_files
-                else ""
-            )
-            console.print(
-                f"[success]{escape(path)}[/success]: removed {r.removed_files} "
-                f"file(s){note}{kept}."
-            )
-        if failed:
+            console.print(f"  {escape(path)}")
+        if not typer.confirm("Remove them?"):
             raise typer.Exit(1)
-    finally:
-        ctx.close()
+    failed = 0
+    for path in chosen:
+        try:
+            r = svc.remove_export(path)
+        except CivexError as e:
+            console.print(f"[error]{escape(path)}: {escape(str(e))}[/error]")
+            failed += 1
+            continue
+        note = f", freed {format_bytes(r.freed_bytes)}" if r.freed_bytes else ""
+        kept = (
+            f"; kept {r.kept_files} file(s) that aren't the export's"
+            if r.kept_files
+            else ""
+        )
+        console.print(
+            f"[success]{escape(path)}[/success]: removed {r.removed_files} "
+            f"file(s){note}{kept}."
+        )
+    if failed:
+        raise typer.Exit(1)

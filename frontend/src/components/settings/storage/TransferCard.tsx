@@ -1,3 +1,4 @@
+import { pluralise } from '../../../lib/utils'
 import { useState } from 'react'
 import type { Transfer } from '../../../api/transfers'
 import {
@@ -49,7 +50,7 @@ export function TransferCard({
             {queued
               ? `${p.files_total} files · ${formatSize(p.bytes_total)} · ` +
                 (ahead > 0
-                  ? `starts after ${ahead} other move${ahead === 1 ? '' : 's'}`
+                  ? `starts after ${pluralise(ahead, 'other move')}`
                   : 'starts next')
               : `${filesLine(p)} · ${formatSize(p.bytes_done)} of ${formatSize(p.bytes_total)}`}
           </p>

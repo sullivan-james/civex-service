@@ -11,8 +11,25 @@ import uuid
 from pathlib import Path
 
 from civex.db.models import AuditLog
-from civex.domain.sync import ENTITY_ORDER, PROTOCOL_MAX, WIRE_FIELDS, SyncEntry
+from civex.domain.sync import (
+    ENTITY_ORDER,
+    PROTOCOL_MAX,
+    WIRE_FIELDS,
+    ChangedThing,
+    ChangesPage,
+    FeedPage,
+    Hello,
+    OpResult,
+    PushResult,
+    SyncEntry,
+)
 from civex.repositories.local.sync_repo import _MODELS, _NOT_WRITTEN
+from civex.server.routers.sync_peer import (
+    SyncChangesResponse,
+    SyncFeedResponse,
+    SyncHelloResponse,
+    SyncPushResponse,
+)
 
 from civex.testing.peers import build_study, new_id, principal
 
@@ -80,3 +97,36 @@ def test_a_change_carrying_what_the_server_does_not_keep_is_refused(project):
     result = authority.authority_svc.push(principal(authority, "laptop"), [entry])
     (answer,) = result.results
     assert answer.status == "rejected" and "colour" in (answer.message or "")
+
+
+def test_the_server_sends_all_an_answer_holds():
+    """A key the response model doesn't declare is dropped without a word, and
+    the devices the other tests run in this process never see that."""
+    hello = Hello(
+        protocol_version=9,
+        project_id=uuid.uuid4(),
+        head_seq=3,
+        empty=False,
+        seeded_by="laptop",
+        device_name="tablet",
+        protocol_min=8,
+        protocol_max=9,
+        server_version="1",
+        capabilities=["x"],
+        protocol_retiring=8,
+        readable=[{"id": "c", "seq": 1}],
+        stores_files=".raw",
+    )
+    push = PushResult([OpResult(uuid.uuid4(), "applied", already_done=True)], 3)
+    changes = ChangesPage(
+        [ChangedThing("record", "r", 2)], 3, next="n", reset="r", mark="m"
+    )
+    feed = FeedPage([], 3, False, through=2, mark="m", reset="floor")
+    for answer, response in (
+        (hello, SyncHelloResponse),
+        (push, SyncPushResponse),
+        (changes, SyncChangesResponse),
+        (feed, SyncFeedResponse),
+    ):
+        sent = response(**answer.to_dict()).model_dump(mode="json")
+        assert type(answer).from_dict(sent) == answer

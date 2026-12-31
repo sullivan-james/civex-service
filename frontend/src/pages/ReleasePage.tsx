@@ -30,6 +30,7 @@ import {
   zipRelease,
 } from '../components/releases/releaseFlows'
 import {
+  FormDialog,
   Modal,
   ModalBody,
   ModalFooter,
@@ -83,11 +84,10 @@ export default function ReleasePage() {
   const { data: release, isLoading, error } = useRelease(name)
   const [tab, setTab, tabHref] = useTabParam(TABS, 'overview')
   const { can, why } = usePermissions()
-  const [editing, setEditing] = useState(false)
-  const [withdrawing, setWithdrawing] = useState(false)
-  const [yanking, setYanking] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [moving, setMoving] = useState(false)
+  const [open, setOpen] = useState<
+    'edit' | 'withdraw' | 'yank' | 'save' | 'move' | null
+  >(null)
+  const close = () => setOpen(null)
   const features = useFeatures()
   const hosted = useHostedFiles()
   const flow = useFlow()
@@ -111,14 +111,14 @@ export default function ReleasePage() {
                 : [
                     {
                       label: 'Copy to another project…',
-                      onClick: () => setSaving(true),
+                      onClick: () => setOpen('save'),
                     },
                     ...(hosted
                       ? []
                       : [
                           {
                             label: 'Change storage drive…',
-                            onClick: () => setMoving(true),
+                            onClick: () => setOpen('move'),
                             disabled: !features.has('volumes'),
                           },
                         ]),
@@ -127,18 +127,18 @@ export default function ReleasePage() {
                 label: allowed
                   ? 'Edit details…'
                   : `Edit details (${why('release')})`,
-                onClick: () => setEditing(true),
+                onClick: () => setOpen('edit'),
                 disabled: !allowed || yanked,
               },
               {
                 label: 'Withdraw…',
-                onClick: () => setWithdrawing(true),
+                onClick: () => setOpen('withdraw'),
                 variant: 'danger',
                 disabled: !allowed || !!release.withdrawn_at,
               },
               {
                 label: 'Yank…',
-                onClick: () => setYanking(true),
+                onClick: () => setOpen('yank'),
                 variant: 'danger',
                 disabled: !allowed || yanked,
               },
@@ -189,37 +189,28 @@ export default function ReleasePage() {
           <TabPanel id="changes" value={tab}>
             <Changes release={release} />
           </TabPanel>
-          {editing && (
-            <EditReleaseDialog
-              release={release}
-              onClose={() => setEditing(false)}
-            />
+          {open === 'edit' && (
+            <EditReleaseDialog release={release} onClose={close} />
           )}
-          {withdrawing && (
-            <WithdrawReleaseDialog
-              release={release}
-              onClose={() => setWithdrawing(false)}
-            />
+          {open === 'withdraw' && (
+            <WithdrawReleaseDialog release={release} onClose={close} />
           )}
-          {yanking && (
-            <YankReleaseDialog
-              release={release}
-              onClose={() => setYanking(false)}
-            />
+          {open === 'yank' && (
+            <YankReleaseDialog release={release} onClose={close} />
           )}
         </>
       )}
-      {moving && release && (
+      {open === 'move' && release && (
         <StorageDriveDialog
           release={release}
-          onClose={() => setMoving(false)}
+          onClose={close}
           onChosen={(volume) => {
-            setMoving(false)
+            close()
             void gatherRelease(flow, release.name, volume)
           }}
         />
       )}
-      {saving && release && (
+      {open === 'save' && release && (
         // Into a folder of this computer, where civex runs, or as a download.
         <SaveToDriveDialog
           title="Copy to another project"
@@ -230,7 +221,7 @@ export default function ReleasePage() {
             a.download = release.file_name
             a.click()
           }}
-          onClose={() => setSaving(false)}
+          onClose={close}
         />
       )}
     </Page>
@@ -576,24 +567,19 @@ function Files({ release }: { release: Release }) {
         </div>
       )}
       {exporting && (
-        <Modal onClose={() => setExporting(false)} size="md">
-          <ModalHeader onClose={() => setExporting(false)}>
-            Export {release.name}
-          </ModalHeader>
-          <ModalBody className="space-y-3">
-            <MethodStep
-              method={method}
-              setMethod={setMethod}
-              zip={!!p?.zip_allowed}
-            />
-          </ModalBody>
-          <ModalFooter>
-            <Button onClick={() => setExporting(false)}>Cancel</Button>
-            <Button variant="primary" onClick={go}>
-              Export
-            </Button>
-          </ModalFooter>
-        </Modal>
+        <FormDialog
+          title={<>Export {release.name}</>}
+          size="md"
+          onClose={() => setExporting(false)}
+          className="space-y-3"
+          action={{ label: 'Export', onClick: go }}
+        >
+          <MethodStep
+            method={method}
+            setMethod={setMethod}
+            zip={!!p?.zip_allowed}
+          />
+        </FormDialog>
       )}
     </Card>
   )
@@ -613,42 +599,29 @@ function StorageDriveDialog({
   const [chosen, setChosen] = useState<string | null>(null)
   const drive = useDriveChoice({ need: 0, allowProject: false, chosen })
   return (
-    <Modal onClose={onClose} size="sm">
-      <ModalHeader onClose={onClose}>
-        Storage drive for {release.name}
-      </ModalHeader>
-      <ModalBody>
-        <div className="space-y-3 text-sm">
-          <DrivePicker
-            label="Drive"
-            value={drive.target}
-            targets={drive.targets}
-            allowProject={false}
-            need={0}
-            free={drive.free}
-            tooBig={drive.tooBig}
-            onChange={setChosen}
-          />
-        </div>
-      </ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="primary"
-          disabled={!drive.target}
-          onClick={() => onChosen(drive.target)}
-        >
-          Move
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title={<>Storage drive for {release.name}</>}
+      size="sm"
+      onClose={onClose}
+      className="space-y-3 text-sm"
+      action={{
+        label: 'Move',
+        disabled: !drive.target,
+        onClick: () => onChosen(drive.target),
+      }}
+    >
+      <DrivePicker
+        label="Drive"
+        value={drive.target}
+        targets={drive.targets}
+        allowProject={false}
+        need={0}
+        free={drive.free}
+        tooBig={drive.tooBig}
+        onChange={setChosen}
+      />
+    </FormDialog>
   )
-}
-
-const KIND_WORDS: Record<ComparedKind, string> = {
-  added: 'added',
-  changed: 'changed',
-  removed: 'removed',
 }
 
 /** The release compared with the data now, record by record (never from
@@ -687,7 +660,7 @@ function Changes({ release }: { release: Release }) {
       <Button
         size="sm"
         variant="ghost"
-        title={`Show the ${pluralise(n, 'record')} ${KIND_WORDS[kind]}`}
+        title={`Show the ${pluralise(n, 'record')} ${kind}`}
         onClick={() => setPicked({ kind, collection })}
       >
         {n.toLocaleString()}
@@ -702,27 +675,19 @@ function Changes({ release }: { release: Release }) {
       render: (c) =>
         (c.collection ?? 'Gone') + (c.in_scope ? '' : ' (not in the release)'),
     },
-    {
-      key: 'added',
-      header: 'Added',
+    ...(
+      [
+        ['added', 'Added'],
+        ['changed', 'Changed'],
+        ['removed', 'Removed'],
+      ] as const
+    ).map(([kind, header]): DataTableColumn<CollectionComparison> => ({
+      key: kind,
+      header,
       align: 'right',
       rawCell: true,
-      render: (c) => count(c.added, 'added', c.collection_id),
-    },
-    {
-      key: 'changed',
-      header: 'Changed',
-      align: 'right',
-      rawCell: true,
-      render: (c) => count(c.changed, 'changed', c.collection_id),
-    },
-    {
-      key: 'removed',
-      header: 'Removed',
-      align: 'right',
-      rawCell: true,
-      render: (c) => count(c.removed, 'removed', c.collection_id),
-    },
+      render: (c) => count(c[kind], kind, c.collection_id),
+    })),
   ]
   const nothing =
     !data.added && !data.changed && !data.removed && !data.structure.length
@@ -737,7 +702,7 @@ function Changes({ release }: { release: Release }) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {(['added', 'changed', 'removed'] as const).map((k) => (
             <span key={k} className="flex items-center gap-1">
-              {count(data[k], k)} {KIND_WORDS[k]}
+              {count(data[k], k)} {k}
             </span>
           ))}
         </div>
@@ -819,7 +784,7 @@ function ComparedRecords({
   ]
   return (
     <Card
-      title={`Records ${KIND_WORDS[kind]}${collectionName ? ` in ${collectionName}` : ''}`}
+      title={`Records ${kind}${collectionName ? ` in ${collectionName}` : ''}`}
       action={
         <Button size="sm" onClick={onClose}>
           Close

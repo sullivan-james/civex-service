@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Field, Input, Select } from '../../ui'
+import { Options, SelectField, TextField } from '../../ui'
 import {
   ENVIRONMENTS,
   environmentOf,
@@ -26,36 +26,32 @@ export function EnvironmentSelect({
   const selected = own ? 'own' : listed ? listed.id : ''
   return (
     <div className="space-y-2">
-      <Field label={label} error={own ? undefined : error}>
-        <Select
-          size="sm"
-          value={selected}
-          onChange={(e) => {
-            const v = e.target.value
-            setOwn(v === 'own')
-            if (v === 'own') onChange(listed ? '' : value)
-            else onChange(ENVIRONMENTS.find((x) => x.id === v)?.image ?? '')
-          }}
-        >
-          <option value="">{none}</option>
-          {ENVIRONMENTS.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.label}
-            </option>
-          ))}
-          <option value="own">Other</option>
-        </Select>
-      </Field>
+      <SelectField
+        label={label}
+        error={own ? undefined : error}
+        size="sm"
+        value={selected}
+        onValue={(text) => {
+          const v = text
+          setOwn(v === 'own')
+          if (v === 'own') onChange(listed ? '' : value)
+          else onChange(ENVIRONMENTS.find((x) => x.id === v)?.image ?? '')
+        }}
+      >
+        <option value="">{none}</option>
+        <Options of={ENVIRONMENTS} by={(e) => [e.id, e.label]} />
+        <option value="own">Other</option>
+      </SelectField>
       {own && (
-        <Field label="Image" error={error}>
-          <Input
-            size="sm"
-            className="font-mono"
-            value={value}
-            placeholder="python:3.12-slim"
-            onChange={(e) => onChange(e.target.value.trim())}
-          />
-        </Field>
+        <TextField
+          label="Image"
+          error={error}
+          size="sm"
+          className="font-mono"
+          value={value}
+          placeholder="python:3.12-slim"
+          onValue={(v) => onChange(v.trim())}
+        />
       )}
     </div>
   )

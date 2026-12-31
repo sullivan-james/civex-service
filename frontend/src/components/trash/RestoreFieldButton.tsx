@@ -8,16 +8,14 @@ import { RestoreDialog } from './RestoreDialog'
 export function RestoreFieldButton({
   fieldId,
   schemaName,
-  size = 'sm',
 }: {
   fieldId: string
   schemaName: string
-  size?: 'sm' | 'md'
 }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button size={size} onClick={() => setOpen(true)}>
+      <Button size="sm" onClick={() => setOpen(true)}>
         Restore…
       </Button>
       {open && (

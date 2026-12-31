@@ -10,6 +10,7 @@ from civex.config import AIConfig
 from civex.context import AppContext, build_context
 from civex.domain.exceptions import ConfigError
 from civex.project import Project
+from civex.server.models import FromDTO
 from civex.server.deps import current_project, get_ctx
 from civex.services.ai.config import DEFAULT_MODEL
 from civex.services.ai.providers import AnthropicProvider
@@ -372,7 +373,7 @@ async def openrouter_limits(project: Project = Depends(current_project)):
 # ---------------------------------------------------------------------------
 
 
-class UsageTotalsResponse(BaseModel):
+class UsageTotalsResponse(FromDTO):
     requests: int
     input_tokens: int
     output_tokens: int
@@ -397,24 +398,14 @@ class AiUsageResponse(BaseModel):
 def get_ai_usage(ctx: AppContext = Depends(get_ctx)):
     """All-time token usage, regardless of provider/model -- backs both the
     AI panel's usage display and `civex ai usage`."""
-    total = ctx.ai_usage_svc.totals()
-    by_model = ctx.ai_usage_svc.by_model()
     return AiUsageResponse(
-        total=UsageTotalsResponse(
-            requests=total.requests,
-            input_tokens=total.input_tokens,
-            output_tokens=total.output_tokens,
-            total_tokens=total.total_tokens,
-        ),
+        total=UsageTotalsResponse.from_dto(ctx.ai_usage_svc.totals()),
         by_model=[
             ModelUsageResponse(
                 provider=m.provider,
                 model=m.model,
-                requests=m.totals.requests,
-                input_tokens=m.totals.input_tokens,
-                output_tokens=m.totals.output_tokens,
-                total_tokens=m.totals.total_tokens,
+                **UsageTotalsResponse.from_dto(m.totals).model_dump(),
             )
-            for m in by_model
+            for m in ctx.ai_usage_svc.by_model()
         ],
     )

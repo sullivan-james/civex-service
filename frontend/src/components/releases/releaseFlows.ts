@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/utils'
 import { problemFrom } from '../../api/fileAccess'
 import { releasesApi, type ReleaseVerify } from '../../api/releases'
 import {
@@ -17,9 +18,6 @@ import { loadedVolumeLabel } from '../../hooks/useStore'
  * was made, and the same way of going on with what can be reached when some
  * files can't be. Only the requests differ (the release's own endpoints, which
  * lay its files out from its frozen records). */
-
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 /** When files are out of reach, say so and offer to go on without them. */
 function offerPartial(
@@ -97,14 +95,14 @@ export function gatherRelease(ctx: FlowContext, name: string, volume: string) {
     const started = await releasesApi.gatherFiles(name, volume)
     const drive = loadedVolumeLabel(ctx.qc, volume)
     if (started.transfer_id) {
-      const title = `Moving ${plural(started.files, 'file')} to ${drive}…`
+      const title = `Moving ${countOf(started.files, 'file')} to ${drive}…`
       j.update({ title })
       await waitForMove(ctx, j, started.transfer_id, title)
       refreshPlaces(ctx)
     }
     ctx.toast.success(
       started.files
-        ? `Moved ${plural(started.files, 'file')} of ${name} onto ${drive}.`
+        ? `Moved ${countOf(started.files, 'file')} of ${name} onto ${drive}.`
         : `Every file of ${name} is already on ${drive}.`,
     )
   })
@@ -124,7 +122,7 @@ export function deepVerify(
     done(result)
     if (result.matches)
       ctx.toast.success(
-        `${name} is intact: ${plural(result.files_read, 'file')} read back.`,
+        `${name} is intact: ${countOf(result.files_read, 'file')} read back.`,
       )
     else ctx.toast.error(`${name} does not match: ${result.problems[0] ?? ''}`)
   })

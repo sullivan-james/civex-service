@@ -18,29 +18,24 @@ export {
 } from './DurationHistogram'
 export { formatDurationSeconds, formatCompactNumber } from './format'
 export {
-  timeSeriesFixtureData,
-  timeSeriesFixtureSeries,
-  barBreakdownFixtureData,
-  durationHistogramFixtureBins,
-  durationHistogramFixturePercentiles,
-} from './fixtures'
-export {
   AnalyticsFilterBar,
   type AnalyticsFilterBarProps,
   type AnalyticsFilterOption,
 } from './AnalyticsFilterBar'
 export { WidgetCard, type WidgetCardProps } from './WidgetCard'
 export { JobSuccessRateWidget } from './widgets/JobSuccessRateWidget'
-export { StepFailuresWidget } from './widgets/StepFailuresWidget'
 export { DurationDistributionWidget } from './widgets/DurationDistributionWidget'
-export { TriggerBreakdownWidget } from './widgets/TriggerBreakdownWidget'
 export { AuditActivityWidget } from './widgets/AuditActivityWidget'
-export { AuditEntityBreakdownWidget } from './widgets/AuditEntityBreakdownWidget'
 export { RecordGrowthWidget } from './widgets/RecordGrowthWidget'
-export { RecordCountsWidget } from './widgets/RecordCountsWidget'
 export { StorageUsageWidget } from './widgets/StorageUsageWidget'
 export { SchemaLintWidget } from './widgets/SchemaLintWidget'
 export {
   AiTokenUsageWidget,
   type AiTokenUsageWidgetProps,
 } from './AiTokenUsageWidget'
+export {
+  AuditEntityBreakdownWidget,
+  RecordCountsWidget,
+  StepFailuresWidget,
+  TriggerBreakdownWidget,
+} from './widgets/breakdowns'

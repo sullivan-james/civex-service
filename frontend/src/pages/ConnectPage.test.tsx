@@ -1,15 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Route, Routes } from 'react-router'
 import ConnectPage from './ConnectPage'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../test/render'
+import { json, onFetch } from '../test/server'
 
 const idle = {
   configured: false,
@@ -36,51 +31,43 @@ beforeEach(() => {
   calls = []
   open.mockReset()
   vi.stubGlobal('open', open)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined
-      if (init?.method === 'POST') calls.push({ path: url.pathname, body })
-      if (url.pathname === '/api/remote/connect') {
-        if (answer.mode === 'approval')
-          status = {
-            ...idle,
-            connecting: true,
-            awaiting_approval: {
-              code: answer.code,
-              expires_at: 2_000_000_000,
-              verify_url: answer.verify_url,
-            },
-          }
-        else status = { ...idle, connecting: true }
-        return json(answer, 202)
-      }
-      if (url.pathname === '/api/remote/connect/cancel') {
-        status = { ...idle }
-        return json(status)
-      }
-      if (url.pathname === '/api/remote/known') return json({ joined })
-      if (url.pathname === '/api/remote') return json(status)
-      if (url.pathname === '/api/collections') return json(collections)
-      return json([])
-    }),
-  )
+  onFetch((url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    if (init?.method === 'POST') calls.push({ path: url.pathname, body })
+    if (url.pathname === '/api/remote/connect') {
+      if (answer.mode === 'approval')
+        status = {
+          ...idle,
+          connecting: true,
+          awaiting_approval: {
+            code: answer.code,
+            expires_at: 2_000_000_000,
+            verify_url: answer.verify_url,
+          },
+        }
+      else status = { ...idle, connecting: true }
+      return json(answer, 202)
+    }
+    if (url.pathname === '/api/remote/connect/cancel') {
+      status = { ...idle }
+      return json(status)
+    }
+    if (url.pathname === '/api/remote/known') return json({ joined })
+    if (url.pathname === '/api/remote') return json(status)
+    if (url.pathname === '/api/collections') return json(collections)
+    return json([])
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())
 
 function renderPage(search = '?url=https://hub.example/ada/notes') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/connect${search}`]}>
-        <Routes>
-          <Route path="/connect" element={<ConnectPage />} />
-          <Route path="/" element={<p>Home reached</p>} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route path="/connect" element={<ConnectPage />} />
+      <Route path="/" element={<p>Home reached</p>} />
+    </Routes>,
+    { at: `/connect${search}` },
   )
 }
 

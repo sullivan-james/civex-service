@@ -1,9 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import { schemasApi } from '../../api/schemas'
 import { PatternFromExampleDialog } from './PatternFromExample'
+import { renderIn } from '../../test/render'
 
 // Stands in for the server, which is the one reader of patterns: a key regex
 // is tried as JavaScript, a date format gives a canned value.
@@ -14,21 +15,20 @@ function renderDialog(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
-    <QueryClientProvider client={client}>
-      <PatternFromExampleDialog
-        kind="string"
-        examples={[
-          'sel_07_contour.csv',
-          'sel_7_contour.csv',
-          'sel_08_contour.csv',
-        ]}
-        dateStyle="token"
-        onApply={onApply}
-        onClose={() => {}}
-        {...props}
-      />
-    </QueryClientProvider>,
+  renderIn(
+    <PatternFromExampleDialog
+      kind="string"
+      examples={[
+        'sel_07_contour.csv',
+        'sel_7_contour.csv',
+        'sel_08_contour.csv',
+      ]}
+      dateStyle="token"
+      onApply={onApply}
+      onClose={() => {}}
+      {...props}
+    />,
+    { client },
   )
   return onApply
 }

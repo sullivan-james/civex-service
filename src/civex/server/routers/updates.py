@@ -89,16 +89,7 @@ def update_status(
     from the app (the same check as `civex update --check`)."""
     found = updates.check(pre=pre)
     return UpdateStatusResponse(
-        current=found.current,
-        latest=found.latest,
-        newer=found.newer,
-        pre=found.pre,
-        installer=found.installer,
-        can_update=not found.blocked,
-        blocked=found.blocked,
-        error=found.error,
-        last=_attempt(found.last),
-        running=found.running,
+        **{**vars(found), "last": _attempt(found.last)}, can_update=not found.blocked
     )
 
 

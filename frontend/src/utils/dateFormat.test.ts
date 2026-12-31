@@ -8,9 +8,9 @@ import {
   parseDate,
   parseDateAtLeast,
   setDateFormat,
-  subscribeDateFormat,
   type DateFormat,
 } from './dateFormat'
+import { onKept } from './kept'
 
 afterEach(() => localStorage.clear())
 
@@ -67,7 +67,7 @@ describe('the chosen pattern', () => {
 
   it('tells subscribers when it changes', () => {
     let calls = 0
-    const stop = subscribeDateFormat(() => calls++)
+    const stop = onKept(() => calls++)
     setDateFormat('YYYY-MM-DD')
     stop()
     setDateFormat('MM/DD/YYYY')

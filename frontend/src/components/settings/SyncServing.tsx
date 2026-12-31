@@ -7,7 +7,6 @@ import type {
 } from '../../api/remote'
 import { useHasFeature } from '../../hooks/useFeatures'
 import { useAuthority, useAuthorityActions } from '../../hooks/useRemote'
-import { errorMessage } from '../../lib/errors'
 import {
   Button,
   Card,
@@ -15,9 +14,10 @@ import {
   ConfirmDialog,
   DataTable,
   Field,
-  Input,
   SegmentedControl,
   type DataTableColumn,
+  TextField,
+  Problem,
 } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
 import { FilesStored } from './FilesStored'
@@ -197,15 +197,12 @@ export function SyncServing() {
                       asked {when(r.requested_at)}
                     </span>
                   </div>
-                  <Field label="Name it">
-                    <Input
-                      value={naming[r.code] ?? ''}
-                      placeholder="e.g. field laptop"
-                      onChange={(e) =>
-                        setNaming({ ...naming, [r.code]: e.target.value })
-                      }
-                    />
-                  </Field>
+                  <TextField
+                    label="Name it"
+                    value={naming[r.code] ?? ''}
+                    placeholder="e.g. field laptop"
+                    onValue={(v) => setNaming({ ...naming, [r.code]: v })}
+                  />
                   <Button
                     size="sm"
                     variant="primary"
@@ -250,13 +247,12 @@ export function SyncServing() {
         )}
         {data.serving && (
           <div className="flex items-end gap-2">
-            <Field label="New device">
-              <Input
-                value={name}
-                placeholder="e.g. field laptop"
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
+            <TextField
+              label="New device"
+              value={name}
+              placeholder="e.g. field laptop"
+              onValue={setName}
+            />
             <Button
               size="sm"
               disabled={!name.trim() || invite.isPending}
@@ -293,11 +289,7 @@ export function SyncServing() {
             </Button>
           </div>
         )}
-        {failure && (
-          <p role="alert" className="text-xs text-danger">
-            {errorMessage(failure)}
-          </p>
-        )}
+        <Problem of={failure} className="text-xs" />
       </div>
       {revoking && (
         <ConfirmDialog

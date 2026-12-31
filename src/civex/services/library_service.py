@@ -108,12 +108,9 @@ _MB = 1024 * 1024
 
 
 def _hash_file(path: Path) -> str:
-    """The SHA-256 of a file, read a megabyte at a time."""
-    digest = hashlib.sha256()
+    """The SHA-256 of a file, read a piece at a time."""
     with path.open("rb") as f:
-        while block := f.read(_MB):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 _SHA = re.compile(r"^[0-9a-f]{64}$")
@@ -138,7 +135,7 @@ class LibraryService:
         self._author = author
         #: The project's `FileService`, set by the context: where the bytes of a file
         #: that is not text are kept (by hash). None: this library takes text only.
-        self.files: Any = None
+        self.files: Any
 
     # ==================================================================
     # The authority's side
@@ -474,8 +471,6 @@ class LibraryService:
             problem = f"{item.name} came without a hash"
         if problem is None:
             problem = self.limits(item.name).problem(item.size)
-        if problem is None and self.files is None:
-            problem = "This library does not take files that are not text"
         if problem is None and not self.files.exists(item.sha256):
             problem = f"{item.name}'s bytes have not been uploaded yet"
         if problem is None and (self.files.size_of(item.sha256) or 0) != item.size:
@@ -505,8 +500,6 @@ class LibraryService:
             text = opened.head.decode("utf-8")
             self._workflows.write_script(path, text, base_version)  # type: ignore[attr-defined]
             return self.item(SCRIPT, path)
-        if self.files is None:
-            raise ValidationError("This library does not take files that are not text")
         self._expect_version(path, base_version)
         ref = await self.files.store_for_library(
             whole(opened, limits, declared), path.rsplit("/", 1)[-1], size_hint=declared
@@ -551,7 +544,6 @@ class LibraryService:
         own chunks for one that is not text; never the whole file in memory)."""
         found = self.item(SCRIPT, path)
         if found.binary:
-            assert self.files is not None
             return found, self.files.stream(found.sha256)
         return found, iter([(found.content or "").encode("utf-8")])
 

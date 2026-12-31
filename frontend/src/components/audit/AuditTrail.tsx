@@ -1,3 +1,5 @@
+import { paging, sorting } from '../../lib/lists'
+import { ACTION_VARIANT } from './actionVariant'
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
@@ -12,17 +14,6 @@ import { errorMessage } from '../../lib/errors'
 import { AuditEntryDialog } from './AuditEntryDialog'
 import { formatTimestamp } from '../../utils/dates'
 
-const ACTION_VARIANT: Record<
-  string,
-  'default' | 'accent' | 'success' | 'danger'
-> = {
-  create: 'success',
-  update: 'accent',
-  delete: 'danger',
-  restore: 'accent',
-  purge: 'danger',
-}
-
 /**
  * The audit trail for a single entity (record, schema or collection):
  * a "when / action / change" table. Mount it in a History tab. A row opens
@@ -33,7 +24,6 @@ export function AuditTrail({
   fetchPage,
   describeEntry,
   emptyMessage,
-  ns = 'history.',
 }: {
   /** Base react-query key for this entity's audit log; page/pageSize are appended. */
   queryKey: readonly unknown[]
@@ -44,10 +34,8 @@ export function AuditTrail({
   ) => Promise<PaginatedAuditLog>
   describeEntry: (entry: AuditLogEntry) => AuditSummary
   emptyMessage: string
-  /** Prefix for this table's address parameters. */
-  ns?: string
 }) {
-  const list = useListParams(ns, ['action'])
+  const list = useListParams('history.', ['action'])
   const [open, setOpen] = useState<AuditLogEntry | null>(null)
   const view: AuditView = {
     action: list.picks.action || undefined,
@@ -78,12 +66,7 @@ export function AuditTrail({
         ]}
       />
       <DataTable
-        sort={
-          list.sort
-            ? { key: list.sort.field, direction: list.sort.dir }
-            : undefined
-        }
-        onSortChange={list.toggleSort}
+        {...sorting(list)}
         layout="auto"
         columns={[
           {
@@ -131,13 +114,7 @@ export function AuditTrail({
         emptyMessage={list.picks.action ? undefined : emptyMessage}
       />
       {data && data.items.length > 0 && (
-        <Pagination
-          page={list.page}
-          pageSize={list.size}
-          total={data.total}
-          onPage={(page) => list.set({ page })}
-          onPageSize={(size) => list.set({ size })}
-        />
+        <Pagination {...paging(list, data.total)} />
       )}
       {open && (
         <AuditEntryDialog

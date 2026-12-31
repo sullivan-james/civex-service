@@ -169,17 +169,14 @@ export function ChartBoard({
                   {items.length > 0 && (
                     <Menu
                       items={items}
-                      trigger={({ open, toggle }) => (
+                      button={
                         <IconButton
                           icon={MoreVertical}
                           size="sm"
                           variant="subtle"
                           aria-label={`More for ${title}`}
-                          aria-haspopup="menu"
-                          aria-expanded={open}
-                          onClick={toggle}
                         />
-                      )}
+                      }
                     />
                   )}
                 </div>

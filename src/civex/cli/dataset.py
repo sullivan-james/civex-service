@@ -7,11 +7,10 @@ import typer
 from rich.table import Table
 from rich.tree import Tree
 
-from civex.cli.utils import get_ctx as _ctx
+from civex.cli.utils import fail, get_ctx as _ctx
 from civex.console import console
 from civex.domain.dtos import SchemaDTO
 from civex.domain.query import RecordQuery
-from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
 
 app = typer.Typer(
     help="Manage collections (named containers for studies or investigations)"
@@ -45,18 +44,14 @@ def dataset_create(
 ) -> None:
     """Create a new collection."""
     ctx = _ctx()
-    try:
-        dataset = ctx.collection_svc.create(
-            name,
-            description=description,
-            timezone=timezone,
-            scope=scope,
-        )
-        ctx.commit()
-        console.print(f"[success]Created collection '{dataset.name}'.[/success]")
-    except (AlreadyExistsError, NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    dataset = ctx.collection_svc.create(
+        name,
+        description=description,
+        timezone=timezone,
+        scope=scope,
+    )
+    ctx.commit()
+    console.print(f"[success]Created collection '{dataset.name}'.[/success]")
 
 
 @app.command("list")
@@ -80,11 +75,7 @@ def dataset_list() -> None:
 def dataset_show(name: str = typer.Argument(..., help="Collection name")) -> None:
     """Show a collection summary with record counts per schema."""
     ctx = _ctx()
-    try:
-        d = ctx.collection_svc.get(name)
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    d = ctx.collection_svc.get(name)
 
     console.print(f"[bold]{d.name}[/bold]")
     console.print(f"  Records  {d.record_count}")
@@ -130,29 +121,21 @@ def dataset_update(
 ) -> None:
     """Update a collection's name, description, timezone or scope."""
     if rename is None and description is None and timezone is None and scope is None:
-        console.print(
-            "[error]Provide at least one of --rename, --description, --timezone "
-            "or --scope.[/error]"
-        )
-        raise typer.Exit(1)
+        fail("Provide at least one of --rename, --description, --timezone or --scope.")
     ctx = _ctx()
-    try:
-        dataset = ctx.collection_svc.update(
-            name,
-            new_name=rename,
-            description=description,
-            timezone=timezone,
-            scope=scope,
+    dataset = ctx.collection_svc.update(
+        name,
+        new_name=rename,
+        description=description,
+        timezone=timezone,
+        scope=scope,
+    )
+    ctx.commit()
+    if rename and rename != name:
+        console.print(
+            f"[warning]Workflow configs that reference '{name}' by name will need updating.[/warning]"
         )
-        ctx.commit()
-        if rename and rename != name:
-            console.print(
-                f"[warning]Workflow configs that reference '{name}' by name will need updating.[/warning]"
-            )
-        console.print(f"[success]Updated collection '{dataset.name}'.[/success]")
-    except (NotFoundError, AlreadyExistsError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    console.print(f"[success]Updated collection '{dataset.name}'.[/success]")
 
 
 @app.command("delete")
@@ -168,26 +151,18 @@ def dataset_delete(
     if not yes:
         typer.confirm(f"Delete collection '{name}' and all its records?", abort=True)
     ctx = _ctx()
-    try:
-        ctx.collection_svc.delete(name)
-        ctx.commit()
-        console.print(f"[success]Deleted '{name}'.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    ctx.collection_svc.delete(name)
+    ctx.commit()
+    console.print(f"[success]Deleted '{name}'.[/success]")
 
 
 @app.command("restore")
 def dataset_restore(name: str = typer.Argument(..., help="Collection name")) -> None:
     """Restore a soft-deleted collection (and the records cascade-deleted with it)."""
     ctx = _ctx()
-    try:
-        ctx.collection_svc.restore(name)
-        ctx.commit()
-        console.print(f"[success]Restored '{name}'.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    ctx.collection_svc.restore(name)
+    ctx.commit()
+    console.print(f"[success]Restored '{name}'.[/success]")
 
 
 @app.command("purge")
@@ -201,24 +176,16 @@ def dataset_purge(
             f"Permanently delete '{name}'? This cannot be undone.", abort=True
         )
     ctx = _ctx()
-    try:
-        ctx.collection_svc.purge(name)
-        ctx.commit()
-        console.print(f"[success]Permanently deleted '{name}'.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    ctx.collection_svc.purge(name)
+    ctx.commit()
+    console.print(f"[success]Permanently deleted '{name}'.[/success]")
 
 
 @app.command("graph")
 def dataset_graph(name: str = typer.Argument(..., help="Collection name")) -> None:
     """Show the schema hierarchy for schemas present in a collection."""
     ctx = _ctx()
-    try:
-        ctx.collection_svc.get(name)
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    ctx.collection_svc.get(name)
 
     counts_by_name = ctx.record_svc.schema_counts(RecordQuery(collection=name))
     if not counts_by_name:

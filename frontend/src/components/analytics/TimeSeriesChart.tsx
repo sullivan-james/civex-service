@@ -44,7 +44,6 @@ export interface TimeSeriesChartProps {
   formatValue?: (value: number) => string
   /** The x value as shown on the axis and in the tooltip; a date in the
    * chosen pattern by default. */
-  formatXAxis?: (value: string) => string
   /** Title of the value axis (a measure, with its unit). */
   valueLabel?: string
   /** Title the tooltip with this key of the point instead of the x value. */
@@ -79,7 +78,6 @@ export function TimeSeriesChart({
   variant = 'line',
   height = 240,
   formatValue,
-  formatXAxis = formatBucketLabel,
   valueLabel,
   tooltipKey,
   onPointClick,
@@ -125,7 +123,7 @@ export function TimeSeriesChart({
         <CartesianGrid {...chartGridProps} />
         <XAxis
           dataKey={xKey}
-          tickFormatter={formatXAxis}
+          tickFormatter={formatBucketLabel}
           tick={chartAxisTickStyle}
           tickLine={false}
           axisLine={chartAxisLineProps}
@@ -143,7 +141,7 @@ export function TimeSeriesChart({
           content={
             <ChartTooltip
               formatValue={formatValue}
-              formatLabel={formatXAxis}
+              formatLabel={formatBucketLabel}
               labelKey={tooltipKey}
             />
           }

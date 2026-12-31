@@ -4,6 +4,17 @@ import type { RunRow } from '../api/workflows'
 export const ACTIVE = new Set(['pending', 'running'])
 export const isActive = (r: Pick<RunRow, 'status'>) => ACTIVE.has(r.status)
 
+/** The colour of a run's or a step's status. */
+export const STATUS_VARIANT: Record<
+  string,
+  'success' | 'danger' | 'accent' | 'default'
+> = {
+  completed: 'success',
+  success: 'success',
+  failed: 'danger',
+  running: 'accent',
+}
+
 /** Poll fast while something is going, slowly otherwise. */
 export const FAST_MS = 3000
 export const SLOW_MS = 20000
@@ -36,21 +47,4 @@ export function elapsedMs(run: RunRow, now: number): number {
 export function fraction(run: RunRow): number | null {
   if (run.total == null || run.total <= 0 || run.done == null) return null
   return Math.min(1, run.done / run.total)
-}
-
-/** "1 record, 0 changed": what a run was on, and what it created or updated. */
-export function countsText(counts: Record<string, number> | undefined): string {
-  if (!counts) return ''
-  const plural = (n: number, word: string) =>
-    `${n} ${word}${n === 1 ? '' : 's'}`
-  const parts: string[] = []
-  if (counts.records !== undefined) parts.push(plural(counts.records, 'record'))
-  if (counts.changed !== undefined) parts.push(`${counts.changed} changed`)
-  if (
-    counts.records === undefined &&
-    counts.changed === undefined &&
-    counts.runs !== undefined
-  )
-    parts.push(plural(counts.runs, 'run'))
-  return parts.join(', ')
 }

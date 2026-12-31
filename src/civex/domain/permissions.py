@@ -355,11 +355,6 @@ class Permissions:
         if not self.can_somewhere(action):
             raise NotAllowedError(f"You may not {ACTIONS.get(action, action)} here.")
 
-    def require_each(self, action: str, collection_ids: Iterable[Any]) -> None:
-        """`require` in every one of these collections, before anything is done."""
-        for collection_id in set(collection_ids):
-            self.require(action, collection_id)
-
     # -- as a `SyncPolicy` ---------------------------------------------------
 
     def refuses(self, who: Any, entry: Any) -> str | None:

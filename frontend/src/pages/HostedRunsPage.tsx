@@ -16,15 +16,10 @@ import {
   fraction,
   isActive,
   useNow,
+  STATUS_VARIANT,
 } from './hostedRuns'
 import { triggerText } from '../utils/startsText'
 import { livePoll } from '../hooks/useLiveUpdates'
-
-const VARIANT: Record<string, 'success' | 'danger' | 'accent' | 'default'> = {
-  completed: 'success',
-  failed: 'danger',
-  running: 'accent',
-}
 
 type Filter = 'all' | 'active' | 'approval' | 'completed' | 'failed'
 
@@ -90,7 +85,7 @@ export function RunBadge({ run }: { run: RunRow }) {
   if (run.status === 'completed' && (run.warning_count ?? 0) > 0)
     return <JobStatusBadge status="completed" warnings={run.warning_count} />
   return (
-    <Badge variant={VARIANT[run.status] ?? 'default'}>
+    <Badge variant={STATUS_VARIANT[run.status] ?? 'default'}>
       {runStatusLabel(run.status)}
     </Badge>
   )

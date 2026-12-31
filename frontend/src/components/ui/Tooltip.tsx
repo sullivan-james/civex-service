@@ -21,13 +21,10 @@ const sides: Record<TooltipSide, string> = {
 export function Tooltip({
   content,
   side = 'top',
-  wide = false,
   children,
 }: {
   content: ReactNode
   side?: TooltipSide
-  /** Allows wrapping onto several lines (for a sentence or two). */
-  wide?: boolean
   children: ReactElement<Record<string, unknown>>
 }) {
   const id = useId()
@@ -60,9 +57,7 @@ export function Tooltip({
         <span
           id={id}
           role="tooltip"
-          className={`pointer-events-none absolute z-50 rounded-md bg-fg px-2 py-1 text-xs font-medium text-canvas shadow-sm ${
-            wide ? 'w-max max-w-64 whitespace-normal' : 'whitespace-nowrap'
-          } ${sides[side]}`}
+          className={`pointer-events-none absolute z-50 rounded-md bg-fg px-2 py-1 text-xs font-medium text-canvas shadow-sm whitespace-nowrap ${sides[side]}`}
         >
           {content}
         </span>

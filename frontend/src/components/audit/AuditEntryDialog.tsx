@@ -1,3 +1,4 @@
+import { pluralise } from '../../lib/utils'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { recordsApi } from '../../api/records'
@@ -153,8 +154,7 @@ function KeptByReleases({ id }: { id: string }) {
     <p className="mt-2 text-fg-muted" data-testid="kept-by-releases">
       {kept
         .map(
-          ([name, n]) =>
-            `Release ${name} keeps ${n} of its file${n === 1 ? '' : 's'}`,
+          ([name, n]) => `Release ${name} keeps ${pluralise(n, 'of its file')}`,
         )
         .join('; ')}
       : they stay until the release is yanked.

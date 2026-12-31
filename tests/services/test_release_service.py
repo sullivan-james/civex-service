@@ -466,7 +466,7 @@ def test_a_permanent_delete_says_which_release_keeps_the_files(ctx, study):
     a = study["a"]
     ctx.record_svc.delete(str(a.id))
     ctx.commit()
-    ids = ctx.record_svc.purge_set(str(a.id))
+    ids = ctx.record_svc.subtree_ids(str(a.id))
     assert len(ids) == 3
     assert ctx.release_svc.kept_for(ids) == {"v1": 1}
 

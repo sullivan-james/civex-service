@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { settingsApi, type RetentionSettings } from '../api/settings'
+import { useQuery } from '@tanstack/react-query'
+import { settingsApi } from '../api/settings'
+import { useAction } from './useAction'
 
 export function useUISettings() {
   return useQuery({
@@ -9,13 +10,8 @@ export function useUISettings() {
   })
 }
 
-export function useSetShowAdvanced() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (showAdvanced: boolean) => settingsApi.updateUi(showAdvanced),
-    onSuccess: (settings) => qc.setQueryData(['settings', 'ui'], settings),
-  })
-}
+export const useSetShowAdvanced = () =>
+  useAction(settingsApi.updateUi, { answers: ['settings', 'ui'] })
 
 export function useRetentionSettings() {
   return useQuery({
@@ -25,12 +21,5 @@ export function useRetentionSettings() {
   })
 }
 
-export function useSetRetention() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (settings: Partial<RetentionSettings>) =>
-      settingsApi.updateRetention(settings),
-    onSuccess: (settings) =>
-      qc.setQueryData(['settings', 'retention'], settings),
-  })
-}
+export const useSetRetention = () =>
+  useAction(settingsApi.updateRetention, { answers: ['settings', 'retention'] })

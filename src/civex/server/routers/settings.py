@@ -17,6 +17,7 @@ from civex.domain.features import (
 )
 from civex.server.deps import current_project, requires
 from civex.server.models import (
+    FromDTO,
     MapSettingsResponse,
     ShortcutResponse,
     UpdateMapSettingsRequest,
@@ -138,9 +139,7 @@ def create_shortcut(project: Project = Depends(current_project)):
 def get_map_settings(project: Project = Depends(current_project)):
     """Where the location editor gets street-level map tiles, if anywhere."""
     config = project.config
-    return MapSettingsResponse(
-        tile_url=config.map.tile_url, attribution=config.map.attribution
-    )
+    return MapSettingsResponse.from_dto(config.map)
 
 
 @router.patch(
@@ -167,20 +166,7 @@ def update_map_settings(
     config.map.tile_url = url
     config.map.attribution = (body.attribution or "").strip() or None if url else None
     project.config_store.save(config)
-    return MapSettingsResponse(
-        tile_url=config.map.tile_url, attribution=config.map.attribution
-    )
-
-
-def _retention_response(config) -> RetentionSettingsResponse:
-    r = config.retention
-    return RetentionSettingsResponse(
-        purge_after_days=r.purge_after_days,
-        auto_purge_deleted=r.auto_purge_deleted,
-        audit_days=r.audit_days,
-        run_days=r.run_days,
-        values_days=r.values_days,
-    )
+    return MapSettingsResponse.from_dto(config.map)
 
 
 @router.get(
@@ -191,7 +177,7 @@ def get_retention_settings(project: Project = Depends(current_project)):
     """Return how long this project keeps deleted items, change history and
     workflow runs. Only the values of old record changes are dropped by
     themselves (daily, `values_days`); a clean-up applies the rest."""
-    return _retention_response(project.config)
+    return RetentionSettingsResponse.from_dto(project.config.retention)
 
 
 @router.patch(
@@ -218,10 +204,10 @@ def update_retention_settings(
     if "values_days" in sent:
         r.values_days = body.values_days
     project.config_store.save(config)
-    return _retention_response(config)
+    return RetentionSettingsResponse.from_dto(config.retention)
 
 
-class CommandLineResponse(BaseModel):
+class CommandLineResponse(FromDTO):
     available: bool = Field(
         description="Whether this is the desktop app's civex, the only one this "
         "applies to (a uv, pipx or pip install is already a command)."
@@ -240,16 +226,6 @@ class CommandLineResponse(BaseModel):
     )
 
 
-def _command_line(found) -> CommandLineResponse:
-    return CommandLineResponse(
-        available=found.available,
-        on_path=found.on_path,
-        where=found.where,
-        shadowed_by=found.shadowed_by,
-        note=found.note,
-    )
-
-
 @router.get(
     "/command-line",
     response_model=CommandLineResponse,
@@ -258,7 +234,7 @@ def get_command_line():
     """Whether the desktop app's `civex` can be typed in a terminal."""
     from civex import command_line
 
-    return _command_line(command_line.state())
+    return CommandLineResponse.from_dto(command_line.state())
 
 
 @router.post(
@@ -273,7 +249,7 @@ def add_command_line():
     from civex import command_line
 
     try:
-        return _command_line(command_line.add())
+        return CommandLineResponse.from_dto(command_line.add())
     except command_line.CommandLineError as e:
         raise HTTPException(409, detail=str(e))
     except OSError as e:
@@ -291,7 +267,7 @@ def remove_command_line():
     from civex import command_line
 
     try:
-        return _command_line(command_line.remove())
+        return CommandLineResponse.from_dto(command_line.remove())
     except command_line.CommandLineError as e:
         raise HTTPException(409, detail=str(e))
     except OSError as e:

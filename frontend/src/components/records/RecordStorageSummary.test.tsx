@@ -1,11 +1,9 @@
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ToastProvider } from '../ui'
 import { fakeServer, json, volume } from '../files/testSupport'
 import { RecordStorageSummary } from './RecordStorageSummary'
+import { renderIn } from '../../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -19,19 +17,12 @@ const place = (name: string, kind: string, files: number) => ({
 })
 
 function show(filesHref?: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <RecordStorageSummary
-            recordId="enc7"
-            name="Encounter 7"
-            filesHref={filesHref}
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <RecordStorageSummary
+      recordId="enc7"
+      name="Encounter 7"
+      filesHref={filesHref}
+    />,
   )
 }
 

@@ -24,8 +24,6 @@ from pathlib import Path
 
 from civex.domain.exceptions import ConfigError
 
-DEFAULT_PORT = 8000
-
 
 def _platform() -> str:
     if sys.platform == "win32":
@@ -119,13 +117,6 @@ def _filename(project_root: Path) -> str:
 
 def shortcut_path(project_root: Path) -> Path:
     return desktop_dir() / _filename(project_root)
-
-
-def shortcut_exists(project_root: Path) -> bool:
-    try:
-        return shortcut_path(project_root).exists()
-    except ConfigError:
-        return False
 
 
 def _command() -> list[str]:

@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from civex.context import AppContext
 from civex.domain.dtos import VOLUME_CONFIG_STATES
 from civex.domain.exceptions import (
-    AlreadyExistsError,
     NotFoundError,
     ValidationError,
     VolumeUnavailableError,
@@ -57,8 +56,6 @@ def add_volume(body: AddVolumeRequest, ctx: AppContext = Depends(get_ctx)):
         ctx.store_svc.add_volume(
             body.name, body.path, body.allocated_gb, body.add_to_queue
         )
-    except AlreadyExistsError as e:
-        raise HTTPException(409, detail=str(e))
     except (ValidationError, VolumeUnavailableError) as e:
         raise HTTPException(422, detail=str(e))
     stats = ctx.store_svc.volume_stats()
@@ -89,14 +86,11 @@ def update_volume(
             422,
             detail=f"A volume's state must be one of: {', '.join(VOLUME_CONFIG_STATES)}",
         )
-    try:
-        if body.label is not None:
-            ctx.store_svc.rename_volume(name, body.label)
-        ctx.store_svc.update_volume(name, path=body.path, allocated_gb=alloc)
-        if body.state is not None:
-            ctx.store_svc.set_volume_state(name, body.state)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    if body.label is not None:
+        ctx.store_svc.rename_volume(name, body.label)
+    ctx.store_svc.update_volume(name, path=body.path, allocated_gb=alloc)
+    if body.state is not None:
+        ctx.store_svc.set_volume_state(name, body.state)
     stats = ctx.store_svc.volume_stats()
     vol = next((v for v in stats if v["name"] == name), None)
     return vol
@@ -112,10 +106,7 @@ def adopt_volume(name: str, ctx: AppContext = Depends(get_ctx)):
     the right one (the marker was deleted, or the drive was re-formatted): it
     rewrites the marker. Nothing else on the drive is changed.
     """
-    try:
-        ctx.store_svc.adopt_volume(name)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    ctx.store_svc.adopt_volume(name)
     stats = ctx.store_svc.volume_stats()
     return next((v for v in stats if v["name"] == name), None)
 
@@ -126,10 +117,7 @@ def remove_volume(name: str, force: bool = False, ctx: AppContext = Depends(get_
     # caught here -- the registered CivexError handler maps it to 422,
     # same as every other ValidationError, rather than a locally-chosen 409
     # that would disagree with the global mapping for the same exception type.
-    try:
-        ctx.store_svc.remove_volume(name, force=force)
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    ctx.store_svc.remove_volume(name, force=force)
 
 
 @router.put("/queue", response_model=list[str])

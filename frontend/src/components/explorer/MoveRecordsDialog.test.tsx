@@ -1,18 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { RecordMovePlan } from '../../api/records'
 import type { Schema } from '../../api/schemas'
-import { ToastProvider } from '../ui/ToastProvider'
 import { MoveRecordsDialog, type MoveSelection } from './MoveRecordsDialog'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 function schema(name: string, parent: Schema | null): Schema {
   return {
@@ -60,23 +53,16 @@ const onClose = vi.fn()
 const onMoved = vi.fn()
 
 function renderDialog(selection: MoveSelection, listed: Schema = site) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <MoveRecordsDialog
-            selection={selection}
-            count={2}
-            listed={listed}
-            schemas={SCHEMAS}
-            from="survey"
-            onClose={onClose}
-            onMoved={onMoved}
-          />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <MoveRecordsDialog
+      selection={selection}
+      count={2}
+      listed={listed}
+      schemas={SCHEMAS}
+      from="survey"
+      onClose={onClose}
+      onMoved={onMoved}
+    />,
   )
 }
 
@@ -85,43 +71,39 @@ beforeEach(() => {
   calls = []
   onClose.mockReset()
   onMoved.mockReset()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/collections')
+      return json([collection('survey'), collection('archive')])
+    if (url.pathname === '/api/records/move/plan') return json(plans)
+    if (url.pathname === '/api/records/move')
+      return json({ roots: 2, records: 5, collection: 'archive' })
+    if (url.pathname.endsWith('/records'))
+      return json({
+        items: [
+          {
+            id: 'p1',
+            dataset_id: 'c-archive',
+            schema_name: 'site',
+            parent_record_id: null,
+            data: {},
+            natural_name: 'North',
+            created_at: '',
+            updated_at: '',
+            deleted_at: null,
+          },
+        ],
+        total: 1,
+        offset: 0,
+        limit: 20,
       })
-      if (url.pathname === '/api/collections')
-        return json([collection('survey'), collection('archive')])
-      if (url.pathname === '/api/records/move/plan') return json(plans)
-      if (url.pathname === '/api/records/move')
-        return json({ roots: 2, records: 5, collection: 'archive' })
-      if (url.pathname.endsWith('/records'))
-        return json({
-          items: [
-            {
-              id: 'p1',
-              dataset_id: 'c-archive',
-              schema_name: 'site',
-              parent_record_id: null,
-              data: {},
-              natural_name: 'North',
-              created_at: '',
-              updated_at: '',
-              deleted_at: null,
-            },
-          ],
-          total: 1,
-          offset: 0,
-          limit: 20,
-        })
-      return json({})
-    }),
-  )
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { screen } from '@testing-library/react'
 import { runKey } from '../Sample'
 import { RunThisStep } from './RunThisStep'
+import { renderIn } from '../../../test/render'
 
 let steps: Record<string, object> = {}
 vi.mock('../Sample', async (original) => ({
@@ -15,19 +14,15 @@ const ran = (key: string) => ({ key, at: 0, exec: { status: 'success' } })
 const now = runKey('v2', {})
 
 function renderIt() {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <RunThisStep
-          step="s3"
-          before={['s1', 's2']}
-          content="v2"
-          scripts={{}}
-          plugins={[]}
-          onTest={() => {}}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>,
+  renderIn(
+    <RunThisStep
+      step="s3"
+      before={['s1', 's2']}
+      content="v2"
+      scripts={{}}
+      plugins={[]}
+      onTest={() => {}}
+    />,
   )
 }
 

@@ -9,6 +9,8 @@ the collection CSV can't disagree. The writers that put a table on disk are
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 import json
 import re
 from dataclasses import dataclass
@@ -71,7 +73,7 @@ FIELD_COLUMNS = ["field", "value"]
 
 
 @dataclass
-class TableSpec:
+class TableSpec(Plain):
     """A table to export beside (or instead of) the files. Three independent
     choices say what it is:
 
@@ -123,18 +125,6 @@ class TableSpec:
         """The first, simplest form: no kind chosen, so one table per kind the
         export holds, written at the top."""
         return self.kind is None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "format": self.format,
-            "columns": self.columns,
-            "name": self.name,
-            "kind": self.kind,
-            "where": self.where,
-            "shape": self.shape,
-            "skip_empty": self.skip_empty,
-            "every_kind": self.every_kind,
-        }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "TableSpec | None":

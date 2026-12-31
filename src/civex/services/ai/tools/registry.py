@@ -8,6 +8,7 @@ one internal package -- no discover_user_plugins()-style filesystem loading.
 from __future__ import annotations
 
 import importlib
+import inspect
 import json
 import pkgutil
 from pathlib import Path
@@ -54,7 +55,7 @@ def _discover(package) -> None:
             if (
                 isinstance(attr, type)
                 and issubclass(attr, AiTool)
-                and attr is not AiTool
+                and not inspect.isabstract(attr)
             ):
                 register_tool(attr)
 

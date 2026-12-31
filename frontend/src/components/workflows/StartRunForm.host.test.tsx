@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StartRunForm } from './StartRunForm'
 import type { Workflow } from '../../api/workflows'
+import { renderIn } from '../../test/render'
 
 const run = vi.hoisted(() => vi.fn())
 const uploadBatch = vi.hoisted(() => vi.fn())
@@ -38,15 +38,13 @@ describe('StartRunForm on a host', () => {
         scans: { type: 'files', label: 'Contour Files', description: null },
       },
     } as unknown as Workflow
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <StartRunForm
-          workflow={workflow}
-          recordId="r1"
-          onStarted={onStarted}
-          onCancel={() => {}}
-        />
-      </QueryClientProvider>,
+    renderIn(
+      <StartRunForm
+        workflow={workflow}
+        recordId="r1"
+        onStarted={onStarted}
+        onCancel={() => {}}
+      />,
     )
     await userEvent.upload(
       screen.getByLabelText(/Contour Files: choose files/),

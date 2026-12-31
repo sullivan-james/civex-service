@@ -1,4 +1,4 @@
-import { CheckRow, Field, Input, Select } from '../../ui'
+import { CheckRow, Options, SelectField, TextField } from '../../ui'
 import { displayLabel } from '../../../utils/naming'
 import type { Schema } from '../../../api/schemas'
 import type { WorkflowDraft } from '../../../utils/workflowModel'
@@ -18,26 +18,22 @@ export function KindSelect({
 }) {
   const schema = schemas.find((s) => s.name === draft.schema)
   return (
-    <Field
+    <SelectField
       label="Kind of record"
       info="The kind of record it works on: the one it starts from."
       error={error}
+      value={draft.schema}
+      onValue={(v) => onChange({ schema: v, watchFields: [] })}
     >
-      <Select
-        value={draft.schema}
-        onChange={(e) => onChange({ schema: e.target.value, watchFields: [] })}
-      >
-        <option value="">Any kind</option>
-        {draft.schema && !schema && (
-          <option value={draft.schema}>{draft.schema}</option>
-        )}
-        {schemas.map((s) => (
-          <option key={s.id} value={s.name}>
-            {displayLabel(s.name, s.label)}
-          </option>
-        ))}
-      </Select>
-    </Field>
+      <option value="">Any kind</option>
+      {draft.schema && !schema && (
+        <option value={draft.schema}>{draft.schema}</option>
+      )}
+      <Options
+        of={schemas}
+        by={(s) => [s.name, displayLabel(s.name, s.label)]}
+      />
+    </SelectField>
   )
 }
 
@@ -67,21 +63,20 @@ export function RunsForSection({
         onChange={(records) => setSched({ records })}
         title={`Each time the schedule comes round, start it on ${kind}s`}
       >
-        <Field label="At most">
-          <Input
-            size="sm"
-            type="number"
-            min={1}
-            max={10000}
-            value={sched.limit ?? ''}
-            placeholder="1000"
-            onChange={(e) =>
-              setSched({
-                limit: e.target.value === '' ? null : Number(e.target.value),
-              })
-            }
-          />
-        </Field>
+        <TextField
+          label="At most"
+          size="sm"
+          type="number"
+          min={1}
+          max={10000}
+          value={sched.limit ?? ''}
+          placeholder="1000"
+          onValue={(v) =>
+            setSched({
+              limit: v === '' ? null : Number(v),
+            })
+          }
+        />
       </CheckRow>
       {sched.records && (
         <div className="space-y-1">

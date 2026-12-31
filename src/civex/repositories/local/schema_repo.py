@@ -7,16 +7,21 @@ from typing import Any
 from sqlalchemy import select
 from civex.repositories.local import _unit_stamps as unit_stamps
 from civex.repositories.local._ids import kept_id
-from civex.repositories.local.record_repo import parent_allows_restore
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from civex.repositories.local._jobs import bulk_delete_jobs
-from civex.db.models import Dataset, Field, Record, Schema, View, WorkflowJob
+from civex.repositories.local._soft_delete import SoftDeletes
+from civex.db.models import Field, Record, Schema, View, WorkflowJob
 from civex.domain.dtos import FieldDTO, SchemaDTO
 from civex.domain.exceptions import NotFoundError
 
 
-class LocalSchemaRepository:
+class LocalSchemaRepository(SoftDeletes):
+    OWNER = Schema
+
+    def _written(self, row: Schema) -> SchemaDTO:
+        return _schema_to_dto(row)
+
     def __init__(self, session: Session) -> None:
         self._s = session
 
@@ -131,80 +136,6 @@ class LocalSchemaRepository:
             row.term = term or None  # None/"" clears it
         self._s.flush()
         return _schema_to_dto(row)
-
-    def delete(self, id: uuid.UUID, stamp: datetime | None = None) -> None:
-        """Soft-delete: mark the schema deleted and cascade to every record
-        typed by it (across every collection) so it doesn't silently orphan
-        its own records. Does not touch records of other schemas that hang
-        off a now-hidden record via parent_record_id -- those stay visible,
-        pointing at a soft-deleted parent, until it's restored or that
-        record is individually restored too."""
-        row = self._s.query(Schema).filter_by(id=id).first()
-        if row is None or row.deleted_at is not None:
-            return
-        now = stamp or datetime.now(timezone.utc)
-        row.deleted_at = now
-        # A delete is not an edit: the records keep the date they were last
-        # changed (and so every copy of a synced project agrees on it).
-        self._s.query(Record).filter(
-            Record.schema_id == id, Record.deleted_at.is_(None)
-        ).update(
-            {"deleted_at": now, "updated_at": Record.updated_at},
-            synchronize_session=False,
-        )
-        self._s.flush()
-
-    def restore(self, id: uuid.UUID, among: Any = None) -> SchemaDTO:
-        """Undo delete(): clears the schema's deleted_at and restores the
-        records deleted *with* it -- those stamped with the same moment. A
-        record deleted on its own beforehand stays in Recently Deleted. One
-        whose collection is deleted too stays with that: restoring the
-        collection brings it back.
-        `among`: a condition on which records it may bring back."""
-        row = self._s.query(Schema).filter_by(id=id).first()
-        if row is None:
-            raise NotFoundError(f"Schema '{id}' not found")
-        cascade = self._cascade_query(id, row.deleted_at)
-        stamp, row.deleted_at = row.deleted_at, None
-        if cascade is not None:
-            may = [] if among is None else [among]
-            cascade.filter(*may).update(
-                {"deleted_at": None, "updated_at": Record.updated_at},
-                synchronize_session=False,
-            )
-            also = select(Dataset.deleted_at).where(
-                Dataset.id == Record.dataset_id, Dataset.deleted_at.is_not(None)
-            )
-            self._s.query(Record).filter(
-                Record.schema_id == id, Record.deleted_at == stamp, also.exists(), *may
-            ).update(
-                {"deleted_at": also.scalar_subquery(), "updated_at": Record.updated_at},
-                synchronize_session=False,
-            )
-        self._s.flush()
-        return _schema_to_dto(row)
-
-    def cascade_count(self, id: uuid.UUID) -> int:
-        """How many records restoring this deleted schema would bring back."""
-        row = self._s.query(Schema).filter_by(id=id).first()
-        cascade = self._cascade_query(id, row.deleted_at) if row else None
-        return cascade.count() if cascade is not None else 0
-
-    def _cascade_query(self, id: uuid.UUID, deleted_at: datetime | None):
-        """The records restoring the schema brings back: deleted with it, and
-        not beneath a record that is still deleted (that one was deleted on its
-        own meanwhile; a record can't come back under it, as a restore of the
-        record itself can't), nor in a collection that is deleted."""
-        if deleted_at is None:
-            return None
-        return self._s.query(Record).filter(
-            Record.schema_id == id,
-            Record.deleted_at == deleted_at,
-            parent_allows_restore(Record, deleted_at),
-            Record.dataset_id.in_(
-                select(Dataset.id).where(Dataset.deleted_at.is_(None))
-            ),
-        )
 
     def purge(self, id: uuid.UUID) -> None:
         """Permanently remove a soft-deleted schema: its fields (ORM

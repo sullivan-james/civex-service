@@ -5,6 +5,7 @@
  * serialised the same way wherever it is sent.
  */
 
+import { query } from './client'
 import type { FilterTreeWire } from '../utils/filterTree'
 
 export interface SortEntry {
@@ -61,23 +62,21 @@ export function recordQueryString(
   params: (RecordQueryParams & PageParams) | undefined,
 ): string {
   if (!params) return ''
-  const qs = new URLSearchParams()
-  if (params.schema) qs.set('schema', params.schema)
-  if (params.within) qs.set('within', params.within)
-  if (params.parent_record_id)
-    qs.set('parent_record_id', params.parent_record_id)
-  if (params.search) qs.set('search', params.search)
-  if (params.search)
-    params.search_fields?.forEach((f) => qs.append('search_field', f))
-  params.where?.forEach((w) => qs.append('where', w))
-  if (params.filter) qs.set('filter', JSON.stringify(params.filter))
-  params.sort?.forEach((s) => qs.append('sort', encodeSort(s)))
-  params.columns?.forEach((c) => qs.append('columns', c))
-  if (params.child_counts) qs.set('child_counts', 'true')
-  if (params.limit != null) qs.set('limit', String(params.limit))
-  if (params.offset != null) qs.set('offset', String(params.offset))
-  if (params.cursor) qs.set('cursor', params.cursor)
-  if (params.estimate) qs.set('estimate', 'true')
-  const query = qs.toString()
-  return query ? `?${query}` : ''
+  const { search_fields, sort, ...rest } = params
+  return query({
+    schema: rest.schema,
+    within: rest.within,
+    parent_record_id: rest.parent_record_id,
+    search: rest.search,
+    search_field: rest.search ? search_fields : undefined,
+    where: rest.where,
+    filter: rest.filter,
+    sort: sort?.map(encodeSort),
+    columns: rest.columns,
+    child_counts: rest.child_counts,
+    limit: rest.limit,
+    offset: rest.offset,
+    cursor: rest.cursor,
+    estimate: rest.estimate,
+  })
 }

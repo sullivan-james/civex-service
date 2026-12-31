@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { UpdateStatus } from '../../api/updates'
 import { restartForUpdate } from '../../utils/updateRestart'
 import { useUpdateTasks } from './useUpdateTasks'
+import { Providers } from '../../test/render'
+import { json } from '../../test/server'
 
 const upToDate: UpdateStatus = {
   current: '1.2.0',
@@ -19,13 +20,6 @@ const upToDate: UpdateStatus = {
   running: [],
 }
 
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-}
-
 function tasksFor(
   status: UpdateStatus,
   fetchMock = vi.fn(),
@@ -37,9 +31,8 @@ function tasksFor(
         url.startsWith('/api/update') ? json(status) : json({})),
   )
   vi.stubGlobal('fetch', fetchMock)
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    <Providers>{children}</Providers>
   )
   return renderHook(() => useUpdateTasks(), { wrapper })
 }

@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react'
-import { Select, Input, Button, IconButton, SegmentedControl } from '../ui'
+import {
+  Select,
+  Input,
+  Button,
+  IconButton,
+  SegmentedControl,
+  Options,
+} from '../ui'
 import { X } from '../ui/icons'
 import {
   operatorsFor,
@@ -123,9 +130,9 @@ function FilterValueInput({
         aria-label="Value (comma-separated)"
         placeholder="value1, value2, …"
         value={text}
-        onChange={(e) =>
+        onValue={(text) =>
           onChange(
-            e.target.value
+            text
               .split(',')
               .map((v) => v.trim())
               .filter(Boolean),
@@ -140,7 +147,7 @@ function FilterValueInput({
       <Select
         aria-label="Value"
         value={value === false ? 'false' : 'true'}
-        onChange={(e) => onChange(e.target.value === 'true')}
+        onValue={(v) => onChange(v === 'true')}
         className="w-28"
       >
         <option value="true">true</option>
@@ -173,7 +180,7 @@ function FilterValueInput({
     <Input
       aria-label="Value"
       value={String(value ?? '')}
-      onChange={(e) => onChange(e.target.value)}
+      onValue={onChange}
       placeholder="Value"
       className="w-40"
     />
@@ -209,8 +216,8 @@ function ConditionEditor({
       <Select
         aria-label="Field"
         value={field ? fieldKey(field) : ''}
-        onChange={(e) => {
-          const picked = fields.find((f) => fieldKey(f) === e.target.value)
+        onValue={(v) => {
+          const picked = fields.find((f) => fieldKey(f) === v)
           const ops = operatorsFor(picked?.type, picked?.operators)
           update({
             field: picked?.name ?? '',
@@ -248,8 +255,8 @@ function ConditionEditor({
       <Select
         aria-label="Operator"
         value={node.op}
-        onChange={(e) => {
-          const op = e.target.value as FilterOp
+        onValue={(v) => {
+          const op = v as FilterOp
           // "is any of" holds a list, every other operator one id; a value
           // of the wrong shape would render as nothing in the picker.
           const isReference =
@@ -260,11 +267,7 @@ function ConditionEditor({
         }}
         className="w-32"
       >
-        {operatorsFor(field?.type, field?.operators).map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
+        <Options of={operatorsFor(field?.type, field?.operators)} />
       </Select>
       {node.op !== 'is_null' && (
         <FilterValueInput

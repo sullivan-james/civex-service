@@ -1,10 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { countOf } from '../../lib/utils'
+import { DecisionBar } from './ApprovalBar'
+import { useQuery } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
-import { Button, Disclosure } from '../ui'
+import { Disclosure } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
-
-const plural = (n: number, one: string) =>
-  `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`
 
 const useSaving = (run: RunRow, wanted: boolean) =>
   useQuery({
@@ -15,32 +14,14 @@ const useSaving = (run: RunRow, wanted: boolean) =>
 
 /** A run waiting for review: what it would save, and Approve / Reject. */
 export function ReviewBar({ run }: { run: RunRow }) {
-  const qc = useQueryClient()
   const held = run.status === 'review'
   const { data } = useSaving(run, held)
-  const done = () => {
-    void qc.invalidateQueries({ queryKey: ['run', run.id] })
-    void qc.invalidateQueries({ queryKey: ['run-changes', run.id] })
-  }
-  const approve = useMutation({
-    mutationFn: () => runsApi.approve(run.id),
-    onSuccess: done,
-  })
-  const reject = useMutation({
-    mutationFn: () => runsApi.reject(run.id),
-    onSuccess: done,
-  })
   if (!held) return null
   const n = run.held_count ?? data?.held_count ?? 0
-  const failed = (approve.error ?? reject.error) as Error | null
-  const busy = approve.isPending || reject.isPending
   return (
-    <section
-      aria-label="Waiting for review"
-      className="flex flex-col gap-2 rounded-md border border-attention bg-attention-subtle p-3"
-    >
+    <DecisionBar run={run} label="Waiting for review">
       <p className="text-sm">
-        Holds {plural(n, 'change')}, saved only when approved
+        Holds {countOf(n, 'change')}, saved only when approved
         {run.held_until && ` (until ${formatTimestamp(run.held_until)})`}.
       </p>
       {data?.held?.length ? (
@@ -66,32 +47,7 @@ export function ReviewBar({ run }: { run: RunRow }) {
           ))}
         </ul>
       ) : null}
-      {failed && (
-        <p role="alert" className="text-sm text-danger">
-          {failed.message}
-        </p>
-      )}
-      {run.can_review && (
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy}
-            onClick={() => approve.mutate()}
-          >
-            Approve
-          </Button>
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={busy}
-            onClick={() => reject.mutate()}
-          >
-            Reject
-          </Button>
-        </div>
-      )}
-    </section>
+    </DecisionBar>
   )
 }
 
@@ -102,7 +58,7 @@ export function NotAllowed({ run }: { run: RunRow }) {
   if (count === 0) return null
   const list = data?.not_allowed ?? []
   return (
-    <Disclosure summary={`Not saved: ${plural(count, 'change')}`}>
+    <Disclosure summary={`Not saved: ${countOf(count, 'change')}`}>
       <ul className="flex flex-col gap-1 p-3 text-sm">
         {list.map((n, i) => (
           <li key={i}>

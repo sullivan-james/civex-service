@@ -1,17 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { RestorePlan } from '../../api/restore'
-import { ToastProvider } from '../ui/ToastProvider'
 import { RestoreDialog } from './RestoreDialog'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const plan = (over: Partial<RestorePlan> = {}): RestorePlan => ({
   kind: 'record',
@@ -32,39 +25,26 @@ let calls: { method: string; path: string; search?: string }[]
 const onClose = vi.fn()
 
 function renderDialog(kind: 'record' | 'collection' | 'schema', ref: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <RestoreDialog target={{ kind, ref }} onClose={onClose} />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<RestoreDialog target={{ kind, ref }} onClose={onClose} />)
 }
 
 beforeEach(() => {
   plans = {}
   calls = []
   onClose.mockReset()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push(
-        url.search
-          ? { method, path: url.pathname, search: url.search }
-          : { method, path: url.pathname },
-      )
-      if (method === 'GET' && url.pathname.endsWith('/restore-plan')) {
-        const found = plans[url.pathname]
-        return found ? json(found) : json({ detail: 'not found' }, 404)
-      }
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push(
+      url.search
+        ? { method, path: url.pathname, search: url.search }
+        : { method, path: url.pathname },
+    )
+    if (method === 'GET' && url.pathname.endsWith('/restore-plan')) {
+      const found = plans[url.pathname]
+      return found ? json(found) : json({ detail: 'not found' }, 404)
+    }
+    return json({})
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

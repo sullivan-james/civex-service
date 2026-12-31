@@ -1,49 +1,33 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { PinnedNav } from './PinnedNav'
-import { pinsKey, readPins } from '../utils/pins'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { parseTargets, pinsKey } from '../utils/pins'
+import { renderIn } from '../test/render'
+import { json, onFetch } from '../test/server'
 
 beforeEach(() => {
   localStorage.clear()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const path = new URL(String(input), 'http://x').pathname
-      if (path.endsWith('/views/Missing%20table'))
-        return json({
-          id: 'v',
-          schema_id: 's',
-          schema_name: 'selection',
-          name: 'Missing table',
-          columns: [],
-          filter_tree: null,
-          sort: [],
-        })
-      if (path === '/api/schemas/selection/records')
-        return json({ items: [], total: 14, offset: 0, limit: 1 })
-      return json({})
-    }),
-  )
+  onFetch(({ pathname: path }) => {
+    if (path.endsWith('/views/Missing%20table'))
+      return json({
+        id: 'v',
+        schema_id: 's',
+        schema_name: 'selection',
+        name: 'Missing table',
+        columns: [],
+        filter_tree: null,
+        sort: [],
+      })
+    if (path === '/api/schemas/selection/records')
+      return json({ items: [], total: 14, offset: 0, limit: 1 })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
 function renderNav() {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <PinnedNav collapsed={false} />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  renderIn(<PinnedNav collapsed={false} />)
 }
 
 describe('PinnedNav', () => {
@@ -71,7 +55,7 @@ describe('PinnedNav', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Unpin Missing table' }),
     )
-    expect(readPins(localStorage)).toEqual([])
+    expect(parseTargets(localStorage.getItem(pinsKey()))).toEqual([])
     expect(screen.queryByText('Missing table')).toBeNull()
   })
 })

@@ -1,14 +1,13 @@
 import type { AuditChange } from './audit'
 import type { Citation } from './citation'
-import { ApiError, api } from './client'
+import { api, url, query } from './client'
 import {
-  filenameOf,
   progressHeaders,
   type FileExportResult,
   type FilePlanSummary,
   type GatherResult,
 } from './fileAccess'
-import { apiUrl, hostFetch, releaseWriteUrl } from '../utils/host'
+import { apiUrl, releaseWriteUrl } from '../utils/host'
 
 /** What a release covers: the whole project (`{}`), some collections, the
  * records a query lists, or chosen records (each with the records above it). */
@@ -101,14 +100,6 @@ export interface ReleaseRulesBody {
   leave_out_fields?: string[]
 }
 
-export interface ReleaseScopeBody {
-  collections?: string[] | null
-  query?: Record<string, unknown> | null
-  records?: string[] | null
-  rules?: ReleaseRulesBody | null
-  include_workflows?: boolean
-}
-
 /** What the rules left out of a release (`counts.omitted`). */
 export interface ReleaseOmitted {
   files: number
@@ -116,31 +107,6 @@ export interface ReleaseOmitted {
   kinds: Record<string, number>
   reasons: Record<string, number>
   fields: string[]
-}
-
-export interface KindTotals {
-  files: number
-  bytes: number
-}
-
-/** `POST /releases/plan`: what a release would hold, after the rules. */
-export interface ReleasePlanResult {
-  records: number
-  files: number
-  file_bytes: number
-  omitted_files: number
-  omitted_bytes: number
-  omitted_by_kind: Record<string, KindTotals>
-  omitted_by_reason: Record<string, number>
-  kept_by_kind: Record<string, KindTotals>
-  fit: {
-    fits: boolean
-    bytes: number
-    over_bytes: number
-    largest_file_too_big: boolean
-    drop: { kind: string; files: number; bytes: number; accept: string }[]
-    enough: boolean
-  } | null
 }
 
 export interface ReleaseMetadata {
@@ -231,19 +197,10 @@ export interface ComparedRecord {
   live: boolean
 }
 
-const at = (name: string) => `/releases/${encodeURIComponent(name)}`
+const at = (name: string) => url`/releases/${name}`
 
 export const releasesApi = {
   list: () => api.get<Release[]>('/releases'),
-  /** What a release of this scope and rules would hold; with `target` (or the
-   * limits) whether it fits and what to leave out if not. */
-  plan: (
-    body: ReleaseScopeBody & {
-      target?: string
-      max_bytes?: number
-      max_file_bytes?: number
-    },
-  ) => api.post<ReleasePlanResult>('/releases/plan', body),
   get: (name: string) => api.get<Release>(at(name)),
   correct: (name: string, body: ReleaseMetadata) =>
     api.patch<Release>(releaseWriteUrl(name), body),
@@ -289,21 +246,11 @@ export const releasesApi = {
       body,
       progressHeaders(progressId),
     ),
-  zipFiles: async (
-    name: string,
-    allowPartial: boolean,
-    progressId?: string,
-  ) => {
-    const res = await hostFetch(
-      apiUrl(`${at(name)}/files/zip?allow_partial=${allowPartial}`),
-      { method: 'POST', headers: progressHeaders(progressId) },
-    )
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new ApiError(body.detail, res.status, body)
-    }
-    return { blob: await res.blob(), filename: filenameOf(res) }
-  },
+  zipFiles: (name: string, allowPartial: boolean, progressId?: string) =>
+    api.file(`${at(name)}/files/zip?allow_partial=${allowPartial}`, {
+      method: 'POST',
+      headers: progressHeaders(progressId),
+    }),
   gatherFiles: (name: string, volume: string) =>
     api.post<GatherResult>(`${at(name)}/files/gather`, { volume }),
   compare: (name: string, progressId?: string) =>
@@ -319,14 +266,8 @@ export const releasesApi = {
     limit: number,
     collection?: string,
   ) => {
-    const q = new URLSearchParams({
-      kind,
-      offset: String(offset),
-      limit: String(limit),
-    })
-    if (collection) q.set('collection', collection)
     return api.get<{ total: number; items: ComparedRecord[] }>(
-      `${at(name)}/compare/records?${q}`,
+      `${at(name)}/compare/records${query({ kind, offset, limit, collection })}`,
     )
   },
   recordDifferences: (name: string, id: string) =>

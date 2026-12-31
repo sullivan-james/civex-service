@@ -7,9 +7,8 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import drain_jobs, get_ctx, work_job
+from civex.cli.utils import fail, drain_jobs, get_ctx, work_job
 from civex.console import console
-from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.workflows.review import expire_held
 
 app = typer.Typer(help="Manage automated workflow processing")
@@ -133,8 +132,7 @@ def worker_logs(
         None,
     )
     if job is None:
-        console.print(f"[error]Job '{job_id}' not found.[/error]")
-        raise typer.Exit(1)
+        fail(f"Job '{job_id}' not found.")
 
     console.print(
         f"[bold]Job {str(job.id)[:8]}…[/bold]  {job.workflow_name}  [{job.status}]"
@@ -185,11 +183,7 @@ def worker_enqueue(
 ) -> None:
     """Manually enqueue a workflow job for a specific record."""
     ctx = get_ctx()
-    try:
-        record = ctx.record_svc.get(record_id)
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    record = ctx.record_svc.get(record_id)
 
     job = ctx.job_svc.enqueue_manual(workflow, record)
     ctx.commit()
@@ -214,11 +208,8 @@ def worker_stop(
     ):
         raise typer.Exit(1)
     ctx = get_ctx()
-    try:
-        cancelled = ctx.job_svc.stop_all()
-        ctx.commit()
-    finally:
-        ctx.close()
+    cancelled = ctx.job_svc.stop_all()
+    ctx.commit()
     console.print(
         f"[warning]Automation is paused.[/warning] Cancelled {cancelled} run"
         f"{'' if cancelled == 1 else 's'}. `civex automation resume` starts it again."
@@ -229,10 +220,7 @@ def worker_stop(
 def worker_resume() -> None:
     """Lift a pause: triggers fire and waiting runs are picked up again."""
     ctx = get_ctx()
-    try:
-        ctx.job_svc.resume()
-    finally:
-        ctx.close()
+    ctx.job_svc.resume()
     console.print("[success]Automation is running.[/success]")
 
 
@@ -240,10 +228,7 @@ def worker_resume() -> None:
 def worker_status() -> None:
     """Say whether automation is paused, and how many runs are waiting or running."""
     ctx = get_ctx()
-    try:
-        state = ctx.job_svc.automation_state()
-    finally:
-        ctx.close()
+    state = ctx.job_svc.automation_state()
     if state["paused"]:
         console.print("[warning]Automation is paused.[/warning]")
     else:
@@ -260,24 +245,17 @@ def worker_cancel(
     A waiting run never starts; a running one stops before its next step.
     """
     ctx = get_ctx()
-    try:
-        job = next(
-            (j for j in ctx.job_svc.list_jobs() if str(j.id).startswith(job_id)),
-            None,
-        )
-        if job is None:
-            console.print(f"[error]Job '{job_id}' not found.[/error]")
-            raise typer.Exit(1)
-        if job.status not in ("pending", "running"):
-            console.print(f"Job {str(job.id)[:8]}… is already {job.status}.")
-            return
-        ctx.job_svc.cancel_job(job.id)
-        ctx.commit()
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    job = next(
+        (j for j in ctx.job_svc.list_jobs() if str(j.id).startswith(job_id)),
+        None,
+    )
+    if job is None:
+        fail(f"Job '{job_id}' not found.")
+    if job.status not in ("pending", "running"):
+        console.print(f"Job {str(job.id)[:8]}… is already {job.status}.")
+        return
+    ctx.job_svc.cancel_job(job.id)
+    ctx.commit()
     console.print(
         f"[warning]Cancelled {job.workflow_name} ({str(job.id)[:8]}…).[/warning]"
     )
@@ -297,35 +275,25 @@ def worker_delete(
     log. What a run already changed in records stays, in their history.
     """
     if not job_ids and not pending:
-        console.print("[error]Name runs to delete, or use --pending.[/error]")
-        raise typer.Exit(1)
+        fail("Name runs to delete, or use --pending.")
     ctx = get_ctx()
-    try:
-        jobs = ctx.job_svc.list_jobs(status="pending") if pending else []
-        if job_ids:
-            every = ctx.job_svc.list_jobs()
-            for prefix in job_ids:
-                found = [j for j in every if str(j.id).startswith(prefix)]
-                if len(found) != 1:
-                    console.print(
-                        f"[error]'{prefix}' matches {len(found)} runs: give more of "
-                        "its id.[/error]"
-                    )
-                    raise typer.Exit(1)
-                jobs.append(found[0])
-        jobs = list({j.id: j for j in jobs}.values())
-        if not jobs:
-            console.print("Nothing to delete.")
-            return
-        for j in jobs:
-            console.print(
-                f"  {str(j.id)[:8]}…  {j.workflow_name}  [dim]{j.status}[/dim]"
-            )
-        noun = "run" if len(jobs) == 1 else "runs"
-        if not yes and not typer.confirm(f"Delete {len(jobs)} {noun}?"):
-            raise typer.Exit(1)
-        deleted = ctx.job_svc.delete_runs([j.id for j in jobs])
-        ctx.commit()
-    finally:
-        ctx.close()
+    jobs = ctx.job_svc.list_jobs(status="pending") if pending else []
+    if job_ids:
+        every = ctx.job_svc.list_jobs()
+        for prefix in job_ids:
+            found = [j for j in every if str(j.id).startswith(prefix)]
+            if len(found) != 1:
+                fail(f"'{prefix}' matches {len(found)} runs: give more of its id.")
+            jobs.append(found[0])
+    jobs = list({j.id: j for j in jobs}.values())
+    if not jobs:
+        console.print("Nothing to delete.")
+        return
+    for j in jobs:
+        console.print(f"  {str(j.id)[:8]}…  {j.workflow_name}  [dim]{j.status}[/dim]")
+    noun = "run" if len(jobs) == 1 else "runs"
+    if not yes and not typer.confirm(f"Delete {len(jobs)} {noun}?"):
+        raise typer.Exit(1)
+    deleted = ctx.job_svc.delete_runs([j.id for j in jobs])
+    ctx.commit()
     console.print(f"Deleted {deleted} {'run' if deleted == 1 else 'runs'}.")

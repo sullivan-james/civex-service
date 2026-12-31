@@ -1,9 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { screen } from '@testing-library/react'
 import { RecordFieldGrid, restrictionHints } from './RecordFieldGrid'
 import type { Field } from '../../api/schemas'
+import { renderIn } from '../../test/render'
 
 const field = (
   name: string,
@@ -30,17 +29,13 @@ const start = field('start', 'datetime', 'Start', {
 describe('a field filled from a file name', () => {
   it('is not explained on the record: it reads like any other field', () => {
     expect(restrictionHints(start)).toEqual([])
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <RecordFieldGrid
-            fields={[audio, start]}
-            data={{}}
-            onSave={vi.fn()}
-            readOnly="just looking"
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
+    renderIn(
+      <RecordFieldGrid
+        fields={[audio, start]}
+        data={{}}
+        onSave={vi.fn()}
+        readOnly="just looking"
+      />,
     )
     expect(screen.queryByText(/Filled from/)).toBeNull()
   })

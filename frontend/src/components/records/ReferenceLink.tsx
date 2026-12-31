@@ -2,13 +2,6 @@ import { Link } from 'react-router'
 import { RecordLink } from './RecordLink'
 import { CollectionMarker } from './CollectionMarker'
 
-export function referenceLabel(
-  id: string,
-  labels?: Record<string, string | null> | null,
-): string {
-  return labels?.[id] ?? id.slice(0, 8)
-}
-
 function LinkedId({
   id,
   label,

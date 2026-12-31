@@ -3,9 +3,7 @@ import type { FilesLayout, View } from '../../api/views'
 import {
   Button,
   ConfirmDialog,
-  Field,
   FormError,
-  Input,
   Menu,
   Modal,
   ModalBody,
@@ -14,6 +12,7 @@ import {
   IconButton,
   Chip,
   Subheading,
+  TextField,
 } from '../ui'
 import { MoreVertical, Save } from '../ui/icons'
 import { SAVED_KINDS } from '../../utils/savedKinds'
@@ -30,7 +29,6 @@ const LAYOUT_HINT: Record<FilesLayout, string> = {
 /** Asks for a saved filter's name -- free text, in the user's own words. */
 function ViewNameDialog({
   title,
-  intro,
   confirmLabel,
   initialName = '',
   onSave,
@@ -39,7 +37,6 @@ function ViewNameDialog({
   error,
 }: {
   title: string
-  intro?: string
   confirmLabel: string
   initialName?: string
   onSave: (name: string) => void
@@ -53,18 +50,17 @@ function ViewNameDialog({
     <Modal onClose={onClose} size="sm" dismissible={!isPending}>
       <ModalHeader onClose={onClose}>{title}</ModalHeader>
       <ModalBody className="space-y-3">
-        {intro && <p className="text-sm text-fg-muted">{intro}</p>}
-        <Field label="Name" error={name ? invalid : undefined}>
-          <Input
-            autoFocus
-            value={name}
-            placeholder="Selections missing a table"
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !invalid) onSave(name.trim())
-            }}
-          />
-        </Field>
+        <TextField
+          label="Name"
+          error={name ? invalid : undefined}
+          autoFocus
+          value={name}
+          placeholder="Selections missing a table"
+          onValue={setName}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !invalid) onSave(name.trim())
+          }}
+        />
         {error != null && <FormError message={errorMessage(error)} />}
       </ModalBody>
       <ModalFooter>
@@ -216,7 +212,7 @@ export function SavedViewBar({
           confirmLabel="Delete"
           variant="danger"
           isPending={pending}
-          warning={error != null ? errorMessage(error) : undefined}
+          error={error}
           onConfirm={() => onDelete(close)}
           onClose={close}
         />

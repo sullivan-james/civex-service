@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { schemasApi } from '../../api/schemas'
 import {
@@ -10,6 +11,7 @@ import {
   Select,
   Tooltip,
   TriggerPopover,
+  Options,
 } from '../ui'
 import { Plus, X } from '../ui/icons'
 import {
@@ -55,15 +57,6 @@ const BUILTINS = [
 
 /** Up to this many values are shown as chips; more get a searchable list. */
 const INLINE_LIMIT = 8
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return debounced
-}
 
 /** Every value `fields` offers, grouped by where it comes from: this type, each
  * type above it, and each reference (its own or one above) one hop on.
@@ -181,7 +174,7 @@ function PickerPanel({
           value={q}
           placeholder="Search fields"
           aria-label="Search values"
-          onChange={(e) => setQ(e.target.value)}
+          onValue={setQ}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && shown[0]) {
               e.preventDefault()
@@ -315,7 +308,7 @@ export function TemplateBuilder({
       ),
     [choices],
   )
-  const template = useDebounced(value, 300)
+  const template = useDebouncedValue(value, 300)
   const preview = useQuery({
     queryKey: ['name-preview', schemaName, kind, template],
     queryFn: () =>
@@ -332,7 +325,7 @@ export function TemplateBuilder({
           value={value}
           placeholder={placeholder}
           aria-label={label}
-          onChange={(e) => onChange(e.target.value.replace(/[\r\n]+/g, ''))}
+          onValue={(v) => onChange(v.replace(/[\r\n]+/g, ''))}
           className="!h-11 min-w-0 flex-1 !px-3 font-mono"
           // This is a template, not a login or an address: keep browsers and
           // password managers (Dashlane, 1Password, LastPass, Bitwarden) out.
@@ -382,18 +375,12 @@ export function TemplateBuilder({
                     size="sm"
                     aria-label={`Format for ${v.name}`}
                     value={v.spec ?? ''}
-                    onChange={(e) =>
-                      onChange(
-                        setVariableFormat(value, i, e.target.value || null),
-                      )
+                    onValue={(v) =>
+                      onChange(setVariableFormat(value, i, v || null))
                     }
                     className="max-w-52"
                   >
-                    {formats.map((c) => (
-                      <option key={c.spec ?? 'none'} value={c.spec ?? ''}>
-                        {c.label}
-                      </option>
-                    ))}
+                    <Options of={formats} by={(c) => [c.spec ?? '', c.label]} />
                     {custom && <option value={v.spec ?? ''}>{v.spec}</option>}
                   </Select>
                 )}

@@ -11,12 +11,10 @@ export function FileTree({
   rows,
   label,
   collapsible = false,
-  className = '',
 }: {
   rows: TreeRow[]
   label: string
   collapsible?: boolean
-  className?: string
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set())
   const toggle = (index: number) =>
@@ -28,7 +26,7 @@ export function FileTree({
     })
 
   return (
-    <ul aria-label={label} className={`space-y-0.5 text-sm ${className}`}>
+    <ul aria-label={label} className="space-y-0.5 text-sm">
       {visibleRows(rows, collapsible ? collapsed : new Set()).map(
         ({ row, index }) => (
           <li key={index} style={{ paddingLeft: `${row.depth * 20}px` }}>

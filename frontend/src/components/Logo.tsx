@@ -3,21 +3,6 @@
  * the green is the brand's own. */
 export const BRAND_GREEN = '#1F8A70'
 
-export function LogoMark({ className = 'h-7 w-7' }: { className?: string }) {
-  return (
-    <svg aria-hidden viewBox="4 4 92 92" className={className}>
-      <path
-        d="M74.04 25.96A34 34 0 1 0 74.04 74.04"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="16"
-        strokeLinecap="round"
-      />
-      <circle cx="50" cy="50" r="10" fill={BRAND_GREEN} />
-    </svg>
-  )
-}
-
 function WordmarkShapes() {
   return (
     <>

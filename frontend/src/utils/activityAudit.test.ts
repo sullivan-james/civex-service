@@ -86,3 +86,27 @@ describe('describeAuditEvent already done', () => {
     )
   })
 })
+
+it('says once what a batch did', () => {
+  const batch = (kind: string, action: string) =>
+    describeAuditEvent({
+      kind: 'batch',
+      entry: null,
+      batch: { id: 'b', kind, label: 'depth' },
+      parts: [
+        { entity_type: 'record', action, count: 1200 },
+        { entity_type: 'schema', action, count: 1 },
+      ],
+    } as unknown as AuditEvent)
+  expect(batch('edit', 'update')).toEqual({
+    title: 'Edited 1,200 records, 1 schema',
+    detail: 'Changed depth',
+  })
+  expect(batch('delete', 'delete').title).toBe(
+    'Deleted 1,200 records, 1 schema',
+  )
+  expect(batch('import', 'create')).toEqual({
+    title: 'Imported depth',
+    detail: '1,200 records created, 1 schema created',
+  })
+})

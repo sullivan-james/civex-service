@@ -173,6 +173,14 @@ def volume_unavailable(error: CivexError) -> HTTPException:
     return HTTPException(507, detail=str(error))
 
 
+def unprocessable(error: CivexError) -> Exception:
+    """For a route whose every refusal is about what it was asked for: 422 with
+    its words, whatever kind it is; what isn't there stays a 404."""
+    if isinstance(error, NotFoundError):
+        return error
+    return HTTPException(422, detail=str(error))
+
+
 def _status_for(exc: CivexError) -> int:
     if isinstance(exc, NotFoundError):
         return 404

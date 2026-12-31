@@ -1,17 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { QueryClient } from '@tanstack/react-query'
 import type { FileRef } from '../../api/files'
 import { FileLink, FileLocationChip } from './FileLocation'
 import { FieldValue } from './FieldValue'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const SHA = 'ab'.repeat(32)
 
@@ -38,37 +33,33 @@ beforeEach(() => {
   advanced = false
   volumeCount = 1
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push(url.pathname)
-      if (url.pathname === '/api/settings/ui')
-        return json({ show_advanced: advanced })
-      if (url.pathname === '/api/store/volumes')
-        return json(
-          Array.from({ length: volumeCount }, (_, i) => ({ name: `v${i}` })),
-        )
-      if (url.pathname === `/api/files/${SHA}/info`)
-        return json({
-          sha256: SHA,
-          size: 2048,
-          copies: [
-            {
-              volume: 'archive',
-              path: `/media/archive/ab/${SHA.slice(2)}`,
-              present: true,
-              state: 'online',
-              network: true,
-            },
-          ],
-          records: 3,
-          jobs: 0,
-          collections: [{ id: 'c1', name: 'study', records: 3 }],
-        })
-      return json({})
-    }),
-  )
+  onFetch((url) => {
+    calls.push(url.pathname)
+    if (url.pathname === '/api/settings/ui')
+      return json({ show_advanced: advanced })
+    if (url.pathname === '/api/store/volumes')
+      return json(
+        Array.from({ length: volumeCount }, (_, i) => ({ name: `v${i}` })),
+      )
+    if (url.pathname === `/api/files/${SHA}/info`)
+      return json({
+        sha256: SHA,
+        size: 2048,
+        copies: [
+          {
+            volume: 'archive',
+            path: `/media/archive/ab/${SHA.slice(2)}`,
+            present: true,
+            state: 'online',
+            network: true,
+          },
+        ],
+        records: 3,
+        jobs: 0,
+        collections: [{ id: 'c1', name: 'study', records: 3 }],
+      })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -76,11 +67,7 @@ function renderIt(ui: React.ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderIn(ui, { client, toasts: false })
 }
 
 /** The settings and volumes queries have answered. */
@@ -359,10 +346,7 @@ describe('FileLink download check', () => {
     const clicked = vi
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => {})
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('bytes', { status: 200 })),
-    )
+    onFetch(async () => new Response('bytes', { status: 200 }))
     const user = userEvent.setup()
     renderIt(<FileLink file={file()}>Download</FileLink>)
 

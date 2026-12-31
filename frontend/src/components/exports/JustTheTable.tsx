@@ -1,7 +1,7 @@
 import type { TableFormat } from '../../api/fileAccess'
 import type { Draft } from '../../utils/exportBuilder'
 import { TABLE_FORMATS } from '../../utils/tableFormats'
-import { Button, Input, Select } from '../ui'
+import { Button, Input, Select, Options } from '../ui'
 import { Plus, Table } from '../ui/icons'
 
 /** What an export from a list starts as: just the table of what is on screen (its
@@ -43,13 +43,9 @@ export function JustTheTable({
             size="md"
             value={table.format}
             aria-label="Table format"
-            onChange={(e) => change({ format: e.target.value as TableFormat })}
+            onValue={(v) => change({ format: v as TableFormat })}
           >
-            {TABLE_FORMATS.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
+            <Options of={TABLE_FORMATS} by={(f) => [f.id, f.name]} />
           </Select>
           named
           <Input
@@ -58,7 +54,7 @@ export function JustTheTable({
             placeholder={placeholder}
             aria-label="Table file name"
             className="w-48"
-            onChange={(e) => change({ name: e.target.value || null })}
+            onValue={(v) => change({ name: v || null })}
           />
         </span>
       </div>

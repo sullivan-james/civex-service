@@ -44,7 +44,7 @@ class FileService:
         self.readable_many: Callable[[Iterable[str]], set[str]] = lambda shas: set(shas)
         # Signs the tickets of direct uploads (set by `context.py`; None where
         # nothing can sign them, and then no direct upload is offered).
-        self.tickets: UploadTickets | None = None
+        self.tickets: UploadTickets
 
     # `collection_id` (here and below) is the id of the collection the file is
     # for. It only steers where new content is written -- see
@@ -102,23 +102,15 @@ class FileService:
         caller's check."""
         return await self._store.put_stream(chunks, filename, size_hint, None)
 
-    def store_unless_stored(
-        self,
-        path: Path,
-        collection_id: str | None = None,
-        filename: str | None = None,
-    ) -> tuple[FileRef, bool]:
+    def store_unless_stored(self, path: Path) -> tuple[FileRef, bool]:
         """`store`, except that a file whose content is already stored is not
         copied again: its content hash is worked out first (the file is read
         once, never held whole) and, when the store has it, only the reference
         is made. Returns the reference and whether anything was stored."""
-        self._may_add(collection_id)
-        name = filename or path.name
-        hasher = hashlib.sha256()
+        self._may_add(None)
+        name = path.name
         with path.open("rb") as src:
-            while chunk := src.read(_CHUNK):
-                hasher.update(chunk)
-        sha256 = hasher.hexdigest()
+            sha256 = hashlib.file_digest(src, "sha256").hexdigest()
         if self._store.exists(sha256):
             volume = self._store.locate_volumes([sha256]).get(sha256)
             # A tracked drive's copy is the person's, and may change or go:
@@ -130,10 +122,7 @@ class FileService:
                 if size is None:
                     size = path.stat().st_size
                 return FileRef(sha256, name, size, volume), False
-        ref = self._store.put_path(
-            path, original_filename=name, collection_id=collection_id
-        )
-        return ref, True
+        return self._store.put_path(path, original_filename=name), True
 
     def store_bytes(
         self, data: bytes, filename: str, collection_id: str | None = None
@@ -225,7 +214,7 @@ class FileService:
     def project_key(self) -> str:
         """What names this project (for a memo kept across requests that must
         not be shared with another project in the same process)."""
-        return self.tickets.project() if self.tickets is not None else ""
+        return self.tickets.project()
 
     def recheck(self, sha256: str) -> bool | None:
         """Read a held file back and hash it, because a device was sent other
@@ -315,8 +304,6 @@ class FileService:
         (then a small file may go in one PUT); `parts` asks for a multipart
         upload whatever the size."""
         self._permissions.require_somewhere(permissions.ADD_FILES)
-        if self.tickets is None:
-            return None
         upload_id = self.tickets.new_upload_id()
         target = self._store.upload_target(upload_id, size, sha256, parts)
         if target is None:
@@ -356,7 +343,7 @@ class FileService:
         """`upload_target` for many (size, sha256) at once: one request's worth
         of targets, the multipart uploads among them begun side by side."""
         self._permissions.require_somewhere(permissions.ADD_FILES)
-        if self.tickets is None or not wanted:
+        if not wanted:
             return [None] * len(wanted)
         tickets = self.tickets
         ids = [tickets.new_upload_id() for _ in wanted]
@@ -483,8 +470,6 @@ class FileService:
         self._store.abort_upload(promised.upload_id, promised.multipart_id)
 
     def _ticket(self, ticket: str) -> UploadTicket:
-        if self.tickets is None:
-            raise ValidationError("This server takes no direct uploads")
         return self.tickets.read(ticket)
 
     def download_urls(self, shas: list[str]) -> dict[str, str]:

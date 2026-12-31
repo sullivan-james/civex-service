@@ -6,6 +6,7 @@ from pathlib import Path
 
 import typer
 
+from civex.cli.utils import fail
 from civex.console import console
 from civex.domain.exceptions import ValidationError
 from civex.services import db_service
@@ -167,11 +168,7 @@ def setup_docker() -> None:
     config = _load_or_new_config(root, is_new)
 
     console.print("\nSetting up PostgreSQL via Docker...")
-    try:
-        status = db_service.setup_docker(config, project_name)
-    except ValidationError as exc:
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+    status = db_service.setup_docker(config, project_name)
     console.print("[success]OK[/success]")
 
     console.print("\n[success]Docker PostgreSQL setup complete.[/success]")
@@ -193,8 +190,7 @@ def teardown(
     from civex.config import find_project_root
 
     if not db_service.docker_available():
-        console.print("[error]Docker is not usable.[/error]")
-        raise typer.Exit(1)
+        fail("Docker is not usable.")
 
     root = find_project_root()
     project_name = root.name if root else Path.cwd().name
@@ -217,8 +213,7 @@ def teardown(
     ok, err = db_service.teardown_docker_container(status.name)
     if not ok:
         console.print("[error]FAILED[/error]")
-        console.print(f"[error]{err}[/error]")
-        raise typer.Exit(1)
+        fail(f"{err}")
     console.print("[success]OK[/success]")
     console.print(
         "[dim]_civex/config.toml still points at this container — run "
@@ -277,13 +272,11 @@ def setup_postgres(
             err2 = db_service.test_connection(db_url)
             if err2:
                 console.print("[error]FAILED[/error]")
-                console.print(f"[error]{err2}[/error]")
-                raise typer.Exit(1)
+                fail(f"{err2}")
             console.print("[success]OK[/success]")
         else:
             console.print("[error]FAILED[/error]")
-            console.print(f"[error]{err}[/error]")
-            raise typer.Exit(1)
+            fail(f"{err}")
     else:
         console.print("[success]OK[/success]")
 
@@ -300,8 +293,7 @@ def setup_postgres(
         status = db_service.set_url(config, db_url)
     except ValidationError as exc:
         console.print("[error]FAILED[/error]")
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+        fail(f"{exc}")
     console.print("[success]OK[/success]")
 
     console.print("\n[success]PostgreSQL setup complete.[/success]")
@@ -387,8 +379,7 @@ def current() -> None:
     info = db_service.migration_status(config.db.url)
 
     if info.error:
-        console.print(f"[error]Could not connect: {info.error}[/error]")
-        raise typer.Exit(1)
+        fail(f"Could not connect: {info.error}")
 
     if info.too_new:
         from civex.cli.utils import print_database_too_new
@@ -438,8 +429,7 @@ def migrate() -> None:
         raise typer.Exit(1)
     except Exception as exc:
         console.print("[error]FAILED[/error]")
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+        fail(f"{exc}")
     console.print("[success]OK[/success]")
 
 
@@ -581,11 +571,7 @@ def move(
         password=password,
     )
 
-    try:
-        check = moves.preflight(config, spec)
-    except ValidationError as exc:
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+    check = moves.preflight(config, spec)
 
     if not as_json:
         console.print(f"\nFrom  {_describe(check.source.label, check.source)}")
@@ -631,8 +617,7 @@ def move(
     except ValidationError as exc:
         if progress_bar:
             progress_bar.stop()
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+        fail(f"{exc}")
     except KeyboardInterrupt:
         if progress_bar:
             progress_bar.stop()
@@ -715,11 +700,7 @@ def revert(
             "only which database this project uses is switched back.[/warning]"
         )
         typer.confirm("Switch back?", abort=True)
-    try:
-        record = moves.revert(load_config(), move_id)
-    except ValidationError as exc:
-        console.print(f"[error]{exc}[/error]")
-        raise typer.Exit(1)
+    record = moves.revert(load_config(), move_id)
     console.print(
         f"[success]Switched back to {record.source_label}:[/success] {record.source_location}"
     )
@@ -751,12 +732,9 @@ def indexes(
     from civex.cli.utils import get_ctx
 
     ctx = get_ctx()
-    try:
-        if reconcile or background:
-            _reconcile_indexes(ctx, quietly=background)
-        report = ctx.index_svc.status()
-    finally:
-        ctx.close()
+    if reconcile or background:
+        _reconcile_indexes(ctx, quietly=background)
+    report = ctx.index_svc.status()
     if background:
         return
     if not report.fields and not report.stale:
@@ -842,7 +820,4 @@ def _queue_indexes_after_switch() -> None:
     from civex.cli.utils import get_ctx, queue_indexes
 
     ctx = get_ctx()
-    try:
-        queue_indexes(ctx)
-    finally:
-        ctx.close()
+    queue_indexes(ctx)

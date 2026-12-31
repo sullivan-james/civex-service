@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import typer
 
-from civex.cli.utils import get_ctx as _ctx
+from civex.cli.utils import fail, get_ctx as _ctx
 from civex.console import console
 from civex.domain.exceptions import NotFoundError
 
@@ -33,5 +33,4 @@ def resolve(
     except NotFoundError:
         pass
 
-    console.print(f"[error]No resource found with ID '{id}'[/error]")
-    raise typer.Exit(1)
+    fail(f"No resource found with ID '{id}'")

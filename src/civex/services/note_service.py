@@ -19,7 +19,6 @@ so a reply deleted by itself earlier stays deleted).
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import uuid
 from datetime import datetime, timezone
@@ -56,7 +55,7 @@ class NoteService:
         repo: NoteRepository,
         records: RecordRepository,
         resolve: Any,
-        audit_repo: AuditRepository | None = None,
+        audit_repo: AuditRepository,
         permissions: Permissions = EVERYTHING,
         actor: str | None = None,
     ) -> None:
@@ -155,15 +154,14 @@ class NoteService:
         restored). A thread's first note hides its replies with it."""
         note, _, _ = self._writable(note_id)
         after = self._repo.update(note.id, deleted_at=datetime.now(timezone.utc))
-        if self._audit is not None:
-            self._audit.log_change(
-                "delete",
-                "note",
-                note.id,
-                note.to_dict(),
-                None,
-                timestamp=after.deleted_at,
-            )
+        self._audit.log_change(
+            "delete",
+            "note",
+            note.id,
+            note.to_dict(),
+            None,
+            timestamp=after.deleted_at,
+        )
         return after
 
     def restore(self, note_id: str) -> NoteDTO:
@@ -244,18 +242,13 @@ class NoteService:
         return note, thread, record
 
     def _one_action(self) -> Any:
-        return (
-            self._audit.operation()
-            if self._audit is not None
-            else contextlib.nullcontext()
-        )
+        return self._audit.operation()
 
     def _log(self, action: str, before: NoteDTO | None, after: NoteDTO) -> None:
-        if self._audit is not None:
-            self._audit.log_change(
-                action,
-                "note",
-                after.id,
-                before.to_dict() if before else None,
-                after.to_dict(),
-            )
+        self._audit.log_change(
+            action,
+            "note",
+            after.id,
+            before.to_dict() if before else None,
+            after.to_dict(),
+        )

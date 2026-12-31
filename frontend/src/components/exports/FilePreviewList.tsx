@@ -1,12 +1,10 @@
+import { countOf } from '../../lib/utils'
 import type { FilePreview } from '../../api/fileAccess'
 import { pathsToRows } from '../../utils/fileTree'
 import { formatSize } from '../../utils/storage'
 import { ToDownloadNotice } from '../files/ToDownloadNotice'
 import { UnreachableList } from '../files/UnreachableList'
 import { FileTree } from './FileTree'
-
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 /** What an export would make, as one folder tree: the stored files and the tables
  * the export writes, each in the place it will be, with how many files, how big,
@@ -27,8 +25,8 @@ export function FilePreviewList({ data }: { data: FilePreview }) {
     <div className="space-y-2">
       <p className="text-sm text-fg-muted">
         {[
-          plural(total, 'file') + ` (${formatSize(data.bytes ?? 0)})`,
-          tables.length > 0 ? plural(tables.length, 'table') : null,
+          countOf(total, 'file') + ` (${formatSize(data.bytes ?? 0)})`,
+          tables.length > 0 ? countOf(tables.length, 'table') : null,
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -42,7 +40,7 @@ export function FilePreviewList({ data }: { data: FilePreview }) {
           className="rounded-md border border-attention-muted bg-attention-subtle px-3 py-2"
         >
           <p className="mb-2 text-sm font-medium text-fg">
-            {plural(missing, 'file')} can’t be reached right now
+            {countOf(missing, 'file')} can’t be reached right now
           </p>
           <UnreachableList groups={data.unavailable ?? []} />
         </section>

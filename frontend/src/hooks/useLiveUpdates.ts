@@ -1,4 +1,5 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { readEvents } from '../lib/sse'
+import { useEffect } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { apiUrl, hostFetch } from '../utils/host'
 
@@ -15,10 +16,7 @@ const RECORD_KEYS = [
   'record',
   'record-counts',
   'records-exist',
-  'records-deleted',
-  'record-audit',
   'record-sync',
-  'trash',
   'audit',
   'analytics',
   'notes',
@@ -26,9 +24,7 @@ const RECORD_KEYS = [
 const STRUCTURE_KEYS = [
   ...RECORD_KEYS,
   'schemas',
-  'schemas-deleted',
   'collections',
-  'collections-deleted',
   'views',
   'all-views',
   'dashboard',
@@ -41,7 +37,6 @@ const RUN_KEYS = [
   'run-changes',
   'run-step',
   'jobs',
-  'job',
   'automation',
   'logs',
 ]
@@ -76,20 +71,6 @@ function setConnected(value: boolean): void {
   if (connected === value) return
   connected = value
   for (const l of listeners) l()
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-/** Whether the page is being told of changes as they happen. */
-export function useLiveConnected(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => connected,
-    () => false,
-  )
 }
 
 /** How often to poll something: `fast` while the page is not told of changes,
@@ -137,37 +118,6 @@ function throttled(qc: QueryClient) {
     waiting.clear()
   }
   return { touch, stop }
-}
-
-/** Reads `text/event-stream` frames from `body`, calling `onEvents` with each
- * `data:` list. Resolves when the stream ends. */
-export async function readFrames(
-  body: ReadableStream<Uint8Array>,
-  onEvents: (events: LiveEvent[]) => void,
-): Promise<void> {
-  const reader = body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) return
-    buffer += decoder.decode(value, { stream: true })
-    let end = buffer.indexOf('\n\n')
-    while (end >= 0) {
-      const frame = buffer.slice(0, end)
-      buffer = buffer.slice(end + 2)
-      for (const line of frame.split('\n')) {
-        if (!line.startsWith('data:')) continue
-        try {
-          const parsed = JSON.parse(line.slice(5))
-          if (Array.isArray(parsed)) onEvents(parsed as LiveEvent[])
-        } catch {
-          // not ours: skip it
-        }
-      }
-      end = buffer.indexOf('\n\n')
-    }
-  }
 }
 
 // After a failure, wait this long before trying again (doubling to the most).
@@ -235,10 +185,11 @@ export function useLiveUpdates(): void {
         setConnected(true)
         if (missed) handle([{ type: 'reset' }])
         let bye = false
-        await readFrames(response.body, (events) => {
+        for await (const events of readEvents<LiveEvent[]>(response.body)) {
+          if (!Array.isArray(events)) continue
           if (events.some((e) => e.type === 'bye')) bye = true
           handle(events)
-        })
+        }
         // The server ends it every few minutes, saying so: open the next at
         // once (the gap is one round trip). Cut off: read again when back.
         missed = !bye

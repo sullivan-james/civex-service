@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Generator
 from dataclasses import replace
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.exc import OperationalError
 
 from civex.config import SYNC_STATEMENT_FACTOR, DBLimits, load_config
@@ -131,6 +131,14 @@ def current_project(request: Request) -> Project:
         project = resolve(request)
         request.state.project = project
     return project
+
+
+def parse_id(value: str, what: str) -> uuid.UUID:
+    """The id a request names; 400 when it can't be one."""
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        raise HTTPException(400, detail=f"Invalid {what} ID")
 
 
 def requires(feature: str):  # noqa: ANN201 - a FastAPI dependency marker

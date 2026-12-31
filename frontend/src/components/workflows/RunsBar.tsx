@@ -1,9 +1,9 @@
+import { countOf } from '../../lib/utils'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
 import { useHasFeature } from '../../hooks/useFeatures'
-import { errorMessage } from '../../lib/errors'
-import { Button, IconButton } from '../ui'
+import { Button, IconButton, Problem } from '../ui'
 import { AlertTriangle, Check, Loader2, X, XCircle } from '../ui/icons'
 import { livePoll } from '../../hooks/useLiveUpdates'
 
@@ -249,18 +249,7 @@ export function RunsBar() {
     },
   ].filter((c) => c.n > 0)
   // At most three rows; the rest are one "Show all" away.
-  const rows = [
-    ...heldGroups.map((g) => ({
-      key: `held:${g.workflow}`,
-      held: g as (typeof heldGroups)[number] | null,
-      run: null as RunRow | null,
-    })),
-    ...shown.map((r) => ({
-      key: r.id,
-      held: null as (typeof heldGroups)[number] | null,
-      run: r as RunRow | null,
-    })),
-  ]
+  const rows = [...heldGroups, ...shown]
   const visible = open ? rows : rows.slice(0, 3)
   const hidden = rows.length - visible.length
   const anyLive = shown.some(isLive)
@@ -291,11 +280,10 @@ export function RunsBar() {
           Hide
         </Button>
       </div>
-      {visible.map((row) => {
-        const held = row.held
-        return held ? (
+      {visible.map((row) =>
+        'runs' in row ? (
           <div
-            key={row.key}
+            key={`held:${row.workflow}`}
             className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-muted px-3 py-2"
           >
             <span
@@ -303,61 +291,51 @@ export function RunsBar() {
               className="h-2 w-2 shrink-0 rounded-full bg-attention"
             />
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <span className="font-medium">{held.workflow}</span>
+              <span className="font-medium">{row.workflow}</span>
               <span className="text-fg-muted">
                 {' · '}
-                {held.changes > 0
-                  ? `${held.changes.toLocaleString()} change${held.changes === 1 ? '' : 's'} wait for your approval`
+                {row.changes > 0
+                  ? `${countOf(row.changes, 'change')} wait for your approval`
                   : 'changes wait for your approval'}
-                {held.runs.length > 1 && ` (${held.runs.length} runs)`}
+                {row.runs.length > 1 && ` (${row.runs.length} runs)`}
               </span>
             </span>
             <div className="flex shrink-0 items-center gap-1">
-              <Button
-                size="sm"
-                variant="default"
-                disabled={decide.isPending}
-                onClick={() =>
-                  decide.mutate({
-                    ids: held.runs.map((r) => r.id),
-                    approve: true,
-                  })
-                }
-              >
-                {held.runs.length > 1 ? 'Approve all' : 'Approve'}
-              </Button>
-              <Button
-                size="sm"
-                disabled={decide.isPending}
-                onClick={() =>
-                  decide.mutate({
-                    ids: held.runs.map((r) => r.id),
-                    approve: false,
-                  })
-                }
-              >
-                {held.runs.length > 1 ? 'Reject all' : 'Reject'}
-              </Button>
+              {(['Approve', 'Reject'] as const).map((word) => (
+                <Button
+                  key={word}
+                  size="sm"
+                  disabled={decide.isPending}
+                  onClick={() =>
+                    decide.mutate({
+                      ids: row.runs.map((r) => r.id),
+                      approve: word === 'Approve',
+                    })
+                  }
+                >
+                  {row.runs.length > 1 ? `${word} all` : word}
+                </Button>
+              ))}
               <Button
                 size="sm"
                 variant="link"
-                to={`/runs/${encodeURIComponent(held.runs[0].id)}`}
-                aria-label={`Review ${held.workflow}`}
+                to={`/runs/${encodeURIComponent(row.runs[0].id)}`}
+                aria-label={`Review ${row.workflow}`}
               >
                 Review
               </Button>
             </div>
           </div>
-        ) : row.run ? (
+        ) : (
           <RunLine
-            key={row.key}
-            r={row.run}
+            key={row.id}
+            r={row}
             stopping={stop.isPending}
             onStop={(id) => stop.mutate(id)}
             onClose={(id) => dismiss([id])}
           />
-        ) : null
-      })}
+        ),
+      )}
       {(hidden > 0 || (open && rows.length > 3)) && (
         <div className="border-t border-border-muted px-3 py-1.5">
           <Button size="sm" variant="link" onClick={() => setOpen((o) => !o)}>
@@ -365,11 +343,7 @@ export function RunsBar() {
           </Button>
         </div>
       )}
-      {decide.error && (
-        <p role="alert" className="px-3 pb-2 text-sm text-danger">
-          {errorMessage(decide.error)}
-        </p>
-      )}
+      <Problem of={decide.error} className="px-3 pb-2 text-sm" />
     </div>
   )
 }

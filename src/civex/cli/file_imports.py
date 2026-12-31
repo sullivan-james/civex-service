@@ -12,10 +12,9 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from civex.cli.utils import format_bytes, get_ctx
+from civex.cli.utils import fail, format_bytes, get_ctx
 from civex.console import console
 from civex.domain import file_import as fi
-from civex.domain.exceptions import CivexError
 from civex.domain.path_fields import FieldRule
 from civex.services.file_import_runs import RunInfo
 
@@ -31,11 +30,6 @@ _CHOICE_HELP = {
     fi.SAME_FILE_OTHER_VALUES: "A file already in the collection with other values: leave (out, to decide later) or add.",
     fi.SAME_VALUES_OTHER_FILE: "A record with the same values holds another file (a changed file): leave, replace or add.",
 }
-
-
-def _fail(e: CivexError | str) -> None:
-    console.print(f"[error]{escape(str(e))}[/error]")
-    raise typer.Exit(1)
 
 
 def _rules_table(
@@ -60,31 +54,24 @@ def scan(folder: str = typer.Argument(help="A folder on this computer.")) -> Non
     """Say what a folder holds (names and sizes only, nothing is opened) and
     the fields its folder and file names suggest."""
     ctx = get_ctx()
-    try:
-        s = ctx.file_import_svc.scan(folder)
+    s = ctx.file_import_svc.scan(folder)
+    console.print(
+        f"{s.files:,} files in {s.folders:,} folders, {format_bytes(s.bytes)} "
+        f"({s.seconds:.1f} s)"
+        + (f"; {s.unreadable} could not be read" if s.unreadable else "")
+    )
+    for g in s.extensions[:8]:
         console.print(
-            f"{s.files:,} files in {s.folders:,} folders, {format_bytes(s.bytes)} "
-            f"({s.seconds:.1f} s)"
-            + (f"; {s.unreadable} could not be read" if s.unreadable else "")
+            f"  {g.name or '(none)'}  {g.files:,} files, {format_bytes(g.bytes)}"
         )
-        for g in s.extensions[:8]:
-            console.print(
-                f"  {g.name or '(none)'}  {g.files:,} files, {format_bytes(g.bytes)}"
+    for p in ctx.file_import_svc.propose(s.samples):
+        console.print(f"\n[bold]{escape(p.shape)}[/bold]  ({p.samples} of the samples)")
+        console.print(
+            _rules_table(
+                [f.rule for f in p.fields],
+                {f.rule.field: f.examples for f in p.fields},
             )
-        for p in ctx.file_import_svc.propose(s.samples):
-            console.print(
-                f"\n[bold]{escape(p.shape)}[/bold]  ({p.samples} of the samples)"
-            )
-            console.print(
-                _rules_table(
-                    [f.rule for f in p.fields],
-                    {f.rule.field: f.examples for f in p.fields},
-                )
-            )
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+        )
 
 
 def _parse_pairs(values: list[str], what: str) -> dict[str, str]:
@@ -92,7 +79,7 @@ def _parse_pairs(values: list[str], what: str) -> dict[str, str]:
     for v in values:
         key, eq, value = v.partition("=")
         if not eq or not key or not value:
-            _fail(f"{what} takes FIELD=VALUE (got '{v}').")
+            fail(f"{what} takes FIELD=VALUE (got '{v}').")
         out[key] = value
     return out
 
@@ -158,119 +145,97 @@ def new(
     vary between its files, read from the most common layout. Check them, and
     correct with --drop, --rename and --type."""
     ctx = get_ctx()
-    try:
-        s = ctx.file_import_svc.scan(folder)
-        extensions = [e.lower() if e.startswith(".") else f".{e.lower()}" for e in ext]
-        samples = [
-            p
-            for p in s.samples
-            if not extensions or any(p.lower().endswith(e) for e in extensions)
-        ]
-        proposals = ctx.file_import_svc.propose(samples)
-        if not proposals:
-            _fail("No files to learn from.")
-        renames, types = _parse_pairs(rename, "--rename"), _parse_pairs(type_, "--type")
-        rules = []
-        for f in proposals[0].fields:
-            r = f.rule
-            if r.field in drop:
-                continue
-            r = replace(
-                r,
-                field=renames.get(r.field, r.field),
-                dtype=types.get(r.field, r.dtype),
-            )
-            rules.append(r)
-        given: dict[str, dict[str, dict[str, Any]]] = {}
-        for name_, value in _parse_pairs(set_, "--set").items():
-            above, field = fi.split_field(name_)
-            of = given.setdefault(above or kind, {}).setdefault(fi.ALL, {"values": {}})
-            of["values"][field] = value
-        spec = fi.FileImportSpec(
-            given=given,
-            name=name,
-            collection=collection,
-            kind=kind,
-            kind_label=kind.replace("_", " ").capitalize(),
-            file_field=file_field,
-            create_file_field=True,
-            rules=rules,
-            extensions=extensions,
-            folders=only_folder,
-            duplicates={
-                fi.SAME_FILE_SAME_VALUES: same_file,
-                fi.SAME_FILE_OTHER_VALUES: same_file_other,
-                fi.SAME_VALUES_OTHER_FILE: changed,
-            },
-            last_folder=folder,
-            keep=fi.TRACK if track else fi.COPY,
+    s = ctx.file_import_svc.scan(folder)
+    extensions = [e.lower() if e.startswith(".") else f".{e.lower()}" for e in ext]
+    samples = [
+        p
+        for p in s.samples
+        if not extensions or any(p.lower().endswith(e) for e in extensions)
+    ]
+    proposals = ctx.file_import_svc.propose(samples)
+    if not proposals:
+        fail("No files to learn from.")
+    renames, types = _parse_pairs(rename, "--rename"), _parse_pairs(type_, "--type")
+    rules = []
+    for f in proposals[0].fields:
+        r = f.rule
+        if r.field in drop:
+            continue
+        r = replace(
+            r,
+            field=renames.get(r.field, r.field),
+            dtype=types.get(r.field, r.dtype),
         )
-        key = ctx.file_import_svc.save(spec)
-        console.print(
-            f"Saved as [bold]{key}[/bold], from {escape(proposals[0].shape)}:"
-        )
-        console.print(_rules_table(rules))
-        console.print(f"Next: civex import-files check {key} {escape(folder)}")
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+        rules.append(r)
+    given: dict[str, dict[str, dict[str, Any]]] = {}
+    for name_, value in _parse_pairs(set_, "--set").items():
+        above, field = fi.split_field(name_)
+        of = given.setdefault(above or kind, {}).setdefault(fi.ALL, {"values": {}})
+        of["values"][field] = value
+    spec = fi.FileImportSpec(
+        given=given,
+        name=name,
+        collection=collection,
+        kind=kind,
+        kind_label=kind.replace("_", " ").capitalize(),
+        file_field=file_field,
+        create_file_field=True,
+        rules=rules,
+        extensions=extensions,
+        folders=only_folder,
+        duplicates={
+            fi.SAME_FILE_SAME_VALUES: same_file,
+            fi.SAME_FILE_OTHER_VALUES: same_file_other,
+            fi.SAME_VALUES_OTHER_FILE: changed,
+        },
+        last_folder=folder,
+        keep=fi.TRACK if track else fi.COPY,
+    )
+    key = ctx.file_import_svc.save(spec)
+    console.print(f"Saved as [bold]{key}[/bold], from {escape(proposals[0].shape)}:")
+    console.print(_rules_table(rules))
+    console.print(f"Next: civex import-files check {key} {escape(folder)}")
 
 
 @app.command("list")
 def list_saved() -> None:
     """The saved imports."""
     ctx = get_ctx()
-    try:
-        table = Table(box=None)
-        for col in ("Key", "Name", "Into", "Runs", "Last folder"):
-            table.add_column(col)
-        for s in ctx.file_import_svc.list_saved():
-            table.add_row(
-                s.key,
-                escape(s.spec.name),
-                escape(f"{s.spec.kind} in {s.spec.collection}"),
-                str(s.runs),
-                escape(s.spec.last_folder or ""),
-            )
-        console.print(table)
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    table = Table(box=None)
+    for col in ("Key", "Name", "Into", "Runs", "Last folder"):
+        table.add_column(col)
+    for s in ctx.file_import_svc.list_saved():
+        table.add_row(
+            s.key,
+            escape(s.spec.name),
+            escape(f"{s.spec.kind} in {s.spec.collection}"),
+            str(s.runs),
+            escape(s.spec.last_folder or ""),
+        )
+    console.print(table)
 
 
 @app.command("show")
 def show(key: str = typer.Argument(help="A saved import.")) -> None:
     """A saved import's rules and choices."""
     ctx = get_ctx()
-    try:
-        spec = ctx.file_import_svc.get_saved(key)
-        console.print(
-            f"[bold]{escape(spec.name)}[/bold]: {spec.kind} records in {spec.collection}, file in {spec.file_field}"
-        )
-        if spec.extensions or spec.folders:
-            console.print(f"Only: {', '.join(spec.extensions + spec.folders)}")
-        console.print(_rules_table(spec.rules))
-        for case, choice in spec.duplicates.items():
-            console.print(f"  {case}: {choice}")
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    spec = ctx.file_import_svc.get_saved(key)
+    console.print(
+        f"[bold]{escape(spec.name)}[/bold]: {spec.kind} records in {spec.collection}, file in {spec.file_field}"
+    )
+    if spec.extensions or spec.folders:
+        console.print(f"Only: {', '.join(spec.extensions + spec.folders)}")
+    console.print(_rules_table(spec.rules))
+    for case, choice in spec.duplicates.items():
+        console.print(f"  {case}: {choice}")
 
 
 @app.command("delete")
 def delete(key: str = typer.Argument(help="A saved import.")) -> None:
     """Forget a saved import (its records stay)."""
     ctx = get_ctx()
-    try:
-        ctx.file_import_svc.delete_saved(key)
-        console.print(f"Deleted {key}.")
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    ctx.file_import_svc.delete_saved(key)
+    console.print(f"Deleted {key}.")
 
 
 @app.command("check")
@@ -281,16 +246,11 @@ def check(
     """What running a saved import on a folder would do, before anything is
     copied (or read, for files left where they are)."""
     ctx = get_ctx()
-    try:
-        c = ctx.file_import_svc.check(ctx.file_import_svc.get_saved(key), folder)
-        _say_check(c)
-        _say_levels(ctx, key, c)
-        if c.problems:
-            raise typer.Exit(1)
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    c = ctx.file_import_svc.check(ctx.file_import_svc.get_saved(key), folder)
+    _say_check(c)
+    _say_levels(ctx, key, c)
+    if c.problems:
+        raise typer.Exit(1)
 
 
 def _say_check(c: Any) -> None:
@@ -445,26 +405,21 @@ def run(
     them where they are, and make their records. Ctrl-C stops it; `resume`
     carries on where it stopped."""
     ctx = get_ctx()
-    try:
-        spec = ctx.file_import_svc.get_saved(key)
-        if track:
-            spec = replace(spec, keep=fi.TRACK)
-        where = folder or spec.last_folder
-        if not where:
-            _fail("Say which folder.")
-        assert where is not None
-        info = ctx.file_import_svc.start(
-            spec,
-            where,
-            limit=try_,
-            saved=key,
-            read_limit=int(read_limit * 1_000_000) if read_limit else None,
-        )
-        _go(ctx, info, yes)
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    spec = ctx.file_import_svc.get_saved(key)
+    if track:
+        spec = replace(spec, keep=fi.TRACK)
+    where = folder or spec.last_folder
+    if not where:
+        fail("Say which folder.")
+    assert where is not None
+    info = ctx.file_import_svc.start(
+        spec,
+        where,
+        limit=try_,
+        saved=key,
+        read_limit=int(read_limit * 1_000_000) if read_limit else None,
+    )
+    _go(ctx, info, yes)
 
 
 @app.command("resume")
@@ -476,18 +431,11 @@ def resume(
 ) -> None:
     """Carry on a stopped run where it stopped."""
     ctx = get_ctx()
-    try:
-        info = ctx.file_import_svc.run_info(run_id)
-        confirm = (
-            _confirm(info.needs_confirm, yes, _tracks(info))
-            if info.needs_confirm
-            else None
-        )
-        _go(ctx, ctx.file_import_svc.resume(run_id, confirm_bytes=confirm), yes)
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    info = ctx.file_import_svc.run_info(run_id)
+    confirm = (
+        _confirm(info.needs_confirm, yes, _tracks(info)) if info.needs_confirm else None
+    )
+    _go(ctx, ctx.file_import_svc.resume(run_id, confirm_bytes=confirm), yes)
 
 
 @app.command("runs")
@@ -496,19 +444,14 @@ def runs(
 ) -> None:
     """The latest runs."""
     ctx = get_ctx()
-    try:
-        ctx.file_import_svc.offered()
-        table = Table(box=None)
-        for col in ("Run", "Import", "Folder", "Status", "Files"):
-            table.add_column(col)
-        for r in ctx.file_import_svc.runs.list(saved=key):
-            counts = ", ".join(f"{n:,} {s}" for s, n in sorted(r.counts.items()))
-            table.add_row(r.id, r.saved or "", escape(r.folder), r.status, counts)
-        console.print(table)
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    ctx.file_import_svc.offered()
+    table = Table(box=None)
+    for col in ("Run", "Import", "Folder", "Status", "Files"):
+        table.add_column(col)
+    for r in ctx.file_import_svc.runs.list(saved=key):
+        counts = ", ".join(f"{n:,} {s}" for s, n in sorted(r.counts.items()))
+        table.add_row(r.id, r.saved or "", escape(r.folder), r.status, counts)
+    console.print(table)
 
 
 @app.command("left")
@@ -520,21 +463,16 @@ def left(
 ) -> None:
     """The files a run left out for you, and those that didn't fit or couldn't be read."""
     ctx = get_ctx()
-    try:
-        after = ""
-        while True:
-            page = ctx.file_import_svc.left_out(run_id, case, after)
-            for row in page:
-                console.print(
-                    f"{row.state:7} {row.case or '':24} {escape(row.path)}  {escape(row.reason or '')}"
-                )
-            if len(page) < 100:
-                break
-            after = page[-1].path
-    except CivexError as e:
-        _fail(e)
-    finally:
-        ctx.close()
+    after = ""
+    while True:
+        page = ctx.file_import_svc.left_out(run_id, case, after)
+        for row in page:
+            console.print(
+                f"{row.state:7} {row.case or '':24} {escape(row.path)}  {escape(row.reason or '')}"
+            )
+        if len(page) < 100:
+            break
+        after = page[-1].path
 
 
 @app.command("decide")
@@ -559,8 +497,5 @@ def decide(
             ", ".join(f"{n:,} {s}" for s, n in sorted(got.items()))
             or "Nothing to decide."
         )
-    except CivexError as e:
-        _fail(e)
     finally:
         signal.signal(signal.SIGINT, previous)
-        ctx.close()

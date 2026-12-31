@@ -3,6 +3,7 @@
  * on the list after they have nothing left to settle. */
 
 import { projectKey } from './host'
+import { keep, keptJson } from './kept'
 
 const key = () => projectKey('civex.syncReview')
 
@@ -12,33 +13,17 @@ export interface ReviewStep {
 }
 
 export function readReview(): ReviewStep[] | null {
-  try {
-    const raw = sessionStorage.getItem(key())
-    const parsed: unknown = raw ? JSON.parse(raw) : null
-    return Array.isArray(parsed) &&
-      parsed.every((s) => s && typeof s.id === 'string')
-      ? (parsed as ReviewStep[])
-      : null
-  } catch {
-    return null
-  }
+  const steps = keptJson<unknown>(key(), null, 'sessionStorage')
+  return Array.isArray(steps) &&
+    steps.every((s) => s && typeof s.id === 'string')
+    ? (steps as ReviewStep[])
+    : null
 }
 
-export function saveReview(steps: ReviewStep[]): void {
-  try {
-    sessionStorage.setItem(key(), JSON.stringify(steps))
-  } catch {
-    // Without storage the stepper starts afresh on each page; nothing is lost.
-  }
-}
+export const saveReview = (steps: ReviewStep[]) =>
+  keep(key(), JSON.stringify(steps), 'sessionStorage')
 
-export function endReview(): void {
-  try {
-    sessionStorage.removeItem(key())
-  } catch {
-    // Nothing kept, nothing to clear.
-  }
-}
+export const endReview = () => keep(key(), null, 'sessionStorage')
 
 /** The records that have something to settle, once each, in review order. */
 export function stepsFrom(

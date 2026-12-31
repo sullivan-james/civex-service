@@ -1,9 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import {
-  schemasApi,
-  type FieldTypeDescriptor,
-  type FieldTypes,
-} from '../api/schemas'
+import { schemasApi, type FieldTypes } from '../api/schemas'
 
 /**
  * The field-type descriptors (`GET /schemas/field-types`): what each type is
@@ -42,12 +38,6 @@ function subscribe(listener: () => void) {
 
 export function useFieldTypes(): FieldTypes | null {
   return useSyncExternalStore(subscribe, () => current)
-}
-
-export function useFieldTypeDescriptor(
-  type: string,
-): FieldTypeDescriptor | undefined {
-  return useFieldTypes()?.types.find((t) => t.type === type)
 }
 
 /** For tests: seed or clear the shared descriptors. */

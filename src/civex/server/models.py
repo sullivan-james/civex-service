@@ -6,9 +6,17 @@ DTOs (domain/dtos.py) stay as plain dataclasses throughout the service layer.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Self
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+)
 
 from civex.domain.audit_diff import THINNED, entry_snapshots
 from civex.domain.query import RecordQuery
@@ -37,46 +45,47 @@ from civex.workflows.hosted_runs import (
 from civex.domain.table_import import ColumnChoice, ImportSpec
 from civex.domain.dtos import (
     POINTS_DEFAULT_LIMIT,
-    RecordPoints,
-    ExportDefinitionDTO,
     AuditBatchDTO,
     AuditEventDTO,
     AuditLogDTO,
-    DatasetDTO,
-    FieldDTO,
-    NameIssue,
     RecordDTO,
     RecordBulkEditPlanDTO,
     RecordBulkEditResultDTO,
     RecordMovePlanDTO,
-    ReferrerGroupDTO,
     RestoreAllPlanDTO,
     RestoreAllResultDTO,
     RestorePlanDTO,
     RetentionReportDTO,
     RevertPlanDTO,
-    SchemaDeleteImpactDTO,
-    SchemaDTO,
-    ViewDTO,
     WorkflowJobDTO,
 )
-from civex.services.ai_usage_service import TokenUsageBucket
 from civex.services.analytics_service import (
-    AuditEventPoint,
     DurationDistribution,
-    JobStatusPoint,
-    StepFailurePoint,
-    RecordCount,
-    RecordGrowthPoint,
-    TriggerBreakdownPoint,
 )
+
+
+Id = Annotated[str, BeforeValidator(lambda v: str(v) if isinstance(v, UUID) else v)]
+
+
+class FromDTO(BaseModel):
+    """A response that says what a DTO holds: each field is the attribute of its
+    name, or of its `validation_alias`."""
+
+    @classmethod
+    def from_dto(cls, dto: Any) -> Self:
+        return cls.model_validate(dto, from_attributes=True)
+
+
+def _same(model: type[BaseModel], source: Any) -> dict[str, Any]:
+    """What `source` (a dataclass) holds under the names of `model`'s fields."""
+    return {k: v for k, v in vars(source).items() if k in model.model_fields}
 
 
 # --- Schemas ---
 
 
-class FieldResponse(BaseModel):
-    id: str
+class FieldResponse(FromDTO):
+    id: Id
     name: str
     label: str | None = Field(
         default=None,
@@ -95,24 +104,12 @@ class FieldResponse(BaseModel):
             "IRI. Null: none given."
         ),
     )
-    type: str
+    type: str = Field(validation_alias=AliasChoices("type", "dtype"))
     required: bool
     restrictions: dict[str, Any] = {}
-    default: Any | None = None
-
-    @classmethod
-    def from_dto(cls, dto: FieldDTO) -> FieldResponse:
-        return cls(
-            id=str(dto.id),
-            name=dto.name,
-            label=dto.label,
-            description=dto.description,
-            term=dto.term,
-            type=dto.dtype,
-            required=dto.required,
-            restrictions=dto.restrictions,
-            default=dto.default_value,
-        )
+    default: Any | None = Field(
+        default=None, validation_alias=AliasChoices("default", "default_value")
+    )
 
 
 class ChartModel(BaseModel):
@@ -184,8 +181,8 @@ class SetChartsRequest(BaseModel):
     )
 
 
-class SchemaResponse(BaseModel):
-    id: str
+class SchemaResponse(FromDTO):
+    id: Id
     name: str
     label: str | None = Field(
         default=None,
@@ -202,7 +199,7 @@ class SchemaResponse(BaseModel):
             "IRI. Null: none given."
         ),
     )
-    parent_id: str | None
+    parent_id: Id | None
     display_template: str | None = Field(
         default=None,
         description=(
@@ -218,6 +215,7 @@ class SchemaResponse(BaseModel):
             "whose values no two records may share, within the same parent "
             "record (or the same collection, for a top-level record)."
         ),
+        validation_alias=AliasChoices("unique_key_names", "unique_keys"),
     )
     charts: list[ChartModel] = Field(
         default_factory=list,
@@ -228,22 +226,6 @@ class SchemaResponse(BaseModel):
         default=None,
         description="When this schema was soft-deleted. Null means live.",
     )
-
-    @classmethod
-    def from_dto(cls, dto: SchemaDTO) -> SchemaResponse:
-        return cls(
-            id=str(dto.id),
-            name=dto.name,
-            label=dto.label,
-            description=dto.description,
-            term=dto.term,
-            parent_id=str(dto.parent_id) if dto.parent_id else None,
-            display_template=dto.display_template,
-            fields=[FieldResponse.from_dto(f) for f in dto.fields],
-            unique_keys=dto.unique_key_names,
-            charts=[ChartModel.from_dict(c) for c in dto.charts],
-            deleted_at=dto.deleted_at,
-        )
 
 
 class SetUniqueKeysRequest(BaseModel):
@@ -361,7 +343,7 @@ class PreviewFormulaRequest(BaseModel):
     )
 
 
-class PreviewFormulaResponse(BaseModel):
+class PreviewFormulaResponse(FromDTO):
     value: Any = Field(
         default=None,
         description="What the formula gives, as a field of its result type holds "
@@ -378,13 +360,13 @@ class PreviewFormulaResponse(BaseModel):
         "that don't fit, a circle of formulas), if so.",
     )
     result: str | None = Field(default=None, description="The result type it gives.")
-    record_id: str | None = Field(
+    record_id: Id | None = Field(
         default=None, description="The record it was worked out for, if any."
     )
     record_name: str | None = Field(default=None, description="That record's name.")
 
 
-class SchemaDeleteImpactResponse(BaseModel):
+class SchemaDeleteImpactResponse(FromDTO):
     child_schema_count: int = Field(
         description="Schemas that inherit from this one, directly or transitively — informational only, they are not deleted along with it, but their presence blocks a later purge."
     )
@@ -392,29 +374,14 @@ class SchemaDeleteImpactResponse(BaseModel):
         description="Records typed by this schema itself, across every collection — deleted along with it."
     )
 
-    @classmethod
-    def from_dto(cls, dto: SchemaDeleteImpactDTO) -> SchemaDeleteImpactResponse:
-        return cls(
-            child_schema_count=dto.child_schema_count, record_count=dto.record_count
-        )
 
-
-class NameIssueResponse(BaseModel):
+class NameIssueResponse(FromDTO):
     kind: str = Field(description="'schema' or 'field'.")
     schema_name: str
     name: str
     suggestion: str | None = Field(
         default=None, description="Slugified alternative; null if undecidable."
     )
-
-    @classmethod
-    def from_dto(cls, dto: NameIssue) -> NameIssueResponse:
-        return cls(
-            kind=dto.kind,
-            schema_name=dto.schema_name,
-            name=dto.name,
-            suggestion=dto.suggestion,
-        )
 
 
 class AddFieldRequest(BaseModel):
@@ -534,9 +501,9 @@ class ReorderFieldsRequest(BaseModel):
 # --- Views ---
 
 
-class ViewResponse(BaseModel):
-    id: str
-    schema_id: str
+class ViewResponse(FromDTO):
+    id: Id
+    schema_id: Id
     schema_name: str
     name: str
     columns: list[str] = Field(
@@ -563,19 +530,6 @@ class ViewResponse(BaseModel):
         "one folder named for their kind (Encounter/Recording/Selections/...), "
         "'flat' puts every file in one folder.",
     )
-
-    @classmethod
-    def from_dto(cls, dto: ViewDTO) -> ViewResponse:
-        return cls(
-            id=str(dto.id),
-            schema_id=str(dto.schema_id),
-            schema_name=dto.schema_name,
-            name=dto.name,
-            columns=dto.columns,
-            filter_tree=dto.filter_tree,
-            sort=dto.sort,
-            files_layout=dto.files_layout,  # type: ignore[arg-type]
-        )
 
 
 class CreateViewRequest(BaseModel):
@@ -666,8 +620,8 @@ class PreviewViewResponse(BaseModel):
 # --- Datasets ---
 
 
-class DatasetResponse(BaseModel):
-    id: str
+class DatasetResponse(FromDTO):
+    id: Id
     name: str
     description: str | None
     record_count: int
@@ -693,18 +647,6 @@ class DatasetResponse(BaseModel):
             "collection)."
         ),
     )
-
-    @classmethod
-    def from_dto(cls, dto: DatasetDTO) -> DatasetResponse:
-        return cls(
-            id=str(dto.id),
-            name=dto.name,
-            description=dto.description,
-            record_count=dto.record_count,
-            deleted_at=dto.deleted_at,
-            timezone=dto.timezone,
-            scope=dto.scope,
-        )
 
 
 class CreateDatasetRequest(BaseModel):
@@ -737,12 +679,6 @@ class UpdateDatasetRequest(BaseModel):
             "collection that other collections reference can't become local."
         ),
     )
-
-
-# Collection aliases (user-facing rename of Dataset → Collection)
-CollectionResponse = DatasetResponse
-CreateCollectionRequest = CreateDatasetRequest
-UpdateCollectionRequest = UpdateDatasetRequest
 
 
 # --- Records ---
@@ -858,12 +794,12 @@ class RecordSelectionRequest(RecordQueryRequest):
     )
 
 
-class NoteResponse(BaseModel):
+class NoteResponse(FromDTO):
     """A note left on a record, or a reply in a note's thread."""
 
-    id: str
-    record_id: str = Field(description="The record the note is on.")
-    thread_id: str | None = Field(
+    id: Id
+    record_id: Id = Field(description="The record the note is on.")
+    thread_id: Id | None = Field(
         default=None,
         description="For a reply, the note that starts its thread; null for a "
         "note that starts one.",
@@ -890,22 +826,6 @@ class NoteResponse(BaseModel):
         description="A thread's replies, oldest first (listed on the note that "
         "starts it, when a record's notes are listed; empty otherwise).",
     )
-
-    @classmethod
-    def from_dto(cls, dto: Any) -> NoteResponse:
-        return cls(
-            id=str(dto.id),
-            record_id=str(dto.record_id),
-            thread_id=str(dto.thread_id) if dto.thread_id else None,
-            body=dto.body,
-            author=dto.author,
-            created_at=dto.created_at,
-            edited_at=dto.edited_at,
-            resolved_at=dto.resolved_at,
-            resolved_by=dto.resolved_by,
-            deleted_at=dto.deleted_at,
-            replies=[cls.from_dto(r) for r in getattr(dto, "replies", [])],
-        )
 
 
 class NoteRequest(BaseModel):
@@ -1005,8 +925,11 @@ class QualityBlanksResponse(BaseModel):
     )
 
 
-class QualityKindResponse(BaseModel):
-    schema_name: str = Field(description="The kind of record.")
+class QualityKindResponse(FromDTO):
+    schema_name: str = Field(
+        description="The kind of record.",
+        validation_alias=AliasChoices("schema_name", "schema"),
+    )
     schema_label: str = Field(description="The kind as a person reads it.")
     records: int = Field(description="How many of the records checked are this kind.")
     records_with_issues: int = Field(description="How many of them have any issue.")
@@ -1019,7 +942,7 @@ class QualityKindResponse(BaseModel):
     )
 
 
-class QualityIssueKindResponse(BaseModel):
+class QualityIssueKindResponse(FromDTO):
     name: str = Field(description="The issue's name.")
     label: str = Field(description="A few words, as a heading.")
     description: str = Field(description="What it means, in one sentence.")
@@ -1037,57 +960,20 @@ class QualityReportResponse(BaseModel):
     def from_dto(cls, r: Any) -> QualityReportResponse:
         from civex.domain.quality import ISSUES
 
-        def example(e: Any) -> QualityExampleResponse:
-            return QualityExampleResponse(
-                record_id=e.record_id, record_name=e.record_name, message=e.message
-            )
-
         return cls(
             records=r.records,
             records_with_issues=r.records_with_issues,
-            kinds=[
-                QualityKindResponse(
-                    schema_name=k.schema,
-                    schema_label=k.schema_label,
-                    records=k.records,
-                    records_with_issues=k.records_with_issues,
-                    issues=[
-                        QualityIssueResponse(
-                            issue=i.issue,
-                            field=i.field,
-                            field_label=i.field_label,
-                            count=i.count,
-                            examples=[example(e) for e in i.examples],
-                            filter=i.filter,
-                        )
-                        for i in k.issues
-                    ],
-                    blanks=[
-                        QualityBlanksResponse(
-                            field=b.field,
-                            field_label=b.field_label,
-                            required=b.required,
-                            blank=b.blank,
-                            filter=b.filter,
-                        )
-                        for b in k.blanks
-                    ],
-                )
-                for k in r.kinds
-            ],
-            issues=[
-                QualityIssueKindResponse(
-                    name=i.name, label=i.label, description=i.description
-                )
-                for i in ISSUES.values()
-            ],
+            kinds=[QualityKindResponse.from_dto(k) for k in r.kinds],
+            issues=[QualityIssueKindResponse.from_dto(i) for i in ISSUES.values()],
         )
 
 
-class QualityFindingResponse(BaseModel):
+class QualityFindingResponse(FromDTO):
     record_id: str = Field(description="The record.")
     record_name: str | None = Field(description="Its name, as lists show it.")
-    schema_name: str = Field(description="Its kind.")
+    schema_name: str = Field(
+        validation_alias=AliasChoices("schema_name", "schema"), description="Its kind."
+    )
     field: str = Field(description="The field (or key) the issue is in.")
     message: str = Field(description="What is wrong, in plain words.")
 
@@ -1114,8 +1000,11 @@ class FieldCheckRequest(BaseModel):
     )
 
 
-class FieldCheckResponse(BaseModel):
-    schema_name: str = Field(description="The kind of record.")
+class FieldCheckResponse(FromDTO):
+    schema_name: str = Field(
+        description="The kind of record.",
+        validation_alias=AliasChoices("schema_name", "schema"),
+    )
     field: str = Field(description="The field.")
     breaks_rule: int = Field(
         description="How many records hold a value those rules refuse."
@@ -1135,23 +1024,6 @@ class FieldCheckResponse(BaseModel):
     examples: list[QualityExampleResponse] = Field(
         description="A few of those records (at most 5)."
     )
-
-    @classmethod
-    def from_dto(cls, c: Any) -> FieldCheckResponse:
-        return cls(
-            schema_name=c.schema,
-            field=c.field,
-            breaks_rule=c.breaks_rule,
-            blank=c.blank,
-            holding=c.holding,
-            partial=c.partial,
-            examples=[
-                QualityExampleResponse(
-                    record_id=e.record_id, record_name=e.record_name, message=e.message
-                )
-                for e in c.examples
-            ],
-        )
 
 
 class RecordPointsRequest(RecordQueryRequest):
@@ -1175,15 +1047,18 @@ class RecordPointsRequest(RecordQueryRequest):
 
 
 class RecordPointResponse(BaseModel):
-    id: str = Field(description="The record's id.")
+    id: Id = Field(description="The record's id.")
     name: str | None = Field(description="The record's name, as lists show it.")
     geometry: dict[str, Any] = Field(
         description="The field's value: a GeoJSON geometry in WGS84 ([lon, lat])."
     )
 
 
-class RecordPointsResponse(BaseModel):
-    schema_name: str = Field(description="The kind whose field was mapped.")
+class RecordPointsResponse(FromDTO):
+    schema_name: str = Field(
+        description="The kind whose field was mapped.",
+        validation_alias=AliasChoices("schema_name", "schema"),
+    )
     field: str = Field(description="The field mapped.")
     points: list[RecordPointResponse] = Field(
         description="One per record with a value, oldest first."
@@ -1192,27 +1067,18 @@ class RecordPointsResponse(BaseModel):
     truncated: bool = Field(description="Whether some were left out ('limit').")
     limit: int = Field(description="The most records returned.")
 
-    @classmethod
-    def from_dto(cls, r: RecordPoints) -> "RecordPointsResponse":
-        return cls(
-            schema_name=r.schema,
-            field=r.field,
-            points=[
-                RecordPointResponse(id=str(p.id), name=p.name, geometry=p.geometry)
-                for p in r.points
-            ],
-            total=r.total,
-            truncated=r.truncated,
-            limit=r.limit,
-        )
-
 
 class SummaryGroupColumnResponse(BaseModel):
     key: str = Field(description="The grouping as asked for, e.g. 'site.region'.")
     field: str = Field(description="The field's name.")
-    schema_name: str = Field(description="The kind of record whose field it is.")
+    schema_name: str = Field(
+        description="The kind of record whose field it is.",
+        validation_alias=AliasChoices("schema_name", "schema"),
+    )
     label: str = Field(description="The column's heading.")
-    type: str = Field(description="The field's type.")
+    type: str = Field(
+        description="The field's type.", validation_alias=AliasChoices("type", "dtype")
+    )
     bucket: str | None = Field(description="The period a date is grouped by.")
     bin: float | None = Field(description="The width of a number's ranges.")
     unit: str | None = Field(description="The field's unit, if it has one.")
@@ -1223,8 +1089,13 @@ class SummaryMeasureColumnResponse(BaseModel):
     measure: str = Field(description="count, filled, distinct, min, max, mean or sum.")
     label: str = Field(description="The column's heading.")
     field: str | None = Field(description="The field's name (none for count).")
-    schema_name: str | None = Field(description="The kind of record whose field it is.")
-    type: str | None = Field(description="The field's type.")
+    schema_name: str | None = Field(
+        description="The kind of record whose field it is.",
+        validation_alias=AliasChoices("schema_name", "schema"),
+    )
+    type: str | None = Field(
+        description="The field's type.", validation_alias=AliasChoices("type", "dtype")
+    )
     unit: str | None = Field(
         description="The unit of a smallest, largest, average or total."
     )
@@ -1263,8 +1134,11 @@ class SummaryRowResponse(BaseModel):
     )
 
 
-class RecordSummaryResponse(BaseModel):
-    schema_name: str = Field(description="The kind of record summarised.")
+class RecordSummaryResponse(FromDTO):
+    schema_name: str = Field(
+        description="The kind of record summarised.",
+        validation_alias=AliasChoices("schema_name", "schema"),
+    )
     group_columns: list[SummaryGroupColumnResponse] = Field(
         description="The groupings, in order."
     )
@@ -1282,58 +1156,6 @@ class RecordSummaryResponse(BaseModel):
     timezone: str | None = Field(
         description="The zone dates and times were grouped in, when any were."
     )
-
-    @classmethod
-    def from_dto(cls, r: Any) -> RecordSummaryResponse:
-        return cls(
-            schema_name=r.schema,
-            group_columns=[
-                SummaryGroupColumnResponse(
-                    key=c.key,
-                    field=c.field,
-                    schema_name=c.schema,
-                    label=c.label,
-                    type=c.dtype,
-                    bucket=c.bucket,
-                    bin=c.bin,
-                    unit=c.unit,
-                )
-                for c in r.group_columns
-            ],
-            measure_columns=[
-                SummaryMeasureColumnResponse(
-                    key=c.key,
-                    measure=c.measure,
-                    label=c.label,
-                    field=c.field,
-                    schema_name=c.schema,
-                    type=c.dtype,
-                    unit=c.unit,
-                )
-                for c in r.measure_columns
-            ],
-            rows=[
-                SummaryRowResponse(
-                    groups=[
-                        SummaryGroupValueResponse(
-                            value=g.value,
-                            label=g.label,
-                            lower=g.lower,
-                            upper=g.upper,
-                            precision=g.precision,
-                        )
-                        for g in row.groups
-                    ],
-                    values=row.values,
-                    where=row.where,
-                )
-                for row in r.rows
-            ],
-            total=r.total,
-            truncated=r.truncated,
-            limit=r.limit,
-            timezone=r.timezone,
-        )
 
 
 class MoveRecordsRequest(RecordSelectionRequest):
@@ -1488,9 +1310,12 @@ class RecordLabelResponse(BaseModel):
     )
 
 
-class ReferrerGroupResponse(BaseModel):
-    dataset_id: str = Field(description="Id of the collection the referrers live in.")
-    collection: str = Field(description="Name of that collection.")
+class ReferrerGroupResponse(FromDTO):
+    dataset_id: Id = Field(description="Id of the collection the referrers live in.")
+    collection: str = Field(
+        description="Name of that collection.",
+        validation_alias=AliasChoices("collection", "dataset_name"),
+    )
     schema_name: str = Field(
         description="Schema of the referring records; it owns the field."
     )
@@ -1501,17 +1326,6 @@ class ReferrerGroupResponse(BaseModel):
     count: int = Field(
         description="Live records of this schema, in this collection, referencing it."
     )
-
-    @classmethod
-    def from_dto(cls, dto: ReferrerGroupDTO) -> "ReferrerGroupResponse":
-        return cls(
-            dataset_id=str(dto.dataset_id),
-            collection=dto.dataset_name,
-            schema_name=dto.schema_name,
-            field_name=dto.field_name,
-            dtype=dto.dtype,
-            count=dto.count,
-        )
 
 
 class DeletedFieldValue(BaseModel):
@@ -1557,11 +1371,11 @@ class RecordSyncResponse(BaseModel):
     )
 
 
-class RecordResponse(BaseModel):
-    id: str
-    dataset_id: str
+class RecordResponse(FromDTO):
+    id: Id
+    dataset_id: Id
     schema_name: str
-    parent_record_id: str | None
+    parent_record_id: Id | None
     data: dict[str, Any]
     natural_name: str | None
     created_at: datetime
@@ -1582,6 +1396,7 @@ class RecordResponse(BaseModel):
     collection: str | None = Field(
         default=None,
         description="Name of the collection this record lives in.",
+        validation_alias=AliasChoices("collection", "dataset_name"),
     )
     reference_collections: dict[str, str] | None = Field(
         default=None,
@@ -1642,30 +1457,9 @@ class RecordResponse(BaseModel):
 
     @classmethod
     def from_dto(cls, dto: RecordDTO) -> RecordResponse:
-        return cls(
-            id=str(dto.id),
-            dataset_id=str(dto.dataset_id),
-            schema_name=dto.schema_name,
-            parent_record_id=str(dto.parent_record_id)
-            if dto.parent_record_id
-            else None,
-            data=dto.data,
-            natural_name=dto.natural_name,
-            created_at=dto.created_at,
-            updated_at=dto.updated_at,
-            deleted_at=dto.deleted_at,
-            reference_labels=dto.reference_labels,
-            collection=dto.dataset_name,
-            reference_collections=dto.reference_collections,
-            child_counts=dto.child_counts,
-            derived=dto.derived,
-            formula_errors=dto.formula_errors,
-            deleted_fields=[DeletedFieldValue(**d) for d in dto.deleted_fields]
-            if dto.deleted_fields
-            else None,
-            open_notes=dto.open_notes,
-            latest_note=dto.latest_note,
-        )
+        record = super().from_dto(dto)
+        record.deleted_fields = record.deleted_fields or None
+        return record
 
 
 class PaginatedRecordResponse(BaseModel):
@@ -1715,7 +1509,7 @@ class UpdateRecordRequest(BaseModel):
 # --- Files ---
 
 
-class FileRefResponse(BaseModel):
+class FileRefResponse(FromDTO):
     sha256: str
     filename: str
     size: int
@@ -1724,16 +1518,6 @@ class FileRefResponse(BaseModel):
         default="application/octet-stream",
         description="The file's media (MIME) type, judged by its name when stored.",
     )
-
-    @classmethod
-    def from_ref(cls, ref: Any) -> FileRefResponse:
-        return cls(
-            sha256=ref.sha256,
-            filename=ref.filename,
-            size=ref.size,
-            volume=ref.volume,
-            media_type=ref.media_type,
-        )
 
 
 class VolumeStatsResponse(BaseModel):
@@ -2185,7 +1969,7 @@ class GCReportResponse(BaseModel):
 # --- Workflows ---
 
 
-class WorkflowInputResponse(BaseModel):
+class WorkflowInputResponse(FromDTO):
     type: str
     label: str | None
     description: str | None
@@ -2194,7 +1978,9 @@ class WorkflowInputResponse(BaseModel):
     )
 
 
-class WorkflowResponse(BaseModel):
+class WorkflowBase(BaseModel):
+    """What a list of workflows and one opened both say."""
+
     name: str
     description: str | None
     steps: int
@@ -2207,6 +1993,15 @@ class WorkflowResponse(BaseModel):
         description="Whether its triggers start runs. Off, it runs only when "
         "someone starts or tries it.",
     )
+    cant_read: str | None = Field(
+        default=None,
+        description="Set when this civex can't read the workflow (an older or "
+        "newer format, a mistake in it): the first problem, in one line. Such a "
+        "workflow is listed and opens as text so it can be fixed, but never runs.",
+    )
+
+
+class WorkflowResponse(WorkflowBase):
     runs_on: list[str] = Field(
         default_factory=list,
         description="What starts it by itself, one line each "
@@ -2217,12 +2012,6 @@ class WorkflowResponse(BaseModel):
         description='Why the host no longer starts it by itself ("Stopped after '
         '5 failures"), until `POST /workflows/{stem}/start-again`; null while '
         "it starts as usual.",
-    )
-    cant_read: str | None = Field(
-        default=None,
-        description="Set when this civex can't read the workflow (an older or "
-        "newer format, a mistake in it): the first problem, in one line. Such a "
-        "workflow is listed and opens as text so it can be fixed, but never runs.",
     )
 
 
@@ -2264,20 +2053,7 @@ class WorkflowTypesResponse(BaseModel):
     source: str
 
 
-class WorkflowDetailResponse(BaseModel):
-    name: str
-    description: str | None
-    steps: int
-    filename: str
-    stem: str
-    record_schema: str | None = None
-    inputs: dict[str, WorkflowInputResponse] | None = None
-    cant_read: str | None = Field(
-        default=None,
-        description="Set when this civex can't read the workflow (an older or "
-        "newer format, a mistake in it): the first problem, in one line. Such a "
-        "workflow is listed and opens as text so it can be fixed, but never runs.",
-    )
+class WorkflowDetailResponse(WorkflowBase):
     content: str  # raw YAML
     step_list: list[WorkflowStepResponse] = []
     triggers: dict[str, WorkflowTriggerResponse] | None = None
@@ -2286,11 +2062,6 @@ class WorkflowDetailResponse(BaseModel):
         description="Where this version can run: `hub` and/or `computers`.",
     )
     needs: dict | None = None
-    enabled: bool = Field(
-        True,
-        description="Whether its triggers start runs. Off, it runs only when "
-        "someone starts or tries it.",
-    )
     version: int | None = Field(
         None, description="On a host: the library version this is."
     )
@@ -2802,10 +2573,10 @@ class RunWarningResponse(RunNoteResponse):
     finished_at: datetime | None = None
 
 
-class WorkflowJobResponse(BaseModel):
-    id: str
+class WorkflowJobResponse(FromDTO):
+    id: Id
     workflow_name: str
-    record_id: str | None
+    record_id: Id | None
     schema_name: str
     trigger: str
     status: str
@@ -2868,28 +2639,9 @@ class WorkflowJobResponse(BaseModel):
 
     @classmethod
     def from_dto(cls, dto: WorkflowJobDTO) -> WorkflowJobResponse:
-        return cls(
-            id=str(dto.id),
-            workflow_name=dto.workflow_name,
-            record_id=str(dto.record_id) if dto.record_id else None,
-            schema_name=dto.schema_name,
-            trigger=dto.trigger,
-            status=dto.status,
-            error=dto.error,
-            error_details=dto.error_details,
-            log=dto.log,
-            step_executions=dto.step_executions,
-            affected_records=dto.affected_records,
-            created_at=dto.created_at,
-            started_at=dto.started_at,
-            finished_at=dto.finished_at,
-            depth=dto.depth,
-            trigger_detail=dto.trigger_detail,
-            outcome=dto.outcome,
-            warning_count=dto.warning_count,
-            warnings=[RunNoteResponse(**w) for w in dto.warnings],
-            not_allowed_count=int((dto.saving or {}).get("not_allowed_count") or 0),
-        )
+        job = super().from_dto(dto)
+        job.not_allowed_count = int((dto.saving or {}).get("not_allowed_count") or 0)
+        return job
 
 
 def _step_story(step: dict[str, Any]) -> dict[str, Any]:
@@ -3163,40 +2915,21 @@ class StepBuiltResponse(BaseModel):
             return v[:MAX_FACT_CHARS] if isinstance(v, str) else None
 
         packages = [str(p)[:MAX_FACT_CHARS] for p in e.packages]
-        return cls(
-            image=cut(e.image),
-            digest=cut(e.digest),
-            image_pulled=e.image_pulled,
-            image_seconds=e.image_seconds,
-            setup=[
+        changed = {
+            "setup": [
                 SetupCommandResponse(
-                    command=c.command[:MAX_FACT_CHARS],
-                    seconds=c.seconds,
-                    exit_code=c.exit_code,
-                    reused=c.reused,
-                    built_at=c.built_at,
+                    **{**vars(c), "command": c.command[:MAX_FACT_CHARS]}
                 )
                 for c in e.setup[:MAX_SETUP_COMMANDS]
             ],
-            setup_seconds=e.setup_seconds,
-            setup_reused_from=e.setup_reused_from,
-            packages=packages[:MAX_PACKAGES],
-            packages_more=e.packages_more + max(0, len(packages) - MAX_PACKAGES),
-            cache_restored=e.cache_restored,
-            cache_saved=e.cache_saved,
-            cache_detail=cut(e.cache_detail),
-            cpu=e.cpu,
-            memory_mb=e.memory_mb,
-            scratch_mb=e.scratch_mb,
-            peak_memory_mb=e.peak_memory_mb,
-            cpu_seconds=e.cpu_seconds,
-            scratch_used_mb=e.scratch_used_mb,
-            scratch_peak_mb=e.scratch_peak_mb,
-            runner=cut(e.runner),
-            sandbox=cut(e.sandbox),
-            sandbox_reused=e.sandbox_reused,
-            sandbox_seconds=e.sandbox_seconds,
-        )
+            "packages": packages[:MAX_PACKAGES],
+            "packages_more": e.packages_more + max(0, len(packages) - MAX_PACKAGES),
+            **{
+                k: cut(getattr(e, k))
+                for k in ("image", "digest", "cache_detail", "runner", "sandbox")
+            },
+        }
+        return cls(**{**_same(cls, e), **changed})
 
 
 class StepGotResponse(BaseModel):
@@ -3462,27 +3195,23 @@ class WorkflowRunResponse(BaseModel):
         log: list[str] | None = None,
         detail: HostRunDetail | None = None,
     ) -> WorkflowRunResponse:
-        now = datetime.now(UTC)
-        created = run.created_at or run.started_at or now
-        duration = (
-            (run.finished_at - run.started_at).total_seconds()
-            if run.finished_at and run.started_at
-            else None
-        )
-        return cls(
-            id=run.id,
-            workflow=run.workflow,
-            status=run.status,
-            trigger=run.trigger,
-            record_id=None,
-            batch_size=run.record_count,
-            created_at=created,
-            started_at=run.started_at,
-            finished_at=run.finished_at,
-            duration_seconds=duration,
-            records_touched=run.counts.get("changed"),
-            error=run.error,
-            steps=[
+        more = detail or HostRunDetail(run=run)
+        steps = more.steps or []
+        began, ended = run.started_at, run.finished_at
+        staged = run.stage in STAGES
+        changed: dict[str, Any] = {
+            "created_at": run.created_at or run.started_at or datetime.now(UTC),
+            "stage": run.stage if staged else None,
+            "stage_since": run.stage_since if staged else None,
+            "minutes": run.minutes or None,
+            "approval": RunApprovalResponse(**vars(run.approval))
+            if run.approval is not None
+            else None,
+            "saving_progress": SavingProgressResponse.of(run.saving_progress)
+            if run.status in ("pending", "running")
+            else None,
+            "flow_kept": more.flow_kept if more.flow_hours is not None else True,
+            "steps": [
                 WorkflowRunStepResponse(
                     step_id=x.id,
                     plugin="",
@@ -3502,94 +3231,46 @@ class WorkflowRunResponse(BaseModel):
                     name=x.name,
                     started_at=x.started_at,
                 )
-                for x in detail.steps
+                for x in steps
             ]
-            if detail is not None and detail.steps is not None
+            if more.steps is not None
             else None,
-            steps_run=sum(
-                1
-                for x in (detail.steps or [] if detail is not None else [])
-                if x.status in ("completed", "failed", "running")
-            ),
-            log="\n".join(
-                in_step_order(
-                    log,
-                    [x.id for x in (detail.steps or [] if detail is not None else [])],
-                )
-            )
-            if log is not None
-            else None,
-            url=run.url,
-            counts=dict(run.counts),
-            stage=run.stage if run.stage in STAGES else None,
-            preparing_done=run.preparing_done,
-            preparing_total=run.preparing_total,
-            mine=run.mine,
-            failed=run.failed,
-            chunks_done=run.chunks_done,
-            chunks_total=run.chunks_total,
-            can_cancel=detail.can_cancel if detail is not None else False,
-            can_rerun=detail.can_rerun if detail is not None else False,
-            rerun_options=list(detail.rerun_options) if detail is not None else [],
-            failed_records=[
+            "failed_records": [
                 RunFailedRecordResponse(record_id=f.record_id, error=f.error)
-                for f in detail.failed_records
+                for f in more.failed_records
             ]
-            if detail is not None and detail.failed_records is not None
+            if more.failed_records is not None
             else None,
-            outcome="completed_with_warnings"
-            if run.status == "completed" and run.warning_count > 0
-            else run.status,
-            warning_count=run.warning_count,
-            warnings=[
+            "warnings": [
                 RunNoteResponse(
                     level="warn", step=w.step, message=w.message, record=w.record_id
                 )
-                for w in detail.warnings[:MAX_WARNINGS]
+                for w in more.warnings[:MAX_WARNINGS]
             ]
-            if detail is not None and detail.warnings is not None
+            if more.warnings is not None
             else None,
-            step=run.step,
-            done=run.done,
-            total=run.total,
-            steps_done=run.steps_done,
-            steps_total=run.steps_total,
-            started_by=run.started_by,
-            minutes=run.minutes or None,
-            runner_class=run.runner_class,
-            workflow_version=run.version,
-            can_undo=detail.can_undo if detail is not None else False,
-            may_see_details=detail.may_see_details if detail is not None else False,
-            rerun_of=run.rerun_of,
-            flow_hours=detail.flow_hours if detail is not None else None,
-            flow_kept=detail.flow_kept
-            if detail is not None and detail.flow_hours is not None
-            else True,
-            not_allowed_count=run.not_allowed_count,
-            held_count=run.held_count,
-            held_until=run.held_until,
-            can_review=detail.can_review if detail is not None else False,
-            approval=RunApprovalResponse(
-                caused_by=list(run.approval.caused_by),
-                secrets=list(run.approval.secrets),
-                network=run.approval.network,
-                until=run.approval.until,
-            )
-            if run.approval is not None
+            "after": RunChainLinkResponse.from_host(more.after)
+            if more.after is not None
             else None,
-            saving_seconds=run.saving_seconds,
-            saving_progress=SavingProgressResponse.of(run.saving_progress)
-            if run.status in ("pending", "running")
+            "then": [RunChainLinkResponse.from_host(x) for x in more.then],
+            "record_id": None,
+            "batch_size": run.record_count,
+            "duration_seconds": (ended - began).total_seconds()
+            if ended and began
             else None,
-            has_setup=run.has_setup,
-            stage_since=run.stage_since if run.stage in STAGES else None,
-            after=RunChainLinkResponse.from_host(detail.after)
-            if detail is not None and detail.after is not None
+            "records_touched": run.counts.get("changed"),
+            "steps_run": sum(
+                x.status in ("completed", "failed", "running") for x in steps
+            ),
+            "log": "\n".join(in_step_order(log, [x.id for x in steps]))
+            if log is not None
             else None,
-            then=[RunChainLinkResponse.from_host(x) for x in detail.then]
-            if detail is not None
-            else [],
-        )
+            "outcome": "completed_with_warnings"
+            if run.status == "completed" and run.warning_count > 0
+            else run.status,
+            "workflow_version": run.version,
+        }
+        return cls(**{**_same(cls, more), **_same(cls, run), **changed})
 
     @classmethod
     def from_dto(cls, dto: WorkflowJobDTO, detail: bool = False) -> WorkflowRunResponse:
@@ -3958,7 +3639,7 @@ class BatchResponse(BaseModel):
     )
 
 
-class RunFieldResponse(BaseModel):
+class RunFieldResponse(FromDTO):
     name: str
     label: str
     type: str = Field(description="string, enum, integer or datetime.")
@@ -4497,21 +4178,21 @@ class DBStatusResponse(BaseModel):
 # --- Database management ---
 
 
-class MigrationStatusResponse(BaseModel):
+class MigrationStatusResponse(FromDTO):
     current_revision: str | None
     head_revision: str | None
     up_to_date: bool
     error: str | None = None
 
 
-class DockerStatusResponse(BaseModel):
+class DockerStatusResponse(FromDTO):
     name: str
     exists: bool
     running: bool
     volume_exists: bool
 
 
-class DbStatusResponse(BaseModel):
+class DbStatusResponse(FromDTO):
     url: str
     dialect: str
     docker_managed: bool
@@ -4561,7 +4242,7 @@ class ConnectionCheckResponse(BaseModel):
     )
 
 
-class DatabaseSummaryResponse(BaseModel):
+class DatabaseSummaryResponse(FromDTO):
     label: str = Field(
         description="'SQLite file', 'Docker PostgreSQL' or 'PostgreSQL server'."
     )
@@ -4576,7 +4257,7 @@ class DatabaseSummaryResponse(BaseModel):
     )
 
 
-class MovePreflightResponse(BaseModel):
+class MovePreflightResponse(FromDTO):
     source: DatabaseSummaryResponse = Field(description="The database now in use.")
     target: DatabaseSummaryResponse = Field(description="The destination.")
     target_label: str = Field(description="Kind of destination, for display.")
@@ -4586,7 +4267,7 @@ class MovePreflightResponse(BaseModel):
     estimate_seconds: int = Field(description="Rough time the copy will take.")
 
 
-class MoveProgressResponse(BaseModel):
+class MoveProgressResponse(FromDTO):
     phase: str = Field(description="'copy', 'verify' or 'finalize'.")
     table: str | None = Field(default=None, description="Table being copied.")
     rows_done: int = Field(description="Rows copied so far.")
@@ -4665,7 +4346,7 @@ class UpdateUISettingsRequest(BaseModel):
     show_advanced: bool
 
 
-class MapSettingsResponse(BaseModel):
+class MapSettingsResponse(FromDTO):
     tile_url: str | None = Field(
         description=(
             "XYZ tile URL for the location editor's street-level map, with "
@@ -4687,7 +4368,7 @@ class UpdateMapSettingsRequest(BaseModel):
     )
 
 
-class RetentionSettingsResponse(BaseModel):
+class RetentionSettingsResponse(FromDTO):
     purge_after_days: int = Field(
         description="Deleted items can be restored for this many days. A "
         "clean-up only deletes them permanently after that when "
@@ -4798,31 +4479,21 @@ class RetentionReportResponse(BaseModel):
 # --- Analytics ---
 
 
-class RecordCountResponse(BaseModel):
+class RecordCountResponse(FromDTO):
     dataset: str
-    schema_name: str
+    schema_name: str = Field(validation_alias=AliasChoices("schema_name", "schema"))
     count: int
-
-    @classmethod
-    def from_dto(cls, d: RecordCount) -> RecordCountResponse:
-        return cls(dataset=d.dataset, schema_name=d.schema, count=d.count)
 
 
 class RecordCountsResponse(BaseModel):
     items: list[RecordCountResponse]
 
 
-class RecordGrowthPointResponse(BaseModel):
+class RecordGrowthPointResponse(FromDTO):
     bucket: str = Field(description="ISO date the bucket starts on.")
     dataset: str
-    schema_name: str
+    schema_name: str = Field(validation_alias=AliasChoices("schema_name", "schema"))
     count: int
-
-    @classmethod
-    def from_dto(cls, d: RecordGrowthPoint) -> RecordGrowthPointResponse:
-        return cls(
-            bucket=d.bucket, dataset=d.dataset, schema_name=d.schema, count=d.count
-        )
 
 
 class RecordGrowthResponse(BaseModel):
@@ -4830,14 +4501,10 @@ class RecordGrowthResponse(BaseModel):
     items: list[RecordGrowthPointResponse]
 
 
-class JobStatusPointResponse(BaseModel):
+class JobStatusPointResponse(FromDTO):
     bucket: str
     status: str
     count: int
-
-    @classmethod
-    def from_dto(cls, d: JobStatusPoint) -> JobStatusPointResponse:
-        return cls(bucket=d.bucket, status=d.status, count=d.count)
 
 
 class JobStatusCountsResponse(BaseModel):
@@ -4894,14 +4561,10 @@ class JobDurationStatsResponse(BaseModel):
         )
 
 
-class StepFailurePointResponse(BaseModel):
+class StepFailurePointResponse(FromDTO):
     bucket: str
     plugin: str
     count: int
-
-    @classmethod
-    def from_dto(cls, d: StepFailurePoint) -> StepFailurePointResponse:
-        return cls(bucket=d.bucket, plugin=d.plugin, count=d.count)
 
 
 class StepFailureCountsResponse(BaseModel):
@@ -4909,33 +4572,23 @@ class StepFailureCountsResponse(BaseModel):
     items: list[StepFailurePointResponse]
 
 
-class TriggerBreakdownPointResponse(BaseModel):
+class TriggerBreakdownPointResponse(FromDTO):
     trigger: str = Field(
         description="One of: record_created, record_updated, schedule, "
         "workflow_finished, manual."
     )
     count: int
 
-    @classmethod
-    def from_dto(cls, d: TriggerBreakdownPoint) -> TriggerBreakdownPointResponse:
-        return cls(trigger=d.trigger, count=d.count)
-
 
 class TriggerBreakdownResponse(BaseModel):
     items: list[TriggerBreakdownPointResponse]
 
 
-class AuditEventPointResponse(BaseModel):
+class AuditEventPointResponse(FromDTO):
     bucket: str
     action: str = Field(description="One of: create, update, delete, purge.")
     entity_type: str = Field(description="One of: record, schema, field, dataset.")
     count: int
-
-    @classmethod
-    def from_dto(cls, d: AuditEventPoint) -> AuditEventPointResponse:
-        return cls(
-            bucket=d.bucket, action=d.action, entity_type=d.entity_type, count=d.count
-        )
 
 
 class AuditEventCountsResponse(BaseModel):
@@ -4943,22 +4596,12 @@ class AuditEventCountsResponse(BaseModel):
     items: list[AuditEventPointResponse]
 
 
-class TokenUsageBucketResponse(BaseModel):
+class TokenUsageBucketResponse(FromDTO):
     bucket: str
     provider: str
     model: str
     input_tokens: int
     output_tokens: int
-
-    @classmethod
-    def from_dto(cls, d: TokenUsageBucket) -> TokenUsageBucketResponse:
-        return cls(
-            bucket=d.bucket,
-            provider=d.provider,
-            model=d.model,
-            input_tokens=d.input_tokens,
-            output_tokens=d.output_tokens,
-        )
 
 
 class AiTokenUsageResponse(BaseModel):
@@ -5322,9 +4965,9 @@ class FileZipRequest(FileSelectionRequest):
 # --- Exports saved with a schema ---
 
 
-class ExportDefinitionResponse(BaseModel):
-    id: str
-    schema_id: str
+class ExportDefinitionResponse(FromDTO):
+    id: Id
+    schema_id: Id
     schema_name: str = Field(description="The schema the export is saved with.")
     name: str
     holder: str | None = Field(
@@ -5356,23 +4999,6 @@ class ExportDefinitionResponse(BaseModel):
         default=None,
         description="For 'copy': the drive to copy onto; null is the project folder.",
     )
-
-    @classmethod
-    def from_dto(cls, dto: "ExportDefinitionDTO") -> "ExportDefinitionResponse":
-        return cls(
-            id=str(dto.id),
-            schema_id=str(dto.schema_id),
-            schema_name=dto.schema_name,
-            name=dto.name,
-            holder=dto.holder,
-            fields=dto.fields,
-            filter_tree=dto.filter_tree,
-            files_layout=dto.files_layout,  # type: ignore[arg-type]
-            include_files=dto.include_files,
-            tables=[TableRequest(**t) for t in dto.tables],
-            method=dto.method,  # type: ignore[arg-type]
-            volume=dto.volume,
-        )
 
 
 class CreateExportDefinitionRequest(BaseModel):

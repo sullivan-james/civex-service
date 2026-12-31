@@ -1,3 +1,4 @@
+import { countOf } from '../lib/utils'
 import type { RemoteStatus, SyncResult } from '../api/remote'
 
 export interface SyncNotice {
@@ -5,18 +6,14 @@ export interface SyncNotice {
   message: string
 }
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
-}
-
 /** What a finished sync was about, in a sentence. */
 export function describeResult(r: SyncResult): string {
   const parts: string[] = []
-  if (r.pulled) parts.push(`received ${plural(r.pulled, 'change')}`)
-  if (r.pushed) parts.push(`sent ${plural(r.pushed, 'change')}`)
+  if (r.pulled) parts.push(`received ${countOf(r.pulled, 'change')}`)
+  if (r.pushed) parts.push(`sent ${countOf(r.pushed, 'change')}`)
   let text = parts.length ? `Synced: ${parts.join(', ')}` : 'Already up to date'
-  if (r.conflicts) text += `. ${plural(r.conflicts, 'value')} to review`
-  if (r.rejected) text += `. ${plural(r.rejected, 'change')} refused`
+  if (r.conflicts) text += `. ${countOf(r.conflicts, 'value')} to review`
+  if (r.rejected) text += `. ${countOf(r.rejected, 'change')} refused`
   return text
 }
 

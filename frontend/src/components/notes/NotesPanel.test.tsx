@@ -1,18 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import type { ReactNode } from 'react'
 import type { Note } from '../../api/notes'
-import { ToastProvider } from '../ui/ToastProvider'
 import { NotesPanel } from './NotesPanel'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const note = (over: Partial<Note>): Note => ({
   id: 'n1',
@@ -34,14 +27,7 @@ let calls: { method: string; path: string; body?: unknown }[]
 let writer: boolean
 
 function wrap(ui: ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>{ui}</MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(ui)
 }
 
 beforeEach(() => {
@@ -60,31 +46,27 @@ beforeEach(() => {
     note({ id: 'n2', author: 'ben', body: 'calibrated on the 3rd' }),
   ]
   calls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      calls.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push({
+      method,
+      path: url.pathname,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    if (url.pathname === '/api/me')
+      return json({
+        account: { name: 'ana', kind: 'local', manage_url: null },
+        permissions: {
+          actions: writer
+            ? { read: ['project'], notes: ['project'] }
+            : { read: ['project'] },
+          all: { notes: 'add and change notes' },
+        },
       })
-      if (url.pathname === '/api/me')
-        return json({
-          account: { name: 'ana', kind: 'local', manage_url: null },
-          permissions: {
-            actions: writer
-              ? { read: ['project'], notes: ['project'] }
-              : { read: ['project'] },
-            all: { notes: 'add and change notes' },
-          },
-        })
-      if (url.pathname === '/api/records/r1/notes' && method === 'GET')
-        return json(notes)
-      return json(note({}))
-    }),
-  )
+    if (url.pathname === '/api/records/r1/notes' && method === 'GET')
+      return json(notes)
+    return json(note({}))
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

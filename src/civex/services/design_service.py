@@ -29,7 +29,7 @@ from typing import Any
 from civex.domain import bundle as spec
 from civex.domain import design as d
 from civex.domain import units
-from civex.domain.design import Design, DesignChange
+from civex.domain.design import Design, DesignChange, schemas_written
 from civex.domain.exceptions import CivexError, NotFoundError, ValidationError
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.query import RecordQuery
@@ -117,37 +117,8 @@ class DesignService:
 
     def current(self) -> Design:
         """This project's design, with ids."""
-        schemas = self._schemas.list_all()
-        names = {s.id: s.name for s in schemas}
         return {
-            "schemas": [
-                {
-                    "id": str(s.id),
-                    "name": s.name,
-                    "label": s.label,
-                    "description": s.description,
-                    "term": s.term,
-                    "parent": names.get(s.parent_id) if s.parent_id else None,
-                    "display_template": s.display_template,
-                    "unique_keys": s.unique_key_names,
-                    "charts": s.charts,
-                    "fields": [
-                        {
-                            "id": str(f.id),
-                            "name": f.name,
-                            "label": f.label,
-                            "description": f.description,
-                            "term": f.term,
-                            "type": f.dtype,
-                            "required": f.required,
-                            "restrictions": f.restrictions,
-                            "default_value": f.default_value,
-                        }
-                        for f in s.fields
-                    ],
-                }
-                for s in schemas
-            ],
+            "schemas": schemas_written(self._schemas.list_all()),
             "collections": [
                 {
                     "id": str(c.id),
@@ -529,23 +500,16 @@ class DesignService:
     ) -> None:
         attr = c.attr or ""
         if c.target == "collection":
-            if attr == "description":
-                self._datasets.update(cname(c.collection), description=c.after or "")
-            elif attr == "timezone":
-                self._datasets.update(cname(c.collection), timezone=c.after or "")
-            elif attr == "scope":
-                self._datasets.update(cname(c.collection), scope=c.after)
+            value = c.after if attr == "scope" else c.after or ""
+            if attr in ("description", "timezone", "scope"):
+                self._datasets.update(cname(c.collection), **{attr: value})
             return
         schema = sname(c.schema)
         if c.target == "schema":
-            if attr == "label":
-                self._schemas.update(schema, label=c.after)
-            elif attr == "description":
+            if attr == "description":
                 self._schemas.update(schema, description=c.after or "")
-            elif attr == "term":
-                self._schemas.update(schema, term=c.after)
-            elif attr == "display_template":
-                self._schemas.update(schema, display_template=c.after)
+            elif attr in ("label", "term", "display_template"):
+                self._schemas.update(schema, **{attr: c.after})
             elif attr == "charts":
                 self._schemas.set_charts(schema, list(c.after or []))
             elif attr == "unique_keys":
@@ -560,10 +524,8 @@ class DesignService:
             if here is not None and here.dtype == whole.get("type"):
                 return  # made already
             self._add_field(schema, whole)
-        elif attr in ("label", "description", "term"):
+        elif attr in ("label", "description", "term", "default_value"):
             self._schemas.update_field(schema, name, **{attr: c.after})
-        elif attr == "default_value":
-            self._schemas.update_field(schema, name, default_value=c.after)
         elif attr == "required":
             self._schemas.update_field(schema, name, required=bool(c.after))
         elif attr == "restrictions":

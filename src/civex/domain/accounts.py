@@ -10,26 +10,18 @@ project (`project`, e.g. `acme / survey`), which the app shows beside it.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 from dataclasses import dataclass
-from typing import Any
 
 LOCAL = "local"
 USER = "user"
 
 
 @dataclass(frozen=True)
-class Account:
+class Account(Plain):
     name: str
     kind: str = LOCAL  # LOCAL | USER
     manage_url: str | None = None  # where members and roles are managed, if anywhere
     home_url: str | None = None  # the host's page of this person's projects
     project: str | None = None  # what the host calls this project
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "kind": self.kind,
-            "manage_url": self.manage_url,
-            "home_url": self.home_url,
-            "project": self.project,
-        }

@@ -1,3 +1,4 @@
+import { countOf } from '../lib/utils'
 /** What a run's Save steps saved, together, after its last step (`save` on a
  * trial result, a run and `/runs/{id}/changes`): per kind and field, what was
  * saved and what was already so. */
@@ -28,7 +29,7 @@ export function saveLine(stage: SaveStage, trial = false) {
   const n = stage.saved
   const parts = [
     (n > 0 || !stage.unchanged) &&
-      `${trial ? 'Would save' : 'Saved'} ${n.toLocaleString()} change${n === 1 ? '' : 's'}`,
+      `${trial ? 'Would save' : 'Saved'} ${countOf(n, 'change')}`,
     stage.unchanged > 0 && `${stage.unchanged.toLocaleString()} unchanged`,
   ]
   return parts.filter(Boolean).join(' · ')

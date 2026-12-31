@@ -1,17 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../ui/ToastProvider'
+import { QueryClient } from '@tanstack/react-query'
 import { setFieldTypesForTest } from '../../hooks/useFieldTypes'
 import type { Schema } from '../../api/schemas'
 import { KindCharts } from './KindCharts'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const sample = (charts: Schema['charts']): Schema => ({
   id: 's1',
@@ -59,52 +54,48 @@ beforeEach(() => {
     kinds: [],
     summary_measures: [],
   })
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/schemas/sample/charts') {
-        put = JSON.parse(String(init!.body)).charts
-        return json(sample(put as Schema['charts']))
-      }
-      if (url.pathname === '/api/records/summary') {
-        const body = JSON.parse(String(init!.body))
-        const grouped = body.group_by.length > 0
-        return json({
-          schema_name: 'sample',
-          group_columns: grouped
-            ? [
-                {
-                  key: 'site',
-                  field: 'site',
-                  schema_name: 'sample',
-                  label: 'Site',
-                  type: 'string',
-                  bucket: null,
-                  bin: null,
-                  unit: null,
-                },
-              ]
-            : [],
-          measure_columns: body.measures.map((key: string) => ({
-            key,
-            measure: key.split(':')[0],
-            label: key,
-            field: null,
-            schema_name: null,
-            type: null,
-            unit: null,
-          })),
-          rows: [],
-          total: body.measures.map(() => 3),
-          truncated: false,
-          limit: 1000,
-          timezone: null,
-        })
-      }
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    if (url.pathname === '/api/schemas/sample/charts') {
+      put = JSON.parse(String(init!.body)).charts
+      return json(sample(put as Schema['charts']))
+    }
+    if (url.pathname === '/api/records/summary') {
+      const body = JSON.parse(String(init!.body))
+      const grouped = body.group_by.length > 0
+      return json({
+        schema_name: 'sample',
+        group_columns: grouped
+          ? [
+              {
+                key: 'site',
+                field: 'site',
+                schema_name: 'sample',
+                label: 'Site',
+                type: 'string',
+                bucket: null,
+                bin: null,
+                unit: null,
+              },
+            ]
+          : [],
+        measure_columns: body.measures.map((key: string) => ({
+          key,
+          measure: key.split(':')[0],
+          label: key,
+          field: null,
+          schema_name: null,
+          type: null,
+          unit: null,
+        })),
+        rows: [],
+        total: body.measures.map(() => 3),
+        truncated: false,
+        limit: 1000,
+        timezone: null,
+      })
+    }
+    return json({})
+  })
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -115,15 +106,7 @@ function show(schema: Schema) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <MemoryRouter>
-          <KindCharts schema={schema} schemas={[schema]} />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  renderIn(<KindCharts schema={schema} schemas={[schema]} />, { client })
 }
 
 describe('a kind’s charts', () => {

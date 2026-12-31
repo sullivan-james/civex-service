@@ -14,8 +14,9 @@ from pydantic import BaseModel, Field
 from civex import fs_open
 from civex.context import AppContext
 from civex.domain.bundle import EXTENSION, BundleError, ExportOptions
-from civex.domain.exceptions import CivexError, NotFoundError
+from civex.domain.exceptions import CivexError
 from civex.domain.features import LOCAL_WORKFLOWS, OPEN_FOLDER, SERVER_PATH_EXPORT
+from civex.server.errors import unprocessable
 from civex.server.deps import get_ctx, reads_whole_project, requires
 from civex.server.downloads import new_temp_path, serve, temp_paths
 from civex.server.routers.file_access import _from_this_machine, report_progress
@@ -118,10 +119,7 @@ def plan_bundle(
 ):
     """What a bundle with these choices would hold, without writing it: the
     counts the download will have, and how big the files are."""
-    try:
-        plan = ctx.bundle_svc.plan_export(_options(collections, files, data, workflows))
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    plan = ctx.bundle_svc.plan_export(_options(collections, files, data, workflows))
     return BundlePlanResponse(**plan.to_dict())
 
 
@@ -141,12 +139,9 @@ def export_bundle(
     with temp_paths() as tmp:
         path = new_temp_path(".zip")
         tmp.append(path)
-        try:
-            ctx.bundle_svc.export(
-                path, _options(collections, files, data, workflows), progress
-            )
-        except NotFoundError as e:
-            raise HTTPException(status_code=404, detail=str(e))
+        ctx.bundle_svc.export(
+            path, _options(collections, files, data, workflows), progress
+        )
         tmp.remove(path)
         return serve(path, "application/zip", "civex-bundle" + EXTENSION)
 
@@ -208,10 +203,8 @@ def save_bundle(
                 progress,
             ),
         )
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
     except CivexError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise unprocessable(e)
     opened = (
         body.open
         and OPEN_FOLDER in ctx.features

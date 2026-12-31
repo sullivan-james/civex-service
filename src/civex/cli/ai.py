@@ -5,7 +5,7 @@ from typing import Optional
 import typer
 from rich.table import Table
 
-from civex.cli.utils import cli_load_config, get_ctx
+from civex.cli.utils import fail, cli_load_config, get_ctx
 from civex.config import AIConfig, save_config
 from civex.console import console
 from civex.services.ai.config import resolve_preset
@@ -76,17 +76,13 @@ def ai_set_key(
     # Resolve preset providers
     preset = resolve_preset(provider, base_url)
     if preset is None:
-        console.print(
-            f"[error]Unknown provider '{provider}'. Use: anthropic, groq, gemini, or openai-compat.[/error]"
+        fail(
+            f"Unknown provider '{provider}'. Use: anthropic, groq, gemini, or openai-compat."
         )
-        raise typer.Exit(1)
     resolved_provider, resolved_base_url, default_model = preset
     if provider == "openai-compat":
         if not resolved_base_url:
-            console.print(
-                "[error]--base-url is required for openai-compat provider.[/error]"
-            )
-            raise typer.Exit(1)
+            fail("--base-url is required for openai-compat provider.")
         default_model = model or ""
 
     current_model = config.ai.model if config.ai else default_model
@@ -119,10 +115,7 @@ def ai_set_model(
     """Set the model used by the AI assistant."""
     config = cli_load_config()
     if not config.ai:
-        console.print(
-            "[error]No API key configured. Run `civex ai set-key` first.[/error]"
-        )
-        raise typer.Exit(1)
+        fail("No API key configured. Run `civex ai set-key` first.")
     if config.ai.provider == "anthropic" and model not in ANTHROPIC_MODELS:
         console.print(
             f"[warning]Warning: '{model}' is not a known Anthropic model.[/warning]"

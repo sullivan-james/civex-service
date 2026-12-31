@@ -41,7 +41,7 @@ src/civex/
   domain/        # Plain dataclasses (DTOs), exceptions and pure rules; no framework dependency
   services/      # Business logic
   repositories/
-    protocols.py # Protocol interfaces
+    protocols.py # The storage names services import (types of the local classes; the object store is a Protocol)
     local/       # SQLAlchemy implementations; s3/ for the bucket store
   db/            # models.py (SQLAlchemy 2.0 ORM), engine/session, migrations
   workflows/builtins/  # civex's own steps: `<name>/step.yaml` (the contract) + `<name>.py` (`step(call)`)
@@ -55,7 +55,7 @@ src/civex/
 ### Layer rules (strict)
 
 - `cli` → `services` via `AppContext`. Never touches repos or DB models directly.
-- `services` → `repositories/protocols` (interfaces). Never imports from `cli` or `db`.
+- `services` → `repositories/protocols` only. Never imports from `cli` or `db`.
 - `repositories/local` → `db/models`. The only layer that imports SQLAlchemy models.
 - `workflows/builtins` → `WorkflowContext` only. Never imports SQLAlchemy or sessions.
 - `domain` has no imports from the rest of civex.
@@ -120,7 +120,7 @@ React + TypeScript (Vite), React Router, TanStack Query v5. `api/` typed fetch w
 |---|---|
 | Add a CLI command | `src/civex/cli/<group>.py` + register in `src/civex/main.py` |
 | Add business logic | `src/civex/services/<name>_service.py` |
-| Add a DB table | `src/civex/db/models.py` + `repositories/protocols.py` + `repositories/local/` + a migration |
+| Add a DB table | `src/civex/db/models.py` + `repositories/local/` (its class named in `repositories/protocols.py`) + a migration |
 | Add a built-in step | `src/civex/workflows/builtins/<name>/step.yaml` + `<name>.py` (listed in `builtins._steps`) + `docs/_prose/plugins/<slug>.md` |
 | Add an API endpoint | `src/civex/server/routers/<resource>.py` |
 | New domain types | `src/civex/domain/dtos.py` or `domain/exceptions.py` |

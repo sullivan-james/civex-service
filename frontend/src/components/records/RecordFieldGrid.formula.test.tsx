@@ -1,9 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { screen } from '@testing-library/react'
 import { RecordFieldGrid } from './RecordFieldGrid'
 import type { Field } from '../../api/schemas'
+import { renderIn } from '../../test/render'
 
 const field = (
   name: string,
@@ -29,17 +28,13 @@ const bmi = field('bmi', 'formula', {
 })
 
 function grid(computed?: Parameters<typeof RecordFieldGrid>[0]['computed']) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <RecordFieldGrid
-          fields={[mass, bmi]}
-          data={{ mass: 81 }}
-          onSave={vi.fn()}
-          computed={computed}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>,
+  renderIn(
+    <RecordFieldGrid
+      fields={[mass, bmi]}
+      data={{ mass: 81 }}
+      onSave={vi.fn()}
+      computed={computed}
+    />,
   )
 }
 

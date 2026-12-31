@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Iterable
 
 from civex.domain.dtos import DERIVED_FILE_KEYS
@@ -109,12 +109,7 @@ class Manifest:
             "schemas": self.schemas,
             "collections": self.collections,
             "records": self.records,
-            "files": {
-                "included": self.files.included,
-                "count": self.files.count,
-                "bytes": self.files.bytes,
-                "missing": self.files.missing,
-            },
+            "files": asdict(self.files),
             "workflows": self.workflows,
         }
 

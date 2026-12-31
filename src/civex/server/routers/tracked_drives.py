@@ -100,20 +100,7 @@ class UntrackPlanModel(BaseModel):
 
 
 def _drive(d: TrackedDrive) -> DriveModel:
-    return DriveModel(
-        key=d.key,
-        label=d.label,
-        path=d.path,
-        state=d.status.state,
-        reason=d.status.reason,
-        fix=d.status.fix,
-        marker=d.marker,
-        folders=[FolderModel(**asdict(f)) for f in d.folders],
-        files=d.files,
-        bytes=d.bytes,
-        changed=d.changed,
-        missing=d.missing,
-    )
+    return DriveModel(**{**asdict(d.status), **asdict(d)})
 
 
 @router.get("", response_model=list[DriveModel])

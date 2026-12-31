@@ -106,13 +106,6 @@ def move_device(old: uuid.UUID | str, new: uuid.UUID | str) -> uuid.UUID:
     return device
 
 
-def forget_device(project_id: uuid.UUID | str) -> None:
-    data = _read()
-    tables = {t: dict(data.get(t) or {}) for t in ("devices", "keys")}
-    if any([entries.pop(str(project_id), None) for entries in tables.values()]):
-        _write({**data, **tables})
-
-
 def save_authority(remote: str, public_key: str) -> None:
     data = _read()
     known = dict(data.get("authorities") or {})

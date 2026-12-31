@@ -171,20 +171,3 @@ export function schemaTreeHasFiles(schema: Schema, all: Schema[]): boolean {
     .concat(schemaLevels(all, schema).map((l) => l.schema))
     .some((s) => s.fields.some(isFileField))
 }
-
-/** Whether a view has a file column, so exporting it has files to take. */
-export function viewHasFileColumns(
-  view: { schema_id: string; columns: string[] },
-  all: Schema[],
-): boolean {
-  const byId = schemasById(all)
-  const schema = byId.get(view.schema_id)
-  if (!schema) return false
-  const fileNames = new Set(
-    [schema, ...ancestorSchemas(schema, byId)]
-      .flatMap((s) => s.fields)
-      .filter(isFileField)
-      .map((f) => f.name),
-  )
-  return view.columns.some((c) => fileNames.has(c))
-}

@@ -97,9 +97,7 @@ export function ChartView({
           <SummaryResult
             data={data}
             isLoading={isLoading}
-            show="table"
             sort={chart.sort ?? null}
-            chartMeasure={null}
             onDrill={onDrill}
           />
         ) : (
@@ -128,9 +126,7 @@ export function ChartView({
             data={data}
             isLoading={isLoading}
             isFetching={isFetching}
-            show="table"
             sort={chart.sort ?? null}
-            chartMeasure={null}
             onDrill={onDrill}
           />
         </div>
@@ -142,16 +138,11 @@ export function ChartView({
             label: f.name,
             onClick: () => download(f.id),
           }))}
-          trigger={({ open, toggle }) => (
-            <Button
-              size="sm"
-              aria-haspopup="menu"
-              aria-expanded={open}
-              onClick={toggle}
-            >
+          button={
+            <Button size="sm">
               <Download size={14} /> Download numbers
             </Button>
-          )}
+          }
         />
       )}
     </div>

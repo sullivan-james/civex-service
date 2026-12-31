@@ -1,3 +1,4 @@
+import { pluralise } from '../../lib/utils'
 import {
   createContext,
   useCallback,
@@ -26,7 +27,8 @@ import {
 } from '../../api/workflows'
 import type { FileRef } from '../../api/files'
 import { isPendingFile, splitPendingFiles } from '../records/pendingFiles'
-import { MADE_UP_PARENT, MadeUpForm, type MadeUpDraft } from './MadeUpForm'
+import { MadeUpForm, type MadeUpDraft } from './MadeUpForm'
+import { PARENT } from '../records/parentField'
 import { RecordsExplorer } from '../explorer/RecordsExplorer'
 import { useRecord } from '../../hooks/useRecords'
 import { useFeatures } from '../../hooks/useFeatures'
@@ -90,8 +92,6 @@ interface Value {
   last: { key: string; step: string | null; result: TrialResult } | null
   /** The step being run now (`all` when every step runs in one go), or null. */
   running: string | null
-  /** The steps waiting for the one running, in order. */
-  queued: string[]
   /** When the step running now started. */
   since: number | null
   /** While a test runs: where each of its steps is, by step id. */
@@ -114,8 +114,6 @@ interface Value {
     content: string,
     scripts: Record<string, string>,
     step?: string,
-    /** For a run of every step: their ids, in order. */
-    order?: string[],
   ) => Promise<TrialMany | null>
 }
 
@@ -170,7 +168,27 @@ export function typedValues(
   return out
 }
 
+type Ran = Pick<
+  Value,
+  'steps' | 'changes' | 'last' | 'problem' | 'toFix' | 'at'
+>
+type Going = Pick<Value, 'running' | 'since' | 'live' | 'stage'>
+
+/** What there is to say of a sample nothing has run for. */
+const NOT_RUN: Ran = {
+  steps: {},
+  changes: null,
+  last: null,
+  problem: null,
+  toFix: {},
+  at: null,
+}
+/** While no test runs. */
+const IDLE: Going = { running: null, since: null, live: {}, stage: null }
+
 const Ctx = createContext<Value>({
+  ...NOT_RUN,
+  ...IDLE,
   id: null,
   canTest: false,
   chosen: null,
@@ -188,20 +206,9 @@ const Ctx = createContext<Value>({
   given: {},
   setGiven: () => {},
   onHost: false,
-  steps: {},
-  changes: null,
-  last: null,
-  running: null,
-  queued: [],
-  since: null,
-  live: {},
-  stage: null,
-  problem: null,
   away: [],
   fetching: false,
   fetchAndRun: async () => {},
-  toFix: {},
-  at: null,
   run: async () => null,
 })
 
@@ -289,20 +296,15 @@ export function SampleProvider({
     setKept(remembered(stem))
   }
   const first = useFirstRecord(schema, needs)
-  const [steps, setSteps] = useState<Record<string, StepRan>>({})
-  const [changes, setChanges] = useState<Value['changes']>(null)
-  const [last, setLast] = useState<Value['last']>(null)
-  const [running, setRunning] = useState<string | null>(null)
-  const [queued, setQueued] = useState<string[]>([])
-  const [since, setSince] = useState<number | null>(null)
-  const [live, setLive] = useState<Record<string, LiveSeen>>({})
-  const [stage, setStage] = useState<TrialStage | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
+  const [ran, setRan] = useState(NOT_RUN)
+  const say = useCallback(
+    (what: Partial<Ran>) => setRan((prev) => ({ ...prev, ...what })),
+    [],
+  )
+  const [going, setGoing] = useState(IDLE)
   const [away, setAway] = useState<FileNotHere[]>([])
   const [fetching, setFetching] = useState(false)
   const lastAsk = useRef<Parameters<Value['run']> | null>(null)
-  const [toFix, setToFix] = useState<Record<string, string>>({})
-  const [at, setAt] = useState<number | null>(null)
   const onHost = triesOnHost(useFeatures())
   const { mutateAsync } = useStepTrial(onHost)
   const [files, setAllFiles] = useState<Record<string, File[]>>({})
@@ -318,15 +320,8 @@ export function SampleProvider({
   const [madeUp, setMadeUpNow] = useState<MadeUpDraft | null>(null)
   const id = madeUp ? null : (kept.id ?? first.data?.id ?? null)
 
-  const forget = useCallback(() => {
-    // Another record: nothing has run for it.
-    setSteps({})
-    setChanges(null)
-    setLast(null)
-    setProblem(null)
-    setToFix({})
-    setAt(null)
-  }, [])
+  // Another record: nothing has run for it.
+  const forget = useCallback(() => setRan(NOT_RUN), [])
 
   const setGiven = useCallback(
     (name: string, value: string) => {
@@ -371,14 +366,14 @@ export function SampleProvider({
   )
 
   const run = useCallback<Value['run']>(
-    async (content, scripts, step, order) => {
+    async (content, scripts, step) => {
       if (!id && !madeUp) return null
-      lastAsk.current = [content, scripts, step, order]
+      lastAsk.current = [content, scripts, step]
       setAway([])
-      setToFix({})
+      say({ toFix: {} })
       const asked = JSON.parse(asksKey) as { name: string; label: string }[]
       if (asked.some((a) => !files[a.name]?.length)) {
-        setProblem('Add the files this workflow is started with.')
+        say({ problem: 'Add the files this workflow is started with.' })
         return null
       }
       let made: MadeUpRecord | undefined
@@ -386,22 +381,22 @@ export function SampleProvider({
       let inputs: Record<string, FileRef[]> | undefined
       let stored: Record<string, unknown> | undefined
       if (onHost) {
-        setRunning(step ?? 'all')
+        setGoing({ ...IDLE, running: step ?? 'all' })
         try {
           inputs = {}
           for (const a of asked)
             inputs[a.name] = await storeForTest(files[a.name])
           if (madeUp) stored = await withStoredFiles(madeUp.values)
         } catch (e) {
-          setRunning(null)
-          setProblem(
-            `The files couldn’t be sent: ${e instanceof Error ? e.message : String(e)}`,
-          )
+          setGoing(IDLE)
+          say({
+            problem: `The files couldn’t be sent: ${e instanceof Error ? e.message : String(e)}`,
+          })
           return null
         }
       }
       if (madeUp) {
-        const { [MADE_UP_PARENT]: parent, ...rest } = stored ?? madeUp.values
+        const { [PARENT]: parent, ...rest } = stored ?? madeUp.values
         const { data, files: held } = splitPendingFiles(rest)
         made = {
           id: madeUp.id,
@@ -412,94 +407,75 @@ export function SampleProvider({
           files: held,
         }
       }
-      setProblem(null)
+      say({ problem: null })
       const key = runKey(content, scripts)
       // Run all is one trial of every step, as a real run is: a later step
-      // sees what an earlier one wrote to the record. (`order` runs them one
-      // call each instead, which shows each card's start and end but gives a
-      // later step only the earlier steps' results, not their writes.)
-      const todo = step ? [step] : order?.length ? order : [undefined]
-      let last: TrialMany | null = null
+      // sees what an earlier one wrote to the record.
       try {
-        for (let n = 0; n < todo.length; n++) {
-          const now = todo[n]
-          setRunning(now ?? 'all')
-          setQueued(todo.slice(n + 1).filter((x): x is string => !!x))
-          setSince(Date.now())
-          const data = await mutateAsync({
-            content,
-            scripts,
-            step: now,
-            recordIds: made || !id ? [] : [id],
-            files,
-            inputs,
-            values: typedValues(JSON.parse(valuesKey) as AskedValue[], given),
-            madeUp: made,
-            onLive: (l) => setLive((prev) => seenLive(prev, l, Date.now())),
-            onStage: setStage,
-          })
-          setLive({})
-          setStage(null)
-          last = data
-          const one = madeUpNamed(data.trials[0], kind)
-          const at = Date.now()
-          setAt(at)
-          const result = one?.result
-          // A test that stopped for files only on the server didn't run: it
-          // leaves the last real result as it was.
-          if (result && !result.files_not_here?.length) {
-            setSteps((prev) => ({
+        setGoing({ ...IDLE, running: step ?? 'all', since: Date.now() })
+        const data = await mutateAsync({
+          content,
+          scripts,
+          step,
+          recordIds: made || !id ? [] : [id],
+          files,
+          inputs,
+          values: typedValues(JSON.parse(valuesKey) as AskedValue[], given),
+          madeUp: made,
+          onLive: (l) =>
+            setGoing((prev) => ({
               ...prev,
-              ...Object.fromEntries(
-                result.steps.map((x) => [x.step_id, { exec: x, key, at }]),
-              ),
-            }))
-            if (n === todo.length - 1 && !step)
-              setChanges({ key, list: result.changes })
-            setLast({
-              key,
-              step: step ?? null,
-              result,
-            })
-          }
-          if (one?.problem) {
-            setProblem(one.problem)
-            break
-          }
-          if (result?.files_not_here?.length) {
-            setAway(result.files_not_here)
-            break
-          }
-          if (result && !result.ok) {
-            if (!result.steps.some((x) => x.status === 'failed'))
-              setProblem(result.error?.message ?? 'It stopped.')
-            break
-          }
+              live: seenLive(prev.live, l, Date.now()),
+            })),
+          onStage: (stage) => setGoing((prev) => ({ ...prev, stage })),
+        })
+        const one = madeUpNamed(data.trials[0], kind)
+        const at = Date.now()
+        say({ at })
+        const result = one?.result
+        // A test that stopped for files only on the server didn't run: it
+        // leaves the last real result as it was.
+        if (result && !result.files_not_here?.length) {
+          const now = Object.fromEntries(
+            result.steps.map((x) => [x.step_id, { exec: x, key, at }]),
+          )
+          setRan((prev) => ({
+            ...prev,
+            steps: { ...prev.steps, ...now },
+            changes: step ? prev.changes : { key, list: result.changes },
+            last: { key, step: step ?? null, result },
+          }))
         }
-        return last
+        if (one?.problem) say({ problem: one.problem })
+        else if (result?.files_not_here?.length) setAway(result.files_not_here)
+        else if (
+          result &&
+          !result.ok &&
+          !result.steps.some((x) => x.status === 'failed')
+        )
+          say({ problem: result.error?.message ?? 'It stopped.' })
+        return data
       } catch (e) {
         const fix = e instanceof ApiError ? stepProblems(e.detail) : {}
         const n = Object.keys(fix).length
-        setToFix(fix)
-        setProblem(
-          n > 0
-            ? `Can’t test: ${n} step${n === 1 ? ' needs' : 's need'} fixing`
-            : e instanceof Error
-              ? e.message
-              : 'It could not be tested.',
-        )
+        say({
+          toFix: fix,
+          problem:
+            n > 0
+              ? `Can’t test: ${n} step${n === 1 ? ' needs' : 's need'} fixing`
+              : e instanceof Error
+                ? e.message
+                : 'It could not be tested.',
+        })
         return null
       } finally {
-        setRunning(null)
-        setQueued([])
-        setSince(null)
-        setLive({})
-        setStage(null)
+        setGoing(IDLE)
       }
     },
     [
       id,
       mutateAsync,
+      say,
       files,
       asksKey,
       valuesKey,
@@ -515,7 +491,7 @@ export function SampleProvider({
     const ask = lastAsk.current
     if (!away.length || !ask) return
     setFetching(true)
-    setProblem(null)
+    say({ problem: null })
     try {
       const got = await fileAccessApi.download({
         record_ids: [...new Set(away.map((f) => f.record_id))],
@@ -524,24 +500,26 @@ export function SampleProvider({
       })
       refreshPlaces({ qc })
       if (got.absent > 0) {
-        setProblem(downloadReport(got))
+        say({ problem: downloadReport(got) })
         return
       }
       setAway([])
     } catch (e) {
-      setProblem(
-        `It couldn’t be downloaded: ${e instanceof Error ? e.message : String(e)}`,
-      )
+      say({
+        problem: `It couldn’t be downloaded: ${e instanceof Error ? e.message : String(e)}`,
+      })
       return
     } finally {
       setFetching(false)
     }
     await run(...ask)
-  }, [away, qc, run])
+  }, [away, qc, run, say])
 
   const needsKey = needs.join(',')
   const value = useMemo<Value>(
     () => ({
+      ...ran,
+      ...going,
       id,
       canTest: !!id || !!madeUp,
       chosen: madeUp ? null : kept.id,
@@ -559,23 +537,14 @@ export function SampleProvider({
       given,
       setGiven,
       onHost,
-      steps,
-      changes,
-      last,
-      running,
-      queued,
-      since,
-      live,
-      stage,
-      problem,
       away,
       fetching,
       fetchAndRun,
-      toFix,
-      at,
       run,
     }),
     [
+      ran,
+      going,
       id,
       kept,
       set,
@@ -591,20 +560,9 @@ export function SampleProvider({
       given,
       setGiven,
       onHost,
-      steps,
-      changes,
-      last,
-      running,
-      queued,
-      since,
-      live,
-      stage,
-      problem,
       away,
       fetching,
       fetchAndRun,
-      toFix,
-      at,
       run,
     ],
   )
@@ -666,14 +624,11 @@ export function SampleBar({
   content,
   scripts,
   canRun = true,
-  stepIds,
   labelOf = (f) => f,
   onRun,
 }: {
   /** What the Test button does instead of testing every step itself. */
   onRun?: () => void
-  /** The steps, in order: Test runs them one after the other. */
-  stepIds?: string[]
   /** The workflow's own path; "Choose…" opens `<base>/sample`. */
   base: string
   /** Given on the pipeline: Test tries every step as it is on screen. */
@@ -715,19 +670,17 @@ export function SampleBar({
         <span className="text-fg-muted">Test on:</span>
         <Menu
           items={items}
-          trigger={({ open, toggle }) => (
+          button={
             <Button
               size="sm"
               variant="ghost"
-              aria-expanded={open}
-              aria-haspopup="menu"
+
               aria-label="Sample record"
-              onClick={toggle}
             >
               <b className="font-semibold">{name ?? `No ${s.kind} yet`}</b>
               <ChevronDown size={14} aria-hidden />
             </Button>
-          )}
+          }
         />
         {s.asks.map((a) => {
           const n = s.files[a.name]?.length ?? 0
@@ -751,7 +704,7 @@ export function SampleBar({
                 }
               />
               {n > 0
-                ? `with ${n} file${n === 1 ? '' : 's'} · ${a.label}`
+                ? `with ${pluralise(n, 'file')} · ${a.label}`
                 : `Add files · ${a.label}`}
             </label>
           )
@@ -780,9 +733,7 @@ export function SampleBar({
               variant="primary"
               disabled={!s.canTest || !canRun || s.running !== null}
               onClick={() =>
-                onRun
-                  ? onRun()
-                  : void s.run(content, scripts ?? {}, undefined, stepIds)
+                onRun ? onRun() : void s.run(content, scripts ?? {})
               }
             >
               <Play size={14} aria-hidden />

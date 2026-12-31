@@ -1,4 +1,12 @@
-import { useRef, useState, type ComponentType, type ReactNode } from 'react'
+import {
+  cloneElement,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ComponentType,
+  type ReactElement,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { Link, type To } from 'react-router'
 import { portalRoot } from '../../utils/host'
@@ -42,18 +50,23 @@ export type MenuEntry = MenuItem | MenuHeading | MenuSeparator
  * the trigger when there's more room there, scrolling inside itself when it is
  * taller than that, so it never runs off the window or stretches the page. */
 export function Menu({
+  button,
   trigger,
   items,
   align = 'right',
   wide = false,
 }: {
-  trigger: (state: { open: boolean; toggle: () => void }) => ReactNode
+  /** The button that opens it, as it looks: the menu adds what it does. */
+  button?: ReactElement<ButtonHTMLAttributes<HTMLButtonElement>>
+  /** For one that shows or does something else too. */
+  trigger?: (state: { open: boolean; toggle: () => void }) => ReactNode
   items: MenuEntry[]
   align?: 'left' | 'right'
   /** For a menu whose items explain themselves with a hint line. */
   wide?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const toggle = () => setOpen((o) => !o)
   const rootRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -62,7 +75,13 @@ export function Menu({
 
   return (
     <div ref={rootRef} className="relative inline-flex">
-      {trigger({ open, toggle: () => setOpen((o) => !o) })}
+      {trigger?.({ open, toggle })}
+      {button &&
+        cloneElement(button, {
+          onClick: toggle,
+          'aria-haspopup': 'menu',
+          'aria-expanded': open,
+        })}
       {open &&
         createPortal(
           <div

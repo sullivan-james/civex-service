@@ -170,9 +170,6 @@ export function selectedFiles(
   return out
 }
 
-export const filesOn = (draft: Draft, levels: Level[]): boolean =>
-  Object.values(selectedFiles(draft, levels)).some((f) => f.length > 0)
-
 /** The draft's file choices after `kind`'s chosen fields become `fields`: the
  * kind that holds the files is the one level that has any (none when several do),
  * and no files at all means tables alone. */

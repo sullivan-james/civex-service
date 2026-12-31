@@ -1,3 +1,4 @@
+import { pluralise } from '../../../lib/utils'
 import { Link } from 'react-router'
 import { Card } from '../../ui'
 import type { DraftPermissions } from '../../../utils/workflowModel'
@@ -18,7 +19,7 @@ export function PermissionsGlance({
     net.steps === 'any'
       ? 'Any site'
       : Array.isArray(net.steps)
-        ? `Package sites and ${net.steps.length} other site${net.steps.length === 1 ? '' : 's'}`
+        ? `Package sites and ${pluralise(net.steps.length, 'other site')}`
         : 'Package sites only'
   const rows: [string, string, string][] = [
     [

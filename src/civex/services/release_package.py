@@ -66,11 +66,9 @@ class Generated:
 
 
 def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
+    """The hash of a file, read a piece at a time."""
     with open(path, "rb") as f:
-        while chunk := f.read(_CHUNK):
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def generated(rel: str, path: Path) -> Generated:

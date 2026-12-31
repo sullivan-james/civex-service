@@ -43,7 +43,7 @@ import { fieldSaveErrors } from '../components/records/saveErrors'
 import { recordTrail } from '../utils/recordTrail'
 import { recordTarget } from '../utils/navTargets'
 import { recordRecent } from '../hooks/usePins'
-import { formatRecent } from '../lib/utils'
+import { formatRecent, countOf } from '../lib/utils'
 import { errorMessage } from '../lib/errors'
 import { ApiError } from '../api/client'
 import { RecordMissing } from '../components/records/RecordMissing'
@@ -282,6 +282,42 @@ export default function RecordDetailPage() {
     )
   }
 
+  const fieldValues = (
+    <UploadCollectionContext.Provider value={record.dataset_id}>
+      <div className="mb-3">
+        <RecordStorageSummary
+          recordId={record.id}
+          name={record.natural_name ?? record.id.slice(0, 8)}
+          filesHref={showContains ? '?show=files' : undefined}
+        />
+      </div>
+      <RecordFieldGrid
+        fields={foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields}
+        data={record.data}
+        computed={{
+          values: record.derived,
+          errors: record.formula_errors,
+        }}
+        referenceLabels={record.reference_labels}
+        referenceCollections={record.reference_collections}
+        onSave={saveField}
+        fileSaver={saveFile}
+        readOnly={
+          can('write_records', record.dataset_id)
+            ? undefined
+            : why('write_records')
+        }
+        errors={saveErrors}
+        onDismissError={() => updateRecord.reset()}
+        marked={conflictLayout.marked}
+        extra={(field) => clashView(field.name)}
+      />
+      {showDeleted && (
+        <DeletedFieldValues fields={record.deleted_fields ?? []} />
+      )}
+    </UploadCollectionContext.Provider>
+  )
+
   return (
     <CollectionTimeZone
       timeZone={collection?.timezone}
@@ -475,48 +511,7 @@ export default function RecordDetailPage() {
                     </Button>
                   )}
                 </header>
-                <div className="min-w-0 p-4">
-                  <UploadCollectionContext.Provider value={record.dataset_id}>
-                    <div className="mb-3">
-                      <RecordStorageSummary
-                        recordId={record.id}
-                        name={record.natural_name ?? record.id.slice(0, 8)}
-                        filesHref={showContains ? '?show=files' : undefined}
-                      />
-                    </div>
-                    <RecordFieldGrid
-                      stacked={false}
-                      fields={
-                        foldFields
-                          ? allFields.slice(0, FIELDS_FIRST)
-                          : allFields
-                      }
-                      data={record.data}
-                      computed={{
-                        values: record.derived,
-                        errors: record.formula_errors,
-                      }}
-                      referenceLabels={record.reference_labels}
-                      referenceCollections={record.reference_collections}
-                      onSave={saveField}
-                      fileSaver={saveFile}
-                      readOnly={
-                        can('write_records', record.dataset_id)
-                          ? undefined
-                          : why('write_records')
-                      }
-                      errors={saveErrors}
-                      onDismissError={() => updateRecord.reset()}
-                      marked={conflictLayout.marked}
-                      extra={(field) => clashView(field.name)}
-                    />
-                    {showDeleted && (
-                      <DeletedFieldValues
-                        fields={record.deleted_fields ?? []}
-                      />
-                    )}
-                  </UploadCollectionContext.Provider>
-                </div>
+                <div className="min-w-0 p-4">{fieldValues}</div>
               </section>
               <section
                 aria-label="Contains"
@@ -532,57 +527,7 @@ export default function RecordDetailPage() {
               </section>
             </div>
           ) : (
-            <div className="min-w-0">
-              <UploadCollectionContext.Provider value={record.dataset_id}>
-                <div className="mb-3">
-                  <RecordStorageSummary
-                    recordId={record.id}
-                    name={record.natural_name ?? record.id.slice(0, 8)}
-                    filesHref={showContains ? '?show=files' : undefined}
-                  />
-                </div>
-                <RecordFieldGrid
-                  stacked={!!(showContains && collection)}
-                  fields={
-                    foldFields ? allFields.slice(0, FIELDS_FIRST) : allFields
-                  }
-                  data={record.data}
-                  computed={{
-                    values: record.derived,
-                    errors: record.formula_errors,
-                  }}
-                  referenceLabels={record.reference_labels}
-                  referenceCollections={record.reference_collections}
-                  onSave={saveField}
-                  fileSaver={saveFile}
-                  readOnly={
-                    can('write_records', record.dataset_id)
-                      ? undefined
-                      : why('write_records')
-                  }
-                  errors={saveErrors}
-                  onDismissError={() => updateRecord.reset()}
-                  marked={conflictLayout.marked}
-                  extra={(field) => clashView(field.name)}
-                />
-                {canFold && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="mt-2"
-                    aria-expanded={allFieldsShown}
-                    onClick={() => setAllFieldsShown((on) => !on)}
-                  >
-                    {allFieldsShown
-                      ? 'Show fewer'
-                      : `Show all ${allFields.length} fields`}
-                  </Button>
-                )}
-                {showDeleted && (
-                  <DeletedFieldValues fields={record.deleted_fields ?? []} />
-                )}
-              </UploadCollectionContext.Provider>
-            </div>
+            <div className="min-w-0">{fieldValues}</div>
           )}
         </TabPanel>
 
@@ -616,7 +561,7 @@ export default function RecordDetailPage() {
               <>
                 <p>
                   {descendantTotal > 0
-                    ? `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}? This also deletes its ${descendantTotal.toLocaleString()} child record${descendantTotal === 1 ? '' : 's'}.`
+                    ? `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}? This also deletes its ${countOf(descendantTotal, 'child record')}.`
                     : `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}?`}
                 </p>
                 <p className="mt-2">
@@ -626,13 +571,11 @@ export default function RecordDetailPage() {
             }
             confirmLabel={
               descendantTotal > 0
-                ? `Delete record and ${descendantTotal.toLocaleString()} child record${descendantTotal === 1 ? '' : 's'}`
+                ? `Delete record and ${countOf(descendantTotal, 'child record')}`
                 : 'Delete record'
             }
             variant="danger"
-            warning={
-              deleteRecord.error ? errorMessage(deleteRecord.error) : undefined
-            }
+            error={deleteRecord.error}
             isPending={deleteRecord.isPending}
             onConfirm={() =>
               deleteRecord.mutate(

@@ -78,11 +78,16 @@ export class ApiError extends Error {
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
-/** `init.headers`, when given, replaces the JSON default entirely (an upload
+/** The answer, once it is one that says it worked (else an `ApiError`).
+ *
+ * `init.headers`, when given, replaces the JSON default entirely (an upload
  * passes `{}` so the browser sets the multipart boundary). Left out, or
  * `undefined`, it is the default: a body the server can't tell is JSON is
  * refused as a validation error, so this must never be lost. */
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function respond(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
   // A full address (a host's, `releaseWriteUrl`) as it is; a path is the API's.
   const url = /^https?:\/\//.test(path) ? path : `${base()}${path}`
   const res = await hostFetch(url, {
@@ -95,6 +100,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await res.json().catch(() => ({}))
     throw new ApiError(body.detail, res.status, body)
   }
+  return res
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await respond(path, init)
   if (res.status === 204) return undefined as T
   // A web page where data was expected: something answered that isn't this
   // API (an older server that serves the app for addresses it doesn't know,
@@ -102,6 +112,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if ((res.headers.get('content-type') ?? '').includes('text/html'))
     throw new ApiError(NOT_THE_API, res.status)
   return res.json()
+}
+
+/** The name a download is given, as the server says it. */
+export function filenameOf(res: Response): string | null {
+  const header = res.headers.get('Content-Disposition') ?? ''
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  if (star) return decodeURIComponent(star[1])
+  return /filename="?([^";]+)"?/i.exec(header)?.[1] ?? null
 }
 
 /** A session that has ended (401) sends the person to the host's sign-in page,
@@ -116,6 +134,36 @@ export const NOT_THE_API =
   "The server didn't understand this request: it may be running an older " +
   'version of civex than this page. Restart civex, then reload the page.'
 
+/** A path with what is put in it escaped (a list as folders: `a/b`). */
+export function url(
+  text: TemplateStringsArray,
+  ...parts: (string | number | string[])[]
+): string {
+  const escaped = (part: string | number | string[]) =>
+    Array.isArray(part)
+      ? part.map(encodeURIComponent).join('/')
+      : encodeURIComponent(part)
+  return text.reduce((out, t, i) => out + escaped(parts[i - 1]) + t)
+}
+
+/** `?a=1&b=x`, or '' when nothing is asked: what is not set (or false, or
+ * empty) is left out, a list is its name once for each, a tree is JSON. */
+export function query(asked: object): string {
+  const out = new URLSearchParams()
+  for (const [name, value] of Object.entries(asked)) {
+    if (value === undefined || value === null || value === false) continue
+    if (value === '') continue
+    if (Array.isArray(value)) for (const v of value) out.append(name, v)
+    else
+      out.set(
+        name,
+        typeof value === 'object' ? JSON.stringify(value) : String(value),
+      )
+  }
+  const text = out.toString() // (`size` is missing in older web views)
+  return text && `?${text}`
+}
+
 export const api = {
   get: <T>(path: string, headers?: Record<string, string>) =>
     request<T>(path, headers ? { headers } : undefined),
@@ -127,6 +175,14 @@ export const api = {
     request<T>(path, { method: 'PATCH', body: JSON.stringify(body), headers }),
   delete: <T>(path: string, headers?: Record<string, string>) =>
     request<T>(path, { method: 'DELETE', headers }),
+  /** A file the server makes, with the name it gave it. */
+  file: async (
+    path: string,
+    init?: RequestInit,
+  ): Promise<{ blob: Blob; filename: string | null }> => {
+    const res = await respond(path, init)
+    return { blob: await res.blob(), filename: filenameOf(res) }
+  },
   /** Multipart file upload — does NOT set Content-Type (browser sets it with boundary). */
   upload: <T>(path: string, form: FormData) =>
     request<T>(path, { method: 'POST', body: form, headers: {} }),

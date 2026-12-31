@@ -1,11 +1,6 @@
 import { ArrowDown } from '../../ui/icons'
 import type { StepRan } from '../Sample'
-import {
-  gaveLine,
-  gaveOf,
-  savedDoneLine,
-  savedLine,
-} from '../../../utils/stepGave'
+import { gaveLine, gaveOf, savedLine } from '../../../utils/stepGave'
 
 /** Between two cards: what the step above gave in the last test, a chip for
  * each port (a table's columns on pointing at it), or what a Save step would
@@ -16,7 +11,6 @@ export function StepGave({
   stale,
   saves,
   to,
-  done = false,
 }: {
   ran: StepRan | undefined
   stale: boolean
@@ -24,16 +18,13 @@ export function StepGave({
   saves?: string
   /** The ports the next step takes, to mark their chips. */
   to?: string[]
-  /** What a run did, not a test: said in the past, with no "test" mark. */
-  done?: boolean
 }) {
   const arrow = (
     <ArrowDown size={16} className="shrink-0 text-fg-subtle" aria-hidden />
   )
   const ok = ran?.exec.status === 'success'
   const gave = ok ? gaveOf(ran.exec) : []
-  const saved =
-    ok && saves ? (done ? savedDoneLine : savedLine)(ran.exec, saves) : null
+  const saved = ok && saves ? savedLine(ran.exec, saves) : null
   if (!saved && gave.length === 0)
     return <div className="flex justify-center py-0.5">{arrow}</div>
   return (
@@ -42,11 +33,9 @@ export function StepGave({
       aria-label="Passed on"
     >
       {arrow}
-      {!done && (
-        <span className="rounded bg-attention-subtle px-1 font-medium text-attention">
-          test
-        </span>
-      )}
+      <span className="rounded bg-attention-subtle px-1 font-medium text-attention">
+        test
+      </span>
       {saved && <span>{saved}</span>}
       {gave.map((g) => (
         <span

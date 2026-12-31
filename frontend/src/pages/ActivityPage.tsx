@@ -1,3 +1,4 @@
+import { pluralise } from '../lib/utils'
 import { ActivityFeed } from '../components/audit/ActivityFeed'
 import { Page } from '../components/ui'
 import { useRetentionSettings } from '../hooks/useUISettings'
@@ -13,7 +14,7 @@ export default function ActivityPage() {
       title="Activity"
       info={
         retention
-          ? `Changes are kept in full. A deleted item can be restored until it is permanently deleted, which is always a separate step (items older than ${retention.purge_after_days} day${retention.purge_after_days === 1 ? '' : 's'} can be cleaned up).`
+          ? `Changes are kept in full. A deleted item can be restored until it is permanently deleted, which is always a separate step (items older than ${pluralise(retention.purge_after_days, 'day')} can be cleaned up).`
           : undefined
       }
     >

@@ -9,9 +9,9 @@ from pydantic import BaseModel, Field
 from civex.context import AppContext
 from civex.domain.audit_filters import AUDIT_FIELDS
 from civex.domain.dtos import BatchRevertDTO
-from civex.domain.exceptions import ValidationError
 from civex.domain.permissions import MANAGE_MEMBERS
 from civex.domain.sync import SyncError
+from civex.server.deps import parse_id
 from civex.server.deps import allows, get_ctx, reads_whole_project
 from civex.server.routers.file_access import report_progress
 from civex.services.progress import Progress
@@ -106,27 +106,14 @@ def list_audit(
     """General-purpose audit search, filterable by entity type and/or id.
     Prefer `/records/{id}/audit` or `/schemas/{name}/audit` when scoping to a
     single known resource — this endpoint is for cross-entity queries."""
-    try:
-        uid = uuid.UUID(entity_id) if entity_id else None
-    except ValueError:
-        raise HTTPException(400, detail="Invalid entity ID")
+    uid = parse_id(entity_id, "entity") if entity_id else None
     return audit_page(ctx, view, offset, limit, entity_id=uid, entity_type=entity_type)
 
 
 @router.get("/audit/filter-fields", response_model=list[RunFieldResponse])
 def audit_filter_fields(ctx: AppContext = Depends(get_ctx)):
     """The fields a history filter may test, with their types and operators."""
-    return [
-        RunFieldResponse(
-            name=f.name,
-            label=f.label,
-            type=f.type,
-            description=f.description,
-            choices=f.choices,
-            operators=f.operators,
-        )
-        for f in AUDIT_FIELDS
-    ]
+    return [RunFieldResponse.from_dto(f) for f in AUDIT_FIELDS]
 
 
 @router.get("/audit/events", response_model=PaginatedAuditEventsResponse)
@@ -222,12 +209,9 @@ def plan_restore_all(
     many records come back in all, and how many are blocked because something
     above them is deleted and not in the set. Tag the request with
     `X-Civex-Progress` to follow it."""
-    try:
-        return RestoreAllPlanResponse.from_dto(
-            ctx.history_svc.plan_restore_all(filter, q, batch, progress)
-        )
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    return RestoreAllPlanResponse.from_dto(
+        ctx.history_svc.plan_restore_all(filter, q, batch, progress)
+    )
 
 
 @router.post("/audit/restore-all", response_model=RestoreAllResultResponse)
@@ -241,12 +225,9 @@ def restore_all(
     left under something deleted that is not in the set stays deleted and is
     counted as blocked. Tag the request with `X-Civex-Progress` to follow it
     (one action: it can be followed, not stopped)."""
-    try:
-        result = ctx.history_svc.restore_all(
-            body.filter, body.q, body.batch, progress, body.plan_key
-        )
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    result = ctx.history_svc.restore_all(
+        body.filter, body.q, body.batch, progress, body.plan_key
+    )
     ctx.commit()
     return RestoreAllResultResponse.from_dto(result)
 
@@ -354,10 +335,7 @@ def revert_audit_after(
 
 
 def _audit_id(audit_id: str) -> uuid.UUID:
-    try:
-        return uuid.UUID(audit_id)
-    except ValueError:
-        raise HTTPException(400, detail="Invalid history entry ID")
+    return parse_id(audit_id, "history entry")
 
 
 # -- how history is stored ------------------------------------------------------

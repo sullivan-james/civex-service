@@ -1,14 +1,10 @@
 import { useMemo, useState } from 'react'
-import { errorMessage } from '../../lib/errors'
 import type { Schema } from '../../api/schemas'
 import { useUpdateSchema } from '../../hooks/useSchemas'
-import { Button } from '../ui'
+import { Button, Problem } from '../ui'
 import { fieldsWithInherited } from '../../utils/schemaFields'
 import { NON_NAMEABLE } from '../../utils/templates'
-import {
-  TemplateBuilder,
-  type TemplateField,
-} from '../templates/TemplateBuilder'
+import { TemplateBuilder } from '../templates/TemplateBuilder'
 
 /** The schema page's Naming tab: the template that names this type's records. */
 export function NamingSection({
@@ -43,11 +39,7 @@ export function NamingSection({
         label="Record name"
         placeholder={placeholder}
       />
-      {update.error && (
-        <p role="alert" className="text-xs text-danger">
-          {errorMessage(update.error)}
-        </p>
-      )}
+      <Problem of={update.error} className="text-xs" />
       <div className="flex gap-2">
         <Button
           variant="primary"

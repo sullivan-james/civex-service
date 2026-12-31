@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { restartForUpdate } from './updateRestart'
+import { json } from '../test/server'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -14,11 +15,7 @@ describe('restartForUpdate', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/update')
-          return new Response(JSON.stringify({ restarting: true }), {
-            status: 202,
-            headers: { 'Content-Type': 'application/json' },
-          })
+        if (url === '/api/update') return json({ restarting: true }, 202)
         return new Response('{}', { status: health.shift() ? 200 : 503 })
       }),
     )

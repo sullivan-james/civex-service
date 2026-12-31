@@ -5,11 +5,7 @@ import { mount, type Unmount } from './embed'
 import { Menu } from './components/ui/Menu'
 import { hostRelease, isMounted, portalRoot } from './utils/host'
 import { localFeatures } from './utils/features'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { 'content-type': 'application/json' },
-  })
+import { json } from './test/server'
 
 /** The host's own `fetch`: records what the app asked, answers like a civex. */
 function hostFetch() {

@@ -1,16 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { ToastProvider } from '../ui'
+import { Route, Routes, useLocation } from 'react-router'
 import { ReferencedBy, referrersHref } from './ReferencedBy'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const GROUPS = [
   {
@@ -34,18 +28,14 @@ const GROUPS = [
 let referrerCalls: string[]
 beforeEach(() => {
   referrerCalls = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/records/p1/referrers') {
-        referrerCalls.push(url.pathname)
-        return json(GROUPS)
-      }
-      if (url.pathname === '/api/records/none/referrers') return json([])
-      return json([])
-    }),
-  )
+  onFetch((url) => {
+    if (url.pathname === '/api/records/p1/referrers') {
+      referrerCalls.push(url.pathname)
+      return json(GROUPS)
+    }
+    if (url.pathname === '/api/records/none/referrers') return json([])
+    return json([])
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -55,24 +45,19 @@ function Where() {
 }
 
 function renderIt(recordId: string) {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={['/records/' + recordId]}>
-          <Routes>
-            <Route
-              path="*"
-              element={
-                <>
-                  <ReferencedBy recordId={recordId} />
-                  <Where />
-                </>
-              }
-            />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
+  return renderIn(
+    <Routes>
+      <Route
+        path="*"
+        element={
+          <>
+            <ReferencedBy recordId={recordId} />
+            <Where />
+          </>
+        }
+      />
+    </Routes>,
+    { at: '/records/' + recordId },
   )
 }
 

@@ -32,6 +32,7 @@ from contextlib import contextmanager
 from collections.abc import Callable, Iterable, Mapping
 from typing import Iterator
 
+from civex.domain.chunks import chunks
 from civex.db import newest_stamp
 from civex.db.live_notes import note_change
 from civex.db.models import (
@@ -382,6 +383,7 @@ class LocalAuditRepository:
         return _batch_dto(row) if row else None
 
     def batch_by_ref(self, kind: str, ref: str) -> AuditBatchDTO | None:
+        """The batch a thing started (`ref`: a workflow run's id), if it wrote."""
         row = (
             self._s.query(AuditBatch)
             .filter(AuditBatch.kind == kind, AuditBatch.ref == ref)
@@ -394,12 +396,10 @@ class LocalAuditRepository:
         """The batches these things started (`refs`: workflow run ids), oldest
         first, a chunk of refs per query."""
         rows: list[AuditBatch] = []
-        for i in range(0, len(refs), _ID_CHUNK):
+        for part in chunks(refs, _ID_CHUNK):
             rows += (
                 self._s.query(AuditBatch)
-                .filter(
-                    AuditBatch.kind == kind, AuditBatch.ref.in_(refs[i : i + _ID_CHUNK])
-                )
+                .filter(AuditBatch.kind == kind, AuditBatch.ref.in_(part))
                 .all()
             )
         rows.sort(key=lambda r: (r.created_at, str(r.id)))
@@ -411,11 +411,11 @@ class LocalAuditRepository:
         """(batch id, record id) of every record these batches changed, a
         chunk of batches per query."""
         out: set[tuple[uuid.UUID, uuid.UUID]] = set()
-        for i in range(0, len(batch_ids), _ID_CHUNK):
+        for part in chunks(batch_ids, _ID_CHUNK):
             rows = (
                 self._s.query(AuditLog.batch_id, AuditLog.entity_id)
                 .filter(
-                    AuditLog.batch_id.in_(batch_ids[i : i + _ID_CHUNK]),
+                    AuditLog.batch_id.in_(part),
                     AuditLog.entity_type == "record",
                 )
                 .distinct()
@@ -431,14 +431,14 @@ class LocalAuditRepository:
         (None: the record is gone for good) and action, a chunk of batches per
         query."""
         totals: dict[tuple[str | None, str], int] = {}
-        for i in range(0, len(batch_ids), _ID_CHUNK):
+        for part in chunks(batch_ids, _ID_CHUNK):
             rows = (
                 self._s.query(Schema.name, AuditLog.action, func.count(AuditLog.id))
                 .select_from(AuditLog)
                 .outerjoin(Record, Record.id == AuditLog.entity_id)
                 .outerjoin(Schema, Schema.id == Record.schema_id)
                 .filter(
-                    AuditLog.batch_id.in_(batch_ids[i : i + _ID_CHUNK]),
+                    AuditLog.batch_id.in_(part),
                     AuditLog.entity_type == "record",
                 )
                 .group_by(Schema.name, AuditLog.action)
@@ -517,8 +517,7 @@ class LocalAuditRepository:
         per chunk of ids, columns only."""
         out: dict[uuid.UUID, set[uuid.UUID]] = {}
         ids = list(dict.fromkeys(entity_ids))
-        for at in range(0, len(ids), 5000):
-            chunk = ids[at : at + 5000]
+        for chunk in chunks(ids, 5000):
             restored = dict(
                 self._s.query(AuditLog.entity_id, func.max(AuditLog.timestamp))
                 .filter(
@@ -542,6 +541,8 @@ class LocalAuditRepository:
         return out
 
     def batch_entry_ids(self, batch_id: uuid.UUID) -> list[uuid.UUID]:
+        """The ids of every entry in a batch, newest first (ties by id), in one
+        query however many there are."""
         return [
             r[0]
             for r in self._s.query(AuditLog.id)
@@ -555,6 +556,8 @@ class LocalAuditRepository:
         ]
 
     def get_audit_many(self, ids: list[uuid.UUID]) -> list[AuditLogDTO]:
+        """These entries (those that exist), in no particular order: one query
+        per chunk of ids."""
         return [
             _audit_dto(r)
             for start in range(0, len(ids), _ID_CHUNK)
@@ -1129,8 +1132,7 @@ class LocalAuditRepository:
         them, once they are permanently deleted. The caller then logs a
         tombstone for each (a `purge` entry holding only who they were)."""
         gone = 0
-        for start in range(0, len(ids), 500):
-            these = ids[start : start + 500]
+        for these in chunks(ids, 500):
             self._unseen.update(self._kept_for(these))
             gone += self._forget(AuditLog.entity_id.in_(these))
         return gone
@@ -1193,8 +1195,8 @@ class LocalAuditRepository:
         stones = [] if self._follows() else self._s.scalars(members).all()
         kept = [getattr(Record, key) for key in TOMBSTONE_KEYS]
         gone = self._forget(theirs)
-        for at in range(0, len(stones), _ID_CHUNK):
-            chunk = Record.id.in_(stones[at : at + _ID_CHUNK])
+        for part in chunks(stones, _ID_CHUNK):
+            chunk = Record.id.in_(part)
             self.log_changes(
                 "purge",
                 "record",
@@ -1650,7 +1652,7 @@ class LocalAuditRepository:
         )
         history: dict[uuid.UUID, list[tuple[int, str, str | None, str | None]]] = {}
         ids = list({r[2] for r in rows})
-        for at in range(0, len(ids), 5000):
+        for part in chunks(ids, 5000):
             for entity_id, action, seq, who, via in self._s.query(
                 AuditLog.entity_id,
                 AuditLog.action,
@@ -1661,7 +1663,7 @@ class LocalAuditRepository:
                 AuditLog.entity_type == "record",
                 AuditLog.action.in_(("delete", "restore")),
                 AuditLog.hub_seq.is_not(None),
-                AuditLog.entity_id.in_(ids[at : at + 5000]),
+                AuditLog.entity_id.in_(part),
             ):
                 if seq is not None:
                     history.setdefault(entity_id, []).append((seq, action, who, via))

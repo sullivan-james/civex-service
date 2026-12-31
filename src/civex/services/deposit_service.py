@@ -329,7 +329,6 @@ class DepositService:
         name: str,
         target: Any,
         state: DepositState,
-        on_state: OnState | None = None,
     ) -> DepositResult:
         """Bring a published deposit's details (title, description, authors,
         licence, keywords) in line with the release's, keeping its DOI and its
@@ -360,8 +359,6 @@ class DepositService:
             target.set_metadata(draft, part_metadata(meta, i + 1, count, dois))
             target.publish(draft)
             _keep_sent(holder, draft)
-        if on_state:
-            on_state(state)
         return DepositResult(state, True, state.doi, state.published_url)
 
     # -- steps -------------------------------------------------------------

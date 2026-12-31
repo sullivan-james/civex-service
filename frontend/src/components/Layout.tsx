@@ -324,6 +324,7 @@ function FrequentCollections({
   )
 }
 
+/** Where to go, with Settings at the foot. */
 function NavGroups({
   collapsed,
   showAdvanced,
@@ -342,36 +343,49 @@ function NavGroups({
     }))
     .filter((group) => group.items.length > 0)
   return (
-    <div className="flex flex-col">
-      <PinnedNav collapsed={collapsed} onNavigate={onNavigate} />
-      {groups.map((group) => (
-        <div key={group.heading}>
-          {!collapsed && (
-            <NavGroupHeading secondary={group.secondary}>
-              {group.heading}
-            </NavGroupHeading>
-          )}
-          <div className="flex flex-col gap-1">
-            {group.items.map((item) => (
-              <div key={item.to} className="flex flex-col gap-1">
-                <NavItem
-                  {...item}
-                  collapsed={collapsed}
-                  secondary={group.secondary}
-                  onNavigate={onNavigate}
-                />
-                {item.to === '/collections' && (
-                  <FrequentCollections
+    <>
+      <div className="flex flex-col">
+        <PinnedNav collapsed={collapsed} onNavigate={onNavigate} />
+        {groups.map((group) => (
+          <div key={group.heading}>
+            {!collapsed && (
+              <NavGroupHeading secondary={group.secondary}>
+                {group.heading}
+              </NavGroupHeading>
+            )}
+            <div className="flex flex-col gap-1">
+              {group.items.map((item) => (
+                <div key={item.to} className="flex flex-col gap-1">
+                  <NavItem
+                    {...item}
                     collapsed={collapsed}
+                    secondary={group.secondary}
                     onNavigate={onNavigate}
                   />
-                )}
-              </div>
-            ))}
+                  {item.to === '/collections' && (
+                    <FrequentCollections
+                      collapsed={collapsed}
+                      onNavigate={onNavigate}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
+        ))}
+      </div>
+      <div className="flex-1" />
+      {offered(features, settingsNavItem) && (
+        <div className="flex flex-col gap-1 pt-2 border-t border-border-muted">
+          {!collapsed && <NavGroupHeading>Settings</NavGroupHeading>}
+          <NavItem
+            {...settingsNavItem}
+            collapsed={collapsed}
+            onNavigate={onNavigate}
+          />
         </div>
-      ))}
-    </div>
+      )}
+    </>
   )
 }
 
@@ -440,7 +454,6 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { data: uiSettings } = useUISettings()
   const showAdvanced = uiSettings?.show_advanced ?? false
   const features = useFeatures()
-  const showSettings = offered(features, settingsNavItem)
 
   const aiSplitLayout = useDefaultLayout({
     id: 'civex-ai-split',
@@ -629,13 +642,6 @@ export default function Layout({ children }: { children: ReactNode }) {
               />
             </div>
             <NavGroups collapsed={collapsed} showAdvanced={showAdvanced} />
-            <div className="flex-1" />
-            {showSettings && (
-              <div className="flex flex-col gap-1 pt-2 border-t border-border-muted">
-                {!collapsed && <NavGroupHeading>Settings</NavGroupHeading>}
-                <NavItem {...settingsNavItem} collapsed={collapsed} />
-              </div>
-            )}
           </nav>
         )}
 
@@ -675,17 +681,6 @@ export default function Layout({ children }: { children: ReactNode }) {
                 showAdvanced={showAdvanced}
                 onNavigate={closeDrawer}
               />
-              <div className="flex-1" />
-              {showSettings && (
-                <div className="flex flex-col gap-1 pt-2 border-t border-border-muted">
-                  <NavGroupHeading>Settings</NavGroupHeading>
-                  <NavItem
-                    {...settingsNavItem}
-                    collapsed={false}
-                    onNavigate={closeDrawer}
-                  />
-                </div>
-              )}
             </div>
           </div>
         )}

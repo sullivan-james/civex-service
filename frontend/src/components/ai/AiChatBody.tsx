@@ -198,7 +198,7 @@ export default function AiChatBody({
                   <Textarea
                     ref={textareaRef}
                     value={input}
-                    onChange={(e) => setInput(e.target.value)}
+                    onValue={setInput}
                     onKeyDown={handleKeyDown}
                     placeholder="Ask about your data or describe a workflow…"
                     rows={2}

@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 import uuid
 from typing import TYPE_CHECKING, Callable
 
-from contextlib import contextmanager, nullcontext
 
-from civex.services.cascades import States, log_cascade, record_states
+from civex.services.cascades import delete_with_records, restore_with_records
 from civex.services.progress import Progress
 from civex.domain.dtos import DatasetDTO, RestorePlanDTO
 from civex.domain.exceptions import AlreadyExistsError, NotFoundError, ValidationError
@@ -21,19 +18,13 @@ if TYPE_CHECKING:
     from civex.services.record_service import RecordService
 
 
-@contextmanager
-def _both(first, second):
-    with first, second:
-        yield
-
-
 class CollectionService:
     def __init__(
         self,
         dataset_repo: DatasetRepository,
-        audit_repo: AuditRepository | None = None,
-        record_svc: RecordService | None = None,
-        on_purge: Callable[[uuid.UUID], object] | None = None,
+        audit_repo: AuditRepository,
+        record_svc: RecordService,
+        on_purge: Callable[[uuid.UUID], object],
         permissions: Permissions = EVERYTHING,
     ) -> None:
         self._permissions = permissions
@@ -47,7 +38,7 @@ class CollectionService:
     def _check_not_referenced(self, dataset: DatasetDTO, action: str) -> None:
         """A global collection that records in other collections reference
         can't be made local or deleted: the references would dangle."""
-        if dataset.scope != GLOBAL or self._record_svc is None:
+        if dataset.scope != GLOBAL:
             return
         blocked = self._record_svc.collection_referrer_block(
             dataset.id, self._permissions.read_scope().sees
@@ -102,8 +93,7 @@ class CollectionService:
             scope=scope,
             id=id,
         )
-        if self._audit:
-            self._audit.log_change("create", "dataset", dto.id, None, dto.to_dict())
+        self._audit.log_change("create", "dataset", dto.id, None, dto.to_dict())
         return dto
 
     def get(self, name: str) -> DatasetDTO:
@@ -187,10 +177,9 @@ class CollectionService:
             timezone=timezone,
             scope=scope,
         )
-        if self._audit:
-            self._audit.log_change(
-                "update", "dataset", updated.id, old_dict, updated.to_dict()
-            )
+        self._audit.log_change(
+            "update", "dataset", updated.id, old_dict, updated.to_dict()
+        )
         return updated
 
     def delete(self, name: str, progress: Progress | None = None) -> None:
@@ -201,61 +190,13 @@ class CollectionService:
         self._permissions.require(permissions.DELETE)
         dataset = self.get(name)
         self._check_not_referenced(dataset, "delete")
-        stamp = datetime.now(
-            timezone.utc
-        )  # the entry's time and the stamp: one instant
-        before = self._cascade_before(dataset.id)
-        with self._one_event("delete", before, None):
-            if self._audit:
-                self._audit.log_change(
-                    "delete",
-                    "dataset",
-                    dataset.id,
-                    dataset.to_dict(),
-                    None,
-                    timestamp=stamp,
-                )
-            self._datasets.delete(dataset.id, stamp)
-            self._log_cascade(dataset.id, before, progress, "Deleting records")
-
-    def _records_repo(self):
-        return self._record_svc.records_repo if self._record_svc else None
-
-    def _cascade_before(self, dataset_id: uuid.UUID) -> States:
-        records = self._records_repo()
-        return record_states(records, dataset_id=dataset_id) if records else {}
-
-    def _log_cascade(
-        self,
-        dataset_id: uuid.UUID,
-        before: States,
-        progress: Progress | None = None,
-        label: str = "Recording changes",
-    ) -> None:
-        """An entry for each of the collection's records its delete or restore
-        changed (`services/cascades`)."""
-        records = self._records_repo()
-        if records:
-            log_cascade(
-                records,
-                self._audit,
-                before,
-                dataset_id=dataset_id,
-                progress=progress,
-                label=label,
-            )
-
-    def _one_event(self, kind: str, before: States, stamp: datetime | None):
-        if not self._audit:
-            return nullcontext()
-        # Shown as one event only when it takes records with it.
-        many = any(
-            (at is None) if kind == "delete" else (stamp is not None and at == stamp)
-            for at in before.values()
-        )
-        return _both(
-            self._audit.operation(),
-            self._audit.batch(kind) if many else nullcontext(),
+        delete_with_records(
+            self._datasets,
+            self._record_svc.records_repo,
+            self._audit,
+            "dataset",
+            dataset,
+            progress,
         )
 
     def list_deleted(self) -> list[DatasetDTO]:
@@ -285,24 +226,14 @@ class CollectionService:
         """Undo delete(): the collection and the records cascade-deleted
         with it become live again (see DatasetRepository.restore)."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
-        dataset = self._datasets.get_by_name(name, include_deleted=True)
-        if dataset is None:
-            raise NotFoundError(f"Dataset '{name}' not found")
-        if dataset.deleted_at is None:
-            raise ValidationError(f"Dataset '{name}' is not deleted")
-        before = self._cascade_before(dataset.id)
-        with self._one_event("restore", before, dataset.deleted_at):
-            restored = self._datasets.restore(dataset.id)
-            if self._audit:
-                self._audit.log_change(
-                    "restore",
-                    "dataset",
-                    restored.id,
-                    dataset.to_dict(),
-                    restored.to_dict(),
-                )
-            self._log_cascade(dataset.id, before, progress, "Restoring records")
-        return restored
+        return restore_with_records(
+            self._datasets,
+            self._record_svc.records_repo,
+            self._audit,
+            "dataset",
+            self._deleted(name),
+            progress,
+        )
 
     def purge(self, name: str) -> None:
         """Permanently remove a collection that's already in Recently
@@ -315,12 +246,8 @@ class CollectionService:
             raise ValidationError(
                 f"Dataset '{name}' must be deleted before it can be purged"
             )
-        if self._audit:
-            # Its records go with it, and so does their history.
-            self._audit.forget_records_in(dataset_id=dataset.id)
-            self._audit.log_change(
-                "purge", "dataset", dataset.id, dataset.to_dict(), None
-            )
+        # Its records go with it, and so does their history.
+        self._audit.forget_records_in(dataset_id=dataset.id)
+        self._audit.log_change("purge", "dataset", dataset.id, dataset.to_dict(), None)
         self._datasets.purge(dataset.id)
-        if self._on_purge:
-            self._on_purge(dataset.id)
+        self._on_purge(dataset.id)

@@ -1,12 +1,9 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import App from '../App'
 import { fakeServer } from '../components/files/testSupport'
-import { ThemeProvider } from '../hooks/useTheme'
-import { ToastProvider } from '../components/ui/ToastProvider'
+import { renderIn } from '../test/render'
 
 beforeAll(() => {
   window.matchMedia ??= ((query: string) => ({
@@ -30,18 +27,7 @@ function openNew() {
     '/api/settings/ui': { show_advanced: false },
     '/api/retention/purged-history': { entries: 0 },
   })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ThemeProvider>
-        <ToastProvider>
-          <MemoryRouter initialEntries={['/workflows/new']}>
-            <App />
-          </MemoryRouter>
-        </ToastProvider>
-      </ThemeProvider>
-    </QueryClientProvider>,
-  )
+  renderIn(<App />, { at: '/workflows/new', theme: true })
 }
 
 const picker = () => screen.queryByText('Start from nothing')

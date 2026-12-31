@@ -67,8 +67,3 @@ export function stepStatusLabel(status: string): string {
       return runStatusLabel(status)
   }
 }
-
-/** "1 warning", "2 warnings". */
-export function warningsText(n: number): string {
-  return `${n} ${n === 1 ? 'warning' : 'warnings'}`
-}

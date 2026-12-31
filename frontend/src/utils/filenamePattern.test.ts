@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
   parseFilenameByTokenFormat,
-  extractCaptureGroup,
   normalizeNumericKey,
 } from './filenamePattern'
 
@@ -36,41 +35,6 @@ describe('parseFilenameByTokenFormat', () => {
 
   it('returns null when the format does not match', () => {
     expect(parseFilenameByTokenFormat('not-a-date', 'YYYYMMDD')).toBeNull()
-  })
-})
-
-describe('extractCaptureGroup', () => {
-  it('returns the first capture group when present', () => {
-    expect(extractCaptureGroup('subject_042.tif', 'subject_(\\d+)')).toEqual({
-      value: '042',
-      error: null,
-    })
-  })
-
-  it('falls back to the whole match when there is no capture group', () => {
-    expect(extractCaptureGroup('subject_042.tif', '\\d+')).toEqual({
-      value: '042',
-      error: null,
-    })
-  })
-
-  it('reports no match without throwing', () => {
-    const result = extractCaptureGroup('no-digits-here.tif', 'subject_(\\d+)')
-    expect(result.value).toBeNull()
-    expect(result.error).toBe('No match in filename')
-  })
-
-  it('reports invalid regex without throwing', () => {
-    const result = extractCaptureGroup('file.tif', '(unclosed')
-    expect(result.value).toBeNull()
-    expect(result.error).toMatch(/Invalid regex/)
-  })
-
-  it('returns nulls for an empty pattern', () => {
-    expect(extractCaptureGroup('file.tif', '')).toEqual({
-      value: null,
-      error: null,
-    })
   })
 })
 

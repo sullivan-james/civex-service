@@ -1,20 +1,9 @@
+import { countOf } from '../../lib/utils'
 import { Link } from 'react-router'
 import type { RetentionReport, RetentionRequest } from '../../api/retention'
 import { useRetentionPreview, useRunRetention } from '../../hooks/useRetention'
 import { errorMessage } from '../../lib/errors'
-import {
-  ConfirmDialog,
-  ErrorState,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  Spinner,
-  Button,
-} from '../ui'
-
-const n = (count: number, one: string, many = `${one}s`) =>
-  `${count.toLocaleString()} ${count === 1 ? one : many}`
+import { FormDialog, ConfirmDialog, ErrorState, Spinner } from '../ui'
 
 /** What the report removes, in plain words: one line per kind that has any. */
 function Lines({ report }: { report: RetentionReport }) {
@@ -27,24 +16,24 @@ function Lines({ report }: { report: RetentionReport }) {
     lines.push(
       `Deleted items removed for good: ${[
         report.deleted_collections &&
-          n(report.deleted_collections, 'collection'),
-        report.deleted_schemas && n(report.deleted_schemas, 'schema'),
-        report.deleted_records && n(report.deleted_records, 'record'),
+          countOf(report.deleted_collections, 'collection'),
+        report.deleted_schemas && countOf(report.deleted_schemas, 'schema'),
+        report.deleted_records && countOf(report.deleted_records, 'record'),
       ]
         .filter(Boolean)
         .join(', ')}.`,
     )
   if (report.audit_entries)
     lines.push(
-      `Change history removed: ${n(report.audit_entries, 'entry', 'entries')}.`,
+      `Change history removed: ${countOf(report.audit_entries, 'entry', 'entries')}.`,
     )
   if (report.values_thinned)
     lines.push(
-      `Details dropped: ${n(report.values_thinned, 'old change')} (who, what and when are kept).`,
+      `Details dropped: ${countOf(report.values_thinned, 'old change')} (who, what and when are kept).`,
     )
   if (report.runs)
     lines.push(
-      `Workflow runs removed: ${n(report.runs, 'run')}, with ${n(report.run_steps, 'step log')}.`,
+      `Workflow runs removed: ${countOf(report.runs, 'run')}, with ${countOf(report.run_steps, 'step log')}.`,
     )
   return (
     <ul className="list-disc space-y-1 pl-5 text-sm text-fg">
@@ -60,7 +49,7 @@ function Kept({ report }: { report: RetentionReport }) {
     <div className="space-y-1 text-xs text-fg-muted">
       {report.audit_kept_restorable > 0 && (
         <p>
-          {n(
+          {countOf(
             report.audit_kept_restorable,
             'older history entry',
             'older history entries',
@@ -70,7 +59,7 @@ function Kept({ report }: { report: RetentionReport }) {
       )}
       {report.audit_kept_unsynced > 0 && (
         <p>
-          {n(
+          {countOf(
             report.audit_kept_unsynced,
             'older history entry',
             'older history entries',
@@ -80,7 +69,7 @@ function Kept({ report }: { report: RetentionReport }) {
       )}
       {(report.audit_kept_first_and_last ?? 0) > 0 && (
         <p>
-          {n(
+          {countOf(
             report.audit_kept_first_and_last ?? 0,
             'older history entry',
             'older history entries',
@@ -112,29 +101,23 @@ export function RetentionCleanUpDialog({
 
   if (error || isLoading || !report)
     return (
-      <Modal onClose={onClose} size="md">
-        <ModalHeader onClose={onClose}>Clean up</ModalHeader>
-        <ModalBody>
-          {error ? <ErrorState message={errorMessage(error)} /> : <Spinner />}
-        </ModalBody>
-        <ModalFooter>
-          <Button onClick={onClose}>Close</Button>
-        </ModalFooter>
-      </Modal>
+      <FormDialog title="Clean up" size="md" onClose={onClose} cancel="Close">
+        {error ? <ErrorState message={errorMessage(error)} /> : <Spinner />}
+      </FormDialog>
     )
 
   if (!report.anything)
     return (
-      <Modal onClose={onClose} size="md">
-        <ModalHeader onClose={onClose}>Nothing to clean up</ModalHeader>
-        <ModalBody className="space-y-3">
-          <p className="text-sm text-fg">Nothing is old enough to remove.</p>
-          <Kept report={report} />
-        </ModalBody>
-        <ModalFooter>
-          <Button onClick={onClose}>Close</Button>
-        </ModalFooter>
-      </Modal>
+      <FormDialog
+        title="Nothing to clean up"
+        size="md"
+        onClose={onClose}
+        className="space-y-3"
+        cancel="Close"
+      >
+        <p className="text-sm text-fg">Nothing is old enough to remove.</p>
+        <Kept report={report} />
+      </FormDialog>
     )
 
   return (

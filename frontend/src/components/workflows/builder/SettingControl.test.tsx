@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Schema } from '../../../api/schemas'
 import type { Setting } from '../../../utils/pluginSettings'
 import { SettingControl } from './SettingControl'
+import { renderIn } from '../../../test/render'
 
 const field = (id: string, name: string, label: string) => ({
   id,
@@ -64,16 +64,14 @@ const ctx = (config: Record<string, unknown>) => ({
 describe('a setting naming several fields', () => {
   it("offers a box per field of the kind's own, and ticks add to the list", async () => {
     const onChange = vi.fn()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <SettingControl
-          setting={MATCH_ON}
-          value={['number']}
-          onChange={onChange}
-          onChangeSome={() => {}}
-          ctx={ctx({ schema: 'selection' })}
-        />
-      </QueryClientProvider>,
+    renderIn(
+      <SettingControl
+        setting={MATCH_ON}
+        value={['number']}
+        onChange={onChange}
+        onChangeSome={() => {}}
+        ctx={ctx({ schema: 'selection' })}
+      />,
     )
 
     expect(screen.getByRole('checkbox', { name: 'Number' })).toBeChecked()
@@ -101,16 +99,14 @@ function renderSetting(
   onChange: (v: unknown) => void,
   schema = 'selection',
 ) {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <SettingControl
-        setting={setting}
-        value={value}
-        onChange={onChange}
-        onChangeSome={() => {}}
-        ctx={{ ...ctx({}), schema, settings: [setting] }}
-      />
-    </QueryClientProvider>,
+  return renderIn(
+    <SettingControl
+      setting={setting}
+      value={value}
+      onChange={onChange}
+      onChangeSome={() => {}}
+      ctx={{ ...ctx({}), schema, settings: [setting] }}
+    />,
   )
 }
 

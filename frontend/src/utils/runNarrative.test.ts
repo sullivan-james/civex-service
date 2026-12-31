@@ -1,15 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import {
   causedBy,
-  describeTrigger,
   explainFailure,
-  pluginDisplayName,
   runProblems,
-  stepStory,
   summarizeRun,
 } from './runNarrative'
 import type { StepExecution, WorkflowJob } from '../api/workflows'
-import type { StepInfo } from '../api/steps'
 
 function makeJob(overrides: Partial<WorkflowJob> = {}): WorkflowJob {
   return {
@@ -47,51 +43,12 @@ function makeStep(overrides: Partial<StepExecution> = {}): StepExecution {
   }
 }
 
-describe('describeTrigger', () => {
-  it('describes an automatic create trigger in plain language', () => {
-    expect(describeTrigger(makeJob({ trigger: 'record_created' }))).toContain(
-      'created',
-    )
-  })
-
-  it('describes a manual run', () => {
-    expect(describeTrigger(makeJob({ trigger: 'manual' }))).toContain(
-      'Run manually',
-    )
-  })
-})
-
 describe('describeTrigger with the field that changed', () => {
   const updated = (changes: object[], caused_by = null) =>
     makeJob({
       trigger: 'record_updated',
       trigger_detail: { changes, caused_by } as WorkflowJob['trigger_detail'],
     })
-
-  it('names the one field that started the run', () => {
-    const job = updated([
-      { field: 'contour_file', before: 'a.csv', after: 'b.csv', watched: true },
-    ])
-    expect(describeTrigger(job)).toBe(
-      'Triggered automatically because contour_file was updated on this Subject record.',
-    )
-  })
-
-  it('names several, and only the ones the workflow watches', () => {
-    const job = updated([
-      { field: 'a', before: null, after: '1', watched: true },
-      { field: 'b', before: null, after: '2', watched: true },
-      { field: 'c', before: null, after: '3', watched: false },
-    ])
-    expect(describeTrigger(job)).toContain('a and b were updated')
-    expect(describeTrigger(job)).not.toMatch(/\bc\b/)
-  })
-
-  it('falls back to the plain sentence for a run that predates this', () => {
-    expect(describeTrigger(makeJob({ trigger: 'record_updated' }))).toBe(
-      'Triggered automatically when this Subject record was updated.',
-    )
-  })
 
   it('reports the run behind a chained one', () => {
     expect(
@@ -199,32 +156,6 @@ describe('runProblems', () => {
   })
 })
 
-describe('stepStory', () => {
-  it('describes a skipped step', () => {
-    expect(stepStory(makeStep({ status: 'skipped' }))).toMatch(/Skipped/)
-  })
-
-  it('describes a failed step that still consumed input', () => {
-    const step = makeStep({ status: 'failed', inputs: { files: [1, 2, 3] } })
-    expect(stepStory(step)).toBe('Took 3 files in, then failed.')
-  })
-
-  it('narrates input and output counts together', () => {
-    const step = makeStep({
-      inputs: { files: [1, 2, 3, 4] },
-      outputs: { created: 3, updated: 1 },
-    })
-    expect(stepStory(step)).toBe('Took 4 files in → 3 created, 1 updated.')
-  })
-
-  it('says skipped rows once, by their count', () => {
-    const step = makeStep({
-      outputs: { created: 1, skipped: 1, skipped_rows: ['Row 2: no key'] },
-    })
-    expect(stepStory(step)).toBe('Produced 1 created, 1 skipped.')
-  })
-})
-
 describe('explainFailure', () => {
   it('falls back to generic guidance for an unknown error kind', () => {
     const result = explainFailure({
@@ -249,26 +180,5 @@ describe('explainFailure', () => {
 
   it('handles a null error_details', () => {
     expect(explainFailure(null).headline).toBe('This run failed.')
-  })
-})
-
-describe('pluginDisplayName', () => {
-  it('resolves a display name from the plugin list', () => {
-    const plugins: StepInfo[] = [
-      {
-        id: 'civex.parse_table',
-        name: 'Parse Table',
-        description: '',
-        gets: [],
-        gives: [],
-        config_schema: {},
-      },
-    ]
-    expect(pluginDisplayName('civex.parse_table', plugins)).toBe('Parse Table')
-  })
-
-  it('falls back to the raw id when the plugin is unknown', () => {
-    expect(pluginDisplayName('civex.mystery', [])).toBe('civex.mystery')
-    expect(pluginDisplayName('civex.mystery', undefined)).toBe('civex.mystery')
   })
 })

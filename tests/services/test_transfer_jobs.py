@@ -431,7 +431,7 @@ def test_the_worker_stops_when_the_server_shuts_down(
     assert worker is not None and worker.is_alive()
     jobs.shutdown()
     assert not worker.is_alive()  # this host's own thread (other tests have theirs)
-    assert jobs._thread is None
+    assert not jobs.running
 
 
 def test_a_restart_picks_up_what_was_left_waiting(
@@ -441,7 +441,7 @@ def test_a_restart_picks_up_what_was_left_waiting(
     files = _put_on(ctx, "a", 4)
     queued = ctx.transfer_svc.create(_drain(["a"], ["b"]))  # queued by a terminal
 
-    jobs.ensure_worker()  # the server starting up
+    jobs.ensure_running()  # the server starting up
 
     assert _wait_for_status(queued.id, STATUS_COMPLETED).progress.files_done == 4
     assert _contents_intact(files)

@@ -7,6 +7,8 @@ import {
   Select,
   Skeleton,
   TabNav,
+  Options,
+  Problem,
 } from '../ui'
 import { locationProblem, toWkt, type Geometry } from '../../utils/geo'
 import {
@@ -267,14 +269,10 @@ export function GeoEditor({
               id="coord-format"
               size="sm"
               value={format}
-              onChange={(e) => setFormat(e.target.value as CoordFormat)}
+              onValue={(v) => setFormat(v as CoordFormat)}
               className="w-64"
             >
-              {COORD_FORMATS.map((f) => (
-                <option key={f.key} value={f.key}>
-                  {f.label}
-                </option>
-              ))}
+              <Options of={COORD_FORMATS} by={(f) => [f.key, f.label]} />
             </Select>
           </div>
 
@@ -310,11 +308,10 @@ export function GeoEditor({
                     step="any"
                     value={draft.elevation ?? ''}
                     placeholder="optional"
-                    onChange={(e) =>
+                    onValue={(v) =>
                       setDraft((d) => ({
                         ...d,
-                        elevation:
-                          e.target.value === '' ? null : Number(e.target.value),
+                        elevation: v === '' ? null : Number(v),
                       }))
                     }
                     className="w-40"
@@ -329,13 +326,11 @@ export function GeoEditor({
                     step="any"
                     value={draft.uncertainty ?? ''}
                     placeholder="optional"
-                    onChange={(e) =>
+                    onValue={(v) =>
                       setDraft((d) => ({
                         ...d,
                         uncertainty:
-                          e.target.value === '' || Number(e.target.value) < 0
-                            ? null
-                            : Number(e.target.value),
+                          v === '' || Number(v) < 0 ? null : Number(v),
                       }))
                     }
                     className="w-32"
@@ -425,11 +420,7 @@ export function GeoEditor({
                   ))}
                 </ul>
               )}
-              {importError && (
-                <p role="alert" className="text-xs text-danger">
-                  {importError}
-                </p>
-              )}
+              <Problem of={importError} className="text-xs" />
             </div>
           </div>
 
@@ -448,11 +439,7 @@ export function GeoEditor({
         </div>
       </div>
 
-      {problem && (
-        <p role="alert" className="text-sm text-danger">
-          {problem}
-        </p>
-      )}
+      <Problem of={problem} />
 
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
         <Button

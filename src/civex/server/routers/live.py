@@ -79,8 +79,6 @@ async def live(
                         return
                     yield b": .\n\n"
                     continue
-                if any(e.get("type") == "end" for e in events):
-                    return
                 shown = visible(events, scope)
                 if shown:
                     yield _frame(shown)

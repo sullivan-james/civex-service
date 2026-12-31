@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { RunChanges, RunRow } from '../../api/workflows'
 import { SavePane } from './RunSavePane'
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -24,13 +25,11 @@ const save = (saved: number) => ({
 })
 
 const show = (run: Record<string, unknown>, changes?: unknown) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <SavePane
-        run={{ id: 'r1', workflow: 'Tidy', ...run } as unknown as RunRow}
-        changes={changes as RunChanges | undefined}
-      />
-    </QueryClientProvider>,
+  renderIn(
+    <SavePane
+      run={{ id: 'r1', workflow: 'Tidy', ...run } as unknown as RunRow}
+      changes={changes as RunChanges | undefined}
+    />,
   )
 
 describe('SavePane', () => {
@@ -52,19 +51,10 @@ describe('SavePane', () => {
   })
 
   it('lists what approving it could not save', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              not_allowed: [
-                { name: 'A1', kind: 'sample', reason: 'was deleted' },
-              ],
-            }),
-            { headers: { 'Content-Type': 'application/json' } },
-          ),
-      ),
+    onFetch(async () =>
+      json({
+        not_allowed: [{ name: 'A1', kind: 'sample', reason: 'was deleted' }],
+      }),
     )
     show({ status: 'completed', save: save(1), not_allowed_count: 1 })
     await userEvent.click(screen.getByText('Not saved: 1 change'))

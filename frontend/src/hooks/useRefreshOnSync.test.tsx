@@ -1,9 +1,10 @@
 import { act, renderHook } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeServer } from '../components/files/testSupport'
 import { useRefreshOnSync } from './useRemote'
+import { Providers } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -28,7 +29,7 @@ function setup() {
   })
   qc.setQueryData(['remote'], status())
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    <Providers client={qc}>{children}</Providers>
   )
   renderHook(() => useRefreshOnSync(), { wrapper })
   const refresh = vi.spyOn(qc, 'invalidateQueries')

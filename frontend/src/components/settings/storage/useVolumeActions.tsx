@@ -6,7 +6,6 @@ import {
   useSetQueue,
   useVolumes,
 } from '../../../hooks/useStore'
-import { errorMessage } from '../../../lib/errors'
 import { ConfirmDialog } from '../../ui'
 import { EditVolumeModal } from './EditVolumeModal'
 import { RemoveVolumeDialog } from './RemoveVolumeDialog'
@@ -27,15 +26,6 @@ export function useVolumeActions(onRemoved?: () => void) {
   const [adopting, setAdopting] = useState<VolumeStats | null>(null)
 
   const queueNames = volumes.filter((v) => v.in_queue).map((v) => v.name)
-
-  function moveInQueue(name: string, delta: -1 | 1) {
-    const i = queueNames.indexOf(name)
-    const j = i + delta
-    if (i < 0 || j < 0 || j >= queueNames.length) return
-    const next = [...queueNames]
-    ;[next[i], next[j]] = [next[j], next[i]]
-    setQueue.mutate(next)
-  }
 
   function setQueueOrder(names: string[]) {
     setQueue.mutate(names)
@@ -75,7 +65,7 @@ export function useVolumeActions(onRemoved?: () => void) {
           title={`Treat this drive as “${driveName(adopting)}”?`}
           confirmLabel="Yes, this is the drive"
           isPending={adopt.isPending}
-          warning={adopt.isError ? errorMessage(adopt.error) : undefined}
+          error={adopt.error}
           body={
             <p className="text-sm text-fg">
               {adopting.reason} If it is the right drive, Civex marks it as{' '}
@@ -93,7 +83,6 @@ export function useVolumeActions(onRemoved?: () => void) {
 
   return {
     queueNames,
-    moveInQueue,
     setQueueOrder,
     toggleQueue,
     edit: setEditing,

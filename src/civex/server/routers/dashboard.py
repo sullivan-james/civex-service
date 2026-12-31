@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from civex.context import AppContext
 from civex.domain.dashboard import WIDGETS
 from civex.domain.dtos import DashboardPageDTO
-from civex.domain.exceptions import NotFoundError, ValidationError
 from civex.server.deps import get_ctx
 from civex.server.models import ChartModel
 
@@ -143,11 +142,6 @@ def save_dashboard(body: SaveDashboardRequest, ctx: AppContext = Depends(get_ctx
     """Replace the Analytics page's cards (add, remove, reorder, resize in one
     request). Needs the right to write records somewhere, like a saved
     filter; the change is one entry in Activity and syncs to every device."""
-    try:
-        page = ctx.dashboard_svc.save([c.to_dict() for c in body.cards])
-        ctx.commit()
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
-    except ValidationError as e:
-        raise HTTPException(422, detail=str(e))
+    page = ctx.dashboard_svc.save([c.to_dict() for c in body.cards])
+    ctx.commit()
     return DashboardResponse.from_dto(page)

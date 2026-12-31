@@ -4,6 +4,7 @@ from pathlib import Path
 
 import typer
 
+from civex.cli.utils import fail
 from civex.console import console
 
 
@@ -22,8 +23,7 @@ def demo(
     try:
         db_url = scaffold_project(resolved)
     except FileExistsError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+        fail(f"{e}")
 
     config = Config(project_root=resolved, db=DBConfig(url=db_url))
     ctx = build_local_context(config)

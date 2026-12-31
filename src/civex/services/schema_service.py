@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import uuid
@@ -45,7 +45,7 @@ from civex.domain.naming import (
 from civex.domain.permissions import EVERYTHING, Permissions
 from civex.domain.timezones import validate_timezone
 from civex.domain.uniqueness import UNIQUE_DTYPES, normalise_keys
-from civex.services.cascades import States, log_cascade, record_states
+from civex.services.cascades import delete_with_records, restore_with_records
 from civex.services.progress import Progress
 from civex.repositories.protocols import (
     AuditRepository,
@@ -310,12 +310,6 @@ class SchemaResolver:
         return self._done[schema_id]
 
 
-@contextmanager
-def _both(first, second):
-    with first, second:
-        yield
-
-
 def _one_action(method):
     """Record everything `method` logs as one action (`AuditRepository.operation`):
     a field change also rewrites templates and keys on other things, and an
@@ -323,8 +317,6 @@ def _one_action(method):
 
     @functools.wraps(method)
     def run(self, *args, **kwargs):
-        if not self._audit:
-            return method(self, *args, **kwargs)
         with self._audit.operation():
             return method(self, *args, **kwargs)
 
@@ -335,8 +327,8 @@ class SchemaService:
     def __init__(
         self,
         repo: SchemaRepository,
-        audit_repo: AuditRepository | None = None,
-        record_repo: RecordRepository | None = None,
+        audit_repo: AuditRepository,
+        record_repo: RecordRepository,
         permissions: Permissions = EVERYTHING,
     ) -> None:
         self._repo = repo
@@ -385,8 +377,7 @@ class SchemaService:
             term=term,
             id=id,
         )
-        if self._audit:
-            self._audit.log_change("create", "schema", dto.id, None, dto.to_dict())
+        self._audit.log_change("create", "schema", dto.id, None, dto.to_dict())
         return dto
 
     def create_with_fields(
@@ -508,8 +499,7 @@ class SchemaService:
             term=term,
             id=id,
         )
-        if self._audit:
-            self._audit.log_change("create", "field", field.id, None, field.to_dict())
+        self._audit.log_change("create", "field", field.id, None, field.to_dict())
         if (
             auto_name
             and schema.display_template is None
@@ -528,10 +518,9 @@ class SchemaService:
                 description=None,
                 display_template="{" + field_name + "}",
             )
-            if self._audit:
-                self._audit.log_change(
-                    "update", "schema", updated.id, old_dict, updated.to_dict()
-                )
+            self._audit.log_change(
+                "update", "schema", updated.id, old_dict, updated.to_dict()
+            )
         return field
 
     def update(
@@ -576,10 +565,9 @@ class SchemaService:
         updated = self._repo.update(
             schema.id, name=new_name, description=description, **extra
         )
-        if self._audit:
-            self._audit.log_change(
-                "update", "schema", updated.id, old_dict, updated.to_dict()
-            )
+        self._audit.log_change(
+            "update", "schema", updated.id, old_dict, updated.to_dict()
+        )
         return updated
 
     def set_unique_keys(self, name: str, keys: list[list[str]]) -> SchemaDTO:
@@ -619,7 +607,7 @@ class SchemaService:
         had = {frozenset(k) for k in schema.unique_keys}
         id_to_name = {str(f.id): f.name for f in schema.fields}
         for key in ids:
-            if frozenset(key) in had or self._records is None:
+            if frozenset(key) in had:
                 continue
             groups = self._records.key_duplicates(schema.id, key)
             if groups:
@@ -638,7 +626,7 @@ class SchemaService:
         updated = self._repo.update(
             schema.id, name=None, description=None, unique_keys=ids
         )
-        if self._audit and updated.unique_keys != schema.unique_keys:
+        if updated.unique_keys != schema.unique_keys:
             self._audit.log_change(
                 "update", "schema", updated.id, old_dict, updated.to_dict()
             )
@@ -668,10 +656,9 @@ class SchemaService:
         updated = self._repo.update(
             schema.id, name=None, description=None, charts=stored
         )
-        if self._audit:
-            self._audit.log_change(
-                "update", "schema", updated.id, schema.to_dict(), updated.to_dict()
-            )
+        self._audit.log_change(
+            "update", "schema", updated.id, schema.to_dict(), updated.to_dict()
+        )
         return updated
 
     def _rewrite_charts(
@@ -747,10 +734,9 @@ class SchemaService:
             updated = self._repo.update(
                 current.id, name=None, description=None, charts=kept
             )
-            if self._audit:
-                self._audit.log_change(
-                    "update", "schema", current.id, current.to_dict(), updated.to_dict()
-                )
+            self._audit.log_change(
+                "update", "schema", current.id, current.to_dict(), updated.to_dict()
+            )
 
     def _reference_targets(self, schema: SchemaDTO) -> dict[str, set[str]]:
         """For each single-record reference field on `schema` (own or inherited)
@@ -796,6 +782,39 @@ class SchemaService:
             return templating.with_extension(rendered, "example.pdf")
         return rendered
 
+    def _vias(
+        self, schema: SchemaDTO, target: FieldDTO
+    ) -> Callable[[Iterable[str]], list[str | None]]:
+        """How names written on `schema` (in a template or a formula) reach the
+        field `target`: None for by its own name, or the reference field `r` of
+        `{r.f}`. By field identity, so a shadowed field is not the one meant."""
+        resolved = {rf.field.name: rf.field for rf in self.collect_fields(schema)}
+
+        def through(link: FieldDTO | None, name: str) -> bool:
+            kind = (link.restrictions or {}).get("schema") if link else None
+            if not (name and link and link.dtype == "reference" and kind):
+                return False
+            try:
+                fields = self.collect_fields(self.get(kind))
+            except NotFoundError:
+                return False
+            # The last of a name: a child's own field, over the one it inherits.
+            found = {rf.field.name: rf.field.id for rf in fields}
+            return found.get(name) == target.id
+
+        def vias(names: Iterable[str]) -> list[str | None]:
+            out: list[str | None] = []
+            for name in names:
+                base, _, sub = name.partition(".")
+                field = resolved.get(base)
+                if field is not None and field.id == target.id and None not in out:
+                    out.append(None)
+                if base not in out and through(field, sub):
+                    out.append(base)
+            return out
+
+        return vias
+
     def _template_holders(
         self, target_field: FieldDTO
     ) -> list[
@@ -816,38 +835,13 @@ class SchemaService:
         """
         results = []
         for schema in self._repo.list_all():
-            resolved = {rf.field.name: rf.field for rf in self.collect_fields(schema)}
-
-            def direct(name: str) -> bool:
-                found = resolved.get(name.partition(".")[0])
-                return found is not None and found.id == target_field.id
+            vias_of = self._vias(schema, target_field)
 
             def vias_in(template: str) -> list[str | None]:
-                vias: list[str | None] = []
                 try:
-                    names = templating.referenced_names(template)
+                    return vias_of(templating.referenced_names(template))
                 except ValidationError:
-                    return vias
-                for name in names:
-                    base, _, sub = name.partition(".")
-                    if direct(name) and None not in vias:
-                        vias.append(None)
-                    ref = resolved.get(base)
-                    target_name = (
-                        (ref.restrictions or {}).get("schema") if ref else None
-                    )
-                    if sub and ref and ref.dtype == "reference" and target_name:
-                        try:
-                            target_schema = self.get(target_name)
-                        except NotFoundError:
-                            continue
-                        through = {
-                            rf.field.name: rf.field.id
-                            for rf in self.collect_fields(target_schema)
-                        }
-                        if through.get(sub) == target_field.id and base not in vias:
-                            vias.append(base)
-                return vias
+                    return []
 
             vias = vias_in(schema.display_template or "")
             file_fields = [
@@ -887,14 +881,13 @@ class SchemaService:
                     description=None,
                     display_template=template or None,
                 )
-                if self._audit:
-                    self._audit.log_change(
-                        "update",
-                        "schema",
-                        schema.id,
-                        schema.to_dict(),
-                        updated.to_dict(),
-                    )
+                self._audit.log_change(
+                    "update",
+                    "schema",
+                    schema.id,
+                    schema.to_dict(),
+                    updated.to_dict(),
+                )
             for f, file_vias in file_fields:
                 restrictions = dict(f.restrictions)
                 new_template = restrictions["filename_template"]
@@ -905,10 +898,9 @@ class SchemaService:
                 else:
                     del restrictions["filename_template"]
                 changed = self._repo.update_field(f.id, restrictions=restrictions)
-                if self._audit:
-                    self._audit.log_change(
-                        "update", "field", f.id, f.to_dict(), changed.to_dict()
-                    )
+                self._audit.log_change(
+                    "update", "field", f.id, f.to_dict(), changed.to_dict()
+                )
 
     def _filename_rule_holders(self, target_field: FieldDTO) -> list[FieldDTO]:
         """Every live field whose `from_filename` rule reads `target_field`'s
@@ -945,10 +937,9 @@ class SchemaService:
                     "field": new_name,
                 }
             changed = self._repo.update_field(f.id, restrictions=restrictions)
-            if self._audit:
-                self._audit.log_change(
-                    "update", "field", f.id, f.to_dict(), changed.to_dict()
-                )
+            self._audit.log_change(
+                "update", "field", f.id, f.to_dict(), changed.to_dict()
+            )
 
     def formula_kinds(
         self, schema: SchemaDTO, leave_out: str | None = None
@@ -1098,7 +1089,7 @@ class SchemaService:
             own = [f for f in schema.fields if f.dtype in COMPUTED_DTYPES]
             if not own:
                 continue
-            resolved = {rf.field.name: rf.field for rf in self.collect_fields(schema)}
+            vias_of = self._vias(schema, target_field)
             for f in own:
                 try:
                     formula = formulas.parse(
@@ -1106,25 +1097,7 @@ class SchemaService:
                     )
                 except ValidationError:
                     continue
-                vias: list[str | None] = []
-                for name in formula.names:
-                    base, _, sub = name.partition(".")
-                    hit = resolved.get(base)
-                    if hit is not None and hit.id == target_field.id:
-                        if None not in vias:
-                            vias.append(None)
-                        continue
-                    target = (hit.restrictions or {}).get("schema") if hit else None
-                    if sub and hit and hit.dtype == "reference" and target:
-                        try:
-                            through = {
-                                rf.field.name: rf.field.id
-                                for rf in self.collect_fields(self.get(target))
-                            }
-                        except NotFoundError:
-                            continue
-                        if through.get(sub) == target_field.id and base not in vias:
-                            vias.append(base)
+                vias = vias_of(formula.names)
                 if vias:
                     found.append((f, vias))
         return found
@@ -1144,10 +1117,9 @@ class SchemaService:
                 expression = formulas.rename(expression, old, new, via)
             restrictions["expression"] = expression
             changed = self._repo.update_field(f.id, restrictions=restrictions)
-            if self._audit:
-                self._audit.log_change(
-                    "update", "field", f.id, f.to_dict(), changed.to_dict()
-                )
+            self._audit.log_change(
+                "update", "field", f.id, f.to_dict(), changed.to_dict()
+            )
 
     def restore_field_plan(
         self, schema_name: str, field_id: uuid.UUID
@@ -1183,10 +1155,9 @@ class SchemaService:
             raise ValidationError(message)
         schema, field = self._deleted_field(schema_name, field_id)
         restored = self._repo.restore_field(field.id)
-        if self._audit:
-            self._audit.log_change(
-                "restore", "field", restored.id, field.to_dict(), restored.to_dict()
-            )
+        self._audit.log_change(
+            "restore", "field", restored.id, field.to_dict(), restored.to_dict()
+        )
         return restored
 
     def _deleted_field(
@@ -1244,19 +1215,17 @@ class SchemaService:
         # A uniqueness policy can't outlive one of its fields.
         kept_keys = [k for k in schema.unique_keys if str(field.id) not in k]
         stamp = datetime.now(timezone.utc)
-        if self._audit:
-            self._audit.log_change(
-                "delete", "field", field.id, field.to_dict(), None, timestamp=stamp
-            )
+        self._audit.log_change(
+            "delete", "field", field.id, field.to_dict(), None, timestamp=stamp
+        )
         self._repo.delete_field(field.id, stamp)
         if len(kept_keys) != len(schema.unique_keys):
             updated = self._repo.update(
                 schema.id, name=None, description=None, unique_keys=kept_keys
             )
-            if self._audit:
-                self._audit.log_change(
-                    "update", "schema", updated.id, schema.to_dict(), updated.to_dict()
-                )
+            self._audit.log_change(
+                "update", "schema", updated.id, schema.to_dict(), updated.to_dict()
+            )
         self._rewrite_templates(
             holders, lambda tpl, via: templating.remove_field(tpl, field_name, via)
         )
@@ -1338,10 +1307,9 @@ class SchemaService:
                 updated = self._repo.update_field(field.id, **kwargs)
         else:
             updated = self._repo.update_field(field.id, **kwargs)
-        if self._audit:
-            self._audit.log_change(
-                "update", "field", updated.id, old_dict, updated.to_dict()
-            )
+        self._audit.log_change(
+            "update", "field", updated.id, old_dict, updated.to_dict()
+        )
         return updated
 
     @contextmanager
@@ -1406,8 +1374,6 @@ class SchemaService:
             return
         if not units.unit_changes(field.restrictions, restrictions):
             return
-        if self._records is None:
-            return
         # Its kind and every kind below, deleted ones too (restored, they
         # bring their records back).
         every = [*self._repo.list_all(), *self._repo.list_deleted()]
@@ -1436,15 +1402,14 @@ class SchemaService:
             )
         before = {f.id: f for f in schema.fields}
         ordered = self._repo.reorder_fields(schema.id, field_ids)
-        if self._audit:
-            # A field's place is part of the field, so each one that moved is an
-            # edit of it.
-            for field in ordered:
-                old = before.get(field.id)
-                if old is not None and old.position != field.position:
-                    self._audit.log_change(
-                        "update", "field", field.id, old.to_dict(), field.to_dict()
-                    )
+        # A field's place is part of the field, so each one that moved is an
+        # edit of it.
+        for field in ordered:
+            old = before.get(field.id)
+            if old is not None and old.position != field.position:
+                self._audit.log_change(
+                    "update", "field", field.id, old.to_dict(), field.to_dict()
+                )
         return ordered
 
     def _children_by_parent(self) -> dict[uuid.UUID, list[SchemaDTO]]:
@@ -1485,34 +1450,16 @@ class SchemaService:
                 frontier.append((child.id, depth + 1))
         return found
 
-    def _descendant_count(
-        self, schema_id: uuid.UUID, children_by_parent: dict[uuid.UUID, list[SchemaDTO]]
-    ) -> int:
-        """How many schemas (transitively) inherit from schema_id. Purely
-        informational for get_delete_impact() -- delete() does not touch
-        them, see SchemaRepository.delete() -- but it's what blocks purge()
-        until they're gone or repointed."""
-        children = children_by_parent.get(schema_id, [])
-        return len(children) + sum(
-            self._descendant_count(c.id, children_by_parent) for c in children
-        )
-
     def get_delete_impact(self, name: str) -> SchemaDeleteImpactDTO:
         """What deleting this schema would take with it: every record it
         types itself, across every collection -- the same set delete()
         actually moves to Recently Deleted, computed up front so the UI can
         warn before the delete happens. child_schema_count is informational
-        only -- see _descendant_count."""
+        only: delete() leaves them, but purge() waits until they are gone."""
         schema = self.get(name)
-        record_count = (
-            self._records.count_by_schema_ids([schema.id])
-            if self._records is not None
-            else 0
-        )
+        record_count = self._records.count_by_schema_ids([schema.id])
         return SchemaDeleteImpactDTO(
-            child_schema_count=self._descendant_count(
-                schema.id, self._children_by_parent()
-            ),
+            child_schema_count=len(self.descendants(schema)),
             record_count=record_count,
         )
 
@@ -1525,60 +1472,8 @@ class SchemaService:
         self._permissions.require(permissions.DELETE)
         self._whole_project()
         schema = self.get(name)
-        stamp = datetime.now(
-            timezone.utc
-        )  # the entry's time and the stamp: one instant
-        before = self._cascade_before(schema.id)
-        with self._one_event("delete", before, None):
-            if self._audit:
-                self._audit.log_change(
-                    "delete",
-                    "schema",
-                    schema.id,
-                    schema.to_dict(),
-                    None,
-                    timestamp=stamp,
-                )
-            self._repo.delete(schema.id, stamp)
-            self._log_cascade(schema.id, before, progress, "Deleting records")
-
-    def _cascade_before(self, schema_id: uuid.UUID) -> States:
-        return (
-            record_states(self._records, schema_id=schema_id) if self._records else {}
-        )
-
-    def _log_cascade(
-        self,
-        schema_id: uuid.UUID,
-        before: States,
-        progress: Progress | None = None,
-        label: str = "Recording changes",
-    ) -> None:
-        """An entry for each of the schema's records its delete or restore
-        changed (`services/cascades`)."""
-        if self._records:
-            log_cascade(
-                self._records,
-                self._audit,
-                before,
-                schema_id=schema_id,
-                progress=progress,
-                label=label,
-            )
-
-    def _one_event(self, kind: str, before: States, stamp: datetime | None):
-        """One action, shown as one event: a schema's delete or restore and
-        what it does to its records."""
-        if not self._audit:
-            return nullcontext()
-        # Shown as one event only when it takes records with it.
-        many = any(
-            (at is None) if kind == "delete" else (stamp is not None and at == stamp)
-            for at in before.values()
-        )
-        return _both(
-            self._audit.operation(),
-            self._audit.batch(kind) if many else nullcontext(),
+        delete_with_records(
+            self._repo, self._records, self._audit, "schema", schema, progress
         )
 
     def list_deleted(self) -> list[SchemaDTO]:
@@ -1611,14 +1506,18 @@ class SchemaService:
                 pass
         return schema
 
-    def restore_plan(self, name: str) -> RestorePlanDTO:
-        """What restoring this deleted schema would bring back: it and the
-        records deleted with it, not those deleted on their own earlier."""
+    def _deleted(self, name: str) -> SchemaDTO:
         schema = self._by_name_or_id(name)
         if schema is None:
             raise NotFoundError(f"Schema '{name}' not found")
         if schema.deleted_at is None:
             raise ValidationError(f"Schema '{name}' is not deleted")
+        return schema
+
+    def restore_plan(self, name: str) -> RestorePlanDTO:
+        """What restoring this deleted schema would bring back: it and the
+        records deleted with it, not those deleted on their own earlier."""
+        schema = self._deleted(name)
         return RestorePlanDTO(
             kind="schema",
             id=schema.id,
@@ -1632,24 +1531,14 @@ class SchemaService:
         become live again (see SchemaRepository.restore)."""
         self._permissions.require(permissions.CHANGE_STRUCTURE)
         self._whole_project()
-        schema = self._by_name_or_id(name)
-        if schema is None:
-            raise NotFoundError(f"Schema '{name}' not found")
-        if schema.deleted_at is None:
-            raise ValidationError(f"Schema '{name}' is not deleted")
-        before = self._cascade_before(schema.id)
-        with self._one_event("restore", before, schema.deleted_at):
-            restored = self._repo.restore(schema.id)
-            if self._audit:
-                self._audit.log_change(
-                    "restore",
-                    "schema",
-                    restored.id,
-                    schema.to_dict(),
-                    restored.to_dict(),
-                )
-            self._log_cascade(schema.id, before, progress, "Restoring records")
-        return restored
+        return restore_with_records(
+            self._repo,
+            self._records,
+            self._audit,
+            "schema",
+            self._deleted(name),
+            progress,
+        )
 
     def purge(self, name: str) -> None:
         """Permanently remove a schema that's already in Recently Deleted —
@@ -1669,10 +1558,9 @@ class SchemaService:
                 f"Cannot purge '{name}': schema(s) {children} still inherit from it. "
                 "Delete or repoint them first."
             )
-        if self._audit:
-            # Its records go with it, and so does their history.
-            self._audit.forget_records_in(schema_id=schema.id)
-            self._audit.log_change("purge", "schema", schema.id, schema.to_dict(), None)
+        # Its records go with it, and so does their history.
+        self._audit.forget_records_in(schema_id=schema.id)
+        self._audit.log_change("purge", "schema", schema.id, schema.to_dict(), None)
         self._repo.purge(schema.id)
 
     def resolve(self, schema: SchemaDTO) -> ResolvedSchema:

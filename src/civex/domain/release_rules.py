@@ -16,6 +16,8 @@ Pure: no I/O.
 
 from __future__ import annotations
 
+from civex.domain.plain import Plain
+
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,7 +47,7 @@ def _names(raw: Any, what: str) -> list[str]:
 
 
 @dataclass
-class Omission:
+class Omission(Plain):
     """One file a record cited that the release does not carry."""
 
     record: str
@@ -54,16 +56,6 @@ class Omission:
     size: int
     sha256: str
     reason: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "record": self.record,
-            "field": self.field,
-            "filename": self.filename,
-            "size": self.size,
-            "sha256": self.sha256,
-            "reason": self.reason,
-        }
 
 
 @dataclass

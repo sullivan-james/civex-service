@@ -119,7 +119,7 @@ export function BucketStorage() {
           body="New files will be stored on this computer’s drives. The bucket holds none of this project’s files, so nothing is left behind."
           confirmLabel="Use drives"
           isPending={stop.isPending}
-          warning={stop.error ? errorMessage(stop.error) : undefined}
+          error={stop.error}
           onConfirm={() =>
             stop.mutate(undefined, { onSuccess: () => setLeaving(false) })
           }

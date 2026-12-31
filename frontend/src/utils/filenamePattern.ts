@@ -57,32 +57,6 @@ export function parseFilenameByTokenFormat(
     : `${year}-${month}-${day}`
 }
 
-export interface CaptureResult {
-  value: string | null
-  error: string | null
-}
-
-/**
- * Apply `pattern` to `filename` and return the first capture group (or the
- * whole match if the pattern has no group) — mirrors
- * `civex.save_records (files)`'s `re.search(pattern, filename)` /
- * `m.group(1)` and `civex.value_from_filename`'s equivalent.
- */
-export function extractCaptureGroup(
-  filename: string,
-  pattern: string,
-): CaptureResult {
-  if (!pattern) return { value: null, error: null }
-  let m: RegExpExecArray | null
-  try {
-    m = new RegExp(pattern).exec(filename)
-  } catch (e) {
-    return { value: null, error: `Invalid regex: ${(e as Error).message}` }
-  }
-  if (!m) return { value: null, error: 'No match in filename' }
-  return { value: m[1] ?? m[0], error: null }
-}
-
 /**
  * Normalise a numeric capture the same way `civex.save_records (files)`
  * does — "01" -> "1" — so a zero-padded filename key matches an integer

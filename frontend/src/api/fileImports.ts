@@ -215,14 +215,10 @@ const base = '/file-imports'
 
 export const fileImportsApi = {
   saved: () => api.get<SavedImport[]>(base),
-  getSaved: (key: string) =>
-    api.get<FileImportSpec>(`${base}/saved/${encodeURIComponent(key)}`),
   createSaved: (spec: FileImportSpec) =>
     api.post<{ key: string }>(`${base}/saved`, spec),
   updateSaved: (key: string, spec: FileImportSpec) =>
     api.put<{ key: string }>(`${base}/saved/${encodeURIComponent(key)}`, spec),
-  deleteSaved: (key: string) =>
-    api.delete<void>(`${base}/saved/${encodeURIComponent(key)}`),
   scan: (folder: string) =>
     api.post<ImportJob<ScanSummary>>(`${base}/scan`, { folder }),
   layout: (body: {
@@ -240,10 +236,6 @@ export const fileImportsApi = {
     limit?: number | null
     saved?: string | null
   }) => api.post<ImportJob<ImportRun>>(`${base}/runs`, body),
-  runs: (saved?: string) =>
-    api.get<ImportRun[]>(
-      `${base}/runs${saved ? `?saved=${encodeURIComponent(saved)}` : ''}`,
-    ),
   run: (id: string) => api.get<ImportRun>(`${base}/runs/${id}`),
   resume: (id: string, confirmBytes?: number | null) =>
     api.post<ImportJob<ImportRun>>(`${base}/runs/${id}/resume`, {

@@ -1,7 +1,5 @@
+import { countOf } from '../../lib/utils'
 import { saveLine, type SaveRow, type SaveStage } from '../../api/saveStage'
-
-const plural = (n: number, one: string) =>
-  `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`
 
 const what = (r: SaveRow) => {
   const kind = r.kind ?? r.collection ?? 'Records'
@@ -50,7 +48,7 @@ export function SaveRows({
       )}
       {stage.more_rows > 0 && (
         <p className="text-xs text-fg-muted">
-          and {plural(stage.more_rows, 'more field')}
+          and {countOf(stage.more_rows, 'more field')}
         </p>
       )}
     </section>

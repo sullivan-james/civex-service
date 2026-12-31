@@ -1,3 +1,4 @@
+import { countOf } from '../../lib/utils'
 import type { QueryClient } from '@tanstack/react-query'
 import {
   fileAccessApi,
@@ -53,9 +54,6 @@ export interface FlowContext {
   /** How often the server is asked how far a request has got. */
   progressMs?: number
 }
-
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 /** Run `work` as a job, and say plainly if it fails. */
 export async function job(
@@ -203,19 +201,23 @@ async function planFor(
 
 /** Open the selection as a folder of links. One request: when it can't just be
  * done, the answer says what is in the way and the dialog opens; nothing was
- * built. */
+ * built. `available`: link what can be reached (the person has seen what
+ * can't); the dialog opens again if something changed since they looked (a
+ * drive went, files moved drives). */
 export function openAsFolder(
   ctx: FlowContext,
   selection: FileSelection,
   name: string,
+  available = false,
 ) {
-  return job(ctx, 'Finding files…', async (j) => {
+  const title = available ? 'Opening folder…' : 'Finding files…'
+  return job(ctx, title, async (j) => {
     const out = await tracked(ctx, j, (progressId) =>
       fileAccessApi.tryExport(selection, {
         name,
         dest: exportDest(name),
         mode: folderMode(),
-        allowPartial: false,
+        allowPartial: available,
         open: true,
         progressId,
       }),
@@ -269,35 +271,6 @@ export function saveBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
-/** Link what can be reached (the person has seen what can't). */
-export function openAvailable(
-  ctx: FlowContext,
-  selection: FileSelection,
-  name: string,
-) {
-  return job(ctx, 'Opening folder…', async (j) => {
-    const out = await tracked(ctx, j, (progressId) =>
-      fileAccessApi.tryExport(selection, {
-        name,
-        dest: exportDest(name),
-        mode: folderMode(),
-        allowPartial: true,
-        open: true,
-        progressId,
-      }),
-    )
-    if (out.kind === 'done') return reportExport(ctx.toast, out.result)
-    // Something changed since they looked (a drive went, files moved drives).
-    ctx.problem({
-      kind: 'open',
-      selection,
-      name,
-      plan: await planFor(selection, out.plan),
-      message: out.plan ? undefined : out.message,
-    })
-  })
-}
-
 /** Copy everything that can be reached onto one drive, and open it. */
 export function copyToDrive(
   ctx: FlowContext,
@@ -309,7 +282,9 @@ export function copyToDrive(
   count?: number,
 ) {
   const title =
-    count === undefined ? 'Copying files…' : `Copying ${plural(count, 'file')}…`
+    count === undefined
+      ? 'Copying files…'
+      : `Copying ${countOf(count, 'file')}…`
   return job(ctx, title, async (j) => {
     reportExport(
       ctx.toast,
@@ -340,16 +315,16 @@ export function moveFiles(ctx: FlowContext, pick: FilePick, volume: string) {
     const fetched = started.downloaded ?? 0
     const drive = loadedVolumeLabel(ctx.qc, volume)
     if (started.transfer_id) {
-      const title = `Moving ${plural(started.files, 'file')} to ${drive}…`
+      const title = `Moving ${countOf(started.files, 'file')} to ${drive}…`
       j.update({ title, detail: undefined, progress: undefined })
       await waitForMove(ctx, j, started.transfer_id, title)
       refreshPlaces(ctx)
     }
     ctx.toast.success(
       [
-        started.files ? `Moved ${plural(started.files, 'file')}` : null,
+        started.files ? `Moved ${countOf(started.files, 'file')}` : null,
         fetched
-          ? `${started.files ? 'downloaded' : 'Downloaded'} ${plural(fetched, 'file')} from the server`
+          ? `${started.files ? 'downloaded' : 'Downloaded'} ${countOf(fetched, 'file')} from the server`
           : null,
       ]
         .filter(Boolean)
@@ -373,14 +348,14 @@ export function downloadFiles(ctx: FlowContext, pick: FilePick) {
 /** What a download did, in a person's terms: how many files came, the listed
  * rows that covers when records share files, and where any still are. */
 export function downloadReport(got: DownloadResult): string {
-  const parts = [`Downloaded ${plural(got.fetched, 'file')}.`]
+  const parts = [`Downloaded ${countOf(got.fetched, 'file')}.`]
   if (got.listed > got.fetched)
     parts.push(
       `Some records share a file, so ${got.listed.toLocaleString()} listed files are on this computer now.`,
     )
   for (const g of got.absent_where ?? [])
     parts.push(
-      `${plural(g.files, 'file')} not downloaded: ${g.reason} ${g.fix}`,
+      `${countOf(g.files, 'file')} not downloaded: ${g.reason} ${g.fix}`,
     )
   return parts.join(' ')
 }

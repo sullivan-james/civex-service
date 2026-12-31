@@ -454,10 +454,6 @@ class Network(BaseModel):
         sites = _sites(v)
         return sites or "none"
 
-    @property
-    def is_none(self) -> bool:
-        return not self.setup and self.steps == "none"
-
 
 class Permissions(BaseModel):
     """What a workflow's runs are allowed, in one place, shared by every place
@@ -703,6 +699,11 @@ def name_in_text(text: str, default: str) -> str:
         return default
     name = raw.get("name") if isinstance(raw, dict) else None
     return name.strip() if isinstance(name, str) and name.strip() else default
+
+
+def workflow_files(folder: Path) -> list[Path]:
+    """The workflow files in `folder`, which may not exist."""
+    return sorted(folder.glob("*.yaml")) + sorted(folder.glob("*.yml"))
 
 
 def load_workflow(path: Path) -> WorkflowDef:

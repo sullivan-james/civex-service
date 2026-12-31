@@ -1,3 +1,4 @@
+import { pluralise } from '../../lib/utils'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -75,7 +76,7 @@ export function WorkflowHistory({ stem }: { stem: string }) {
                     .join(' · ')}
                 </span>
                 <span className="text-fg-muted">
-                  {v.runs} run{v.runs === 1 ? '' : 's'}
+                  {pluralise(v.runs, 'run')}
                 </span>
                 {v.version !== data.running && (
                   <Button

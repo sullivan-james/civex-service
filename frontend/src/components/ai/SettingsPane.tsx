@@ -7,25 +7,36 @@ import {
   type PresetProviderId,
   aiApi,
 } from '../../api/ai'
-import { Button, Field, Input, Select } from '../ui'
+import { Button, Options, SelectField, TextField, Problem } from '../ui'
 import { Check, RotateCcw, ArrowRight } from '../ui/icons'
+
+const SPINNING = (
+  <svg
+    className="animate-spin w-3.5 h-3.5"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.5"
+  >
+    <path
+      d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+const presetOf = (id: PresetProviderId) =>
+  PRESET_PROVIDERS.find((p) => p.id === id)!
 
 function detectPreset(cfg: AiConfig | null): PresetProviderId {
   if (!cfg?.configured) return 'groq'
   if (cfg.provider === 'anthropic') return 'anthropic'
-  const groq = PRESET_PROVIDERS.find((p) => p.id === 'groq')!
-  const gemini = PRESET_PROVIDERS.find((p) => p.id === 'gemini')!
-  const ollama = PRESET_PROVIDERS.find((p) => p.id === 'ollama')!
-  const openrouter = PRESET_PROVIDERS.find((p) => p.id === 'openrouter')!
-  if (cfg.base_url === groq.base_url) return 'groq'
-  if (cfg.base_url === gemini.base_url) return 'gemini'
-  if (cfg.base_url === openrouter.base_url) return 'openrouter'
-  if (
-    cfg.base_url?.startsWith('http://localhost:11434') ||
-    cfg.base_url === ollama.base_url
-  )
-    return 'ollama'
-  return 'custom'
+  // (a custom address may be kept as '', which is the custom preset's own)
+  const known = PRESET_PROVIDERS.find((p) => p.base_url === cfg.base_url)
+  if (known?.base_url) return known.id
+  return cfg.base_url?.startsWith('http://localhost:11434')
+    ? 'ollama'
+    : 'custom'
 }
 
 export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
@@ -65,12 +76,13 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
       .finally(() => setLoading(false))
   }, [])
 
-  const presetObj = PRESET_PROVIDERS.find((p) => p.id === preset)!
+  const presetObj = presetOf(preset)
+  const note = 'note' in presetObj ? presetObj.note : ''
 
   function handlePresetChange(newPreset: PresetProviderId) {
     setPreset(newPreset)
     setError(null)
-    const p = PRESET_PROVIDERS.find((x) => x.id === newPreset)!
+    const p = presetOf(newPreset)
     if (newPreset === 'openrouter') {
       // Pre-fill with the first free model as a convenient starting point,
       // but the field stays free-text so any paid OpenRouter slug works too.
@@ -129,18 +141,13 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
   // Fetch OpenRouter limits whenever we're on the openrouter preset and configured
   useEffect(() => {
     if (!cfg?.configured || detectPreset(cfg) !== 'openrouter') return
-    aiApi
-      .getOpenRouterLimits()
-      .then(setOrLimits)
-      .catch(() => {})
-    const id = setInterval(
-      () =>
-        aiApi
-          .getOpenRouterLimits()
-          .then(setOrLimits)
-          .catch(() => {}),
-      30_000,
-    )
+    const ask = () =>
+      aiApi
+        .getOpenRouterLimits()
+        .then(setOrLimits)
+        .catch(() => {})
+    void ask()
+    const id = setInterval(ask, 30_000)
     return () => clearInterval(id)
   }, [cfg])
 
@@ -279,7 +286,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
       </div>
 
       {/* Provider */}
-      <Field
+      <SelectField
         label="Provider"
         info={
           presetObj.docs && !isOllama ? (
@@ -296,7 +303,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
             </>
           ) : isOllama ? (
             <>
-              {'note' in presetObj ? (presetObj as { note: string }).note : ''}{' '}
+              {note}{' '}
               <a
                 href="https://ollama.com"
                 target="_blank"
@@ -307,46 +314,30 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
               </a>
             </>
           ) : isOpenRouter ? (
-            'note' in presetObj ? (
-              (presetObj as { note: string }).note
-            ) : (
-              ''
-            )
+            note
           ) : undefined
         }
+        value={preset}
+        onValue={(v) => handlePresetChange(v as PresetProviderId)}
+        className="w-full"
       >
-        <Select
-          value={preset}
-          onChange={(e) =>
-            handlePresetChange(e.target.value as PresetProviderId)
-          }
-          className="w-full"
-        >
-          {PRESET_PROVIDERS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </Select>
-      </Field>
+        <Options of={PRESET_PROVIDERS} by={(p) => [p.id, p.label]} />
+      </SelectField>
 
       {/* Base URL — editable for ollama and custom */}
       {(isCustom || isOllama) && (
-        <Field
+        <TextField
           label="Base URL"
           info={
             isOllama
               ? 'Change if Ollama runs on a different host/port.'
               : undefined
           }
-        >
-          <Input
-            value={customBaseUrl}
-            onChange={(e) => setCustomBaseUrl(e.target.value)}
-            placeholder="http://localhost:11434/v1"
-            className="w-full"
-          />
-        </Field>
+          value={customBaseUrl}
+          onValue={setCustomBaseUrl}
+          placeholder="http://localhost:11434/v1"
+          className="w-full"
+        />
       )}
 
       {/* OpenRouter OAuth + limits */}
@@ -359,18 +350,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
           >
             {orPolling ? (
               <>
-                <svg
-                  className="animate-spin w-3.5 h-3.5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                >
-                  <path
-                    d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                {SPINNING}
                 Waiting for login…
               </>
             ) : cfg?.configured && detectPreset(cfg) === 'openrouter' ? (
@@ -411,7 +391,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
 
       {/* API key */}
       {!isOllama && (
-        <Field
+        <TextField
           label="API key"
           info={
             <>
@@ -421,19 +401,16 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
               Saved to _civex/config.toml.
             </>
           }
-        >
-          <Input
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder={
-              cfg?.configured
-                ? `Current: ${cfg.key_hint}`
-                : presetObj.key_placeholder
-            }
-            className="w-full"
-          />
-        </Field>
+          type="password"
+          value={apiKey}
+          onValue={setApiKey}
+          placeholder={
+            cfg?.configured
+              ? `Current: ${cfg.key_hint}`
+              : presetObj.key_placeholder
+          }
+          className="w-full"
+        />
       )}
 
       {/* Model */}
@@ -442,18 +419,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
         {isOllama ? (
           ollamaLoading ? (
             <div className="flex items-center gap-2 text-xs text-fg-muted py-2">
-              <svg
-                className="animate-spin w-3.5 h-3.5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-              >
-                <path
-                  d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"
-                  strokeLinecap="round"
-                />
-              </svg>
+              {SPINNING}
               Detecting installed models…
             </div>
           ) : ollamaError ? (
@@ -467,14 +433,14 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
                   ollama serve
                 </code>
               </p>
-              <Field label="Model" hideLabel>
-                <Input
-                  value={customModel}
-                  onChange={(e) => setCustomModel(e.target.value)}
-                  placeholder="qwen2.5:7b"
-                  className="w-full"
-                />
-              </Field>
+              <TextField
+                label="Model"
+                hideLabel
+                value={customModel}
+                onValue={setCustomModel}
+                placeholder="qwen2.5:7b"
+                className="w-full"
+              />
             </div>
           ) : ollamaModels.length === 0 ? (
             <div className="space-y-2">
@@ -488,76 +454,64 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
               </p>
             </div>
           ) : (
-            <Field
+            <SelectField
               label="Model"
               hideLabel
               info="Tool calling requires qwen2.5, llama3.1, or mistral."
+              value={customModel}
+              onValue={setCustomModel}
+              className="w-full"
             >
-              <Select
-                value={customModel}
-                onChange={(e) => setCustomModel(e.target.value)}
-                className="w-full"
-              >
-                {ollamaModels.map((m) => (
-                  <option key={m.name} value={m.name}>
-                    {m.name} —{' '}
-                    {m.size >= 1e9
+              <Options
+                of={ollamaModels}
+                by={(m) => [
+                  m.name,
+                  `${m.name} — ${
+                    m.size >= 1e9
                       ? `${(m.size / 1e9).toFixed(1)} GB`
-                      : `${Math.round(m.size / 1e6)} MB`}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+                      : `${Math.round(m.size / 1e6)} MB`
+                  }`,
+                ]}
+              />
+            </SelectField>
           )
         ) : isFreeText || presetObj.models.length === 0 ? (
           <>
-            <Field label="Model" hideLabel>
-              <Input
-                value={customModel}
-                onChange={(e) => setCustomModel(e.target.value)}
-                placeholder={
-                  isAnthropic
-                    ? 'claude-sonnet-4-6'
-                    : isOpenRouter
-                      ? 'e.g. anthropic/claude-3.5-sonnet (paid) or the free options below'
-                      : 'model name'
-                }
-                list={isOpenRouter ? 'openrouter-model-suggestions' : undefined}
-                className="w-full"
-              />
-            </Field>
+            <TextField
+              label="Model"
+              hideLabel
+              value={customModel}
+              onValue={setCustomModel}
+              placeholder={
+                isAnthropic
+                  ? 'claude-sonnet-4-6'
+                  : isOpenRouter
+                    ? 'e.g. anthropic/claude-3.5-sonnet (paid) or the free options below'
+                    : 'model name'
+              }
+              list={isOpenRouter ? 'openrouter-model-suggestions' : undefined}
+              className="w-full"
+            />
             {isOpenRouter && (
               <datalist id="openrouter-model-suggestions">
-                {presetObj.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
+                <Options of={presetObj.models} by={(m) => [m.id, m.label]} />
               </datalist>
             )}
           </>
         ) : (
-          <Field label="Model" hideLabel>
-            <Select
-              value={effectiveModel || presetObj.models[0]?.id || ''}
-              onChange={(e) => setModel(e.target.value)}
-              className="w-full"
-            >
-              {presetObj.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <SelectField
+            label="Model"
+            hideLabel
+            value={effectiveModel || presetObj.models[0]?.id || ''}
+            onValue={setModel}
+            className="w-full"
+          >
+            <Options of={presetObj.models} by={(m) => [m.id, m.label]} />
+          </SelectField>
         )}
       </div>
 
-      {error && (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      )}
+      <Problem of={error} className="text-xs" />
       {success && (
         <p className="inline-flex items-center gap-1 text-xs text-success-emphasis">
           <Check size={12} /> Saved

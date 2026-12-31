@@ -6,11 +6,13 @@ proposal against real service validation without persisting it (CIVEX-49).
 from __future__ import annotations
 
 import json
+from abc import abstractmethod
 from typing import Any
 from urllib.parse import quote
 
 from civex.domain.exceptions import CivexError
-from civex.services.ai.tools.base import AiToolContext
+from civex.domain.dtos import RecordDTO
+from civex.services.ai.tools.base import AiTool, AiToolContext
 
 
 def tool_error(message: str) -> str:
@@ -66,14 +68,66 @@ def propose(
     return json.dumps(out)
 
 
-def validate_via(ctx: AiToolContext, fn, *args, **kwargs) -> str | None:
+class Refused(Exception):
+    """Why an act tool proposes nothing, told to the model."""
+
+
+class ActTool(AiTool):
+    """A tool that proposes a change: `run` answers with the proposal, or with
+    what it was refused for."""
+
+    mutating = True
+
+    def run(self, tool_input: dict[str, Any], ctx: AiToolContext) -> str:
+        try:
+            return self.propose_from(tool_input, ctx)
+        except Refused as e:
+            return tool_error(str(e))
+
+    @abstractmethod
+    def propose_from(self, tool_input: dict[str, Any], ctx: AiToolContext) -> str: ...
+
+
+def validate_via(ctx: AiToolContext, fn, *args, **kwargs) -> None:
     """Call a real service method inside ctx.validation_scope() -- a SQL
-    SAVEPOINT that's always rolled back on exit, success or failure. Returns
-    a tool_error() string on failure, None on success.
-    """
+    SAVEPOINT that's always rolled back on exit, success or failure. What it
+    refuses is `Refused`."""
     try:
         with ctx.validation_scope():
             fn(*args, **kwargs)
     except (CivexError, ValueError) as e:
-        return tool_error(str(e))
-    return None
+        raise Refused(str(e)) from e
+
+
+def schema_names(ctx: AiToolContext) -> set[str]:
+    return {s.name for s in ctx.schema_svc.list_all()}
+
+
+def collection_names(ctx: AiToolContext) -> set[str]:
+    return {d.name for d in ctx.collection_svc.list_all(with_count=False)}
+
+
+def need_schema(ctx: AiToolContext, name: str) -> None:
+    if name not in schema_names(ctx):
+        raise Refused(f"Schema '{name}' does not exist.")
+
+
+def need_collection(ctx: AiToolContext, name: str) -> None:
+    if name not in collection_names(ctx):
+        raise Refused(f"Collection '{name}' does not exist.")
+
+
+def need_record(ctx: AiToolContext, rid: str) -> RecordDTO:
+    if (record := record_or_none(ctx, rid)) is None:
+        raise Refused(f"Record '{rid}' not found.")
+    return record
+
+
+def given(tool_input: dict[str, Any], *names: str) -> dict[str, Any]:
+    """Those of `names` the model gave a value for."""
+    return {k: tool_input[k] for k in names if tool_input.get(k) is not None}
+
+
+def filled(tool_input: dict[str, Any], *names: str) -> dict[str, Any]:
+    """Those of `names` the model gave something in."""
+    return {k: tool_input[k] for k in names if tool_input.get(k)}

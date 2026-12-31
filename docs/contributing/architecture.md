@@ -6,7 +6,7 @@ civex-service/
     cli/           # Typer commands — thin: parse args → call service → format output
     workflows/     # YAML definition models + topological executor + built-in steps (builtins/)
     services/      # Business logic: SchemaService, CollectionService, RecordService, FileService
-    repositories/  # Protocol interfaces + SQLAlchemy implementations
+    repositories/  # SQLAlchemy repositories, and the object stores behind one interface
     domain/        # Plain dataclasses (DTOs) and exceptions — no framework dependency
     db/            # SQLAlchemy models and session factory
     server/        # FastAPI app, routers, and static frontend assets
@@ -19,7 +19,7 @@ civex-service/
 **Layer rules (strict):**
 
 - `cli` → `services` via `AppContext`. Never touches repos or DB models directly.
-- `services` → `repositories/protocols` (interfaces). Never imports from `cli` or `db`.
+- `services` → `repositories/protocols` only. Never imports from `cli` or `db`.
 - `repositories/local` → `db/models`. The only layer that imports SQLAlchemy models.
 - `workflows/builtins` → `WorkflowContext` only. Never imports SQLAlchemy or sessions.
 - `domain` has no imports from the rest of civex — it is always safe to import anywhere.

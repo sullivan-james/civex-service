@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 from rich.table import Table
 
-from civex.cli.utils import drain_jobs, get_ctx as _ctx
+from civex.cli.utils import fail, drain_jobs, get_ctx as _ctx
 from civex.console import console
 from civex.domain.dtos import FileRef
 from civex.domain.field_descriptors import COMPUTED_DTYPES
 from civex.domain.exceptions import (
     CoercionError,
-    NotAllowedError,
     NotFoundError,
     ValidationError,
 )
@@ -28,13 +27,9 @@ def record_add(
 ) -> None:
     """Add a record, prompting for each field defined on the schema."""
     ctx = _ctx()
-    try:
-        dataset = ctx.collection_svc.get(dataset_name)
-        schema = ctx.schema_svc.get(schema_name)
-        fields = ctx.record_svc.get_resolved_fields(schema_name)
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    dataset = ctx.collection_svc.get(dataset_name)
+    schema = ctx.schema_svc.get(schema_name)
+    fields = ctx.record_svc.get_resolved_fields(schema_name)
 
     # Prompt for parent record ID if this is a child schema.
     parent_record_id: str | None = None
@@ -61,45 +56,48 @@ def record_add(
     if not fields:
         console.print("[warning]Schema has no own fields.[/warning]")
 
-    collection_timezone = dataset.timezone
     data: dict = {}
     for rf in fields:
         if rf.field.dtype in COMPUTED_DTYPES:
             continue  # a formula is worked out, never typed in
-        dtype_label = rf.field.dtype
-        if rf.field.dtype == "reference" and rf.field.restrictions.get("schema"):
-            dtype_label = f"reference → {rf.field.restrictions['schema']}"
-        label = f"  {rf.field.name} ({dtype_label})"
-        if rf.field.required:
-            label += " [required]"
+        value = _ask(ctx, rf, dataset.id, dataset.timezone)
+        if value is not None:
+            data[rf.field.name] = value
 
-        while True:
-            raw = typer.prompt(label, default="" if not rf.field.required else ...)
-            if raw == "" and not rf.field.required:
-                break
-            try:
-                data[rf.field.name] = ctx.record_svc.coerce_value(
-                    raw,
-                    rf.field.dtype,
-                    rf.field.name,
-                    rf.field.restrictions,
-                    timezone=collection_timezone,
-                    collection_id=str(dataset.id),
-                )
-                break
-            except CoercionError as e:
-                console.print(f"[error]  {e}[/error]")
+    record = ctx.record_svc.add(
+        dataset_name, schema_name, data, parent_record_id=parent_record_id
+    )
+    ctx.commit()
+    console.print(f"[success]Added record {record.id}.[/success]")
+    drain_jobs(ctx)
 
-    try:
-        record = ctx.record_svc.add(
-            dataset_name, schema_name, data, parent_record_id=parent_record_id
-        )
-        ctx.commit()
-        console.print(f"[success]Added record {record.id}.[/success]")
-        drain_jobs(ctx)
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+
+def _ask(ctx, rf, collection_id, timezone, current: str | None = None):  # noqa: ANN001, ANN202
+    """What a person types for a field, asked again until it can be read; None
+    for nothing. `current`: what it holds, and what Enter keeps."""
+    field = rf.field
+    kind = field.dtype
+    if kind == "reference" and field.restrictions.get("schema"):
+        kind = f"reference → {field.restrictions['schema']}"
+    label = f"  {field.name} ({kind})" + (" [required]" if field.required else "")
+    default: Any = ... if field.required else ""
+    if current is not None:
+        label, default = f"{label} [current: {current}]", current
+    while True:
+        raw = typer.prompt(label, default=default)
+        if raw == "" and not field.required:
+            return None
+        try:
+            return ctx.record_svc.coerce_value(
+                raw,
+                field.dtype,
+                field.name,
+                field.restrictions,
+                timezone=timezone,
+                collection_id=str(collection_id),
+            )
+        except CoercionError as e:
+            console.print(f"[error]  {e}[/error]")
 
 
 def _sync_line(ctx, record_id) -> str | None:
@@ -134,11 +132,7 @@ def record_show(
 ) -> None:
     """Show a record's field values."""
     ctx = _ctx()
-    try:
-        record = ctx.record_svc.get(record_id)
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    record = ctx.record_svc.get(record_id)
 
     console.print(f"[bold]Record {record.id}[/bold]")
     console.print(f"  Schema    {record.schema_name}")
@@ -179,14 +173,10 @@ def record_update(
 ) -> None:
     """Update a record's field values, prompting for each field."""
     ctx = _ctx()
-    try:
-        record = ctx.record_svc.get(record_id)
-        fields = ctx.record_svc.get_resolved_fields(record.schema_name)
-    except NotFoundError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    record = ctx.record_svc.get(record_id)
+    fields = ctx.record_svc.get_resolved_fields(record.schema_name)
 
-    collection_timezone = (
+    timezone = (
         ctx.collection_svc.get_by_id(record.dataset_id).timezone
         if record.dataset_id
         else None
@@ -195,37 +185,14 @@ def record_update(
     for rf in fields:
         if rf.field.dtype in COMPUTED_DTYPES:
             continue  # a formula is worked out, never typed in
-        current = data.get(rf.field.name, "")
-        dtype_label = rf.field.dtype
-        if rf.field.dtype == "reference" and rf.field.restrictions.get("schema"):
-            dtype_label = f"reference → {rf.field.restrictions['schema']}"
-        label = f"  {rf.field.name} ({dtype_label})"
-        if rf.field.required:
-            label += " [required]"
+        name = rf.field.name
+        value = _ask(ctx, rf, record.dataset_id, timezone, str(data.get(name, "")))
+        if value is None:
+            data.pop(name, None)
+        else:
+            data[name] = value
 
-        while True:
-            raw = typer.prompt(f"{label} [current: {current}]", default=str(current))
-            if raw == "" and not rf.field.required:
-                data.pop(rf.field.name, None)
-                break
-            try:
-                data[rf.field.name] = ctx.record_svc.coerce_value(
-                    raw,
-                    rf.field.dtype,
-                    rf.field.name,
-                    rf.field.restrictions,
-                    timezone=collection_timezone,
-                    collection_id=str(record.dataset_id),
-                )
-                break
-            except CoercionError as e:
-                console.print(f"[error]  {e}[/error]")
-
-    try:
-        ctx.record_svc.update(record_id, data)
-    except ValidationError as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    ctx.record_svc.update(record_id, data)
     ctx.commit()
     console.print(f"[success]Updated record {record.id}.[/success]")
     drain_jobs(ctx)
@@ -267,9 +234,8 @@ def record_find(
             search_fields=search_field or None,
             limit=limit,
         )
-    except (NotFoundError, ValidationError, ValueError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    except ValueError as e:
+        fail(f"{e}")
 
     if not records:
         console.print("[info]No records match.[/info]")
@@ -381,11 +347,8 @@ def record_summarise(
             ),
             request,
         )
-    except (NotFoundError, ValidationError, ValueError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    except ValueError as e:
+        fail(f"{e}")
 
     columns, rows = summary.table_of(result)
     if out_format is not None:
@@ -490,11 +453,8 @@ def record_check(
             )
         else:
             report = ctx.quality_svc.check(query)
-    except (NotFoundError, ValidationError, ValueError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    except ValueError as e:
+        fail(f"{e}")
 
     if issue is not None:
         if not found:
@@ -560,13 +520,9 @@ def record_delete(
     if not yes:
         typer.confirm(f"Delete record '{record_id}'?", abort=True)
     ctx = _ctx()
-    try:
-        ctx.record_svc.delete(record_id, force=force)
-        ctx.commit()
-        console.print(f"[success]Deleted record '{record_id}'.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    ctx.record_svc.delete(record_id, force=force)
+    ctx.commit()
+    console.print(f"[success]Deleted record '{record_id}'.[/success]")
 
 
 @app.command("restore")
@@ -586,15 +542,9 @@ def record_restore(
 ) -> None:
     """Restore a soft-deleted record (and the children cascade-deleted with it)."""
     ctx = _ctx()
-    try:
-        ctx.record_svc.restore(
-            record_id, only_this=only_this, with_parents=with_parents
-        )
-        ctx.commit()
-        console.print(f"[success]Restored record '{record_id}'.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    ctx.record_svc.restore(record_id, only_this=only_this, with_parents=with_parents)
+    ctx.commit()
+    console.print(f"[success]Restored record '{record_id}'.[/success]")
 
 
 @app.command("orphans")
@@ -605,10 +555,7 @@ def record_orphans(
     lists them, with what they sit under. Put one back in place with
     `civex record restore-above <id>`, or delete it."""
     ctx = _ctx()
-    try:
-        found, total = ctx.record_svc.orphans(limit)
-    finally:
-        ctx.close()
+    found, total = ctx.record_svc.orphans(limit)
     if not total:
         console.print("No record sits under a deleted one.")
         return
@@ -634,14 +581,8 @@ def record_restore_above(
     """Bring back what a live record sits under that is deleted: each deleted
     record directly above it, by itself, so their other children stay deleted."""
     ctx = _ctx()
-    try:
-        restored = ctx.record_svc.restore_above(record_id)
-        ctx.commit()
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    restored = ctx.record_svc.restore_above(record_id)
+    ctx.commit()
     names = ", ".join(
         f"{r.schema_name} {r.natural_name or str(r.id)[:8]}" for r in restored
     )
@@ -660,13 +601,9 @@ def record_purge(
             abort=True,
         )
     ctx = _ctx()
-    try:
-        ctx.record_svc.purge(record_id)
-        ctx.commit()
-        console.print(f"[success]Permanently deleted record '{record_id}'.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    ctx.record_svc.purge(record_id)
+    ctx.commit()
+    console.print(f"[success]Permanently deleted record '{record_id}'.[/success]")
 
 
 def _print_move_plan(plan) -> None:
@@ -689,24 +626,18 @@ def _move(
     *, to: str, under: Optional[str], dry_run: bool, ids=None, query=None
 ) -> None:
     ctx = _ctx()
-    try:
-        if dry_run:
-            plan = ctx.record_svc.plan_move(to, under, ids=ids, query=query)
-            _print_move_plan(plan)
-            if not plan.can_move:
-                raise typer.Exit(1)
-            return
-        result = ctx.record_svc.move(to, under, ids=ids, query=query)
-        ctx.commit()
-        console.print(
-            f"[success]Moved {result.roots} record(s), {result.records} with "
-            f"everything inside them, to '{result.collection}'.[/success]"
-        )
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    if dry_run:
+        plan = ctx.record_svc.plan_move(to, under, ids=ids, query=query)
+        _print_move_plan(plan)
+        if not plan.can_move:
+            raise typer.Exit(1)
+        return
+    result = ctx.record_svc.move(to, under, ids=ids, query=query)
+    ctx.commit()
+    console.print(
+        f"[success]Moved {result.roots} record(s), {result.records} with "
+        f"everything inside them, to '{result.collection}'.[/success]"
+    )
 
 
 @app.command("move")
@@ -849,55 +780,48 @@ def record_set(
     from civex.domain.query import RecordQuery
 
     if bool(record_ids) == bool(collection):
-        console.print("[error]Choose the records: --id, or --in a collection.[/error]")
-        raise typer.Exit(1)
+        fail("Choose the records: --id, or --in a collection.")
     ctx = _ctx()
-    try:
-        query = (
-            RecordQuery(
-                collection=collection, schema=schema, where=where or [], search=search
-            )
-            if collection
-            else None
+    query = (
+        RecordQuery(
+            collection=collection, schema=schema, where=where or [], search=search
         )
-        kind = schema or (
-            ctx.record_svc.get(record_ids[0]).schema_name if record_ids else None
+        if collection
+        else None
+    )
+    kind = schema or (
+        ctx.record_svc.get(record_ids[0]).schema_name if record_ids else None
+    )
+    if kind is None:
+        raise ValidationError(
+            "Choose the kind of record with --schema, so each value can be "
+            "read as its field's type"
         )
-        if kind is None:
-            raise ValidationError(
-                "Choose the kind of record with --schema, so each value can be "
-                "read as its field's type"
-            )
-        changes = _typed_changes(ctx, assignments, kind)
-        selection = {"ids": record_ids} if record_ids else {"query": query}
-        plan = ctx.record_svc.plan_bulk_edit(changes, **selection)
-        _print_bulk_edit(plan)
-        if dry_run or not plan.can_apply:
-            # Nothing to do is fine; nothing that *could* be done is not.
-            raise typer.Exit(1 if plan.skipped and not plan.changing else 0)
-        if not yes:
-            typer.confirm(f"Change {plan.changing} record(s)?", abort=True)
-        # Saved a chunk at a time, so the database is never held for the whole
-        # edit; stopped half way (Ctrl+C), the same command finishes it.
-        result = None
-        with ctx.chunked_writes() as turn:
-            for result in ctx.record_svc.bulk_edit_chunks(changes, **selection):
-                turn()
-        ctx.commit()
-        if result is None:
-            return
-        console.print(
-            f"[success]Changed {result.changed} record(s)."
-            + (f" {result.skipped} left as they were." if result.skipped else "")
-            + "[/success]"
-        )
-        if result.runs:
-            drain_jobs(ctx)
-    except (NotFoundError, ValidationError, CoercionError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    changes = _typed_changes(ctx, assignments, kind)
+    selection = {"ids": record_ids} if record_ids else {"query": query}
+    plan = ctx.record_svc.plan_bulk_edit(changes, **selection)
+    _print_bulk_edit(plan)
+    if dry_run or not plan.can_apply:
+        # Nothing to do is fine; nothing that *could* be done is not.
+        raise typer.Exit(1 if plan.skipped and not plan.changing else 0)
+    if not yes:
+        typer.confirm(f"Change {plan.changing} record(s)?", abort=True)
+    # Saved a chunk at a time, so the database is never held for the whole
+    # edit; stopped half way (Ctrl+C), the same command finishes it.
+    result = None
+    with ctx.chunked_writes() as turn:
+        for result in ctx.record_svc.bulk_edit_chunks(changes, **selection):
+            turn()
+    ctx.commit()
+    if result is None:
+        return
+    console.print(
+        f"[success]Changed {result.changed} record(s)."
+        + (f" {result.skipped} left as they were." if result.skipped else "")
+        + "[/success]"
+    )
+    if result.runs:
+        drain_jobs(ctx)
 
 
 @app.command("delete-all")
@@ -919,17 +843,11 @@ def record_delete_all(
     if not yes:
         typer.confirm(f"Delete {target} in dataset '{dataset_name}'?", abort=True)
     ctx = _ctx()
-    try:
-        deleted = ctx.record_svc.delete_all(
-            dataset_name, schema_name=schema, force=force
-        )
-        ctx.commit()
-        console.print(
-            f"[success]Deleted {deleted} record(s) from '{dataset_name}'.[/success]"
-        )
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
+    deleted = ctx.record_svc.delete_all(dataset_name, schema_name=schema, force=force)
+    ctx.commit()
+    console.print(
+        f"[success]Deleted {deleted} record(s) from '{dataset_name}'.[/success]"
+    )
 
 
 note_app = typer.Typer(help="Notes left on records")
@@ -970,15 +888,9 @@ def note_add(
     """Leave a note on a record, as you. It starts a thread that others can
     reply in (`note reply`)."""
     ctx = _ctx()
-    try:
-        note = ctx.note_svc.add(record_id, body)
-        ctx.commit()
-        console.print(f"[success]Note {str(note.id)[:8]} added.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    note = ctx.note_svc.add(record_id, body)
+    ctx.commit()
+    console.print(f"[success]Note {str(note.id)[:8]} added.[/success]")
 
 
 @note_app.command("reply")
@@ -990,15 +902,9 @@ def note_reply(
 ) -> None:
     """Reply in a note's thread, as you. A resolved thread opens again."""
     ctx = _ctx()
-    try:
-        reply = ctx.note_svc.reply(note_id, body)
-        ctx.commit()
-        console.print(f"[success]Reply {str(reply.id)[:8]} added.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    reply = ctx.note_svc.reply(note_id, body)
+    ctx.commit()
+    console.print(f"[success]Reply {str(reply.id)[:8]} added.[/success]")
 
 
 @note_app.command("list")
@@ -1010,17 +916,11 @@ def note_list(
 ) -> None:
     """List a record's notes, oldest first, each thread's replies under it."""
     ctx = _ctx()
-    try:
-        notes = ctx.note_svc.notes(record_id, include_resolved=not open_only)
-        if not notes:
-            console.print("No notes.")
-            return
-        _print_notes(notes)
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    notes = ctx.note_svc.notes(record_id, include_resolved=not open_only)
+    if not notes:
+        console.print("No notes.")
+        return
+    _print_notes(notes)
 
 
 @note_app.command("edit")
@@ -1030,15 +930,9 @@ def note_edit(
 ) -> None:
     """Change the words of a note you wrote."""
     ctx = _ctx()
-    try:
-        ctx.note_svc.edit(note_id, body)
-        ctx.commit()
-        console.print("[success]Note changed.[/success]")
-    except (NotFoundError, ValidationError, NotAllowedError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.note_svc.edit(note_id, body)
+    ctx.commit()
+    console.print("[success]Note changed.[/success]")
 
 
 @note_app.command("resolve")
@@ -1048,19 +942,13 @@ def note_resolve(
 ) -> None:
     """Mark a note's thread resolved (or, with --reopen, open again)."""
     ctx = _ctx()
-    try:
-        ctx.note_svc.resolve(note_id, resolved=not reopen)
-        ctx.commit()
-        console.print(
-            "[success]Thread opened again.[/success]"
-            if reopen
-            else "[success]Thread resolved.[/success]"
-        )
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.note_svc.resolve(note_id, resolved=not reopen)
+    ctx.commit()
+    console.print(
+        "[success]Thread opened again.[/success]"
+        if reopen
+        else "[success]Thread resolved.[/success]"
+    )
 
 
 @note_app.command("delete")
@@ -1070,15 +958,9 @@ def note_delete(
     """Delete a note or a reply. It stays in history, and `note restore` brings
     it back. Deleting the note that starts a thread hides its replies too."""
     ctx = _ctx()
-    try:
-        ctx.note_svc.delete(note_id)
-        ctx.commit()
-        console.print("[success]Note deleted.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.note_svc.delete(note_id)
+    ctx.commit()
+    console.print("[success]Note deleted.[/success]")
 
 
 @note_app.command("restore")
@@ -1087,12 +969,6 @@ def note_restore(
 ) -> None:
     """Bring back a deleted note."""
     ctx = _ctx()
-    try:
-        ctx.note_svc.restore(note_id)
-        ctx.commit()
-        console.print("[success]Note restored.[/success]")
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    ctx.note_svc.restore(note_id)
+    ctx.commit()
+    console.print("[success]Note restored.[/success]")

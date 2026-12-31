@@ -13,6 +13,7 @@ import {
   EmptyState,
   ListToolbar,
   type DataTableColumn,
+  Problem,
 } from '../ui'
 
 const LEVELS = [
@@ -114,11 +115,7 @@ export default function LogsSection() {
 
   return (
     <div className="space-y-4">
-      {listError && (
-        <p role="alert" className="text-sm text-danger">
-          {errorMessage(listError)}
-        </p>
-      )}
+      <Problem of={listError} />
       <ListToolbar
         search={{
           value: list.q,

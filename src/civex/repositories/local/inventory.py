@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlalchemy import and_, delete, exists, func, select, update
 from sqlalchemy.orm import aliased
 
+from civex.domain.chunks import chunks
 from civex.db.models import FileReference, StoredObject
 
 if TYPE_CHECKING:
@@ -91,14 +92,14 @@ def upsert_copies(
         by_volume.setdefault(vol, []).append(sha)
     for vol in sorted(by_volume):
         shas = by_volume[vol]
-        for i in range(0, len(shas), CHUNK):
+        for part in chunks(shas, CHUNK):
             # The rows are locked in id order, whatever order the database
             # would otherwise visit them in (two of these at once, for
             # overlapping files, cannot wait on each other).
             ids = (
                 select(FileReference.id)
                 .where(
-                    FileReference.sha256.in_(shas[i : i + CHUNK]),
+                    FileReference.sha256.in_(part),
                     FileReference.volume.is_(None),
                 )
                 .order_by(FileReference.id)
@@ -145,10 +146,10 @@ def copies(
     out: dict[str, list[tuple[str, int]]] = {}
     if not wanted or not order:
         return out
-    for i in range(0, len(wanted), CHUNK):
+    for part in chunks(wanted, CHUNK):
         rows = session.execute(
             select(StoredObject.sha256, StoredObject.volume, StoredObject.size).where(
-                StoredObject.sha256.in_(wanted[i : i + CHUNK])
+                StoredObject.sha256.in_(part)
             )
         )
         for sha, volume, size in rows:
@@ -171,12 +172,12 @@ def copies_used(
     out: dict[tuple[uuid.UUID, str], str] = {}
     if not wanted or not known:
         return out
-    for i in range(0, len(wanted), CHUNK):
+    for part in chunks(wanted, CHUNK):
         for record_id, sha, volume in session.execute(
             select(
                 FileReference.record_id, FileReference.sha256, FileReference.volume
             ).where(
-                FileReference.record_id.in_(wanted[i : i + CHUNK]),
+                FileReference.record_id.in_(part),
                 FileReference.volume.is_not(None),
             )
         ):
@@ -206,12 +207,12 @@ def mark_verified(session: Session, volume: str, shas: list[str]) -> None:
     from sqlalchemy import update
 
     now = datetime.now(timezone.utc)
-    for i in range(0, len(shas), CHUNK):
+    for part in chunks(shas, CHUNK):
         session.execute(
             update(StoredObject)
             .where(
                 StoredObject.volume == volume,
-                StoredObject.sha256.in_(shas[i : i + CHUNK]),
+                StoredObject.sha256.in_(part),
             )
             .values(verified_at=now)
         )

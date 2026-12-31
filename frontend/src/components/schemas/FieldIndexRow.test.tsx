@@ -1,15 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { FieldIndex } from '../../api/indexes'
 import { FieldIndexRow } from './FieldIndexRow'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const state = (over: Partial<FieldIndex> = {}): FieldIndex => ({
   field_id: 'f1',
@@ -27,32 +22,25 @@ let puts: unknown[]
 beforeEach(() => {
   puts = []
   current = state()
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      if (!url.pathname.endsWith('/fields/depth/index')) return json({}, 404)
-      if (init?.method === 'PUT') {
-        const body = JSON.parse(String(init.body))
-        puts.push(body)
-        current = state({
-          indexed: body.indexed,
-          reasons: body.indexed ? ['chosen'] : [],
-        })
-      }
-      return json(current)
-    }),
-  )
+  onFetch((url, init) => {
+    if (!url.pathname.endsWith('/fields/depth/index')) return json({}, 404)
+    if (init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body))
+      puts.push(body)
+      current = state({
+        indexed: body.indexed,
+        reasons: body.indexed ? ['chosen'] : [],
+      })
+    }
+    return json(current)
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
 function renderRow() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <FieldIndexRow schemaName="sample" fieldName="depth" />
-    </QueryClientProvider>,
-  )
+  return renderIn(<FieldIndexRow schemaName="sample" fieldName="depth" />, {
+    toasts: false,
+  })
 }
 
 describe('FieldIndexRow', () => {

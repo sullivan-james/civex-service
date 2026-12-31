@@ -47,7 +47,8 @@ class Channel:
             async def next(self, timeout: float):  # noqa: ANN202
                 if channel.batches:
                     return channel.batches.pop(0)
-                return [{"type": "end"}]
+                await asyncio.sleep(timeout)
+                return [{"type": "transfer"}]
 
             def close(self) -> None:
                 channel.closed += 1
@@ -199,6 +200,7 @@ def test_the_stream_says_what_changed_as_far_as_the_reader_sees(project_dir: Pat
             [_records({SEEN: {"kinds": ["k"], "ids": ["r1"]}})],
         ]
     )
+    channel.max_seconds = 0.2
     perms = Permissions.of(p.READ, read_collections=[SEEN])
     with _client(project_dir, channel, perms).stream("GET", "/api/live") as response:
         assert response.status_code == 200
@@ -208,6 +210,8 @@ def test_the_stream_says_what_changed_as_far_as_the_reader_sees(project_dir: Pat
     assert _frames(body) == [
         [{"type": "hello"}],
         [{"type": "records", "kinds": ["k"], "ids": ["r1"]}],
+        [{"type": "transfer"}],
+        [{"type": "bye"}],
     ]
     assert channel.closed == 1
 

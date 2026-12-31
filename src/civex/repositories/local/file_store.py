@@ -48,6 +48,7 @@ from typing import (
 )
 
 from civex import file_modes, fs_locations
+from civex.domain.chunks import chunks
 from civex.repositories.local import inventory, tracked_index
 from civex.repositories.streaming import pump, release_connection
 from civex.processes import (
@@ -99,7 +100,6 @@ _HEX62_RE = re.compile(r"^[0-9a-f]{62}$")
 _COPY_CHUNK = 1024 * 1024
 _RECONCILE_BATCH = 5000
 _MANIFEST_READ_LIMIT = 256 * 1024 * 1024  # larger manifests aren't read for names
-_LOCATE_CHUNK = 500  # inventory lookups per query
 _LOCATE_DISK_FALLBACK = 25  # blobs the inventory doesn't know, looked up on disk
 
 _SCRATCH_DIRNAME = ".tmp"
@@ -368,6 +368,26 @@ def _owner_alive(owner: str) -> bool:
     return True
 
 
+def _take(lock: Path, stale: Callable[[], bool]) -> bool:
+    """Make the file `lock`, holding this process's id: False when another holds
+    it, unless that one is `stale` (its process is gone). O_EXCL, so two
+    processes that reach for it at the same moment can't both get it."""
+    for _ in range(2):
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if not stale():
+                return False
+            lock.unlink(missing_ok=True)
+            continue
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        finally:
+            os.close(fd)
+        return True
+    return False
+
+
 class VolumeAwareFileObjectStore:
     supports_parts = True
     _deferred: list[tuple[str, str, int]] | None = None
@@ -417,17 +437,7 @@ class VolumeAwareFileObjectStore:
         )
 
         reasons: list[str] = []
-        for vol_name in candidates:
-            can, reason = self._can_write(vol_name, size)
-            if not can:
-                reasons.append(f"{vol_name}: {reason}")
-                continue
-
-            try:
-                tmp_path = self._scratch_path(vol_name)
-            except VolumeUnavailableError as e:
-                reasons.append(f"{vol_name}: {e}")
-                continue
+        for vol_name, tmp_path in self._writable(candidates, size, reasons):
             dest = self._object_path(sha256, vol_name)
             try:
                 # Written to a scratch file and renamed into place, same as
@@ -889,28 +899,9 @@ class VolumeAwareFileObjectStore:
         to, hashed as they come, then renamed into place, so each byte is
         written once. `volume` names the drive, else the collection's."""
         vol_name, tmp_path = self._open_scratch(size_hint, collection_id, volume)
-        hasher = hashlib.sha256()
-        size = 0
-        try:
-            with tmp_path.open("wb") as f:
-                for chunk in chunks:
-                    if not chunk:
-                        continue
-                    hasher.update(chunk)
-                    f.write(chunk)
-                    size += len(chunk)
-        except BaseException as e:
-            tmp_path.unlink(missing_ok=True)
-            if isinstance(e, OSError):
-                raise self._write_error(vol_name, e, size, streamed=True) from e
-            raise
+        sha256, size = self._receive(vol_name, tmp_path, chunks)
         return self._finalize(
-            vol_name,
-            tmp_path,
-            hasher.hexdigest(),
-            size,
-            original_filename,
-            collection_id,
+            vol_name, tmp_path, sha256, size, original_filename, collection_id
         )
 
     def put_path(
@@ -931,16 +922,7 @@ class VolumeAwareFileObjectStore:
         size = path.stat().st_size
         reasons: list[str] = []
         candidates = [volume] if volume else self._write_candidates(collection_id)
-        for vol_name in candidates:
-            can, reason = self._can_write(vol_name, size)
-            if not can:
-                reasons.append(f"{vol_name}: {reason}")
-                continue
-            try:
-                tmp_path = self._scratch_path(vol_name)
-            except VolumeUnavailableError as e:
-                reasons.append(f"{vol_name}: {e}")
-                continue
+        for vol_name, tmp_path in self._writable(candidates, size, reasons):
             hasher = hashlib.sha256()
             written = 0
             try:
@@ -1094,6 +1076,43 @@ class VolumeAwareFileObjectStore:
             ) from e
         return scratch_dir / f"{uuid.uuid4().hex}.part"
 
+    def _writable(
+        self, candidates: list[str], size: int, reasons: list[str]
+    ) -> Iterator[tuple[str, Path]]:
+        """Each of these volumes that can take `size` bytes, with a fresh
+        scratch path on it; why the others can't goes to `reasons`."""
+        for vol_name in candidates:
+            can, reason = self._can_write(vol_name, size)
+            if not can:
+                reasons.append(f"{vol_name}: {reason}")
+                continue
+            try:
+                tmp_path = self._scratch_path(vol_name)
+            except VolumeUnavailableError as e:
+                reasons.append(f"{vol_name}: {e}")
+                continue
+            yield vol_name, tmp_path
+
+    def _receive(
+        self, vol_name: str, tmp_path: Path, chunks: Iterable[bytes]
+    ) -> tuple[str, int]:
+        """Write `chunks` to a scratch file as they come: their hash and size.
+        Nothing is left of a write that fails."""
+        hasher = hashlib.sha256()
+        size = 0
+        try:
+            with tmp_path.open("wb") as f:
+                for chunk in chunks:
+                    hasher.update(chunk)
+                    f.write(chunk)
+                    size += len(chunk)
+        except BaseException as e:
+            tmp_path.unlink(missing_ok=True)
+            if isinstance(e, OSError):
+                raise self._write_error(vol_name, e, size, streamed=True) from e
+            raise
+        return hasher.hexdigest(), size
+
     def _open_scratch(
         self,
         size_hint: int | None,
@@ -1104,15 +1123,8 @@ class VolumeAwareFileObjectStore:
         the one `volume` named), plus a fresh scratch path on it."""
         reasons: list[str] = []
         candidates = [volume] if volume else self._write_candidates(collection_id)
-        for vol_name in candidates:
-            can, reason = self._can_write(vol_name, size_hint or 0)
-            if not can:
-                reasons.append(f"{vol_name}: {reason}")
-                continue
-            try:
-                return vol_name, self._scratch_path(vol_name)
-            except VolumeUnavailableError as e:
-                reasons.append(f"{vol_name}: {e}")
+        for found in self._writable(candidates, size_hint or 0, reasons):
+            return found
         raise self._all_volumes_full(size_hint, reasons, collection_id)
 
     @staticmethod
@@ -1184,16 +1196,9 @@ class VolumeAwareFileObjectStore:
         same = (before.st_dev, before.st_ino)
         size = before.st_size
         reasons: list[str] = []
-        for vol_name in self._write_candidates(None):
-            can, reason = self._can_write(vol_name, 0)
-            if not can:
-                reasons.append(f"{vol_name}: {reason}")
-                continue
-            try:
-                tmp_path = self._scratch_path(vol_name)
-            except VolumeUnavailableError as e:
-                reasons.append(f"{vol_name}: {e}")
-                continue
+        for vol_name, tmp_path in self._writable(
+            self._write_candidates(None), 0, reasons
+        ):
             how = "link"
             try:
                 try:
@@ -1270,16 +1275,9 @@ class VolumeAwareFileObjectStore:
         if self._existing_copy(sha256) is not None:
             return "present"
         vol_name, tmp_path = self._open_scratch(size_hint)
-        hasher = hashlib.sha256()
-        size = 0
+        got, size = self._receive(vol_name, tmp_path, chunks)
         try:
-            with tmp_path.open("wb") as f:
-                for chunk in chunks:
-                    if chunk:
-                        hasher.update(chunk)
-                        f.write(chunk)
-                        size += len(chunk)
-            if hasher.hexdigest() != sha256:
+            if got != sha256:
                 raise ValidationError(
                     f"The source's bytes for {sha256} are not that content; it was "
                     "not stored under that name"
@@ -1406,8 +1404,7 @@ class VolumeAwareFileObjectStore:
         bad: list[str] = []
         wanted = list(dict.fromkeys(shas))
         done = 0
-        for i in range(0, len(wanted), 100):
-            page = wanted[i : i + 100]
+        for page in chunks(wanted, 100):
             good: dict[str, list[str]] = {}
             for sha, rows in self.copies(page).items():
                 for volume, _ in rows:
@@ -1746,29 +1743,21 @@ class VolumeAwareFileObjectStore:
                 "it has finished, so the two never work on the same files."
             )
 
-        def _acquire() -> None:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            try:
-                os.write(fd, str(os.getpid()).encode())
-            finally:
-                os.close(fd)
-
-        try:
-            _acquire()
-        except FileExistsError:
+        def stale() -> bool:
             if self._gc_lock_is_live():
-                raise GCAlreadyRunningError(
-                    "A garbage-collection pass is already running against "
-                    "this object store. Wait for it to finish and retry."
-                )
+                return False
             log.warning(
                 "Reclaiming a GC lock whose process has gone or that is older "
                 "than %ds -- assuming the process that held it crashed.",
                 _GC_LOCK_STALE_SECONDS,
             )
-            lock_path.unlink(missing_ok=True)
-            _acquire()
+            return True
 
+        if not _take(lock_path, stale):
+            raise GCAlreadyRunningError(
+                "A garbage-collection pass is already running against "
+                "this object store. Wait for it to finish and retry."
+            )
         try:
             yield
         finally:
@@ -2184,24 +2173,7 @@ class VolumeAwareFileObjectStore:
             )
         lock_path = self._root / "_civex" / _TRANSFER_LOCK_FILENAME
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        # O_EXCL, so two processes (the server's worker and a terminal) that
-        # reach for the lock at the same moment can't both get it.
-        for _ in range(2):
-            try:
-                fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                if self._transfer_lock_is_live():
-                    raise GCAlreadyRunningError(
-                        "A storage transfer is already running."
-                    ) from None
-                lock_path.unlink(missing_ok=True)  # its process is gone
-                continue
-            try:
-                os.write(fd, str(os.getpid()).encode())
-            finally:
-                os.close(fd)
-            break
-        else:
+        if not _take(lock_path, lambda: not self._transfer_lock_is_live()):
             raise GCAlreadyRunningError("A storage transfer is already running.")
         try:
             yield
@@ -2440,10 +2412,6 @@ class VolumeAwareFileObjectStore:
     def _find_object(self, sha256: str) -> Path | None:
         located = self._locate(sha256)
         return located[1] if located else None
-
-    def _volume_of(self, sha256: str) -> str | None:
-        located = self._locate(sha256)
-        return located[0] if located else None
 
     @staticmethod
     def _touch(path: Path) -> None:
@@ -3121,7 +3089,3 @@ class VolumeAwareFileObjectStore:
             )
 
         return True, ""
-
-
-# Backward-compat alias so existing imports don't break immediately.
-LocalFileObjectStore = VolumeAwareFileObjectStore

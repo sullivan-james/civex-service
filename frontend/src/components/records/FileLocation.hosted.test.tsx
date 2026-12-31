@@ -1,18 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { screen, waitFor } from '@testing-library/react'
+import { QueryClient } from '@tanstack/react-query'
 import type { FileRef } from '../../api/files'
 import { FileLocationChip } from './FileLocation'
 import { UnreachableList } from '../files/UnreachableList'
 import { ToDownloadNotice } from '../files/ToDownloadNotice'
 import { RecordStorageSummary } from './RecordStorageSummary'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const SHA = 'cd'.repeat(32)
 let features: string[]
@@ -29,11 +24,7 @@ function renderIt(ui: React.ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  const view = render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
-    </QueryClientProvider>,
-  )
+  const view = renderIn(ui, { client })
   // Until the server has said what it does, a local project is assumed.
   const featuresLoaded = () =>
     waitFor(() => expect(client.getQueryData(['features'])).toBeTruthy())
@@ -42,48 +33,43 @@ function renderIt(ui: React.ReactNode) {
 
 beforeEach(() => {
   features = ['accounts']
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const p = new URL(String(input), 'http://x').pathname
-      if (p === '/api/status/features') return json({ features, all: {} })
-      if (p === '/api/settings/ui') return json({ show_advanced: true })
-      if (p === '/api/store/volumes')
-        return json([{ name: 'a' }, { name: 'b' }])
-      if (p === '/api/file-access/files')
-        return json({
-          items: [],
-          total: 0,
-          summary: [
-            {
-              place: 'missing',
-              kind: 'missing',
-              files: 2,
-              bytes: 0,
-              reason: '',
-              fix: '',
-            },
-            {
-              place: 'arriving',
-              kind: 'arriving',
-              files: 3,
-              bytes: 0,
-              reason: '',
-              fix: '',
-            },
-            {
-              place: 'vault',
-              kind: 'unreachable',
-              files: 1,
-              bytes: 0,
-              reason: '',
-              fix: '',
-            },
-          ],
-        })
-      return json({})
-    }),
-  )
+  onFetch(({ pathname: p }) => {
+    if (p === '/api/status/features') return json({ features, all: {} })
+    if (p === '/api/settings/ui') return json({ show_advanced: true })
+    if (p === '/api/store/volumes') return json([{ name: 'a' }, { name: 'b' }])
+    if (p === '/api/file-access/files')
+      return json({
+        items: [],
+        total: 0,
+        summary: [
+          {
+            place: 'missing',
+            kind: 'missing',
+            files: 2,
+            bytes: 0,
+            reason: '',
+            fix: '',
+          },
+          {
+            place: 'arriving',
+            kind: 'arriving',
+            files: 3,
+            bytes: 0,
+            reason: '',
+            fix: '',
+          },
+          {
+            place: 'vault',
+            kind: 'unreachable',
+            files: 1,
+            bytes: 0,
+            reason: '',
+            fix: '',
+          },
+        ],
+      })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

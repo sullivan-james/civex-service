@@ -1,3 +1,4 @@
+import { pluralise } from '../lib/utils'
 import { useLeaveGuard } from '../hooks/useLeaveGuard'
 import {
   useCallback,
@@ -485,13 +486,13 @@ export default function WorkflowEditorPage({
   const base = isNew
     ? '/workflows/new'
     : `/workflows/${encodeURIComponent(initialStem)}`
-  const sub = choosing ? 'Sample' : null
   const breadcrumbs = [
     { label: 'Workflows', to: '/workflows' },
-    ...(isNew
-      ? [{ label: 'New workflow', ...(sub ? { to: base } : {}) }]
-      : [{ label: name, ...(sub ? { to: base } : {}) }]),
-    ...(sub ? [{ label: sub }] : []),
+    {
+      label: isNew ? 'New workflow' : name,
+      ...(choosing ? { to: base } : {}),
+    },
+    ...(choosing ? [{ label: 'Sample' }] : []),
   ]
   // The pipeline stays on screen while its start or a step is edited beside it.
   const pipeline = !choosing
@@ -680,7 +681,7 @@ export default function WorkflowEditorPage({
             <div className="flex items-center gap-2">
               {showMissing && toFinish > 0 && (
                 <span className="text-sm text-danger">
-                  {toFinish} thing{toFinish === 1 ? '' : 's'} to choose
+                  {pluralise(toFinish, 'thing')} to choose
                 </span>
               )}
               {pipeline && shell?.actions}
@@ -807,10 +808,8 @@ export default function WorkflowEditorPage({
                           id={stemId}
                           size="sm"
                           value={stem}
-                          onChange={(e) =>
-                            setStemEdited(
-                              e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''),
-                            )
+                          onValue={(v) =>
+                            setStemEdited(v.replace(/[^a-zA-Z0-9_-]/g, ''))
                           }
                           className="flex-1 font-mono"
                         />

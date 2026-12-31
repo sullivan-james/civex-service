@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, ConfirmDialog, Field, Input, InfoTip } from '../../ui'
+import { Button, ConfirmDialog, InfoTip, TextField, Problem } from '../../ui'
 import {
   useDbStatus,
   useMigrateDb,
@@ -55,11 +55,7 @@ export function AdvancedDatabase() {
                 : `At ${status.migration.current_revision ?? 'no revision yet'}; latest is ${status.migration.head_revision}.`}
             </span>
           </div>
-          {migrate.error && (
-            <p role="alert" className="text-xs text-danger">
-              {errorMessage(migrate.error)}
-            </p>
-          )}
+          <Problem of={migrate.error} className="text-xs" />
         </div>
 
         {status.docker_managed && docker && (
@@ -103,19 +99,15 @@ export function AdvancedDatabase() {
               different database, use Move to another database instead.
             </InfoTip>
           </p>
-          <Field label="Connection URL" hideLabel>
-            <Input
-              className="w-full font-mono"
-              placeholder="postgresql+psycopg2://user:password@host:5432/dbname"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-            />
-          </Field>
-          {setUrl.error && (
-            <p role="alert" className="text-xs text-danger">
-              {errorMessage(setUrl.error)}
-            </p>
-          )}
+          <TextField
+            label="Connection URL"
+            hideLabel
+            className="w-full font-mono"
+            placeholder="postgresql+psycopg2://user:password@host:5432/dbname"
+            value={urlInput}
+            onValue={setUrlInput}
+          />
+          <Problem of={setUrl.error} className="text-xs" />
           <Button
             size="sm"
             disabled={!urlInput.trim() || setUrl.isPending}

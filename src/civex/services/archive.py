@@ -23,15 +23,13 @@ def write_zip(
     dest: Path | BinaryIO,
     file_svc: FileService,
     entries: Iterable[tuple[str, FileRef]],
-    data_member: tuple[str, Path] | None = None,
     extra_members: Iterable[tuple[str, Path]] = (),
     on_file: Callable[[int], None] | None = None,
     compression: int = zipfile.ZIP_DEFLATED,
     fixed_date: bool = False,
 ) -> None:
-    """Write `entries` (archive name, blob) to `dest`, preceded by an optional
-    local file (e.g. the CSV an export was written to) and any `extra_members`
-    (archive name, local file; e.g. a MISSING.txt). Each blob is copied
+    """Write `entries` (archive name, blob) to `dest`, preceded by any
+    `extra_members` (archive name, local file; e.g. a MISSING.txt). Each blob is copied
     from its on-disk object by `zipfile`, which streams in fixed-size chunks
     -- unlike `zf.writestr(name, file_svc.retrieve(...))`, peak memory is
     independent of file size. `on_file` is told each blob's size as it goes
@@ -57,9 +55,6 @@ def write_zip(
             shutil.copyfileobj(src, member, 1024 * 1024)
 
     with zipfile.ZipFile(dest, "w", compression) as zf:
-        if data_member is not None:
-            name, path = data_member
-            put(path, name)
         for name, path in extra_members:
             put(path, name)
         for name, ref in entries:

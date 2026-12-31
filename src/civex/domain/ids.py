@@ -33,7 +33,20 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timezone
+
+
+def uuids(values: Iterable[object]) -> list[uuid.UUID]:
+    """The ids among `values`, in order; what isn't one is left out."""
+    out = []
+    for value in values:
+        try:
+            out.append(uuid.UUID(str(value)))
+        except ValueError:
+            pass
+    return out
+
 
 _lock = threading.Lock()
 _last_ms = -1

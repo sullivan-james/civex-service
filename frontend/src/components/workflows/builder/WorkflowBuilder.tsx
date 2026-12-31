@@ -1,16 +1,7 @@
 import type { StepInfo } from '../../../api/steps'
 import type { Schema } from '../../../api/schemas'
 import type { Collection } from '../../../api/collections'
-import {
-  Button,
-  Card,
-  Field,
-  FormGrid,
-  IconButton,
-  Input,
-  SegmentedControl,
-  Textarea,
-} from '../../ui'
+import { Button, IconButton, SegmentedControl } from '../../ui'
 import { Plus, X } from '../../ui/icons'
 import { SplitPane } from '../../ui'
 import { stepTitle } from '../../../utils/workflowFlow'
@@ -20,13 +11,12 @@ import { displayLabel } from '../../../utils/naming'
 import {
   isCode,
   newStepId,
-  placesOf,
   type DraftStep,
   type WorkflowDraft,
 } from '../../../utils/workflowModel'
 import { useEffect, useRef, useState } from 'react'
 import { StepCard } from './StepCard'
-import { Arrow, PipelineView } from './PipelineView'
+import { PipelineView } from './PipelineView'
 import { StepScripts } from '../StepScripts'
 import { SampleBar, useSample } from '../Sample'
 import { useWorkflowFiles } from '../WorkflowFiles'
@@ -37,8 +27,7 @@ import { LiveLog, TestOutcome, TestPane } from './TestPane'
 import { Link, useNavigate } from 'react-router'
 import { StartCard } from './StartCard'
 import { PermissionsGlance } from './PermissionsGlance'
-import { PermissionsSection } from './PermissionsSection'
-import { EnvironmentSection, ResourcesFields } from './EnvironmentSection'
+import { EnvironmentSection } from './EnvironmentSection'
 import { flowOf } from '../../../utils/workflowFlow'
 import { StepChooser, type StepKind } from './StepChooser'
 import type { Problems } from '../../../utils/workflowChecks'
@@ -61,8 +50,7 @@ interface Props {
   /** The saved workflow, whose step folders (`step.yaml`) steps can use. */
   stem?: string
   /** What to show: the flow (default), with what starts it, its set up or
-   * one step (`step`, from 0) open beside it. `'all'` is the whole form on
-   * one page. */
+   * one step (`step`, from 0) open beside it. */
   view?: BuilderView
   /** The editor's own path, which the pages hang from. */
   base?: string
@@ -74,10 +62,6 @@ interface Props {
   highlight?: string | null
   /** Called after the step on show is removed. */
   onLeave?: () => void
-  /** The pipeline to look at, not to change: no Add step. */
-  readOnly?: boolean
-  /** With `readOnly`: what the latest run did at a step. */
-  result?: (step: DraftStep) => React.ReactNode
   /** Given: the Test pane is shown beside Build, testing on the sample. */
   test?: {
     /** Whether the workflow is whole enough to test. */
@@ -89,8 +73,7 @@ interface Props {
 /** The problem keys (`utils/workflowChecks.ts`) shown on Starts. */
 const START_KEYS = ['schema', 'cron', 'after', 'onlyWhere', 'when']
 
-export type BuilderView =
-  'pipeline' | 'start' | 'setup' | 'all' | { step: number }
+export type BuilderView = 'pipeline' | 'start' | 'setup' | { step: number }
 
 export function WorkflowBuilder({
   draft,
@@ -110,8 +93,6 @@ export function WorkflowBuilder({
   onLeave,
   onAdded,
   highlight = null,
-  readOnly = false,
-  result,
   test,
 }: Props) {
   const sample = useSample()
@@ -164,7 +145,7 @@ export function WorkflowBuilder({
   const paneRef = useRef<HTMLElement | null>(null)
   const openKey = typeof view === 'object' ? view.step : view
   useEffect(() => {
-    if (openKey !== 'pipeline' && openKey !== 'all')
+    if (openKey !== 'pipeline')
       paneRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [openKey])
   const openAt = typeof view === 'object' ? view.step : null
@@ -276,26 +257,6 @@ export function WorkflowBuilder({
       ))}
     </ul>
   )
-  const about = (
-    <Card title="About">
-      <FormGrid>
-        <Field label="Name" span={6} required error={need('name')}>
-          <Input
-            value={draft.name}
-            onChange={(e) => set({ name: e.target.value })}
-            placeholder="Fill the date from the recording’s name"
-          />
-        </Field>
-        <Field label="What it’s for" span={12}>
-          <Textarea
-            rows={2}
-            value={draft.description}
-            onChange={(e) => set({ description: e.target.value })}
-          />
-        </Field>
-      </FormGrid>
-    </Card>
-  )
   const startCard = (
     <StartCard
       draft={draft}
@@ -306,7 +267,6 @@ export function WorkflowBuilder({
       onChange={set}
     />
   )
-  const places = placesOf(draft)
   const hasCommands = draft.steps.some(isCode)
   const firstCode = draft.steps.find(isCode)
   const [setUp, setSetUp] = useState<{
@@ -345,16 +305,7 @@ export function WorkflowBuilder({
       hasCommands={hasCommands}
       setUp={setUp}
       onSetUp={sample.onHost && test?.canRun ? runSetUp : undefined}
-      readOnly={readOnly}
       onChange={(environment) => set({ environment })}
-    />
-  )
-  const permissions = (
-    <PermissionsSection
-      permissions={draft.permissions}
-      onComputers={places.includes('computers')}
-      readOnly={readOnly}
-      onChange={(p) => set({ permissions: { ...draft.permissions, ...p } })}
     />
   )
   const stepCard = (i: number) => {
@@ -439,16 +390,14 @@ export function WorkflowBuilder({
         focus={focus}
         onFocus={setFocus}
         base={base}
-        addAt={readOnly ? undefined : addAt}
+        addAt={addAt}
         content={content ?? ''}
         scripts={scripts ?? {}}
         schemas={schemas}
-        readOnly={readOnly}
-        onMove={readOnly ? undefined : move}
-        onRename={readOnly ? undefined : rename}
-        onRemove={readOnly ? undefined : remove}
+        onMove={move}
+        onRename={rename}
+        onRemove={remove}
         highlight={highlight}
-        result={result}
         selected={selected}
         onTest={test ? (step) => runTest(step) : undefined}
       />
@@ -456,8 +405,6 @@ export function WorkflowBuilder({
       {generalErrors}
     </div>
   )
-  if (view === 'all') return everything()
-  if (readOnly) return pipeline
   const label = (name: string) => {
     const t = schemas.find((x) => x.name === name)
     return t ? displayLabel(t.name, t.label) : name
@@ -557,35 +504,4 @@ export function WorkflowBuilder({
       }
     />
   )
-  function everything() {
-    return (
-      <div className="flex flex-col gap-4">
-        {about}
-        {startCard}
-        <section className="flex flex-col gap-1" aria-label="Steps">
-          {draft.steps.length === 0 && (
-            <p className="text-sm text-fg-muted">
-              No steps yet. A step reads records or files, runs a script, or
-              saves records.
-            </p>
-          )}
-          {draft.steps.map((step, i) => (
-            <div key={`${i}:${step.id}`} className="flex flex-col gap-1">
-              <Arrow />
-              {stepCard(i)}
-            </div>
-          ))}
-          <Arrow />
-          {addAt(draft.steps.length)}
-        </section>
-        {environment}
-        <ResourcesFields
-          resources={draft.resources}
-          onChange={(resources) => set({ resources })}
-        />
-        {permissions}
-        {generalErrors}
-      </div>
-    )
-  }
 }

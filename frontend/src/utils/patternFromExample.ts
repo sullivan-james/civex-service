@@ -118,47 +118,6 @@ export function looksLike(value: string, picked: string): boolean {
   )
 }
 
-const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth']
-const nth = (i: number) => ORDINALS[i] ?? `${i + 1}th`
-
-/** A pattern said in words, for the patterns this file writes ("the number
- * after “dive”", "the second part of the name"); null for anything else. */
-export function describePattern(pattern: string): string | null {
-  const SKIP = '^(?:[^ ._-]+[ ._-]+){'
-  let from = 0
-  let rest: string
-  if (pattern.startsWith(SKIP)) {
-    const m = /^\^\(\?:\[\^ \._-\]\+\[ \._-\]\+\)\{(\d+)\}/.exec(pattern)
-    if (!m) return null
-    from = Number(m[1])
-    rest = pattern.slice(m[0].length)
-  } else if (pattern.startsWith('^')) {
-    rest = pattern.slice(1)
-  } else {
-    const at = pattern.search(
-      /(\(\[0-9\]\+\)|\(\[\^ \._-\]\+\)|\[\^ \._0-9-\]\*\(\[0-9\]\+\))$/,
-    )
-    if (at <= 0) return null
-    const before = pattern.slice(0, at).replace(/\\(.)/g, '$1')
-    const taken = pattern.slice(at)
-    const what = taken.includes('[0-9]+') ? 'the number' : 'the part'
-    return `${what} after “${before}”`
-  }
-  if (rest === '[^ ._0-9-]*([0-9]+)')
-    return `the number in the ${nth(from)} part of the name`
-  if (rest === '([0-9]+)')
-    return `the number that is the ${nth(from)} part of the name`
-  const span =
-    /^\(\[\^ \._-\]\+(?:\(\?:\[ \._-\]\+\[\^ \._-\]\+\)\{(\d+)\})?\)$/.exec(
-      rest,
-    )
-  if (!span) return null
-  const more = Number(span[1] ?? 0)
-  return more
-    ? `parts ${from + 1} to ${from + more + 1} of the name`
-    : `the ${nth(from)} part of the name`
-}
-
 /** Where the choice is in the name, as offsets: for reading a date. */
 export function choiceSpan(
   parts: NamePart[],

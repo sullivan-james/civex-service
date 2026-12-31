@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../components/ui/ToastProvider'
+import { fireEvent, screen } from '@testing-library/react'
 import { fakeServer } from '../components/files/testSupport'
 import HealthPage from './HealthPage'
+import { renderIn } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -34,16 +32,7 @@ const FINE = {
 
 function show(routes: Record<string, unknown>) {
   const calls = fakeServer(routes as never)
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter>
-          <HealthPage />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  renderIn(<HealthPage />)
   return calls
 }
 

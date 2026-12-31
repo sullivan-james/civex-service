@@ -1,10 +1,10 @@
 import {
   keepPreviousData,
-  useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
 import { fileAccessApi, type FilePick } from '../api/fileAccess'
+import { refreshKeys, useAction } from './useAction'
 
 const KEY = 'file-listing'
 
@@ -21,23 +21,18 @@ export function useFileListing(
   })
 }
 
-/** After an action moves, fetches or removes files, everything that says where
- * files are is asked again. */
-function useRefreshPlaces() {
-  const qc = useQueryClient()
-  return () => {
-    for (const key of [KEY, 'records', 'record', 'store', 'remote'])
-      qc.invalidateQueries({ queryKey: [key] })
-  }
-}
-
+/** After files are removed, everything that says where files are is asked
+ * again. */
 export function useFreeUpFiles() {
-  const refresh = useRefreshPlaces()
-  return useMutation({
-    mutationFn: (v: { pick: FilePick; dryRun: boolean }) =>
+  const qc = useQueryClient()
+  return useAction(
+    (v: { pick: FilePick; dryRun: boolean }) =>
       fileAccessApi.freeUp(v.pick, v.dryRun),
-    onSuccess: (r) => {
-      if (r.done) refresh()
+    {
+      done: (r) => {
+        if (r.done)
+          void refreshKeys(qc, [KEY, 'records', 'record', 'store', 'remote'])
+      },
     },
-  })
+  )
 }

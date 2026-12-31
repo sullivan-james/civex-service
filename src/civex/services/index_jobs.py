@@ -25,7 +25,6 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -35,6 +34,7 @@ from civex.context import AppContext, ContextFactory, local_context
 from civex.domain.field_index import IndexProgress, ReconcileResult
 from civex.pid_lock import LockBusy, held, pid_lock
 from civex.processes import new_group_kwargs
+from civex.services.background import BackgroundThread
 
 log = logging.getLogger(__name__)
 
@@ -129,47 +129,23 @@ def queue_upkeep(ctx: AppContext) -> str:
     return QUEUED_STARTED
 
 
-class IndexJobs:
+class IndexJobs(BackgroundThread):
+    name = "index-upkeep"
+
     def __init__(self, make_context: ContextFactory = local_context) -> None:
-        self._make_context = make_context
-        self._lock = threading.Lock()
-        self._stop = threading.Event()
-        self._wake = threading.Event()
-        self._thread: threading.Thread | None = None
+        super().__init__(make_context)
         self.progress: IndexProgress | None = None  # while building or waiting
         self.last: ReconcileResult | None = None
         self.error: str | None = None
 
     @property
-    def running(self) -> bool:
-        thread = self._thread
-        return thread is not None and thread.is_alive()
-
-    @property
     def building(self) -> bool:
         return self.progress is not None
-
-    def ensure_running(self) -> None:
-        with self._lock:
-            if self.running:
-                return
-            self._stop.clear()
-            self._thread = threading.Thread(
-                target=self._run, daemon=True, name="index-upkeep"
-            )
-            self._thread.start()
 
     def request(self) -> None:
         """Reconcile soon (starting the thread if it isn't running)."""
         self._wake.set()
         self.ensure_running()
-
-    def shutdown(self) -> None:
-        self._stop.set()
-        self._wake.set()
-        thread = self._thread
-        if thread is not None:
-            thread.join(2.0)
 
     def _run(self) -> None:
         last_statistics = time.monotonic()

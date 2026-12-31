@@ -6,7 +6,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from collections.abc import Callable, Collection
-from typing import Any
+from typing import Iterator, Any
 
 from sqlalchemy import (
     and_,
@@ -34,6 +34,7 @@ from sqlalchemy.sql.expression import ClauseElement
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy import inspect as object_state
 
+from civex.domain.chunks import chunks
 from civex.db.field_values import field_json, field_value
 from civex.db import read_scope
 from civex.db.models import (
@@ -277,11 +278,6 @@ def _coerce_json_value(v: str) -> Any:
 _CHUNK = 500
 
 
-def _chunks(ids: list[uuid.UUID]):
-    for start in range(0, len(ids), _CHUNK):
-        yield ids[start : start + _CHUNK]
-
-
 _RESTORE_COLUMNS = (
     Record.id,
     Record.parent_record_id,
@@ -322,10 +318,8 @@ def _bulk_size(session: Session) -> int:
     return _BULK_CHUNK
 
 
-def _bulk_chunks(session: Session, ids: list[uuid.UUID]):
-    size = _bulk_size(session)
-    for start in range(0, len(ids), size):
-        yield ids[start : start + size]
+def _bulk_chunks(session: Session, ids: list[uuid.UUID]) -> Iterator[list[uuid.UUID]]:
+    return chunks(ids, _bulk_size(session))
 
 
 # The most a caller limited to some collections is counted to on PostgreSQL
@@ -427,16 +421,6 @@ class LocalRecordRepository:
                 stack.append(above)
         return [(r[0], r[2], r[3]) for r in rows if r[0] not in keep]
 
-    def list_by_dataset(self, dataset_id: uuid.UUID) -> list[RecordDTO]:
-        rows = (
-            self._s.query(Record)
-            .filter_by(dataset_id=dataset_id)
-            .filter(Record.deleted_at.is_(None))
-            .order_by(Record.created_at)
-            .all()
-        )
-        return [_to_dto(r) for r in rows]
-
     def list_by_ids(self, ids: list[uuid.UUID]) -> list[RecordDTO]:
         """Batch lookup by id, deleted or not -- a stale reference to a
         since-deleted target should still resolve a display label."""
@@ -444,7 +428,7 @@ class LocalRecordRepository:
             return []
         return [
             _to_dto(r)
-            for chunk in _chunks(ids)
+            for chunk in chunks(ids, _CHUNK)
             for r in self._s.query(Record).filter(Record.id.in_(chunk)).all()
         ]
 
@@ -466,7 +450,7 @@ class LocalRecordRepository:
         whether deleted), deleted ones too, in one query per chunk of ids and
         without loading the records. A record that is not there is left out."""
         found: dict[uuid.UUID, RecordPlace] = {}
-        for chunk in _chunks(list(ids)):
+        for chunk in chunks(list(ids), _CHUNK):
             for rid, did, sid, name, gone in (
                 self._s.query(
                     Record.id,
@@ -572,7 +556,7 @@ class LocalRecordRepository:
         """The collections these records are in: one query per chunk of ids,
         no rows hydrated (what a bulk change asks permission for up front)."""
         found: set[uuid.UUID] = set()
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             found.update(
                 did
                 for (did,) in self._s.query(Record.dataset_id)
@@ -837,20 +821,12 @@ class LocalRecordRepository:
             or 0
         )
 
-    def list_children(
-        self, parent_id: uuid.UUID, include_deleted: bool = False
-    ) -> list[RecordDTO]:
-        q = self._s.query(Record).filter_by(parent_record_id=parent_id)
-        if not include_deleted:
-            q = q.filter(Record.deleted_at.is_(None))
-        return [_to_dto(r) for r in q.all()]
-
     def list_children_of(self, parent_ids: list[uuid.UUID]) -> list[RecordDTO]:
         """The live direct children of all of these records, in a query per chunk
         of ids (an index lookup on parent), not one per record."""
         return [
             _to_dto(r)
-            for chunk in _chunks(parent_ids)
+            for chunk in chunks(parent_ids, _CHUNK)
             for r in self._s.query(Record)
             .filter(Record.parent_record_id.in_(chunk), Record.deleted_at.is_(None))
             .all()
@@ -871,7 +847,7 @@ class LocalRecordRepository:
         # instead of starting from the indexed target.
         found = [
             (row[0], row[1], row[2])
-            for chunk in _chunks(list(target_ids))
+            for chunk in chunks(list(target_ids), _CHUNK)
             for row in self._s.execute(
                 select(rr.record_id, rr.field_id, rr.target_id).where(
                     rr.target_id.in_(chunk), rr.field_id.in_(field_ids)
@@ -879,7 +855,7 @@ class LocalRecordRepository:
             )
         ]
         live: set[uuid.UUID] = set()
-        for chunk in _chunks(list({row[0] for row in found})):
+        for chunk in chunks(list({row[0] for row in found}), _CHUNK):
             live.update(
                 self._s.scalars(
                     select(Record.id).where(
@@ -1207,7 +1183,7 @@ class LocalRecordRepository:
         )
         held = _held_for_edit(self._s)
         out: list[RecordDTO] = []
-        for chunk in _chunks(wanted):
+        for chunk in chunks(wanted, _CHUNK):
             for row in self._s.scalars(
                 select(Record)
                 .where(Record.id.in_(chunk))
@@ -1302,7 +1278,7 @@ class LocalRecordRepository:
         none are left out). One query per chunk, whatever the number of
         notes: the count and the latest come from one windowed pass."""
         out: dict[uuid.UUID, tuple[int, str]] = {}
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             ranked = (
                 select(
                     RecordNote.record_id.label("record_id"),
@@ -1338,17 +1314,15 @@ class LocalRecordRepository:
         parent_record_id: uuid.UUID | None,
         key: dict[str, Any],
         exclude_id: uuid.UUID | None = None,
-        include_deleted: bool = False,
     ) -> RecordDTO | None:
-        """A record of the schema, in the same place (collection and parent),
-        holding exactly `key`'s values (field id -> scalar). Live ones only
-        unless `include_deleted`; `exclude_id` leaves out the record being
-        saved."""
+        """A live record of the schema, in the same place (collection and
+        parent), holding exactly `key`'s values (field id -> scalar).
+        `exclude_id` leaves out the record being saved."""
         q = self._s.query(Record).filter(
-            Record.dataset_id == dataset_id, Record.schema_id == schema_id
+            Record.dataset_id == dataset_id,
+            Record.schema_id == schema_id,
+            Record.deleted_at.is_(None),
         )
-        if not include_deleted:
-            q = q.filter(Record.deleted_at.is_(None))
         if parent_record_id is None:
             q = q.filter(Record.parent_record_id.is_(None))
         else:
@@ -1374,17 +1348,6 @@ class LocalRecordRepository:
         if dataset_id is not None:
             q = q.where(Record.dataset_id == dataset_id)
         return {rid: at for rid, at in self._s.execute(q)}
-
-    def live_schema_ids(self, dataset_id: uuid.UUID) -> set[uuid.UUID]:
-        """The schemas of the live records in a collection."""
-        return {
-            sid
-            for (sid,) in self._s.execute(
-                select(Record.schema_id)
-                .where(Record.dataset_id == dataset_id, Record.deleted_at.is_(None))
-                .distinct()
-            )
-        }
 
     def key_duplicates(
         self, schema_id: uuid.UUID, field_ids: list[str]
@@ -1510,7 +1473,7 @@ class LocalRecordRepository:
         levels: list[list[uuid.UUID]] = []
         frontier = [
             rid
-            for chunk in _chunks(list(dict.fromkeys(root_ids)))
+            for chunk in chunks(list(dict.fromkeys(root_ids)), _CHUNK)
             for rid in self._s.scalars(matching(Record.id.in_(chunk)))
         ]
         seen: set[uuid.UUID] = set()
@@ -1521,7 +1484,7 @@ class LocalRecordRepository:
                 on_level(len(seen))
             frontier = [
                 rid
-                for chunk in _chunks(frontier)
+                for chunk in chunks(frontier, _CHUNK)
                 for rid in self._s.scalars(matching(Record.parent_record_id.in_(chunk)))
                 if rid not in seen
             ]
@@ -1558,7 +1521,7 @@ class LocalRecordRepository:
         that really deleted a record puts a delete in history for it."""
         now = stamp or datetime.now(timezone.utc)
         won: set[uuid.UUID] = set()
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             won |= self._changed(
                 chunk, Record.deleted_at.is_(None), {"deleted_at": now}
             )
@@ -1568,10 +1531,12 @@ class LocalRecordRepository:
     def references_of(
         self, record_ids: list[uuid.UUID]
     ) -> list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]]:
+        """(record id, field id, target id) for every reference value these
+        records hold, live or deleted."""
         rr = RecordReference
         return [
             (row[0], row[1], row[2])
-            for chunk in _chunks(list(record_ids))
+            for chunk in chunks(list(record_ids), _CHUNK)
             for row in self._s.execute(
                 select(rr.record_id, rr.field_id, rr.target_id).where(
                     rr.record_id.in_(chunk)
@@ -1580,9 +1545,11 @@ class LocalRecordRepository:
         ]
 
     def dataset_mismatches(self, record_ids: list[uuid.UUID]) -> int:
+        """How many of `record_ids`, or of the records directly beneath them,
+        are in a different collection from the record above them."""
         parent = aliased(Record)
         total = 0
-        for chunk in _chunks(list(record_ids)):
+        for chunk in chunks(list(record_ids), _CHUNK):
             total += (
                 self._s.scalar(
                     select(func.count(Record.id))
@@ -1597,13 +1564,16 @@ class LocalRecordRepository:
         return total
 
     def follow_parents(self, record_ids: list[uuid.UUID]) -> None:
-        """See the protocol. The database refuses, when the transaction
-        commits, a record whose parent is gone or in another collection."""
+        """Put each of these records, and what is beneath it, in the collection
+        of the record above it; one whose parent is not here sits under
+        nothing. Neither is an edit: no date changes.
+        The database refuses, when the transaction commits, a record whose
+        parent is gone or in another collection."""
         parent = aliased(Record)
         same = {"updated_at": Record.updated_at}  # (or its on-update stamps it)
         changed = False
         look = list(record_ids)
-        for chunk in _chunks(look):
+        for chunk in chunks(look, _CHUNK):
             changed |= self._write_where(
                 and_(
                     Record.id.in_(chunk),
@@ -1616,7 +1586,7 @@ class LocalRecordRepository:
             )
         while look:
             found: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID]] = {}
-            for chunk in _chunks(look):
+            for chunk in chunks(look, _CHUNK):
                 for rid, above, dataset in self._s.execute(
                     select(Record.id, parent.id, parent.dataset_id)
                     .join(parent, parent.id == Record.parent_record_id)
@@ -1632,7 +1602,7 @@ class LocalRecordRepository:
                 if above not in found:
                     going.setdefault(dataset, []).append(rid)
             for dataset, ids in going.items():
-                for chunk in _chunks(ids):
+                for chunk in chunks(ids, _CHUNK):
                     changed |= self._write_where(
                         Record.id.in_(chunk), {"dataset_id": dataset, **same}
                     )
@@ -1660,14 +1630,14 @@ class LocalRecordRepository:
         """A bulk UPDATE per chunk. Between statements a child may sit in
         another collection than its parent: the key that forbids it is checked
         when the transaction commits (`fk_records_parent_same_dataset`)."""
-        for chunk in _chunks(list(ids)):
+        for chunk in chunks(list(ids), _CHUNK):
             self._s.execute(
                 update(Record)
                 .where(Record.id.in_(chunk))
                 .values(dataset_id=dataset_id, updated_at=stamp)
                 .execution_options(synchronize_session=False)
             )
-        for chunk in _chunks(list(root_ids)):
+        for chunk in chunks(list(root_ids), _CHUNK):
             self._s.execute(
                 update(Record)
                 .where(Record.id.in_(chunk))
@@ -1810,7 +1780,7 @@ class LocalRecordRepository:
         """Permanently remove records and their workflow jobs. What sat under
         them and is not among `ids` stays, under nothing (a record only this
         copy has, say: a purge made elsewhere says nothing of it)."""
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             bulk_delete_jobs(self._s, WorkflowJob.record_id.in_(chunk))
             self._write_where(
                 Record.parent_record_id.in_(chunk),
@@ -1829,7 +1799,7 @@ class LocalRecordRepository:
         waits, so what this returns can be removed (`purge_deleted`) knowing
         it is still deleted."""
         locked: set[uuid.UUID] = set()
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             locked.update(
                 self._s.scalars(
                     select(Record.id)
@@ -1846,7 +1816,7 @@ class LocalRecordRepository:
         landed before (the record is live, and is left) or waits until this is
         done: a live record is never removed, nor its history."""
         gone: set[uuid.UUID] = set()
-        for chunk in _chunks(ids):
+        for chunk in chunks(ids, _CHUNK):
             hit = list(
                 self._s.scalars(
                     select(Record.id)
@@ -1859,31 +1829,6 @@ class LocalRecordRepository:
             self.purge_many(hit)
             gone.update(hit)
         return gone
-
-    def delete(self, id: uuid.UUID) -> None:
-        row = self._s.query(Record).filter_by(id=id).first()
-        if row and row.deleted_at is None:
-            row.deleted_at = datetime.now(timezone.utc)
-            self._s.flush()
-
-    def restore(self, id: uuid.UUID) -> RecordDTO:
-        row = self._s.query(Record).filter_by(id=id).first()
-        if row is None:
-            raise NotFoundError(f"Record '{id}' not found")
-        row.deleted_at = None
-        self._s.flush()
-        return _to_dto(row)
-
-    def purge(self, id: uuid.UUID) -> None:
-        """Permanently remove a single (already soft-deleted) record and its
-        workflow jobs. Descendant purging is the caller's job (RecordService
-        mirrors the recursion it already does for delete())."""
-        row = self._s.query(Record).filter_by(id=id).first()
-        if row is None:
-            return
-        bulk_delete_jobs(self._s, WorkflowJob.record_id == id)
-        self._s.delete(row)
-        self._s.flush()
 
 
 # Ids named in one statement (well inside SQLite's and PostgreSQL's limits

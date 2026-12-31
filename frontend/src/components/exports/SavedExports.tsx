@@ -1,3 +1,4 @@
+import { paging, sorting } from '../../lib/lists'
 import { useState } from 'react'
 import type { ExportDefinition } from '../../api/exportDefinitions'
 import type { Schema } from '../../api/schemas'
@@ -148,12 +149,7 @@ export function SavedExports({ schemas }: { schemas: Schema[] }) {
         isLoading={isLoading}
         error={error ? errorMessage(error) : undefined}
         rowHref={editHref}
-        sort={
-          list.sort
-            ? { key: list.sort.field, direction: list.sort.dir }
-            : undefined
-        }
-        onSortChange={list.toggleSort}
+        {...sorting(list)}
         emptyTitle={filtered ? 'No exports match' : 'No exports yet'}
         emptyMessage={
           filtered
@@ -190,13 +186,7 @@ export function SavedExports({ schemas }: { schemas: Schema[] }) {
         actionsLabel="Actions"
         actionsWidth="230px"
       />
-      <Pagination
-        page={list.page}
-        pageSize={list.size}
-        total={matching.length}
-        onPage={(page) => list.set({ page })}
-        onPageSize={(size) => list.set({ size })}
-      />
+      <Pagination {...paging(list, matching.length)} />
 
       {deleting && (
         <ConfirmDialog
@@ -205,7 +195,7 @@ export function SavedExports({ schemas }: { schemas: Schema[] }) {
           confirmLabel="Delete export"
           variant="danger"
           isPending={remove.isPending}
-          warning={remove.error ? errorMessage(remove.error) : undefined}
+          error={remove.error}
           onConfirm={() =>
             remove.mutate(
               { schema: deleting.schema_name, name: deleting.name },

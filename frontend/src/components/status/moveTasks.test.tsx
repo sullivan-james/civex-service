@@ -1,15 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import { TaskStatusBar } from './TaskStatusBar'
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const progress = (over = {}) => ({
   files_total: 40,
@@ -62,30 +56,19 @@ let calls: { method: string; path: string }[]
 beforeEach(() => {
   calls = []
   transfers = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      calls.push({ method: init?.method ?? 'GET', path: url.pathname })
-      if (url.pathname === '/api/store/transfers') return json(transfers)
-      if (url.pathname === '/api/automation')
-        return json({ paused: false, pending: 0, running: 0, cancelled: 0 })
-      return json(transfer({ control: 'pause' }))
-    }),
-  )
+  onFetch((url, init) => {
+    calls.push({ method: init?.method ?? 'GET', path: url.pathname })
+    if (url.pathname === '/api/store/transfers') return json(transfers)
+    if (url.pathname === '/api/automation')
+      return json({ paused: false, pending: 0, running: 0, cancelled: 0 })
+    return json(transfer({ control: 'pause' }))
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())
 
 function renderIt() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <TaskStatusBar />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderIn(<TaskStatusBar />, { toasts: false })
 }
 
 describe('the status bar, for file moves', () => {

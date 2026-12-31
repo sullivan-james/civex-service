@@ -23,7 +23,7 @@ class ViewService:
         view_repo: ViewRepository,
         schema_svc: SchemaService,
         record_svc: RecordService,
-        audit_repo: AuditRepository | None = None,
+        audit_repo: AuditRepository,
         permissions: Permissions = EVERYTHING,
     ) -> None:
         # A saved filter is shared by everyone, so saving one takes the right
@@ -82,8 +82,7 @@ class ViewService:
             *self._validate(schema, columns, filter_tree, sort),
             files_layout=files_layout,
         )
-        if self._audit:
-            self._audit.log_change("create", "view", dto.id, None, dto.to_dict())
+        self._audit.log_change("create", "view", dto.id, None, dto.to_dict())
         return dto
 
     def get(self, schema_name: str, view_name: str) -> ViewDTO:
@@ -141,17 +140,15 @@ class ViewService:
             extra["files_layout"] = files_layout
         old_dict = view.to_dict()
         updated = self._views.update(view.id, name=new_name, **extra)
-        if self._audit:
-            self._audit.log_change(
-                "update", "view", updated.id, old_dict, updated.to_dict()
-            )
+        self._audit.log_change(
+            "update", "view", updated.id, old_dict, updated.to_dict()
+        )
         return updated
 
     def delete(self, schema_name: str, view_name: str) -> None:
         self._permissions.require_somewhere(permissions.VIEWS)
         view = self.get(schema_name, view_name)
-        if self._audit:
-            self._audit.log_change("delete", "view", view.id, view.to_dict(), None)
+        self._audit.log_change("delete", "view", view.id, view.to_dict(), None)
         self._views.delete(view.id)
 
     def _rows(

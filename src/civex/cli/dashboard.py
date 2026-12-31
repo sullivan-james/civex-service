@@ -8,7 +8,7 @@ from rich.table import Table
 from civex.cli.utils import get_ctx as _ctx
 from civex.console import console
 from civex.domain.dashboard import SIZES, WIDGETS
-from civex.domain.exceptions import NotFoundError, ValidationError
+from civex.domain.exceptions import ValidationError
 
 app = typer.Typer(help="The Analytics page: the cards everyone in the project sees")
 
@@ -42,10 +42,7 @@ def dashboard_show() -> None:
     """List the cards on the Analytics page, in order, with the id each is
     removed by."""
     ctx = _ctx()
-    try:
-        _print(ctx.dashboard_svc.page())
-    finally:
-        ctx.close()
+    _print(ctx.dashboard_svc.page())
 
 
 @app.command("add")
@@ -95,44 +92,38 @@ def dashboard_add(
     over the records --in, --where and --search choose. The page is shared:
     everyone sees the change, and it shows in Activity."""
     ctx = _ctx()
-    try:
-        chart = None
-        if schema:
-            chart = (
-                {"map": map_field}
-                if map_field
-                else {
-                    "group_by": list(by or []),
-                    "measures": list(measure or ["count"]),
-                }
-            )
-        tree = None
-        if where:
-            leaves = []
-            for item in where:
-                field, sep, value = item.partition("=")
-                if not sep:
-                    raise ValidationError("Write --where as field=value")
-                leaves.append({"field": field, "op": "eq", "value": value})
-            tree = leaves[0] if len(leaves) == 1 else {"and": leaves}
-        page = ctx.dashboard_svc.add(
-            chart=chart,
-            schema=schema,
-            collection=collection,
-            search=search,
-            filter_tree=tree,
-            widget=widget,
-            size=size,
-            title=title,
-            position=None if position is None else position - 1,
+    chart = None
+    if schema:
+        chart = (
+            {"map": map_field}
+            if map_field
+            else {
+                "group_by": list(by or []),
+                "measures": list(measure or ["count"]),
+            }
         )
-        ctx.commit()
-        _print(page)
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    tree = None
+    if where:
+        leaves = []
+        for item in where:
+            field, sep, value = item.partition("=")
+            if not sep:
+                raise ValidationError("Write --where as field=value")
+            leaves.append({"field": field, "op": "eq", "value": value})
+        tree = leaves[0] if len(leaves) == 1 else {"and": leaves}
+    page = ctx.dashboard_svc.add(
+        chart=chart,
+        schema=schema,
+        collection=collection,
+        search=search,
+        filter_tree=tree,
+        widget=widget,
+        size=size,
+        title=title,
+        position=None if position is None else position - 1,
+    )
+    ctx.commit()
+    _print(page)
 
 
 @app.command("remove")
@@ -141,12 +132,6 @@ def dashboard_remove(
 ) -> None:
     """Take a card off the Analytics page."""
     ctx = _ctx()
-    try:
-        page = ctx.dashboard_svc.remove(card)
-        ctx.commit()
-        _print(page)
-    except (NotFoundError, ValidationError) as e:
-        console.print(f"[error]{e}[/error]")
-        raise typer.Exit(1)
-    finally:
-        ctx.close()
+    page = ctx.dashboard_svc.remove(card)
+    ctx.commit()
+    _print(page)

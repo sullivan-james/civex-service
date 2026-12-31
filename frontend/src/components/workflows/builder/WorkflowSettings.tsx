@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react'
 import {
   Badge,
-  Field,
-  Input,
   Subheading,
   TabNav,
   TabPanel,
-  Textarea,
   useTabParam,
+  TextField,
+  AreaField,
 } from '../../ui'
 import {
   placesOf,
@@ -140,24 +139,20 @@ export function WorkflowSettings({
             <>
               {draft && (
                 <>
-                  <Field label="Name" required error={problems.name}>
-                    <Input
-                      value={draft.name}
-                      onChange={(e) =>
-                        onChange({ ...draft, name: e.target.value })
-                      }
-                      placeholder="Fill the date from the recording’s name"
-                    />
-                  </Field>
-                  <Field label="What it’s for">
-                    <Textarea
-                      rows={2}
-                      value={draft.description}
-                      onChange={(e) =>
-                        onChange({ ...draft, description: e.target.value })
-                      }
-                    />
-                  </Field>
+                  <TextField
+                    label="Name"
+                    required
+                    error={problems.name}
+                    value={draft.name}
+                    onValue={(v) => onChange({ ...draft, name: v })}
+                    placeholder="Fill the date from the recording’s name"
+                  />
+                  <AreaField
+                    label="What it’s for"
+                    rows={2}
+                    value={draft.description}
+                    onValue={(v) => onChange({ ...draft, description: v })}
+                  />
                 </>
               )}
               {onOff}

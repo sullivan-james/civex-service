@@ -39,6 +39,7 @@ from typing import IO, TYPE_CHECKING, Any, BinaryIO, cast
 
 import anyio.to_thread
 
+from civex.domain.chunks import chunks
 from civex.config import S3_VOLUME, S3Config
 from civex.domain.exceptions import ConfigError
 from civex.domain.dtos import (
@@ -267,10 +268,13 @@ def _is_missing(error: Exception) -> bool:
 
 
 def _part_size(size: int) -> int:
-    """The part size of a multipart upload of `size` bytes: whole MiB, and
-    few enough parts for the bucket."""
-    part_size = max(PART_SIZE, math.ceil(size / MAX_PARTS))
-    return math.ceil(part_size / (1024**2)) * 1024**2
+    """The part size of a multipart upload of `size` bytes."""
+    return _in_parts(size, PART_SIZE)
+
+
+def _in_parts(size: int, least: int) -> int:
+    """Parts of at least `least`: whole MiB, and few enough for the bucket."""
+    return math.ceil(max(least, math.ceil(size / MAX_PARTS)) / 1024**2) * 1024**2
 
 
 def _read_exactly(reader: BinaryIO, size: int) -> bytes:
@@ -828,41 +832,43 @@ class S3ObjectStore:
             )
         self._register(sha256, size, verified=False)
 
-    def _copy_in_parts(
-        self, bucket: str, key: str, origin: dict[str, str], size: int
-    ) -> None:
-        part_size = max(COPY_PART_SIZE, math.ceil(size / MAX_PARTS))
-        part_size = math.ceil(part_size / (1024**2)) * 1024**2
-        upload_id = self._call(
-            self.client.create_multipart_upload, Bucket=bucket, Key=key
-        )["UploadId"]
+    @contextlib.contextmanager
+    def _multipart(self, bucket: str, key: str) -> Iterator[Callable[..., None]]:
+        """An upload in parts: kept when the block ends, gone if it fails."""
+        begun = self._call(self.client.create_multipart_upload, Bucket=bucket, Key=key)
+        whole = {"Bucket": bucket, "Key": key, "UploadId": begun["UploadId"]}
         done: list[dict[str, Any]] = []
+
+        def part(send: Callable[..., Any], **what: Any) -> None:
+            number = len(done) + 1
+            answer = self._call(send, **whole, PartNumber=number, **what)
+            etag = answer.get("CopyPartResult", answer)["ETag"]
+            done.append({"ETag": etag, "PartNumber": number})
+
         try:
-            for n, start in enumerate(range(0, size, part_size), 1):
-                end = min(start + part_size, size) - 1
-                answer = self._call(
-                    self.client.upload_part_copy,
-                    Bucket=bucket,
-                    Key=key,
-                    UploadId=upload_id,
-                    PartNumber=n,
-                    CopySource=origin,
-                    CopySourceRange=f"bytes={start}-{end}",
-                )
-                done.append({"ETag": answer["CopyPartResult"]["ETag"], "PartNumber": n})
+            yield part
             self._call(
                 self.client.complete_multipart_upload,
-                Bucket=bucket,
-                Key=key,
-                UploadId=upload_id,
+                **whole,
                 MultipartUpload={"Parts": done},
             )
         except BaseException:
             with contextlib.suppress(Exception):
-                self.client.abort_multipart_upload(
-                    Bucket=bucket, Key=key, UploadId=upload_id
-                )
+                self.client.abort_multipart_upload(**whole)
             raise
+
+    def _copy_in_parts(
+        self, bucket: str, key: str, origin: dict[str, str], size: int
+    ) -> None:
+        part_size = _in_parts(size, COPY_PART_SIZE)
+        with self._multipart(bucket, key) as part:
+            for start in range(0, size, part_size):
+                end = min(start + part_size, size) - 1
+                part(
+                    self.client.upload_part_copy,
+                    CopySource=origin,
+                    CopySourceRange=f"bytes={start}-{end}",
+                )
 
     def put_reader(
         self, reader: BinaryIO, sha256: str, size: int, check: bool = True
@@ -894,13 +900,8 @@ class S3ObjectStore:
                 ChecksumSHA256=_b64(sha256),
             )
         else:
-            part_size = max(PART_SIZE, math.ceil(size / MAX_PARTS))
-            part_size = math.ceil(part_size / (1024**2)) * 1024**2
-            upload_id = self._call(
-                self.client.create_multipart_upload, Bucket=bucket, Key=key
-            )["UploadId"]
-            parts: list[dict[str, Any]] = []
-            try:
+            part_size = _part_size(size)
+            with self._multipart(bucket, key) as part:
                 total = 0
                 while total < size:
                     data = _read_exactly(reader, min(part_size, size - total))
@@ -908,30 +909,9 @@ class S3ObjectStore:
                         break
                     hasher.update(data)
                     total += len(data)
-                    answer = self._call(
-                        self.client.upload_part,
-                        Bucket=bucket,
-                        Key=key,
-                        UploadId=upload_id,
-                        PartNumber=len(parts) + 1,
-                        Body=data,
-                    )
-                    parts.append({"ETag": answer["ETag"], "PartNumber": len(parts) + 1})
+                    part(self.client.upload_part, Body=data)
                 if total != size or hasher.hexdigest() != sha256:
                     raise wrong
-                self._call(
-                    self.client.complete_multipart_upload,
-                    Bucket=bucket,
-                    Key=key,
-                    UploadId=upload_id,
-                    MultipartUpload={"Parts": parts},
-                )
-            except BaseException:
-                with contextlib.suppress(Exception):
-                    self.client.abort_multipart_upload(
-                        Bucket=bucket, Key=key, UploadId=upload_id
-                    )
-                raise
         self._register(sha256, size, verified=True)
         return True
 
@@ -1032,17 +1012,8 @@ class S3ObjectStore:
 
     def _head(self, sha256: str) -> int | None:
         """The object's size, or None when the bucket hasn't got it."""
-        try:
-            answer = self._call(
-                self.client.head_object,
-                Bucket=self._cfg.bucket,
-                Key=self.key_of(sha256),
-            )
-        except Exception as e:
-            if _is_missing(e):
-                return None
-            raise
-        return int(answer["ContentLength"])
+        found = self._head_key(self.key_of(sha256))
+        return found[0] if found else None
 
     def delete(self, sha256: str, volume: str | None = None) -> bool:
         if volume not in (None, self.name):
@@ -1255,8 +1226,8 @@ class S3ObjectStore:
     def _verify_pages(self, shas: Iterable[str] | None) -> Iterator[list[str]]:
         if shas is not None:
             wanted = list(dict.fromkeys(shas))
-            for i in range(0, len(wanted), 100):
-                yield wanted[i : i + 100]
+            for part in chunks(wanted, 100):
+                yield part
             return
         after = ""
         assert self._session is not None
@@ -1274,6 +1245,25 @@ class S3ObjectStore:
 
     def finish_parts(self, *args: Any, **kwargs: Any) -> FileRef:
         raise VolumeUnavailableError("This store takes parts straight (direct_files)")
+
+    def _part_urls(
+        self, key: str, upload_id: str, numbers: Iterable[int]
+    ) -> list[DirectPart]:
+        def url(number: int) -> str:
+            return self._call(
+                self.client.generate_presigned_url,
+                "upload_part",
+                Params={
+                    "Bucket": self._cfg.bucket,
+                    "Key": key,
+                    "UploadId": upload_id,
+                    "PartNumber": number,
+                },
+                ExpiresIn=UPLOAD_SECONDS,
+                HttpMethod="PUT",
+            )
+
+        return [DirectPart(number=n, url=url(n)) for n in numbers]
 
     def upload_target(
         self,
@@ -1311,24 +1301,8 @@ class S3ObjectStore:
         part_size = _part_size(size)
         begun = self._call(self.client.create_multipart_upload, Bucket=bucket, Key=key)
         multipart_id = begun["UploadId"]
-        urls = [
-            DirectPart(
-                number=n,
-                url=self._call(
-                    self.client.generate_presigned_url,
-                    "upload_part",
-                    Params={
-                        "Bucket": bucket,
-                        "Key": key,
-                        "UploadId": multipart_id,
-                        "PartNumber": n,
-                    },
-                    ExpiresIn=UPLOAD_SECONDS,
-                    HttpMethod="PUT",
-                ),
-            )
-            for n in range(1, max(1, math.ceil(size / part_size)) + 1)
-        ]
+        count = max(1, math.ceil(size / part_size))
+        urls = self._part_urls(key, multipart_id, range(1, count + 1))
         return DirectUpload(
             url=None,
             headers={},
@@ -1375,25 +1349,8 @@ class S3ObjectStore:
                 break
             marker = int(page["NextPartNumberMarker"])
         expires = int(time.time()) + UPLOAD_SECONDS
-        urls = [
-            DirectPart(
-                number=n,
-                url=self._call(
-                    self.client.generate_presigned_url,
-                    "upload_part",
-                    Params={
-                        "Bucket": bucket,
-                        "Key": key,
-                        "UploadId": multipart_id,
-                        "PartNumber": n,
-                    },
-                    ExpiresIn=UPLOAD_SECONDS,
-                    HttpMethod="PUT",
-                ),
-            )
-            for n in range(1, count + 1)
-            if n not in held
-        ]
+        missing = [n for n in range(1, count + 1) if n not in held]
+        urls = self._part_urls(key, multipart_id, missing)
         return ResumedUpload(
             part_size=part_size,
             parts=urls,

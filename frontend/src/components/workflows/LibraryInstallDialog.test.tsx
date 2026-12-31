@@ -1,13 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { LibraryInstallDialog } from './LibraryInstallDialog'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 const item = (over: Record<string, unknown>) => ({
   kind: 'workflow',
@@ -48,59 +44,52 @@ beforeEach(() => {
   plans = []
   installs = []
   breaks = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      const method = init?.method ?? 'GET'
-      if (url.pathname.endsWith('/install') && method === 'GET') {
-        plans.push(url.searchParams)
-        const force = url.searchParams.get('force') === 'true'
-        return json({
-          steps: [
-            {
-              item: plugin,
-              path: '_civex/plugins/shared_step.py',
-              here: 'older',
-              local_version: 2,
-            },
-          ],
-          blocked:
-            breaks.length && !force ? ['It would break workflows here.'] : [],
-          warnings: [],
-          breaks,
-          runs_code: true,
-        })
-      }
-      if (url.pathname.endsWith('/install') && method === 'POST') {
-        installs.push(JSON.parse(String(init?.body)))
-        return json({
-          steps: [],
-          blocked: [],
-          warnings: [],
-          breaks: [],
-          runs_code: true,
-        })
-      }
-      if (url.pathname === '/api/remote/library/plugin/shared_step')
-        return json({ ...plugin, content: 'class Plugin: ...' })
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    const method = init?.method ?? 'GET'
+    if (url.pathname.endsWith('/install') && method === 'GET') {
+      plans.push(url.searchParams)
+      const force = url.searchParams.get('force') === 'true'
+      return json({
+        steps: [
+          {
+            item: plugin,
+            path: '_civex/plugins/shared_step.py',
+            here: 'older',
+            local_version: 2,
+          },
+        ],
+        blocked:
+          breaks.length && !force ? ['It would break workflows here.'] : [],
+        warnings: [],
+        breaks,
+        runs_code: true,
+      })
+    }
+    if (url.pathname.endsWith('/install') && method === 'POST') {
+      installs.push(JSON.parse(String(init?.body)))
+      return json({
+        steps: [],
+        blocked: [],
+        warnings: [],
+        breaks: [],
+        runs_code: true,
+      })
+    }
+    if (url.pathname === '/api/remote/library/plugin/shared_step')
+      return json({ ...plugin, content: 'class Plugin: ...' })
+    return json({})
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 
 function renderIt(version: number | null = null) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <LibraryInstallDialog
-        kind="plugin"
-        name="shared_step"
-        version={version}
-        onClose={() => {}}
-      />
-    </QueryClientProvider>,
+  return renderIn(
+    <LibraryInstallDialog
+      kind="plugin"
+      name="shared_step"
+      version={version}
+      onClose={() => {}}
+    />,
   )
 }
 

@@ -1,3 +1,5 @@
+import { paging, sorting } from '../../lib/lists'
+import { countOf, pluralise } from '../../lib/utils'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type {
@@ -45,6 +47,7 @@ import {
   Pagination,
   TriggerPopover,
   useToast,
+  type Tone,
 } from '../ui'
 import { ProgressBar } from '../ui/ProgressBar'
 import { describeSyncProgress } from '../../utils/syncProgress'
@@ -121,7 +124,7 @@ export function FilesView({
     ? pick
     : { ...pick, shas: [...picked.selected] }
   const count = picked.count(total)
-  const what = `${count.toLocaleString()} file${count === 1 ? '' : 's'}`
+  const what = countOf(count, 'file')
 
   // A kind of file is a file field ("Selection table"): named as the field is.
   const kindLabel = (name: string) => {
@@ -160,7 +163,7 @@ export function FilesView({
               }
               options={sharing.map((u) => ({
                 value: String(u.records),
-                label: `${u.records} record${u.records === 1 ? '' : 's'}`,
+                label: pluralise(u.records, 'record'),
                 hint: u.files.toLocaleString(),
               }))}
             />
@@ -240,12 +243,7 @@ export function FilesView({
                   : 'None here: pick another place to see more.'
                 : 'None of these records holds a file.'
           }
-          sort={
-            list.sort
-              ? { key: list.sort.field, direction: list.sort.dir }
-              : undefined
-          }
-          onSortChange={list.toggleSort}
+          {...sorting(list)}
           selection={{
             ...picked.table,
             allLabel: 'Tick every file on this page',
@@ -302,15 +300,7 @@ export function FilesView({
             },
           ]}
         />
-        {total > list.size && (
-          <Pagination
-            page={list.page}
-            pageSize={list.size}
-            total={total}
-            onPage={(page) => list.set({ page })}
-            onPageSize={(size) => list.set({ size, page: 0 })}
-          />
-        )}
+        {total > list.size && <Pagination {...paging(list, total)} />}
       </div>
 
       {acting === 'free' && (
@@ -326,6 +316,44 @@ export function FilesView({
           onClose={() => setActing(null)}
         />
       )}
+    </div>
+  )
+}
+
+/** Chips that each narrow the list to one thing: a click picks it, another
+ * (or `all`) lists everything again. Nothing when there is nothing to pick. */
+function ChipFilter({
+  label,
+  all,
+  of,
+  value,
+  onChange,
+}: {
+  label: string
+  all?: string
+  of: { value: string; tone: Tone; text: string; why?: string }[]
+  value: string
+  onChange: (value: string) => void
+}) {
+  if (of.length === 0) return null
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label={label}>
+      {all && (
+        <Chip selected={!value} onClick={() => onChange('')}>
+          {all}
+        </Chip>
+      )}
+      {of.map((c) => (
+        <Chip
+          key={`${c.tone}:${c.value}`}
+          selected={value === c.value}
+          onClick={() => onChange(value === c.value ? '' : c.value)}
+          title={c.why || undefined}
+        >
+          <StatusDot tone={c.tone} />
+          {c.text}
+        </Chip>
+      ))}
     </div>
   )
 }
@@ -376,20 +404,17 @@ function HostedStatus({
       files: count('unreachable'),
     },
   ].filter((p) => p.files > 0)
-  if (parts.length === 0) return null
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
-      {parts.map((p) => (
-        <Chip
-          key={p.place}
-          selected={value === p.place}
-          onClick={() => onChange(value === p.place ? '' : p.place)}
-        >
-          <StatusDot tone="attention" />
-          {p.label} · {p.files.toLocaleString()}
-        </Chip>
-      ))}
-    </div>
+    <ChipFilter
+      label="Status"
+      value={value}
+      onChange={onChange}
+      of={parts.map((p) => ({
+        value: p.place,
+        tone: 'attention',
+        text: `${p.label} · ${p.files.toLocaleString()}`,
+      }))}
+    />
   )
 }
 
@@ -540,29 +565,25 @@ function Places({
   onChange: (place: string) => void
 }) {
   const name = useVolumeLabel()
-  if (summary.length === 0) return null
   const files = summary.reduce((n, p) => n + p.files, 0)
   const bytes = summary.reduce((n, p) => n + p.bytes, 0)
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Where">
-      <Chip selected={!value} onClick={() => onChange('')}>
-        All · {files.toLocaleString()} · {formatSize(bytes)}
-      </Chip>
-      {summary.map((p) => (
-        <Chip
-          key={`${p.kind}:${p.place}`}
-          selected={value === p.place}
-          onClick={() => onChange(value === p.place ? '' : p.place)}
-          title={[p.reason, p.fix].filter(Boolean).join(' ') || undefined}
-        >
-          <StatusDot tone={PLACE_TONE[p.kind]} />
-          {placeLabel(p, name)} · {p.files.toLocaleString()}
-          {p.kind !== 'server' && p.kind !== 'missing'
+    <ChipFilter
+      label="Where"
+      all={`All · ${files.toLocaleString()} · ${formatSize(bytes)}`}
+      value={value}
+      onChange={onChange}
+      of={summary.map((p) => ({
+        value: p.place,
+        tone: PLACE_TONE[p.kind],
+        text: `${placeLabel(p, name)} · ${p.files.toLocaleString()}${
+          p.kind !== 'server' && p.kind !== 'missing'
             ? ` · ${formatSize(p.bytes)}`
-            : ''}
-        </Chip>
-      ))}
-    </div>
+            : ''
+        }`,
+        why: [p.reason, p.fix].filter(Boolean).join(' '),
+      }))}
+    />
   )
 }
 
@@ -584,24 +605,17 @@ function OnServer({
   value: string
   onChange: (state: string) => void
 }) {
-  if (counts.length === 0) return null
   return (
-    <div
-      className="flex flex-wrap gap-2"
-      role="group"
-      aria-label="On the server"
-    >
-      {counts.map((c) => (
-        <Chip
-          key={c.state}
-          selected={value === c.state}
-          onClick={() => onChange(value === c.state ? '' : c.state)}
-        >
-          <StatusDot tone={c.state === 'sent' ? 'ok' : 'attention'} />
-          {SERVER_LABEL[c.state]} · {c.files.toLocaleString()}
-        </Chip>
-      ))}
-    </div>
+    <ChipFilter
+      label="On the server"
+      value={value}
+      onChange={onChange}
+      of={counts.map((c) => ({
+        value: c.state,
+        tone: c.state === 'sent' ? 'ok' : 'attention',
+        text: `${SERVER_LABEL[c.state]} · ${c.files.toLocaleString()}`,
+      }))}
+    />
   )
 }
 
@@ -635,8 +649,8 @@ function Sending({ unsent }: { unsent: number }) {
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm">
       <span className="text-fg-muted">
-        {unsent.toLocaleString()} file{unsent === 1 ? '' : 's'} here{' '}
-        {unsent === 1 ? 'isn’t' : 'aren’t'} on the server yet
+        {countOf(unsent, 'file')} here {unsent === 1 ? 'isn’t' : 'aren’t'} on
+        the server yet
         {canGo ? '.' : ': the drive holding them can’t be read.'}
       </span>
       {canGo && (

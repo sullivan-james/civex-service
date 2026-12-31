@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { ToastProvider } from '../components/ui/ToastProvider'
+import { screen } from '@testing-library/react'
 import { exported, fakeServer } from '../components/files/testSupport'
 import { definition, SCHEMAS } from '../components/exports/exportsTestSupport'
 import ExportsPage from './ExportsPage'
+import { renderIn } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -29,16 +27,7 @@ function renderAt(url = '/exports') {
       },
     ],
   })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[url]}>
-          <ExportsPage />
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  renderIn(<ExportsPage />, { at: url })
 }
 
 describe('the Exports page', () => {

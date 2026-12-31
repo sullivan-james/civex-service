@@ -6,15 +6,15 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  Input,
-  Field,
   Menu,
   Page,
-  Select,
   SegmentedControl,
   Skeleton,
   SortableList,
   type MenuEntry,
+  Options,
+  SelectField,
+  TextField,
 } from '../components/ui'
 import { Plus, Trash2 } from '../components/ui/icons'
 import {
@@ -84,6 +84,9 @@ const ACTION_OPTIONS = [
   { value: 'delete', label: 'Delete' },
   { value: 'purge', label: 'Purge' },
 ]
+
+const byName = (things: { name: string }[] = []) =>
+  things.map(({ name }) => ({ value: name, label: name }))
 
 /** The built-in widgets by the key a card names (civex/domain/dashboard.py
  * `WIDGETS`): each draws itself over the page's filter bar. */
@@ -217,21 +220,20 @@ export default function AnalyticsPage() {
         ) : (
           <div className="flex items-center gap-2">
             {hasCharts && (
-              <Field label="For" hideLabel>
-                <Select
-                  size="sm"
-                  aria-label="For"
-                  value={only ?? ''}
-                  onChange={(e) => setParam(FOR_PARAM, e.target.value || null)}
-                >
-                  <option value="">For: each chart's own records</option>
-                  {(collections ?? []).map((c) => (
-                    <option key={c.id} value={c.name}>
-                      For: {c.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+              <SelectField
+                label="For"
+                hideLabel
+                size="sm"
+                aria-label="For"
+                value={only ?? ''}
+                onValue={(v) => setParam(FOR_PARAM, v || null)}
+              >
+                <option value="">For: each chart's own records</option>
+                <Options
+                  of={collections ?? []}
+                  by={(c) => [c.name, `For: ${c.name}`]}
+                />
+              </SelectField>
             )}
             <Button
               size="sm"
@@ -250,26 +252,19 @@ export default function AnalyticsPage() {
           filters={filters}
           onChange={setFilters}
           onReset={resetFilters}
-          datasetOptions={(collections ?? []).map((c) => ({
-            value: c.name,
-            label: c.name,
-          }))}
-          schemaOptions={(schemas ?? []).map((s) => ({
-            value: s.name,
-            label: s.name,
-          }))}
-          workflowOptions={(workflows ?? []).map((w) => ({
-            value: w.name,
-            label: w.name,
-          }))}
-          pluginOptions={(plugins ?? []).map((p) => ({
-            value: p.id,
-            label: p.name,
-          }))}
-          statusOptions={STATUS_OPTIONS}
-          triggerOptions={TRIGGER_OPTIONS}
-          entityTypeOptions={ENTITY_TYPE_OPTIONS}
-          actionOptions={ACTION_OPTIONS}
+          options={{
+            dataset: byName(collections),
+            schema: byName(schemas),
+            workflowId: byName(workflows),
+            pluginId: (plugins ?? []).map((p) => ({
+              value: p.id,
+              label: p.name,
+            })),
+            status: STATUS_OPTIONS,
+            trigger: TRIGGER_OPTIONS,
+            entityType: ENTITY_TYPE_OPTIONS,
+            action: ACTION_OPTIONS,
+          }}
         />
       )}
 
@@ -451,18 +446,16 @@ function EditCards({
             <span className="min-w-0 flex-1 truncate text-sm font-medium">
               {cardName(c)}
             </span>
-            <Field label={`Title for ${cardName(c)}`} hideLabel>
-              <Input
-                size="sm"
-                className="w-48"
-                placeholder="Title"
-                value={c.title ?? ''}
-                maxLength={200}
-                onChange={(e) =>
-                  onCard(c.id, { title: e.target.value || null })
-                }
-              />
-            </Field>
+            <TextField
+              label={`Title for ${cardName(c)}`}
+              hideLabel
+              size="sm"
+              className="w-48"
+              placeholder="Title"
+              value={c.title ?? ''}
+              maxLength={200}
+              onValue={(v) => onCard(c.id, { title: v || null })}
+            />
             <SegmentedControl
               size="sm"
               label={`Size of ${cardName(c)}`}
@@ -487,16 +480,11 @@ function EditCards({
           align="left"
           wide
           items={items}
-          trigger={({ open, toggle }) => (
-            <Button
-              size="sm"
-              aria-haspopup="menu"
-              aria-expanded={open}
-              onClick={toggle}
-            >
+          button={
+            <Button size="sm">
               <Plus size={14} /> Add a card
             </Button>
-          )}
+          }
         />
       )}
     </div>

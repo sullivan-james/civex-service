@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { settingsApi } from '../api/settings'
+import { useAction } from './useAction'
 
 export function useShortcut() {
   return useQuery({
@@ -9,10 +10,5 @@ export function useShortcut() {
   })
 }
 
-export function useCreateShortcut() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: settingsApi.createShortcut,
-    onSuccess: (state) => qc.setQueryData(['settings', 'shortcut'], state),
-  })
-}
+export const useCreateShortcut = () =>
+  useAction(settingsApi.createShortcut, { answers: ['settings', 'shortcut'] })

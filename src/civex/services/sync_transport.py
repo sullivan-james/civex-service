@@ -122,7 +122,9 @@ class PackAnswer:
     readable copy of (`absent`); and those to ask for alone (`alone`: too big
     for a pack, or the answer ended before it got to them)."""
 
-    spool: Any = None
+    spool: Any = field(
+        default_factory=lambda: tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
+    )
     files: dict[str, tuple[int, int, str]] = field(default_factory=dict)
     absent: set[str] = field(default_factory=set)
     alone: list[str] = field(default_factory=list)
@@ -878,19 +880,11 @@ class HttpSyncTransport:
         unwanted = [s for s in shas if self.gate.unwanted(s) is not None]
         if unwanted:
             asked = [s for s in shas if s not in set(unwanted)]
-            answer = (
-                self.fetch_pack(asked, stop)
-                if asked
-                else PackAnswer(
-                    spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
-                )
-            )
+            answer = self.fetch_pack(asked, stop) if asked else PackAnswer()
             answer.alone += unwanted
             return answer
         body = json.dumps({"sha256": shas}).encode("utf-8")
-        answer = PackAnswer(
-            spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
-        )
+        answer = PackAnswer()
         try:
             try:
                 reply = self._again_if_expired(
@@ -962,9 +956,7 @@ class HttpSyncTransport:
         ranges, its URL kept so the authority is not asked again). One that
         storage won't give is fetched alone too. Raises `SyncError` only when
         the request for links fails."""
-        answer = PackAnswer(
-            spool=tempfile.SpooledTemporaryFile(max_size=PACK_SPOOL_BYTES)
-        )
+        answer = PackAnswer()
         try:
             try:
                 links = self._json(
@@ -1171,22 +1163,11 @@ class HttpSyncTransport:
         except FileNotFoundError:
             return None
         total = _range_total(reply) if reply.status == 206 else None
-        if total is not None and total > DOWNLOAD_PART_BYTES:
-            if total >= DOWNLOAD_PARTS_MIN_BYTES:
-                return self._fetch_in_ranges(sha256, total, stop, reply)
-            # Two or three ranges' worth: one stream is as quick. The rest of
-            # the file is asked for from where this answer ends.
-            return self._stream_from(sha256, total, stop, reply)
-        spool = tempfile.SpooledTemporaryFile(max_size=FILE_SPOOL_BYTES)
-        try:
-            digest = hashlib.sha256()
-            self._drain(reply, spool, 0, stop, digest)
-            spool.digest = digest.hexdigest()  # type: ignore[attr-defined]
-            spool.seek(0)
-            return spool
-        except BaseException:
-            spool.close()
-            raise
+        if total is not None and total >= DOWNLOAD_PARTS_MIN_BYTES:
+            return self._fetch_in_ranges(sha256, total, stop, reply)
+        # Two or three ranges' worth: one stream is as quick. The rest of the
+        # file, if any, is asked for from where this answer ends.
+        return self._stream_from(sha256, total or 0, stop, reply)
 
     def _drain(
         self,

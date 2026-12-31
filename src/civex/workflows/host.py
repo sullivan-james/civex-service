@@ -82,6 +82,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from civex.domain.plain import Plain
 from civex.domain.permissions import ADD_FILES, DELETE_FILES, WRITE_RECORDS
 from civex.workflows.contract import (
     Desk,
@@ -244,7 +245,9 @@ MAX_IDS_PER_MATCH = 10_000
 
 
 @dataclass
-class Definition:
+class Definition(Plain):
+    OMITTED = ("workflow",)
+
     name: str
     sha256: str  # of the definition's text: changes when and only when it does
     workflow: WorkflowDef
@@ -261,20 +264,6 @@ class Definition:
     #: `review`, `network` ({setup: [sites], steps: none | any | [sites]}),
     #: `secrets`, `computer`.
     permissions: dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "sha256": self.sha256,
-            "version": self.version,
-            "schedule": self.schedule,
-            "needs": self.needs,
-            "steps": self.steps,
-            "image": self.image,
-            "environment": self.environment,
-            "places": self.places,
-            "permissions": self.permissions,
-        }
 
 
 def _summary(

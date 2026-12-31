@@ -10,6 +10,7 @@ import {
   type TrackedFolder,
   type UntrackPlan,
 } from '../../../api/trackedDrives'
+import { useAction } from '../../../hooks/useAction'
 import { useImportJob } from '../../../hooks/useFileImports'
 import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
@@ -23,12 +24,11 @@ import {
   ErrorState,
   FormError,
   Page,
-  Skeleton,
   Status,
   type Tone,
 } from '../../ui'
 
-const STORAGE = '/settings/storage'
+import { DriveLoading, DriveTitle, crumbs } from './drivePage'
 
 const STATE: Record<TrackedDrive['state'], [string, Tone]> = {
   readonly: ['Connected', 'ok'],
@@ -76,13 +76,7 @@ export default function TrackedDrivePage() {
     }
   }
 
-  if (drive.isLoading)
-    return (
-      <div className="space-y-3" aria-hidden="true">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-40 w-full" />
-      </div>
-    )
+  if (drive.isLoading) return <DriveLoading />
   if (drive.error && !drive.data)
     return (
       <Page breadcrumbs={crumbs(key)}>
@@ -104,17 +98,17 @@ export default function TrackedDrivePage() {
     <Page
       breadcrumbs={crumbs(d.label)}
       title={
-        <span className="flex flex-wrap items-center gap-3">
-          {d.label}
-          <span className="text-sm font-normal">
+        <DriveTitle
+          name={d.label}
+          status={
             <Status
               tone={tone}
               why={[d.reason, d.fix].filter(Boolean).join(' ')}
             >
               {word}
             </Status>
-          </span>
-        </span>
+          }
+        />
       }
       info="Civex reads these files where they are and never changes, moves or deletes them."
       action={
@@ -257,14 +251,6 @@ export default function TrackedDrivePage() {
       )}
     </Page>
   )
-}
-
-function crumbs(name: string) {
-  return [
-    { label: 'Settings', to: '/settings' },
-    { label: 'Storage', to: STORAGE },
-    { label: name },
-  ]
 }
 
 function CheckSaid({ report }: { report: CheckReport }) {
@@ -450,30 +436,20 @@ function StopTracking({
     queryFn: () => trackedDrivesApi.untrackPreview(driveKey, folder.path),
   })
   const [remove, setRemove] = useState(false)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const stop = useAction(
+    () => trackedDrivesApi.untrack(driveKey, folder.path, remove),
+    { done: (job) => onStarted(job.id) },
+  )
   const p: UntrackPlan | undefined = plan.data
-
-  async function go() {
-    setPending(true)
-    setError(null)
-    try {
-      onStarted(
-        (await trackedDrivesApi.untrack(driveKey, folder.path, remove)).id,
-      )
-    } catch (e) {
-      setError(errorMessage(e))
-      setPending(false)
-    }
-  }
+  const error = stop.error ?? plan.error
 
   return (
     <ConfirmDialog
       title={`Stop tracking ${folder.path || 'the whole drive'}?`}
       confirmLabel="Stop tracking"
-      isPending={pending}
+      isPending={stop.isPending}
       confirmDisabled={!p}
-      onConfirm={() => void go()}
+      onConfirm={() => stop.mutate()}
       onClose={onClose}
       body={
         <div className="space-y-3">
@@ -489,9 +465,7 @@ function StopTracking({
               description="Their files are only here. They go to Recently deleted."
             />
           )}
-          <FormError
-            message={error ?? (plan.error ? errorMessage(plan.error) : null)}
-          />
+          <FormError message={error && errorMessage(error)} />
         </div>
       }
     />

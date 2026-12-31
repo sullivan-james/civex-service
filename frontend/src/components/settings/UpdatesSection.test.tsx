@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
 import UpdatesSection from './UpdatesSection'
+import { renderIn } from '../../test/render'
+import { json } from '../../test/server'
 
 const upToDate = {
   current: '2.0.0rc1',
@@ -18,12 +18,6 @@ const upToDate = {
   running: [] as string[],
 }
 
-function json(body: unknown) {
-  return new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json' },
-  })
-}
-
 function renderWith(commandLine: Record<string, unknown>) {
   const calls: string[] = []
   vi.stubGlobal(
@@ -36,14 +30,7 @@ function renderWith(commandLine: Record<string, unknown>) {
       return json(commandLine)
     }),
   )
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <UpdatesSection />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  renderIn(<UpdatesSection />)
   return calls
 }
 
@@ -97,14 +84,7 @@ function renderStatus(status: Record<string, unknown>) {
       return json({ available: false })
     }),
   )
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <UpdatesSection />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  renderIn(<UpdatesSection />)
   return calls
 }
 

@@ -1,10 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ThemeProvider } from '../../hooks/useTheme'
 import { SampleBar, SampleProvider } from './Sample'
+import { renderIn } from '../../test/render'
 
 const tryMany = vi.hoisted(() => vi.fn())
 vi.mock('../../api/workflows', async (original) => ({
@@ -102,16 +100,11 @@ describe('testing on a made-up record', () => {
       }),
     )
     const user = userEvent.setup()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ThemeProvider>
-          <MemoryRouter>
-            <SampleProvider stem="w" schema="sel" kind="Selection">
-              <SampleBar base="/w" content="v1" scripts={{}} />
-            </SampleProvider>
-          </MemoryRouter>
-        </ThemeProvider>
-      </QueryClientProvider>,
+    renderIn(
+      <SampleProvider stem="w" schema="sel" kind="Selection">
+        <SampleBar base="/w" content="v1" scripts={{}} />
+      </SampleProvider>,
+      { theme: true },
     )
     await user.click(
       await screen.findByRole('button', { name: 'Sample record' }),

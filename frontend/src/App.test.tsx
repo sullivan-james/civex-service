@@ -1,12 +1,9 @@
 import { describe, expect, it, afterEach, beforeAll } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { screen, waitFor } from '@testing-library/react'
 import App from './App'
 import { fakeServer } from './components/files/testSupport'
-import { ThemeProvider } from './hooks/useTheme'
-import { ToastProvider } from './components/ui/ToastProvider'
 import { localFeatures } from './utils/features'
+import { renderIn } from './test/render'
 
 beforeAll(() => {
   window.matchMedia ??= ((query: string) => ({
@@ -45,18 +42,7 @@ function renderApp(
     },
     ...routes,
   })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={qc}>
-      <ThemeProvider>
-        <ToastProvider>
-          <MemoryRouter initialEntries={[path]}>
-            <App />
-          </MemoryRouter>
-        </ToastProvider>
-      </ThemeProvider>
-    </QueryClientProvider>,
-  )
+  renderIn(<App />, { at: path, theme: true })
 }
 
 const blocked = () => screen.findByText('Not available here', { selector: 'p' })

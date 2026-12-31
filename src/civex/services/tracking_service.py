@@ -749,11 +749,9 @@ class TrackingService:
                 matched += 1
             if over:
                 continue
-            got = hashlib.sha256()
             try:
                 with full.open("rb") as f:
-                    while chunk := f.read(_CHUNK):
-                        got.update(chunk)
+                    got = hashlib.file_digest(f, "sha256")
             except OSError:
                 continue
             hashed += 1

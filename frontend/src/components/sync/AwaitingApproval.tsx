@@ -2,9 +2,8 @@ import type { ReactNode } from 'react'
 import type { RemoteStatus } from '../../api/remote'
 import { useApprovalPage } from '../../hooks/useApprovalPage'
 import { useCancelConnect } from '../../hooks/useRemote'
-import { errorMessage } from '../../lib/errors'
 import { formatTime } from '../../utils/dates'
-import { Button, Card, Spinner } from '../ui'
+import { Button, Card, Spinner, Problem } from '../ui'
 
 type Waiting = NonNullable<RemoteStatus['awaiting_approval']>
 
@@ -20,11 +19,7 @@ export function CancelConnect({ onDone }: { onDone?: () => void }) {
       >
         Cancel
       </Button>
-      {cancel.error && (
-        <p role="alert" className="text-xs text-danger">
-          {errorMessage(cancel.error)}
-        </p>
-      )}
+      <Problem of={cancel.error} className="text-xs" />
     </>
   )
 }

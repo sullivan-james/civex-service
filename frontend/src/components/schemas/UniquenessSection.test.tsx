@@ -1,10 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastProvider } from '../ui'
 import { schemasApi, type Schema } from '../../api/schemas'
 import { UniquenessSection } from './UniquenessSection'
+import { renderIn } from '../../test/render'
 
 const field = (name: string, type = 'string') =>
   ({
@@ -27,14 +26,7 @@ const plot = {
 } as unknown as Schema
 
 function renderSection(schema: Schema = plot) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <ToastProvider>
-        <UniquenessSection schema={schema} />
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  return renderIn(<UniquenessSection schema={schema} />)
 }
 
 describe('UniquenessSection', () => {

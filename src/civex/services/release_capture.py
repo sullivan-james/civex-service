@@ -8,6 +8,7 @@ kind's field names as they were at the capture."""
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,13 +31,7 @@ class CapturedCollection:
     timezone: str | None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": str(self.id),
-            "name": self.name,
-            "description": self.description,
-            "scope": self.scope,
-            "timezone": self.timezone,
-        }
+        return {**dataclasses.asdict(self), "id": str(self.id)}
 
     @classmethod
     def of(cls, d: Any) -> "CapturedCollection":

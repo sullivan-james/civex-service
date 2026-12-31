@@ -60,7 +60,7 @@ export function FilesStored({
           value={custom}
           placeholder="Other extensions, e.g. .nc, .h5"
           aria-label="Other file extensions this repo stores"
-          onChange={(e) => setCustom(e.target.value)}
+          onValue={setCustom}
           onBlur={() => save(parsed.presets, custom)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') save(parsed.presets, custom)

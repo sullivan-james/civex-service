@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import type { LibraryItem, LibraryVersion } from '../../api/remote'
+import type { LibraryVersion } from '../../api/remote'
 import { useLibraryActions } from '../../hooks/useRemote'
-import { errorMessage } from '../../lib/errors'
 import {
   sharingLabel,
   sharingState,
@@ -173,7 +172,7 @@ export function WorkflowSharing({
           confirmLabel="Remove"
           variant="danger"
           isPending={unpublish.isPending}
-          warning={unpublish.error ? errorMessage(unpublish.error) : undefined}
+          error={unpublish.error}
           onClose={() => {
             unpublish.reset()
             setRemoving(null)

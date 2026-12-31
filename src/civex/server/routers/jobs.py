@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import uuid
 
+from typing import Annotated
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
 from civex.context import AppContext, context_factory
 from civex.domain.exceptions import NotFoundError
 from civex.domain.features import LOCAL_WORKFLOWS
+from civex.server.deps import parse_id
 from civex.server.background import run_pending_jobs
 from civex.server.deps import get_ctx, reads_whole_project
 from civex.domain.run_filters import RUN_FIELDS
@@ -84,30 +87,25 @@ def resume_automation(
     return _state(ctx)
 
 
-@read_router.get("/filter-fields", response_model=list[RunFieldResponse])
-def run_filter_fields(ctx: AppContext = Depends(get_ctx)):
-    """The fields a run filter may test, with their types and operators."""
-    return [
-        RunFieldResponse(
-            name=f.name,
-            label=f.label,
-            type=f.type,
-            description=f.description,
-            choices=f.choices,
-            operators=f.operators,
-        )
-        for f in RUN_FIELDS
-    ]
-
-
-@read_router.get("/failure-groups", response_model=list[FailureGroupResponse])
-def failure_groups(
-    filter: str | None = Query(
-        default=None,
+RunFilter = Annotated[
+    str | None,
+    Query(
         description='A filter tree as JSON (`{"and": [{"field": "status", '
         '"op": "eq", "value": "failed"}]}`), the same shape as the records '
         "filter. Fields come from GET /jobs/filter-fields.",
     ),
+]
+
+
+@read_router.get("/filter-fields", response_model=list[RunFieldResponse])
+def run_filter_fields(ctx: AppContext = Depends(get_ctx)):
+    """The fields a run filter may test, with their types and operators."""
+    return [RunFieldResponse.from_dto(f) for f in RUN_FIELDS]
+
+
+@read_router.get("/failure-groups", response_model=list[FailureGroupResponse])
+def failure_groups(
+    filter: RunFilter = None,
     ctx: AppContext = Depends(get_ctx),
 ):
     """Failed runs grouped by workflow and what went wrong, most first, so a
@@ -125,12 +123,7 @@ def count_jobs(
     trigger: str | None = None,
     search: str | None = None,
     workflow: str | None = None,
-    filter: str | None = Query(
-        default=None,
-        description='A filter tree as JSON (`{"and": [{"field": "status", '
-        '"op": "eq", "value": "failed"}]}`), the same shape as the records '
-        "filter. Fields come from GET /jobs/filter-fields.",
-    ),
+    filter: RunFilter = None,
     ctx: AppContext = Depends(get_ctx),
 ):
     return {
@@ -160,12 +153,7 @@ def list_jobs(
     search: str | None = Query(
         default=None, description="Match on workflow name or error text."
     ),
-    filter: str | None = Query(
-        default=None,
-        description='A filter tree as JSON (`{"and": [{"field": "status", '
-        '"op": "eq", "value": "failed"}]}`), the same shape as the records '
-        "filter. Fields come from GET /jobs/filter-fields.",
-    ),
+    filter: RunFilter = None,
     sort: str | None = Query(
         default=None,
         description="'column[:asc|desc]' over workflow_name, status, trigger, "
@@ -201,12 +189,7 @@ def cancel_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
     """Cancel one run. A waiting run never starts; a running one stops before
     its next step (a step already in progress finishes or times out first). A
     run that has already finished is returned unchanged."""
-    try:
-        job = ctx.job_svc.cancel_job(uuid.UUID(job_id))
-    except ValueError:
-        raise HTTPException(400, detail="Invalid job ID")
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    job = ctx.job_svc.cancel_job(parse_id(job_id, "job"))
     ctx.commit()
     return WorkflowJobResponse.from_dto(job)
 
@@ -297,10 +280,7 @@ def delete_jobs(body: DeleteJobsRequest, ctx: AppContext = Depends(get_ctx)):
 @router.delete("/{job_id}", status_code=204)
 def delete_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
     """Delete one run, whatever its state (see POST /jobs/delete)."""
-    try:
-        run = uuid.UUID(job_id)
-    except ValueError:
-        raise HTTPException(400, detail="Invalid job ID")
+    run = parse_id(job_id, "job")
     if not ctx.job_svc.delete_runs([run]):
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
     ctx.commit()
@@ -313,19 +293,13 @@ def rerun_job(
     ctx: AppContext = Depends(get_ctx),
 ):
     """Enqueue a new job using the same workflow and record as an existing job."""
-    try:
-        original = ctx.job_svc.get_job(uuid.UUID(job_id))
-    except ValueError:
-        raise HTTPException(400, detail="Invalid job ID")
+    original = ctx.job_svc.get_job(parse_id(job_id, "job"))
     if original is None:
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
 
     if original.record_id is None:
         raise HTTPException(422, detail="That run wasn't about a record.")
-    try:
-        record = ctx.record_svc.get(str(original.record_id))
-    except NotFoundError as e:
-        raise HTTPException(404, detail=str(e))
+    record = ctx.record_svc.get(str(original.record_id))
 
     job = ctx.job_svc.enqueue_manual(
         original.workflow_name, record, input_data=original.input_data
@@ -351,10 +325,7 @@ def record_warnings(
 
 @read_router.get("/{job_id}", response_model=WorkflowJobResponse)
 def get_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
-    try:
-        job = ctx.job_svc.get_job(uuid.UUID(job_id))
-    except ValueError:
-        raise HTTPException(400, detail="Invalid job ID")
+    job = ctx.job_svc.get_job(parse_id(job_id, "job"))
     if job is None:
         raise HTTPException(404, detail=f"Job '{job_id}' not found")
     return _shown(ctx, WorkflowJobResponse.from_dto(job))

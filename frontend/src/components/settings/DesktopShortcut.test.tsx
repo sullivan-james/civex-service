@@ -1,38 +1,25 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { DesktopShortcut } from './DesktopShortcut'
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
+import { renderIn } from '../../test/render'
+import { json, onFetch } from '../../test/server'
 
 function stub(initial: { exists: boolean; path: string | null }) {
   let state = initial
   const calls: string[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://x')
-      if (url.pathname === '/api/settings/shortcut') {
-        calls.push(init?.method ?? 'GET')
-        if (init?.method === 'POST') state = { exists: true, path: state.path }
-        return json(state)
-      }
-      return json({})
-    }),
-  )
+  onFetch((url, init) => {
+    if (url.pathname === '/api/settings/shortcut') {
+      calls.push(init?.method ?? 'GET')
+      if (init?.method === 'POST') state = { exists: true, path: state.path }
+      return json(state)
+    }
+    return json({})
+  })
   return calls
 }
 const renderIt = (prompt = false) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <DesktopShortcut prompt={prompt} />
-    </QueryClientProvider>,
-  )
+  renderIn(<DesktopShortcut prompt={prompt} />, { toasts: false })
 afterEach(() => vi.unstubAllGlobals())
 
 describe('DesktopShortcut', () => {

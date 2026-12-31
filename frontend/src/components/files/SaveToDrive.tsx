@@ -1,14 +1,6 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  Button,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  SegmentedControl,
-  useToast,
-} from '../ui'
+import { FormDialog, Button, SegmentedControl, useToast } from '../ui'
 import { FolderOpen } from '../ui/icons'
 import { useStored } from '../../hooks/useStored'
 import { FolderPickerModal } from '../settings/FolderPickerModal'
@@ -107,15 +99,18 @@ export function SaveToDriveDialog({
   }
 
   return (
-    <Modal onClose={onClose} size="sm">
-      <ModalHeader onClose={onClose}>{title}</ModalHeader>
-      <ModalBody className="space-y-3 text-sm">{choice.picker}</ModalBody>
-      <ModalFooter>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={choice.blocked} onClick={go}>
-          {choice.how === 'folder' ? 'Save' : 'Download'}
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <FormDialog
+      title={title}
+      size="sm"
+      onClose={onClose}
+      className="space-y-3 text-sm"
+      action={{
+        label: choice.how === 'folder' ? 'Save' : 'Download',
+        disabled: choice.blocked,
+        onClick: go,
+      }}
+    >
+      {choice.picker}
+    </FormDialog>
   )
 }

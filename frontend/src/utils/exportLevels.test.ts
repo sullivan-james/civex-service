@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emptyDraft, type Draft } from './exportBuilder'
 import {
-  filesOn,
   filterKind,
   findTable,
   hasTable,
@@ -170,21 +169,6 @@ describe('the files at each level', () => {
       recording: ['audio'],
       selection: ['contour', 'table'],
     })
-  })
-
-  it('are only the chosen fields of the kind that holds them', () => {
-    const d = draft({ holder: 'selection', fields: ['contour'] })
-
-    expect(selectedFiles(d, levels)).toEqual({
-      encounter: [],
-      recording: [],
-      selection: ['contour'],
-    })
-    expect(filesOn(d, levels)).toBe(true)
-  })
-
-  it('are off when the files are', () => {
-    expect(filesOn(draft({ files: false }), levels)).toBe(false)
   })
 })
 

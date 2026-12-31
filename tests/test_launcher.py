@@ -34,7 +34,6 @@ def test_shortcut_runs_serve_open_in_the_project(tmp_path, desktop, monkeypatch)
     assert "Terminal=true" in text
     if sys.platform != "win32":
         assert path.stat().st_mode & 0o111  # executable
-    assert launcher.shortcut_exists(project)
 
 
 def test_each_platform_gets_its_own_kind_of_file(tmp_path, desktop, monkeypatch):
@@ -66,7 +65,6 @@ def test_no_desktop_is_a_clear_error(tmp_path, monkeypatch):
         raise ConfigError("There is no Desktop folder to put a shortcut in.")
 
     monkeypatch.setattr(launcher, "desktop_dir", none)
-    assert launcher.shortcut_exists(tmp_path) is False
     with pytest.raises(ConfigError):
         launcher.create_shortcut(tmp_path)
 

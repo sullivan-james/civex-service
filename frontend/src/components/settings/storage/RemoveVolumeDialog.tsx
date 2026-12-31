@@ -1,7 +1,6 @@
 import type { VolumeStats } from '../../../api/store'
 import { ConfirmDialog } from '../../ui'
 import { useRemoveVolume } from '../../../hooks/useStore'
-import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
 import { driveName } from '../../../utils/volumes'
 
@@ -32,9 +31,7 @@ export function RemoveVolumeDialog({
       // typed confirmation; an unused volume is just one click.
       typedConfirmationValue={holdsFiles ? driveName(vol) : undefined}
       isPending={removeVolume.isPending}
-      warning={
-        removeVolume.isError ? errorMessage(removeVolume.error) : undefined
-      }
+      error={removeVolume.error}
       body={
         <div className="space-y-3 text-sm">
           <p>

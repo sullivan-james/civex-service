@@ -1,13 +1,7 @@
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { auditApi, type AuditEventQuery } from '../api/audit'
-import { useToast } from '../components/ui/ToastProvider'
-import { errorMessage } from '../lib/errors'
-import { invalidateRecordNames } from './useRecordName'
+import { useAction, useToldAction } from './useAction'
+import { countOf } from '../lib/utils'
 
 /** What undoing a history entry would do, fetched only once it is asked for. */
 export function useRevertPlan(entryId: string, enabled: boolean) {
@@ -22,42 +16,27 @@ export function useRevertPlan(entryId: string, enabled: boolean) {
 
 /** Undo a history entry. Refreshes everything a record edit refreshes, since a
  * revert is one: the record, lists it appears in, its history and the trash. */
-export function useRevertEntry(onDone?: () => void) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (vars: { id: string; force?: boolean }) =>
-      auditApi.revert(vars.id, { force: vars.force }),
-    onSuccess: (result) => {
-      toast.success(
+export const useRevertEntry = (onDone?: () => void) =>
+  useToldAction(
+    (v: { id: string; force?: boolean }) =>
+      auditApi.revert(v.id, { force: v.force }),
+    {
+      stale: REVERTED,
+      always: true,
+      said: (result) =>
         result.kind === 'restore'
           ? 'Record restored'
           : result.kind === 'delete'
             ? 'Record deleted'
             : 'Change reverted',
-      )
-      onDone?.()
+      done: () => onDone?.(),
+      toastErrors: true,
     },
-    onError: (error) => toast.error(errorMessage(error)),
-    onSettled: () => refreshAfterRevert(qc),
-  })
-}
+  )
 
 /** Everything a revert can change: the record, lists it appears in, its
  * history and the trash. */
-function refreshAfterRevert(qc: ReturnType<typeof useQueryClient>) {
-  for (const key of [
-    'record',
-    'records',
-    'record-audit',
-    'audit',
-    'trash',
-    'records-deleted',
-    'collections',
-  ])
-    qc.invalidateQueries({ queryKey: [key] })
-  invalidateRecordNames(qc)
-}
+const REVERTED = ['record', 'records', 'audit', 'collections', 'record-name']
 
 /** What undoing a whole bulk edit would do. */
 export function useBatchRevertPlan(batchId: string, force: boolean) {
@@ -71,25 +50,22 @@ export function useBatchRevertPlan(batchId: string, force: boolean) {
 }
 
 /** Undo a whole bulk edit; refreshes what a single revert refreshes. */
-export function useRevertBatch(onDone?: () => void) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (vars: { batchId: string; force: boolean }) =>
-      auditApi.revertBatch(vars.batchId, vars.force),
-    onSuccess: (result) => {
-      const n = (c: number) =>
-        `${c.toLocaleString()} record${c === 1 ? '' : 's'}`
-      toast.success(
-        `Undid the edit on ${n(result.applied)}` +
-          (result.left ? `. ${n(result.left)} could not be undone.` : ''),
-      )
-      onDone?.()
+export const useRevertBatch = (onDone?: () => void) =>
+  useToldAction(
+    (v: { batchId: string; force: boolean }) =>
+      auditApi.revertBatch(v.batchId, v.force),
+    {
+      stale: REVERTED,
+      always: true,
+      said: (result) =>
+        `Undid the edit on ${countOf(result.applied, 'record')}` +
+        (result.left
+          ? `. ${countOf(result.left, 'record')} could not be undone.`
+          : ''),
+      done: () => onDone?.(),
+      toastErrors: true,
     },
-    onError: (error) => toast.error(errorMessage(error)),
-    onSettled: () => refreshAfterRevert(qc),
-  })
-}
+  )
 
 /** What rolling back to a point would do: counts only, nothing changes. */
 export function useRevertAfterPlan(anchor: string, query: AuditEventQuery) {
@@ -101,25 +77,22 @@ export function useRevertAfterPlan(anchor: string, query: AuditEventQuery) {
 }
 
 /** Roll back to a point: everything after it undone, as one event. */
-export function useRevertAfter(onDone?: () => void) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: (vars: { anchor: string; query: AuditEventQuery }) =>
-      auditApi.revertAfter(vars.anchor, vars.query),
-    onSuccess: (result) => {
-      const n = (c: number) =>
-        `${c.toLocaleString()} change${c === 1 ? '' : 's'}`
-      toast.success(
-        `Undid ${n(result.applied)}` +
-          (result.left ? `. ${n(result.left)} could not be undone.` : ''),
-      )
-      onDone?.()
+export const useRevertAfter = (onDone?: () => void) =>
+  useToldAction(
+    (v: { anchor: string; query: AuditEventQuery }) =>
+      auditApi.revertAfter(v.anchor, v.query),
+    {
+      stale: REVERTED,
+      always: true,
+      said: (result) =>
+        `Undid ${countOf(result.applied, 'change')}` +
+        (result.left
+          ? `. ${countOf(result.left, 'change')} could not be undone.`
+          : ''),
+      done: () => onDone?.(),
+      toastErrors: true,
     },
-    onError: (error) => toast.error(errorMessage(error)),
-    onSettled: () => refreshAfterRevert(qc),
-  })
-}
+  )
 
 /** The fields a history filter may test, from the server. */
 export function useAuditFilterFields() {
@@ -162,10 +135,5 @@ export function useHistoryStorage() {
   })
 }
 
-export function useReclaimHistoryStorage() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: auditApi.reclaimStorage,
-    onSuccess: (storage) => qc.setQueryData(['audit', 'storage'], storage),
-  })
-}
+export const useReclaimHistoryStorage = () =>
+  useAction(auditApi.reclaimStorage, { answers: ['audit', 'storage'] })

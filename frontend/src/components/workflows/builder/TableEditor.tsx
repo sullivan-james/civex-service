@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Schema } from '../../../api/schemas'
 import { filesApi } from '../../../api/files'
 import { importsApi, type ImportSheet } from '../../../api/imports'
-import { Button, Checkbox, Input, Select } from '../../ui'
+import { Button, Checkbox, Input, Select, Options } from '../../ui'
 import { FileDropZone } from '../../ui/FileDropZone'
 import { errorMessage } from '../../../lib/errors'
 import { fieldsWithInherited } from '../../../utils/schemaFields'
@@ -62,11 +62,7 @@ function MatchValues({
               }
             >
               <option value="">—</option>
-              {choices.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
+              <Options of={choices} />
             </select>
             {pre && <span className="text-fg-subtle">suggested</span>}
           </label>
@@ -250,19 +246,15 @@ export function TableEditor({
                       size="sm"
                       aria-label={`Field for ${col}`}
                       value={field}
-                      onChange={(e) => {
+                      onValue={(v) => {
                         const next = all()
-                        if (e.target.value) next[col] = e.target.value
+                        if (v) next[col] = v
                         else delete next[col]
                         commit(next)
                       }}
                     >
                       <option value="">Not saved</option>
-                      {fields.map((f) => (
-                        <option key={f.name} value={f.name}>
-                          {f.label}
-                        </option>
-                      ))}
+                      <Options of={fields} by={(f) => [f.name, f.label]} />
                     </Select>
                     {choicesOf(field) && (
                       <button
@@ -338,7 +330,7 @@ export function TableEditor({
           placeholder="Add a column by name"
           className="w-56"
           value={naming}
-          onChange={(e) => setNaming(e.target.value)}
+          onValue={setNaming}
         />
         <Button
           size="sm"

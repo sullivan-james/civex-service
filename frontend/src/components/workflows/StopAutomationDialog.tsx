@@ -1,5 +1,4 @@
 import { useStopAutomation } from '../../hooks/useWorkflows'
-import { errorMessage } from '../../lib/errors'
 import { ConfirmDialog } from '../ui'
 
 /** Stop all automation: the one confirmation behind every Stop button, so what
@@ -20,7 +19,7 @@ export function StopAutomationDialog({ onClose }: { onClose: () => void }) {
           </p>
         </div>
       }
-      warning={stop.error ? errorMessage(stop.error) : undefined}
+      error={stop.error}
       onConfirm={() => stop.mutate(undefined, { onSuccess: onClose })}
       onClose={onClose}
     />

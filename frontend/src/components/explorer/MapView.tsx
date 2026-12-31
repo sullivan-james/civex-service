@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router'
 import type { RecordSelectionBody } from '../../api/records'
 import { useRecordPoints } from '../../hooks/useRecords'
 import { useMapSettings } from '../../hooks/useMapSettings'
-import { ErrorState, Field, Select, Skeleton } from '../ui'
+import { ErrorState, Skeleton, Options, SelectField } from '../ui'
 import { errorMessage } from '../../lib/errors'
 import { displayLabel } from '../../utils/naming'
 import type { FilterableField } from '../../utils/hierarchy'
@@ -64,28 +64,24 @@ export function MapView({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {usable.length > 1 && !compact && (
-          <Field label="Location field" hideLabel>
-            <Select
-              size="sm"
-              value={fieldKey(chosen)}
-              onChange={(e) =>
-                setParams(
-                  (prev) => {
-                    const out = new URLSearchParams(prev)
-                    out.set(FIELD_PARAM, e.target.value)
-                    return out
-                  },
-                  { replace: true },
-                )
-              }
-            >
-              {usable.map((f) => (
-                <option key={fieldKey(f)} value={fieldKey(f)}>
-                  {label(f)}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <SelectField
+            label="Location field"
+            hideLabel
+            size="sm"
+            value={fieldKey(chosen)}
+            onValue={(v) =>
+              setParams(
+                (prev) => {
+                  const out = new URLSearchParams(prev)
+                  out.set(FIELD_PARAM, v)
+                  return out
+                },
+                { replace: true },
+              )
+            }
+          >
+            <Options of={usable} by={(f) => [fieldKey(f), label(f)]} />
+          </SelectField>
         )}
         {data && (
           <p className="text-sm text-fg-muted" aria-live="polite">

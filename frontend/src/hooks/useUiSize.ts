@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
+import { keep, kept, onKept } from '../utils/kept'
 
 /** How large the interface is drawn, as a percentage of the normal size:
  * Settings → Appearance → Size, and ⌘/Ctrl with + − 0 in the desktop app.
@@ -10,17 +11,10 @@ export const UI_SIZES = [80, 90, 100, 110, 125] as const
 export type UiSize = (typeof UI_SIZES)[number]
 const NORMAL: UiSize = 100
 const STORAGE_KEY = 'civex-ui-size'
-const CHANGE_EVENT = 'civex-ui-size'
 
 function read(): UiSize {
-  try {
-    const stored = Number(localStorage.getItem(STORAGE_KEY))
-    return (UI_SIZES as readonly number[]).includes(stored)
-      ? (stored as UiSize)
-      : NORMAL
-  } catch {
-    return NORMAL
-  }
+  const stored = Number(kept(STORAGE_KEY))
+  return UI_SIZES.find((size) => size === stored) ?? NORMAL
 }
 
 /** Draw the interface at the stored size: called once before the first
@@ -30,14 +24,8 @@ export function applyUiSize(size: UiSize = read()) {
 }
 
 export function setUiSize(size: UiSize) {
-  try {
-    if (size === NORMAL) localStorage.removeItem(STORAGE_KEY)
-    else localStorage.setItem(STORAGE_KEY, String(size))
-  } catch {
-    // Storage blocked: the size lasts this page only.
-  }
+  keep(STORAGE_KEY, size === NORMAL ? null : String(size))
   applyUiSize(size)
-  window.dispatchEvent(new Event(CHANGE_EVENT))
 }
 
 /** One step larger (+1) or smaller (−1), or back to normal (0). */
@@ -48,17 +36,8 @@ export function stepUiSize(direction: -1 | 0 | 1) {
   setUiSize(UI_SIZES[next])
 }
 
-function subscribe(onChange: () => void) {
-  window.addEventListener(CHANGE_EVENT, onChange)
-  window.addEventListener('storage', onChange)
-  return () => {
-    window.removeEventListener(CHANGE_EVENT, onChange)
-    window.removeEventListener('storage', onChange)
-  }
-}
-
 export function useUiSize(): UiSize {
-  return useSyncExternalStore(subscribe, read)
+  return useSyncExternalStore(onKept, read)
 }
 
 /** ⌘/Ctrl with + − 0 in the desktop app, whose window (a bare web view)

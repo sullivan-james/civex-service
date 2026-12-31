@@ -1,20 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AuditEvent } from '../../api/audit'
 import { EarlierActivity } from './EarlierActivity'
+import { renderIn } from '../../test/render'
+import { json } from '../../test/server'
 
 let earlier: boolean
 vi.mock('../../hooks/useRemote', () => ({
   useRemoteStatus: () => ({ data: { earlier_history: earlier } }),
 }))
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 const event = (id: string): AuditEvent => ({
   id,
@@ -53,12 +48,7 @@ beforeEach(() => {
 })
 
 function renderIt(under?: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <EarlierActivity under={under} />
-    </QueryClientProvider>,
-  )
+  return renderIn(<EarlierActivity under={under} />)
 }
 
 describe('EarlierActivity', () => {

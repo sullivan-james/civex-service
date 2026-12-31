@@ -1,9 +1,10 @@
+import { SyncProgressCard } from '../sync/SyncProgressCard'
+import { pluralise } from '../../lib/utils'
 import { NotAvailable } from '../FeatureGate'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { settingsApi } from '../../api/settings'
-import { errorMessage } from '../../lib/errors'
 import type { RemoteStatus } from '../../api/remote'
 import {
   useConnectRemote,
@@ -18,14 +19,13 @@ import {
   Card,
   ConfirmDialog,
   Disclosure,
-  Field,
-  Input,
-  ProgressBar,
   Select,
   Skeleton,
   Spinner,
+  Options,
+  TextField,
+  Problem,
 } from '../ui'
-import { describeSyncProgress } from '../../utils/syncProgress'
 import { SyncServing } from './SyncServing'
 import { AwaitingApproval, CancelConnect } from '../sync/AwaitingApproval'
 import { useHasFeature } from '../../hooks/useFeatures'
@@ -59,28 +59,22 @@ function ConnectForm() {
   const [invite, setInvite] = useState('')
   return (
     <div className="max-w-xl space-y-3">
-      <Field
+      <TextField
         label="Authority address"
         info="https://… for a server, or ssh://you@host/~/path/to/project for a project on a machine you can SSH into. An empty project becomes a copy of the authority; a project with data fills an empty authority."
-      >
-        <Input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://civex.example.com"
-          className="font-mono"
-        />
-      </Field>
-      <Field
+        value={url}
+        onValue={setUrl}
+        placeholder="https://civex.example.com"
+        className="font-mono"
+      />
+      <TextField
         label="Invite"
         info="From the authority's admin. It works once. Leave it empty if this computer has joined that address before."
-      >
-        <Input
-          type="password"
-          value={invite}
-          onChange={(e) => setInvite(e.target.value)}
-          autoComplete="off"
-        />
-      </Field>
+        type="password"
+        value={invite}
+        onValue={setInvite}
+        autoComplete="off"
+      />
       <p className="text-xs text-fg-muted">
         Connecting to a project on a server?{' '}
         <Link to="/connect" className="text-accent hover:underline">
@@ -88,11 +82,7 @@ function ConnectForm() {
         </Link>
         .
       </p>
-      {connect.error && (
-        <p role="alert" className="text-xs text-danger">
-          {errorMessage(connect.error)}
-        </p>
-      )}
+      <Problem of={connect.error} className="text-xs" />
       <Button
         disabled={!url.trim() || connect.isPending}
         onClick={() =>
@@ -129,28 +119,15 @@ function Conflicts({ count }: { count: number }) {
 function Copying({ s }: { s: RemoteStatus }) {
   const again = useConnectRemote()
   if (s.progress) {
-    const text = describeSyncProgress(s.progress)
     return (
-      <Card title={text.title}>
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          {text.fraction != null ? (
-            <ProgressBar
-              fraction={text.fraction}
-              label={text.title}
-              className="w-64"
-            />
-          ) : (
-            <Spinner />
-          )}
-          <span className="text-fg-muted">{text.detail}</span>
-        </div>
+      <SyncProgressCard progress={s.progress}>
         {s.progress.phase === 'files' && (
           <p className="mt-2 text-xs text-fg-muted">
             Everything else works meanwhile; a file opened now is downloaded
             first.
           </p>
         )}
-      </Card>
+      </SyncProgressCard>
     )
   }
   if (s.connecting && s.awaiting_approval)
@@ -190,11 +167,7 @@ function Copying({ s }: { s: RemoteStatus }) {
           </pre>
         </Disclosure>
       )}
-      {again.error && (
-        <p role="alert" className="mt-1 text-xs text-danger">
-          {errorMessage(again.error)}
-        </p>
-      )}
+      <Problem of={again.error} className="mt-1 text-xs" />
       <Button
         size="sm"
         className="mt-3"
@@ -247,7 +220,7 @@ function Following({ s }: { s: RemoteStatus }) {
               <Badge variant="attention">Could not sync</Badge>
             ) : s.pending > 0 ? (
               <Badge variant="attention">
-                {s.pending} change{s.pending === 1 ? '' : 's'} waiting to send
+                {pluralise(s.pending, 'change')} waiting to send
               </Badge>
             ) : (
               <Badge variant="success">Up to date</Badge>
@@ -279,15 +252,9 @@ function Following({ s }: { s: RemoteStatus }) {
             size="sm"
             aria-label="How often to look for changes"
             value={interval}
-            onChange={(e) =>
-              update.mutate({ interval_seconds: Number(e.target.value) })
-            }
+            onValue={(v) => update.mutate({ interval_seconds: Number(v) })}
           >
-            {INTERVALS.map((i) => (
-              <option key={i.seconds} value={i.seconds}>
-                {i.label}
-              </option>
-            ))}
+            <Options of={INTERVALS} by={(i) => [i.seconds, i.label]} />
           </Select>
           <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>
             Disconnect
@@ -304,13 +271,9 @@ function Following({ s }: { s: RemoteStatus }) {
             size="sm"
             aria-label="Limit upload speed"
             value={limit}
-            onChange={(e) => update.mutate({ upload_limit: e.target.value })}
+            onValue={(v) => update.mutate({ upload_limit: v })}
           >
-            {limits.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
+            <Options of={limits} />
           </Select>
         </label>
         <p className="mt-1 text-xs text-fg-muted">
@@ -351,17 +314,14 @@ function NameCard() {
   return (
     <Card title="Author">
       <div className="flex items-end gap-2">
-        <Field
+        <TextField
           label="Author name"
           info={`Recorded with each change you make in this project. Left empty, it is your computer's user name (${data.default ?? 'unknown'}).`}
-        >
-          <Input
-            value={value}
-            placeholder={data.default ?? ''}
-            onChange={(e) => setDraft(e.target.value)}
-            className="max-w-xs"
-          />
-        </Field>
+          value={value}
+          placeholder={data.default ?? ''}
+          onValue={setDraft}
+          className="max-w-xs"
+        />
         <Button
           size="sm"
           disabled={save.isPending || value === (data.chosen ?? '')}

@@ -11,7 +11,6 @@ export interface CreateResourceModalProps {
   /** Lowercase noun used in the header ("New {resourceLabel}") and submit
    * button ("Create {resourceLabel}"), e.g. "schema" or "collection". */
   resourceLabel: string
-  nameLabel?: string
   namePlaceholder?: string
   /**
    * Resources whose `name` is a machine key referenced elsewhere (schemas,
@@ -36,7 +35,6 @@ export interface CreateResourceModalProps {
 
 export function CreateResourceModal({
   resourceLabel,
-  nameLabel = 'Name',
   namePlaceholder,
   slugKind,
   onClose,
@@ -74,7 +72,7 @@ export function CreateResourceModal({
               autoFocus
             />
           ) : (
-            <Field label={nameLabel} required>
+            <Field label="Name" required>
               <Input
                 autoFocus
                 required

@@ -2,12 +2,11 @@ import type { RecordSummary } from '../../api/records'
 import { BarBreakdown } from '../analytics/BarBreakdown'
 import { PieBreakdown } from '../analytics/PieBreakdown'
 import { TimeSeriesChart } from '../analytics/TimeSeriesChart'
-import { Button, Field, ListButton, Select } from '../ui'
+import { Button, ListButton } from '../ui'
 import type { FilterTreeWire } from '../../utils/filterTree'
 import { formatSummaryValue } from '../../utils/summary'
 import {
   buildSummaryChart,
-  chartMeasures,
   measureAxisLabel,
   noChartReason,
   type ChartAside,
@@ -28,7 +27,6 @@ const formatValue = (n: number) => formatSummaryValue(n)
 export function SummaryChart({
   summary,
   measureKey,
-  onMeasure,
   onDrill,
   compact = false,
   lit,
@@ -37,9 +35,6 @@ export function SummaryChart({
   summary: RecordSummary
   /** The measure on the value axis (null: the first that is a number). */
   measureKey: string | null
-  /** Offer a choice of measure (none: the chart is fixed, as on the
-   * Analytics page). */
-  onMeasure?: (key: string) => void
   /** List a group's records (none: bars and points are not links). */
   onDrill?: (where: FilterTreeWire) => void
   /** Draw it small, for a card: one row per bar, each a button. */
@@ -68,7 +63,6 @@ export function SummaryChart({
     chart.form === 'bars'
   )
     return <BarRows chart={chart} onDrill={onDrill} lit={lit ?? null} />
-  const measures = chartMeasures(summary.measure_columns)
   const valueLabel = measureAxisLabel(chart.measure)
   const drill = (index: number, seriesKey: string) => {
     const s = chart.series.findIndex((x) => x.key === seriesKey)
@@ -85,24 +79,6 @@ export function SummaryChart({
 
   return (
     <div className="space-y-2">
-      {measures.length > 1 && onMeasure && (
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-fg-muted">Chart</span>
-          <Field label="What to chart" hideLabel>
-            <Select
-              size="sm"
-              value={chart.measure.key}
-              onChange={(e) => onMeasure(e.target.value)}
-            >
-              {measures.map((m) => (
-                <option key={m.key} value={m.key}>
-                  {measureAxisLabel(m)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-      )}
       <figure
         aria-label={`${valueLabel} by ${what}`}
         data-chart-form={chart.form}
