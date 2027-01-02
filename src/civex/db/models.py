@@ -674,6 +674,9 @@ class AuditLog(Base):
         Index("ix_audit_log_batch", "batch_id"),
         # Sync: what the authority has numbered, and what a device has yet to send.
         Index("ix_audit_log_hub_seq", "hub_seq"),
+        # SQLite: the highest number so far, which the trigger that numbers new
+        # entries asks for (PostgreSQL has a sequence).
+        Index("ix_audit_log_local_seq", "local_seq").ddl_if(dialect="sqlite"),
         Index(
             "ix_audit_log_unsynced",
             "timestamp",
@@ -794,7 +797,7 @@ class AuditLog(Base):
     # copy that made it had applied everything (`SyncEntry.base_seq`).
     base_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # The order entries were written on this machine, numbered by the database
-    # (a sequence on PostgreSQL, a trigger on SQLite; migration e8b4f2c6a917),
+    # (a sequence on PostgreSQL, a trigger on SQLite; migration b8e5a1c4d7f2),
     # so every write path gets one. Changes are sent in this order. None for
     # entries from before it existed.
     local_seq: Mapped[int | None] = mapped_column(

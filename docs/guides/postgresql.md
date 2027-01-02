@@ -36,8 +36,21 @@ civex db revert <id>      # switch back
 
 - The original database is never changed, so stopping halfway leaves the project
   as it was.
+- Nothing can be saved to the project while it is moved; reading still works. In
+  the app a save is refused at once and says why. Another civex on the same
+  project (a command, a second server, a workflow run) waits, then is told
+  its save was not made. Let running workflows finish first: a run that ends
+  during a move can't save its results, and stays shown as running until you
+  cancel it and run it again.
+- If something is still saving when a move starts, the move waits up to 30
+  seconds, then stops without changing anything.
 - Row counts of every table and a sample of records are compared before
-  switching.
+  switching, and the move stops if anything was saved to the original since the
+  copy began.
+- A move that fails or is cancelled leaves the project on its current database,
+  and saving works again.
+- History goes on in order: what you change after a move comes after what was
+  there before.
 - The destination must be empty.
 - `revert` switches back. Anything added since stays in the new database.
 
@@ -45,6 +58,13 @@ civex db revert <id>      # switch back
 and **Switch back** are on its **Move history** tab.
 
 Files aren't in the database, so a move doesn't touch them.
+
+!!! note "Projects moved with an older civex"
+    Changes made after such a move could be numbered before older ones, so
+    History may list them too low. The next time the project opens, civex makes
+    sure new changes are numbered after all the others. Changes already numbered
+    keep their place: nothing in the database says for certain which of them came
+    first.
 
 !!! warning "One database per project"
     Schema and collection names are unique per database, and civex has no other

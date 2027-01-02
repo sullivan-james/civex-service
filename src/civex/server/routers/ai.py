@@ -410,7 +410,7 @@ class AiUsageResponse(BaseModel):
 
 
 @router.get("/usage", response_model=AiUsageResponse)
-def get_ai_usage(ctx: AppContext = Depends(get_ctx)):
+def get_ai_usage(ctx: AppContext = Depends(get_ctx, scope="function")):
     """All-time token usage, regardless of provider/model -- backs both the
     AI panel's usage display and `civex ai usage`."""
     return AiUsageResponse(
