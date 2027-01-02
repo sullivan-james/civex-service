@@ -13,6 +13,7 @@ import {
   ModalFooter,
   ModalHeader,
   Pagination,
+  Problem,
   InfoTip,
 } from '../ui'
 import { RestoreBatchDialog } from '../trash/RestoreBatchDialog'
@@ -141,6 +142,7 @@ export function BatchDialog({
             onPageSize={() => {}}
           />
         )}
+        <Problem of={restoreSelected.error} />
       </ModalBody>
       <ModalFooter>
         <Button onClick={onClose}>Close</Button>

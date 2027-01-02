@@ -1,5 +1,6 @@
 import { countOf, pluralise } from '../lib/utils'
 import { usePermissions } from '../hooks/useMe'
+import { useLeaveGuard } from '../hooks/useLeaveGuard'
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router'
 import { errorMessage } from '../lib/errors'
@@ -146,6 +147,9 @@ export default function SchemaDetailPage() {
   const [editing, setEditing] = useState(false)
   const [tabParam, setTab, tabHref] = useTabParam<TabId>(TABS, 'fields')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // A field's form is open with unsaved edits: leaving asks first.
+  const [fieldsDirty, setFieldsDirty] = useState(false)
+  const leaveQuestion = useLeaveGuard(fieldsDirty)
   const { can } = usePermissions()
 
   // Fetch by UUID — name changes don't affect the URL
@@ -255,7 +259,11 @@ export default function SchemaDetailPage() {
         hrefFor={tabHref}
       />
       <TabPanel id="fields" value={tab}>
-        <SchemaFieldsSection schema={schema} allSchemas={allSchemas} />
+        <SchemaFieldsSection
+          schema={schema}
+          allSchemas={allSchemas}
+          onDirtyChange={setFieldsDirty}
+        />
       </TabPanel>
 
       <TabPanel id="records" value={tab}>
@@ -340,6 +348,7 @@ export default function SchemaDetailPage() {
             />
           )
         })()}
+      {leaveQuestion}
     </Page>
   )
 }

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnchoredPosition } from '../../hooks/useAnchoredPosition'
 import { useDismiss } from '../../hooks/useDismiss'
-import { portalRoot } from '../../utils/host'
+import { focusedElement, portalRoot } from '../../utils/host'
 
 interface PopoverProps {
   /** Element the popover hangs off (a table cell, a button, ...). Clicks on
@@ -46,14 +46,16 @@ export function Popover({
   useDismiss(true, [panelRef, anchorRef], onClose)
   const pos = useAnchoredPosition(anchorRef, panelRef, align)
 
-  // Focus in on open, back to the anchor on close.
+  // Focus in on open (unless a control inside asked for it), back to the
+  // anchor on close.
   useLayoutEffect(() => {
     const panel = panelRef.current
     const previous = anchorRef.current
     const first = panel?.querySelector<HTMLElement>(
       'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]',
     )
-    ;(first ?? panel)?.focus()
+    if (!panel?.contains(focusedElement()))
+      (first ?? panel)?.focus({ preventScroll: true })
     return () => previous?.focus()
   }, [])
 
@@ -69,8 +71,9 @@ export function Popover({
         left: pos?.left ?? 0,
         minWidth: minWidth ?? pos?.anchorWidth,
         maxHeight: pos?.maxHeight,
-        // Invisible until measured so it never flashes at 0,0.
-        visibility: pos ? 'visible' : 'hidden',
+        // Invisible until measured so it never flashes at 0,0. Not with
+        // `visibility`, which would refuse the focus given above.
+        opacity: pos ? 1 : 0,
       }}
       className={`z-50 overflow-y-auto bg-canvas border border-border rounded-md shadow-lg p-3 ${
         /\bmax-w-/.test(className) ? '' : 'max-w-[min(32rem,calc(100vw-1rem))]'
@@ -78,6 +81,7 @@ export function Popover({
     >
       {children}
     </div>,
-    portalRoot(),
+    // In a dialog, inside it: the rest of the page is inert and behind it.
+    anchor?.closest('dialog') ?? portalRoot(),
   )
 }

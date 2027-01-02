@@ -5,7 +5,7 @@ import {
   useDrainJobs,
   useResumeAutomation,
 } from '../hooks/useWorkflows'
-import { Page, Button } from '../components/ui'
+import { Page, Button, Problem } from '../components/ui'
 import { RefreshCw } from '../components/ui/icons'
 import JobsTable from '../components/jobs/JobsTable'
 import { ServerReviews } from '../components/reviews/ServerReviews'
@@ -66,6 +66,7 @@ export default function JobsPage() {
         )
       }
     >
+      <Problem of={paused ? resume.error : drain.error} />
       <ServerReviews />
       {paused && (
         <p

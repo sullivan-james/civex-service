@@ -6,6 +6,7 @@ import {
   type FromFilenameResult,
 } from '../../api/schemas'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { errorMessage } from '../../lib/errors'
 import {
   captureForDateFormat,
   choiceSpan,
@@ -37,6 +38,7 @@ import {
   SelectField,
   AreaField,
   TextField,
+  Problem,
 } from '../ui'
 
 /** What the dialog gives back: the pattern, and for a date read in two steps
@@ -90,6 +92,8 @@ function fitOf(data: FromFilenamePreview | undefined, example: string): number {
 interface Row {
   filename: string
   result: FromFilenameResult | undefined
+  /** Past the most names asked about at once. */
+  untried: boolean
   clashesWith: string[]
 }
 
@@ -215,7 +219,7 @@ export function PatternFromExampleDialog({
     () => (checkClashes ? keyClashes(results) : new Map<string, string[]>()),
     [checkClashes, results],
   )
-  const rows: Row[] = names.map((filename) => {
+  const rows: Row[] = names.map((filename, i) => {
     const result = byName.get(filename)
     const key =
       result && result.value !== null && result.value !== undefined
@@ -225,6 +229,7 @@ export function PatternFromExampleDialog({
     return {
       filename,
       result,
+      untried: i >= MAX_NAMES,
       clashesWith: together.filter((n) => n !== filename),
     }
   })
@@ -383,9 +388,14 @@ export function PatternFromExampleDialog({
           The pattern can't be used: {problem}.
         </p>
       )}
+      {preview.error && (
+        <Problem
+          of={`The names could not be tried: ${errorMessage(preview.error)}`}
+        />
+      )}
       {tried && (
         <p role="status" className="text-sm" data-testid="summary">
-          {giving} of {names.length} names give a value
+          {giving} of {Math.min(names.length, MAX_NAMES)} names give a value
           {clashing > 0 && (
             <span className="text-danger">
               ; {clashing} give the same key as another
@@ -457,7 +467,8 @@ export function PatternFromExampleDialog({
 }
 
 function Gives({ row }: { row: Row }) {
-  const { result, clashesWith } = row
+  const { result, untried, clashesWith } = row
+  if (untried) return <span className="text-fg-subtle">Not tried</span>
   if (!result) return <span className="text-fg-subtle">…</span>
   if (result.error)
     return <span className="text-danger">Matches, but {result.error}</span>

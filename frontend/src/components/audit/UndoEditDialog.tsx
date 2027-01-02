@@ -17,7 +17,12 @@ export function UndoEditDialog({
   onClose: () => void
 }) {
   const [force, setForce] = useState(false)
-  const { data: plan, error, isLoading } = useBatchRevertPlan(batchId, force)
+  const {
+    data: plan,
+    error,
+    isLoading,
+    isPlaceholderData,
+  } = useBatchRevertPlan(batchId, force)
   const undo = useRevertBatch(onClose)
 
   return (
@@ -25,9 +30,10 @@ export function UndoEditDialog({
       title={title}
       noun="record"
       plan={plan}
-      failed={!!error}
-      loading={isLoading}
+      failed={error}
+      loading={isLoading || isPlaceholderData}
       undoing={undo.isPending}
+      error={undo.error}
       onUndo={() => undo.mutate({ batchId, force })}
       onClose={onClose}
     >
@@ -44,6 +50,7 @@ export function UndoEditDialog({
             <label className="flex items-center gap-2 text-sm text-fg">
               <Checkbox
                 checked={force}
+                disabled={undo.isPending}
                 onChange={(e) => setForce(e.target.checked)}
               />
               {countOf(plan.conflicts, 'record')} were edited again since. Put

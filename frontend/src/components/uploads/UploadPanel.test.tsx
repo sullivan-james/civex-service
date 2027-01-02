@@ -27,8 +27,7 @@ describe('UploadPanel', () => {
     expect(screen.getByText('Adding 2 files')).toBeVisible()
     expect(screen.getAllByText('Waiting')).toHaveLength(2)
     act(() => t.progress([0, 1], 5 * 1024 * 1024, false))
-    expect(screen.getByRole('status')).toHaveTextContent('50%')
-    expect(screen.getByRole('status')).toHaveTextContent('5.0 MB of 10.0 MB')
+    expect(screen.getByText(/^50% · 5\.0 MB of 10\.0 MB/)).toBeVisible()
     expect(screen.getByText('100% · 4.0 MB of 4.0 MB')).toBeVisible()
     act(() => t.progress([0, 1], 10 * 1024 * 1024, true))
     expect(screen.getAllByText('Saving to storage…')).toHaveLength(2)
@@ -69,13 +68,31 @@ describe('UploadPanel', () => {
       t.stop([1], 'The connection dropped')
     })
     const panel = screen.getByRole('region', { name: 'Files being added' })
-    expect(within(panel).getByText('1 file not added')).toBeVisible()
+    expect(
+      within(panel).getByRole('heading', { name: '1 file not added' }),
+    ).toBeVisible()
     expect(within(panel).getByText('The connection dropped')).toBeVisible()
     await user.click(within(panel).getByRole('button', { name: 'Try again' }))
     expect(retry).toHaveBeenCalledTimes(1)
     expect(retry.mock.calls[0][0].map((f: File) => f.name)).toEqual(['b'])
     await user.click(within(panel).getByRole('button', { name: 'Clear' }))
     expect(screen.queryByRole('region')).not.toBeInTheDocument()
+  })
+
+  it('says aloud that it started and how it ended, not every step', () => {
+    render(<UploadPanel />)
+    let t!: ReturnType<typeof startUpload>
+    act(() => {
+      t = startUpload([file('a', 10), file('b', 10)], () => {})
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Adding files')
+    act(() => t.progress([0, 1], 15, false))
+    act(() => t.done([0]))
+    expect(screen.getByRole('status')).toHaveTextContent(/^Adding files$/)
+    act(() => t.stop([1], 'The connection dropped'))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Finished, 1 file not added',
+    )
   })
 
   it('says a file that will not fit, with no way to retry it', () => {

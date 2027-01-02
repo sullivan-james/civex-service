@@ -89,15 +89,20 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
     chosenStep === 'moving' && state && state.status !== 'running'
       ? 'done'
       : chosenStep
-  const moved = step === 'done' && state?.status === 'done'
+  const ended = step === 'done' ? state?.status : undefined
 
   // After a successful move everything the app has cached came from the old
-  // database, so refresh all of it.
+  // database, so refresh all of it. One that ended otherwise is only new to the
+  // history.
   useEffect(() => {
-    if (moved) qc.invalidateQueries()
-  }, [moved, qc])
+    if (ended === 'done') void qc.invalidateQueries()
+    else if (ended) void qc.invalidateQueries({ queryKey: ['db', 'moves'] })
+  }, [ended, qc])
 
-  const running = step === 'moving'
+  // Contact lost, the dialog can be left: the move goes on (or not) without it.
+  // By the times rather than `error`, which goes at each new try.
+  const lost = job.errorUpdatedAt > job.dataUpdatedAt
+  const running = step === 'moving' && !lost
 
   return (
     <Modal onClose={onClose} size="lg" dismissible={!running}>
@@ -108,7 +113,16 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
         <Stepper steps={STEPS} activeIndex={ORDER.indexOf(step)} />
 
         {step === 'where' && (
-          <DestinationStep value={dest} onChange={setDest} />
+          <>
+            <DestinationStep
+              value={dest}
+              onChange={(next) => {
+                preflight.reset() // said of the destination before
+                setDest(next)
+              }}
+            />
+            <Problem of={preflight.error} />
+          </>
         )}
 
         {step === 'review' && check && (
@@ -148,7 +162,7 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
         )}
 
         {step === 'moving' && (
-          <div className="space-y-3" aria-live="polite">
+          <div className="space-y-3">
             {(() => {
               const p = state?.progress
               const pct =
@@ -160,7 +174,9 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
                   : 0
               return (
                 <>
-                  <p className="text-sm text-fg">{p?.message || 'Starting…'}</p>
+                  <p role="status" className="text-sm text-fg">
+                    {p?.message || 'Starting…'}
+                  </p>
                   <ProgressBar
                     fraction={pct / 100}
                     label="Move progress"
@@ -178,6 +194,7 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
                       moment to see how it ended.
                     </p>
                   )}
+                  <Problem of={cancel.error} />
                 </>
               )
             })()}
@@ -188,7 +205,7 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
           <div className="space-y-3">
             {state.status === 'done' && state.record ? (
               <>
-                <p className="text-sm font-medium text-success">
+                <p role="status" className="text-sm font-medium text-success">
                   Your data is now in {state.record.target_label}.
                 </p>
                 <p className="text-sm text-fg">
@@ -274,12 +291,18 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
           </>
         )}
         {step === 'moving' && (
-          <Button
-            onClick={() => jobId && cancel.mutate(jobId)}
-            disabled={cancel.isPending || !jobId}
-          >
-            {cancel.isPending ? 'Cancelling…' : 'Cancel move'}
-          </Button>
+          <>
+            <Button
+              onClick={() => jobId && cancel.mutate(jobId)}
+              // Asked: it stops in a moment, and the last step says so.
+              disabled={cancel.isPending || cancel.isSuccess || !jobId}
+            >
+              {cancel.isPending || cancel.isSuccess
+                ? 'Cancelling…'
+                : 'Cancel move'}
+            </Button>
+            {!running && <Button onClick={onClose}>Close</Button>}
+          </>
         )}
         {step === 'done' && (
           <>
@@ -288,6 +311,7 @@ export function MoveDatabaseWizard({ onClose }: { onClose: () => void }) {
                 onClick={() => {
                   setJobId(null)
                   start.reset()
+                  cancel.reset()
                   setStep('review')
                 }}
               >

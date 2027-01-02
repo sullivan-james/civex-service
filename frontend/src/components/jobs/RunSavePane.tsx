@@ -1,6 +1,6 @@
 import type { RunChanges, RunRow } from '../../api/workflows'
 import { saveOf } from '../../api/saveStage'
-import { ProgressBar, Spinner } from '../ui'
+import { Problem, ProgressBar, Spinner } from '../ui'
 import { NotAllowed, ReviewBar } from './RunSaving'
 import { SaveRows } from './SaveRows'
 
@@ -9,9 +9,15 @@ import { SaveRows } from './SaveRows'
 export function SavePane({
   run,
   changes,
+  loading = false,
+  error,
 }: {
   run: RunRow
   changes: RunChanges | undefined
+  /** What was saved is still being read. */
+  loading?: boolean
+  /** Why it could not be. */
+  error?: unknown
 }) {
   if (run.status === 'review') return <ReviewBar run={run} />
   if (run.status === 'pending' || run.status === 'running') {
@@ -59,6 +65,10 @@ export function SavePane({
     <div className="flex flex-col gap-4">
       {stage ? (
         <SaveRows stage={stage} />
+      ) : loading ? (
+        <Spinner />
+      ) : error && !changes ? (
+        <Problem of={error} />
       ) : (
         <p className="text-sm text-fg-muted">
           {run.status === 'completed' ? 'Nothing to save.' : 'Nothing saved.'}

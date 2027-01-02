@@ -6,7 +6,20 @@ import { useSchemas } from '../../hooks/useSchemas'
 import { CollectionTimeZone } from '../records/CollectionTimeZone'
 import { RecordFieldGrid } from '../records/RecordFieldGrid'
 import { displayLabel } from '../../utils/naming'
-import { Button, Options } from '../ui'
+import { Button, Options, Problem } from '../ui'
+
+/** A new record's id. `crypto.randomUUID` is not there on a page served without
+ * https (another computer on the network). */
+const newId = () =>
+  crypto.randomUUID
+    ? crypto.randomUUID()
+    : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
+        (
+          Number(c) ^
+          (crypto.getRandomValues(new Uint8Array(1))[0] &
+            (15 >> (Number(c) / 4)))
+        ).toString(16),
+      )
 
 /** A record made up to test on, as the form holds it: kept for as long as the
  * page is open, never saved. `values` may hold files chosen but not sent. */
@@ -31,15 +44,16 @@ export function MadeUpForm({
   onDone: (draft: MadeUpDraft) => void
   onCancel: () => void
 }) {
-  const { data: schemas } = useSchemas()
-  const { data: collections } = useCollections()
+  const { data: schemas, error: schemasError } = useSchemas()
+  const { data: collections, error: collectionsError } = useCollections()
   const live = (collections ?? []).filter((c) => !c.deleted_at)
   const [chosen, setChosen] = useState(draft?.collection ?? '')
   const collectionName =
     chosen ||
     [...live].sort((a, b) => b.record_count - a.record_count)[0]?.name ||
     ''
-  const { data: collection } = useCollection(collectionName)
+  const { data: collection, error: collectionError } =
+    useCollection(collectionName)
   const [values, setValues] = useState<Record<string, unknown>>(
     draft?.values ?? {},
   )
@@ -51,7 +65,18 @@ export function MadeUpForm({
     () => (parentSchema ? parentField(parentSchema) : null),
     [parentSchema],
   )
-  if (!schema || !collections) return null
+  if (!schema || !collections) {
+    const failed =
+      (!schemas && schemasError) || (!collections && collectionsError)
+    return failed ? (
+      <div className="space-y-2">
+        <Problem of={failed} />
+        <Button size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    ) : null
+  }
   if (!live.length)
     return (
       <p className="text-sm text-fg-muted">
@@ -75,6 +100,7 @@ export function MadeUpForm({
           </select>
         </label>
       )}
+      {!collection && <Problem of={collectionError} />}
       {collection && (
         <CollectionTimeZone
           timeZone={collection.timezone}
@@ -104,7 +130,7 @@ export function MadeUpForm({
           disabled={!!parent && !values[PARENT]}
           onClick={() =>
             onDone({
-              id: draft?.id ?? crypto.randomUUID(),
+              id: draft?.id ?? newId(),
               collection: collectionName,
               values,
             })

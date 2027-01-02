@@ -4,7 +4,9 @@ import Layout from './components/Layout'
 import HomePage from './pages/HomePage'
 import { useDateFormat } from './hooks/useDateFormat'
 import { RouteErrorBoundary } from './components/RouteErrorBoundary'
-import { LoadingState } from './components/ui/States'
+import { Button } from './components/ui/Button'
+import { Page } from './components/ui/Page'
+import { EmptyState, LoadingState } from './components/ui/States'
 import { Gated, GatedFollowsRemote } from './components/FeatureGate'
 import { useHasFeature } from './hooks/useFeatures'
 import { SETTINGS_SECTION_FEATURES } from './utils/features'
@@ -93,6 +95,19 @@ function OldEdit() {
       replace
       to={`/workflows/${encodeURIComponent(stem)}${rest ? `/${rest}` : ''}`}
     />
+  )
+}
+
+/** An address that is no page of the app (mistyped, or from an old link). */
+function NoSuchPage() {
+  return (
+    <Page title="Page not found">
+      <EmptyState
+        title="There is no page at this address"
+        message="It may have moved, or the link may be wrong."
+        action={<Button to="/">Go to Home</Button>}
+      />
+    </Page>
   )
 }
 
@@ -376,6 +391,7 @@ export default function App() {
               element={<Navigate to="/settings/storage" replace />}
             />
             <Route path="/legal" element={<LegalPage />} />
+            <Route path="*" element={<NoSuchPage />} />
           </Routes>
         </Suspense>
       </RouteErrorBoundary>

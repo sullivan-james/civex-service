@@ -10,7 +10,9 @@ import {
   Checkbox,
   ConfirmDialog,
   DateInput,
+  ErrorState,
   Field,
+  Problem,
   Skeleton,
   Subheading,
   InfoTip,
@@ -20,6 +22,7 @@ import {
   useForgetPurgedHistory,
   usePurgedHistory,
 } from '../../hooks/useRetention'
+import { errorMessage } from '../../lib/errors'
 import { RetentionCleanUpDialog } from './RetentionCleanUpDialog'
 
 const isDays = (text: string) =>
@@ -106,6 +109,7 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
             min={1}
             className="w-28"
             value={restorable}
+            invalid={!isDays(restorable)}
             onValue={setRestorable}
           />
           <Field
@@ -147,6 +151,7 @@ function RetentionForm({ settings }: { settings: RetentionSettings }) {
         />
       </div>
 
+      <Problem of={save.error} />
       <Button
         size="sm"
         disabled={!valid || !dirty || save.isPending}
@@ -266,6 +271,7 @@ function PurgedHistory() {
           variant="danger"
           typedConfirmationValue="delete"
           isPending={forget.isPending}
+          error={forget.error}
           onConfirm={() => forget.mutate()}
           onClose={() => setConfirming(false)}
         />
@@ -275,8 +281,9 @@ function PurgedHistory() {
 }
 
 export default function RetentionSection() {
-  const { data: settings, isLoading } = useRetentionSettings()
-  if (isLoading || !settings) return <Skeleton className="h-9 w-40" />
+  const { data: settings, error } = useRetentionSettings()
+  if (!settings && error) return <ErrorState message={errorMessage(error)} />
+  if (!settings) return <Skeleton className="h-9 w-40" />
   return (
     <div className="space-y-8">
       <RetentionForm key={JSON.stringify(settings)} settings={settings} />

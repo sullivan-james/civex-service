@@ -489,4 +489,55 @@ describe('advanced', () => {
     await user.click(screen.getByRole('button', { name: 'More information' }))
     expect(screen.getByRole('tooltip')).toHaveTextContent(/without copying/)
   })
+
+  it('says why the destination could not be checked, and stays there', async () => {
+    const user = userEvent.setup()
+    overrides.push((url) =>
+      url.pathname === '/api/db/move/preflight'
+        ? json({ detail: 'The project is being moved. Try again soon.' }, 503)
+        : undefined,
+    )
+    renderIt()
+    const dialog = await openWizard(user)
+    await user.click(within(dialog).getByRole('button', { name: 'Next' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The project is being moved. Try again soon.',
+    )
+    expect(
+      within(dialog).getByRole('radio', { name: /Docker PostgreSQL/ }),
+    ).toBeChecked()
+  })
+
+  it('can be closed when how the move is going can’t be read', async () => {
+    const user = userEvent.setup()
+    const job = {
+      id: 'j1',
+      status: 'running',
+      progress: progress(0),
+      error: null,
+      record: null,
+    }
+    let reads = 0
+    overrides.push((url, init) => {
+      if (url.pathname === '/api/db/move' && init?.method === 'POST')
+        return json(job, 202)
+      if (url.pathname === '/api/db/move/j1')
+        return ++reads > 1 ? json({ detail: 'No answer.' }, 503) : json(job)
+      return undefined
+    })
+    renderIt()
+    const dialog = await openWizard(user)
+    await user.click(within(dialog).getByRole('button', { name: 'Next' }))
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Move my data' }),
+    )
+    const close = await within(dialog).findAllByRole(
+      'button',
+      { name: 'Close' },
+      { timeout: 4000 },
+    )
+    await user.click(close[close.length - 1])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
 })

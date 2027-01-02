@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useSchemas, useCreateSchema } from '../hooks/useSchemas'
 import {
@@ -7,6 +7,7 @@ import {
   CreateResourceModal,
   MonoId,
   Page,
+  Problem,
   DataTable,
   Options,
   SelectField,
@@ -27,12 +28,18 @@ function CreateSchemaModal({
   const create = useCreateSchema()
   const { data: schemas } = useSchemas()
   const navigate = useNavigate()
+  const made = useRef<string | null>(null)
 
   return (
     <CreateResourceModal
       resourceLabel="schema"
       slugKind="Schema"
-      onClose={onClose}
+      onClose={() => {
+        onClose()
+        // Next come its fields: the schema's own page. Last, since closing may
+        // clear the address, which would lead back to the list.
+        if (made.current) navigate(`/schemas/${made.current}`)
+      }}
       isPending={create.isPending}
       error={create.error}
       onSubmit={async ({ name, label, description }) => {
@@ -42,8 +49,7 @@ function CreateSchemaModal({
           description: description || undefined,
           parent: parent || undefined,
         })
-        // Next comes its fields: the schema's own page.
-        navigate(`/schemas/${created.id}`)
+        made.current = created.id
       }}
       extraFields={
         <SelectField
@@ -98,6 +104,7 @@ export default function SchemasPage() {
         />
       )}
 
+      <Problem of={data && error} />
       <DataTable
         layout="auto"
         columns={[
@@ -147,7 +154,7 @@ export default function SchemasPage() {
         getRowId={(s) => s.id}
         rowHref={(s) => `/schemas/${s.id}`}
         isLoading={isLoading}
-        error={error ? errorMessage(error) : undefined}
+        error={error && !data ? errorMessage(error) : undefined}
         emptyTitle="No schemas yet"
         emptyMessage="Make one here, or from a collection's page."
         emptyAction={

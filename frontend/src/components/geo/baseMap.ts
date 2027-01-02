@@ -81,8 +81,12 @@ export function createBaseMap(
       wrapX: true,
     }),
   ]
+  // Above the land (which is filled, and would hide them) and under the
+  // graticule; where a tile can't be fetched the coastlines show through.
   if (tileUrl)
-    base.unshift(
+    base.splice(
+      1,
+      0,
       new TileLayer({
         source: new XYZ({
           url: tileUrl,

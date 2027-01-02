@@ -127,7 +127,14 @@ export function BundleImportResultModal({
           label="Files"
           value={`${result.files_added} added${and(result.files_missing, 'not in the copy or here')}${and(result.files_refused, 'refused')}`}
         />
-        <Row label="Workflows" value={result.workflows} />
+        <Row
+          label="Workflows"
+          value={
+            result.workflows
+              ? `${result.workflows}, switched off`
+              : result.workflows
+          }
+        />
       </dl>
       {result.skipped.length > 0 && (
         <ul className="mt-3 text-sm text-attention space-y-1" role="alert">

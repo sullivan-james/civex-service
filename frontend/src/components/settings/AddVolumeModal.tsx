@@ -14,7 +14,7 @@ import {
   Problem,
 } from '../ui'
 import { formatSize } from '../../utils/storage'
-import { FolderBrowser } from './FolderBrowser'
+import { FolderPickerModal } from './FolderPickerModal'
 import { PathCheck } from './PathCheck'
 
 const NAME_RE = /^[A-Za-z0-9_-]+$/
@@ -59,7 +59,7 @@ export function AddVolumeModal({
   onClose: () => void
 }) {
   const addVolume = useAddVolume()
-  const [view, setView] = useState<'form' | 'browse'>('form')
+  const [picking, setPicking] = useState(false)
   const [name, setName] = useState('')
   const [path, setPath] = useState('')
   const [limitOn, setLimitOn] = useState(false)
@@ -109,21 +109,6 @@ export function AddVolumeModal({
     )
   }
 
-  if (view === 'browse')
-    return (
-      <Modal onClose={onClose} size="xl">
-        <ModalHeader onClose={onClose}>Choose a folder</ModalHeader>
-        <FolderBrowser
-          initialPath={inspection?.is_dir ? inspection.path : undefined}
-          onCancel={() => setView('form')}
-          onSelect={(chosen) => {
-            setPath(chosen)
-            setView('form')
-          }}
-        />
-      </Modal>
-    )
-
   const summary = [
     trimmedName ? `Adds “${trimmedName}”` : 'Adds a drive',
     trimmedPath ? `at ${trimmedPath}` : null,
@@ -136,7 +121,9 @@ export function AddVolumeModal({
 
   return (
     <Modal onClose={onClose} size="lg" dismissible={!addVolume.isPending}>
-      <ModalHeader onClose={onClose}>Add a drive</ModalHeader>
+      <ModalHeader onClose={addVolume.isPending ? undefined : onClose}>
+        Add a drive
+      </ModalHeader>
       <ModalBody>
         <Step
           n={1}
@@ -163,7 +150,7 @@ export function AddVolumeModal({
           <FolderField
             path={path}
             onPath={setPath}
-            onBrowse={() => setView('browse')}
+            onBrowse={() => setPicking(true)}
             required
             placeholder="/media/archive-drive/civex"
           />
@@ -223,6 +210,15 @@ export function AddVolumeModal({
           {addVolume.isPending ? 'Adding…' : 'Add drive'}
         </Button>
       </ModalFooter>
+
+      {/* Over this dialog, so leaving it (Escape too) keeps what is filled in. */}
+      {picking && (
+        <FolderPickerModal
+          initialPath={inspection?.is_dir ? inspection.path : undefined}
+          onSelect={setPath}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </Modal>
   )
 }

@@ -29,6 +29,7 @@ import {
   Page,
   ConfirmDialog,
   PinButton,
+  Problem,
   TabNav,
   TabPanel,
   useTabParam,
@@ -39,12 +40,15 @@ import { RecordsExplorer } from '../components/explorer/RecordsExplorer'
 import { RunsBar } from '../components/workflows/RunsBar'
 import { CollectionTimeZone } from '../components/records/CollectionTimeZone'
 import { RecordPageFrame } from '../components/records/RecordPageFrame'
-import { fieldSaveErrors } from '../components/records/saveErrors'
+import {
+  fieldSaveErrors,
+  type FieldSaveError,
+} from '../components/records/saveErrors'
 import { recordTrail } from '../utils/recordTrail'
 import { recordTarget } from '../utils/navTargets'
 import { recordRecent } from '../hooks/usePins'
 import { formatRecent, countOf } from '../lib/utils'
-import { errorMessage } from '../lib/errors'
+import { errorMessage, isGone } from '../lib/errors'
 import { ApiError } from '../api/client'
 import { RecordMissing } from '../components/records/RecordMissing'
 import type { Field as SchemaField } from '../api/schemas'
@@ -59,6 +63,7 @@ import { MergeView } from '../components/sync/MergeView'
 import { ReviewStepper } from '../components/sync/ReviewStepper'
 import { RecordConflicts } from '../components/sync/RecordConflicts'
 import { EditClash } from '../components/records/EditClash'
+import { AuditValue } from '../components/audit/AuditValue'
 import { OrphanBanner } from '../components/records/OrphanBanner'
 import { layoutConflicts } from '../utils/syncConflicts'
 import {
@@ -82,6 +87,13 @@ const RECORD_TABS = [
   { id: 'history' },
 ] as const
 
+/** A field's value that could not be saved, kept to be tried again. */
+interface UnsavedField {
+  value: unknown
+  seen: unknown
+  error: unknown
+}
+
 export default function RecordDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -91,7 +103,9 @@ export default function RecordDetailPage() {
   const [tab, setTab, tabHref] = useTabParam(RECORD_TABS, 'fields')
 
   const { data: record, isLoading, error } = useRecord(id, 3000)
-  const { data: collection } = useCollection(record?.dataset_id ?? '')
+  const { data: collection, error: collectionError } = useCollection(
+    record?.dataset_id ?? '',
+  )
   const { can, why } = usePermissions()
   // The records beside this one (same kind, same parent), for previous and next.
   const parentId = record?.ancestors?.length
@@ -113,13 +127,21 @@ export default function RecordDetailPage() {
   )
   const { data: workflows } = useWorkflows()
   const { data: recordJobs } = useJobs(undefined, id)
-  const [savingField, setSavingField] = useState<string | null>(null)
+  // What could not be saved, by record then field: this page stays as the
+  // address moves from one record to the next, and one record's value must
+  // never be offered on another.
+  const [unsaved, setUnsaved] = useState<
+    Record<string, Record<string, UnsavedField>>
+  >({})
+  const unsavedHere = unsaved[id ?? ''] ?? {}
   // A save refused because someone else changed that field meanwhile.
-  const [clash, setClash] = useState<{
+  const [anyClash, setClash] = useState<{
+    recordId: string
     name: string
     theirs: unknown
     yours: unknown
   } | null>(null)
+  const clash = anyClash?.recordId === id ? anyClash : null
   // quiet: the field itself shows the outcome (new value, or the error under it)
   const updateRecord = useUpdateRecord({ quiet: true })
   // A file chosen in a field is stored and the record saved as one request.
@@ -137,9 +159,13 @@ export default function RecordDetailPage() {
 
   // Everything below this record (children, grandchildren, …) -- the
   // explorer lists it; this total is what deleting the record would take too.
-  const { data: descendantCounts } = useRecordCounts(collection?.name ?? '', {
-    within: id,
-  })
+  const { data: descendantCounts, error: countsError } = useRecordCounts(
+    collection?.name ?? '',
+    { within: id },
+  )
+  // Not known yet, or not to be had: said when deleting, never taken as none.
+  const uncounted = !descendantCounts
+  const counting = uncounted && !countsError && !collectionError
   const descendantTotal = Object.values(descendantCounts ?? {}).reduce(
     (sum, n) => sum + n,
     0,
@@ -165,7 +191,10 @@ export default function RecordDetailPage() {
         loading={<DetailSkeleton metadataRows={4} sections={2} />}
       />
     )
-  if (error || !record)
+  // Asked again every few seconds: one failed answer leaves the page, and what
+  // is being typed on it, as they are.
+  const gone = isGone(error)
+  if (!record || gone)
     return (
       <Page
         breadcrumbs={breadcrumbs}
@@ -216,15 +245,21 @@ export default function RecordDetailPage() {
     showContains &&
     allFields.length > FIELDS_FIRST + 2 &&
     conflictsAbout.length === 0 &&
-    !updateRecord.error
+    !clash &&
+    Object.keys(unsavedHere).length === 0
   const foldFields = canFold && !allFieldsShown
   // A failed save is shown under the field it was for.
   // (A clash is shown as one, not as an error.)
-  const saveErrors = fieldSaveErrors(
-    clash ? null : updateRecord.error,
-    (schema?.fields ?? []).map((f) => f.name),
-    savingField,
-  )
+  const saveErrors: Record<string, FieldSaveError> = {}
+  for (const [name, lost] of Object.entries(unsavedHere))
+    Object.assign(
+      saveErrors,
+      fieldSaveErrors(
+        lost.error,
+        (schema?.fields ?? []).map((f) => f.name),
+        name,
+      ),
+    )
 
   // Where the conflicts are shown: a clash under its field, a refused change
   // beside the fields it set, the rest in the banner.
@@ -237,28 +272,39 @@ export default function RecordDetailPage() {
   // showed when the edit began: every other field keeps what the server
   // holds, and a change someone made meanwhile to this one is not lost.
   function saveField(name: string, value: unknown | undefined, seen: unknown) {
-    setSavingField(name)
-    setClash(null)
+    const recordId = record!.id
+    const keepUnsaved = (lost: UnsavedField | null) =>
+      setUnsaved((all) => {
+        const here = { ...all[recordId] }
+        if (lost) here[name] = lost
+        else delete here[name]
+        return { ...all, [recordId]: here }
+      })
+    keepUnsaved(null)
+    setClash((was) => (was?.name === name ? null : was))
     const yours = value ?? null
-    updateRecord.mutate(
-      {
-        id: record!.id,
+    // Each save is followed on its own: another field saved before this one
+    // is answered must not hide that this one failed.
+    updateRecord
+      .mutateAsync({
+        id: recordId,
         changes: { [name]: yours },
         base: { [name]: seen ?? null },
-      },
-      {
-        onError: (err) => {
-          const now = editClash(err)
-          if (now && name in now) setClash({ name, theirs: now[name], yours })
-        },
+      })
+      .then(
         // Setting a field that clashed by hand settles the clash: the person
         // has chosen, and it is an edit like any other.
-        onSuccess: () => {
+        () => {
           for (const c of conflictLayout.clashes.get(name) ?? [])
             settleConflict.mutate({ id: c.id, take: 'edited' })
         },
-      },
-    )
+        (err: unknown) => {
+          const now = editClash(err)
+          if (now && name in now)
+            setClash({ recordId, name, theirs: now[name], yours })
+          else keepUnsaved({ value: yours, seen, error: err })
+        },
+      )
   }
 
   // Keep theirs: what is there stays (the page already shows it). Use yours:
@@ -273,12 +319,33 @@ export default function RecordDetailPage() {
         theirs={theirs}
         yours={yours}
         busy={updateRecord.isPending}
-        onKeepTheirs={() => {
-          setClash(null)
-          updateRecord.reset()
-        }}
+        onKeepTheirs={() => setClash(null)}
         onUseYours={() => saveField(name, yours ?? undefined, theirs)}
       />
+    )
+  }
+
+  // The field shows what is stored again, so what was typed is kept here.
+  function unsavedView(name: string) {
+    const lost = unsavedHere[name]
+    if (!lost) return null
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-2 font-sans text-sm">
+        <span className="min-w-0 whitespace-pre-wrap break-words text-fg-muted">
+          Not saved:{' '}
+          <AuditValue
+            value={lost.value}
+            dtype={allFields.find((f) => f.name === name)?.type}
+          />
+        </span>
+        <Button
+          size="sm"
+          disabled={updateRecord.isPending}
+          onClick={() => saveField(name, lost.value ?? undefined, lost.seen)}
+        >
+          Try again
+        </Button>
+      </div>
     )
   }
 
@@ -308,9 +375,15 @@ export default function RecordDetailPage() {
             : why('write_records')
         }
         errors={saveErrors}
-        onDismissError={() => updateRecord.reset()}
+        onDismissError={(name) =>
+          setUnsaved((all) => {
+            const here = { ...all[record.id] }
+            delete here[name]
+            return { ...all, [record.id]: here }
+          })
+        }
         marked={conflictLayout.marked}
-        extra={(field) => clashView(field.name)}
+        extra={(field) => clashView(field.name) ?? unsavedView(field.name)}
       />
       {showDeleted && (
         <DeletedFieldValues fields={record.deleted_fields ?? []} />
@@ -421,7 +494,11 @@ export default function RecordDetailPage() {
           {
             label: 'Delete record…',
             variant: 'danger' as const,
-            onClick: () => setConfirmDelete(true),
+            onClick: () => {
+              deleteRecord.reset()
+              setConfirmDelete(true)
+            },
+            disabled: !can('delete', record.dataset_id),
           },
         ]}
         tabs={
@@ -465,6 +542,7 @@ export default function RecordDetailPage() {
           </>
         }
       >
+        <Problem of={error} />
         <RunsBar />
         <ReviewStepper recordId={record.id} active={shownTab === 'resolve'} />
         <OrphanBanner record={record} onDelete={() => setConfirmDelete(true)} />
@@ -476,6 +554,14 @@ export default function RecordDetailPage() {
         )}
         <TabPanel id="resolve" value={shownTab}>
           {clash && clashView(clash.name)}
+          {Object.entries(unsavedHere).map(([name, lost]) => (
+            <div key={name} className="mb-3">
+              <Problem
+                of={`${displayLabel(name, allFields.find((f) => f.name === name)?.label)}: ${errorMessage(lost.error)}`}
+              />
+              {unsavedView(name)}
+            </div>
+          ))}
           <MergeView
             recordId={record.id}
             fields={schema?.fields ?? []}
@@ -564,6 +650,13 @@ export default function RecordDetailPage() {
                     ? `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}? This also deletes its ${countOf(descendantTotal, 'child record')}.`
                     : `Delete ${record.natural_name ?? `record ${record.id.slice(0, 8)}`}?`}
                 </p>
+                {uncounted && (
+                  <p className="mt-2">
+                    {counting
+                      ? 'Counting what is inside it…'
+                      : 'Everything inside it is deleted too. How many records that is could not be counted.'}
+                  </p>
+                )}
                 <p className="mt-2">
                   You can restore it from Recently Deleted.
                 </p>
@@ -577,6 +670,7 @@ export default function RecordDetailPage() {
             variant="danger"
             error={deleteRecord.error}
             isPending={deleteRecord.isPending}
+            confirmDisabled={counting}
             onConfirm={() =>
               deleteRecord.mutate(
                 { id: record.id, undo: () => recordsApi.restore(record.id) },

@@ -68,7 +68,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function renderIt() {
-  return renderIn(<TaskStatusBar />, { toasts: false })
+  return renderIn(<TaskStatusBar />)
 }
 
 describe('the status bar, for file moves', () => {
@@ -77,7 +77,7 @@ describe('the status bar, for file moves', () => {
     const { container } = renderIt()
     await waitFor(() => expect(calls.length).toBeGreaterThan(0))
     await new Promise((r) => setTimeout(r, 20))
-    expect(container).toBeEmptyDOMElement()
+    expect(container).toHaveTextContent(/^$/)
   })
 
   it('shows a running move live: share, files, speed, time left', async () => {

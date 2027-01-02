@@ -1,19 +1,19 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import type { CivexRecord } from '../../api/records'
 import type { Field } from '../../api/schemas'
 import { toInputProps } from '../../utils/restrictions'
 import { Chip, IconButton, Input, ListButton } from '../ui'
 import { Plus, X } from '../ui/icons'
-import { recordLabel, useRecordSearch } from './RecordSearchPicker'
+import { recordLabel, showOption, useRecordSearch } from './RecordSearchPicker'
 import { CollectionMarker } from './CollectionMarker'
 import { useCollectionName } from './timeZoneContext'
 
 /** Reference / reference_list values as removable bubbles, with an inline
  * search to add more. Every change is saved straight away (`onSave`).
  *
- * Keyboard: Backspace or Delete on a focused bubble removes it (focus moves
- * to its neighbour); Backspace in an empty search removes the last one;
+ * Keyboard: Enter on a focused bubble opens its record; Backspace or Delete
+ * removes it (focus moves to its neighbour); Backspace in an empty search removes the last one;
  * arrows and Enter pick from the results; Escape closes the search. */
 export function ReferenceChips({
   field,
@@ -45,8 +45,18 @@ export function ReferenceChips({
   const [active, setActive] = useState(0)
   // Labels of records picked this session, until the server's own arrive.
   const [picked, setPicked] = useState<Record<string, string>>({})
-  const { results, loading } = useRecordSearch(schemaName, adding ? search : '')
+  const { results, loading, failed } = useRecordSearch(
+    schemaName,
+    adding ? search : '',
+  )
   const options = results.filter((r) => !ids.includes(r.id))
+  const listId = useId()
+  const optionId = (id: string) => `${listId}-${id}`
+  // Move to an option with the arrow keys, keeping it in view.
+  function moveTo(next: number) {
+    setActive(next)
+    if (options[next]) showOption(optionId(options[next].id))
+  }
 
   const currentCollection = useCollectionName()
   // Records picked this session carry their own collection until the
@@ -109,9 +119,14 @@ export function ReferenceChips({
           data-chip
           tabIndex={0}
           onKeyDown={(e) => {
+            // Only on the bubble itself, not its Remove button.
+            if (e.target !== e.currentTarget) return
             if (e.key === 'Backspace' || e.key === 'Delete') {
               e.preventDefault()
               remove(i)
+            } else if (e.key === 'Enter') {
+              // The link is out of the tab order; the bubble stands for it.
+              e.currentTarget.querySelector('a')?.click()
             }
           }}
           className="inline-flex items-center gap-1 rounded-full border border-accent-muted bg-accent-subtle py-0.5 pl-3 pr-1 text-sm font-medium text-accent focus-visible:outline-2 focus-visible:outline-accent"
@@ -140,6 +155,13 @@ export function ReferenceChips({
             aria-label={`Search ${schemaName || 'records'}`}
             placeholder={`Search ${schemaName || 'records'}…`}
             className="w-full"
+            role="combobox"
+            aria-expanded
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={
+              options[active] ? optionId(options[active].id) : undefined
+            }
             onValue={(v) => {
               setSearch(v)
               setActive(0)
@@ -151,10 +173,10 @@ export function ReferenceChips({
                 focusAdd()
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault()
-                setActive((a) => Math.min(a + 1, options.length - 1))
+                moveTo(Math.max(Math.min(active + 1, options.length - 1), 0))
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault()
-                setActive((a) => Math.max(a - 1, 0))
+                moveTo(Math.max(active - 1, 0))
               } else if (e.key === 'Enter') {
                 e.preventDefault()
                 if (options[active]) choose(options[active])
@@ -164,11 +186,18 @@ export function ReferenceChips({
             }}
           />
           <div
+            id={listId}
             role="listbox"
+            aria-label={`${schemaName || 'Records'} found`}
             className="absolute z-30 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-canvas text-sm shadow-sm"
           >
             {loading && <div className="px-3 py-2 text-fg-muted">Loading…</div>}
-            {!loading && options.length === 0 && (
+            {!loading && failed && (
+              <div role="alert" className="px-3 py-2 text-danger">
+                Couldn&apos;t search records.
+              </div>
+            )}
+            {!loading && !failed && options.length === 0 && (
               <div className="px-3 py-2 italic text-fg-muted">
                 No records found
               </div>
@@ -176,6 +205,7 @@ export function ReferenceChips({
             {options.map((r, i) => (
               <ListButton
                 key={r.id}
+                id={optionId(r.id)}
                 role="option"
                 aria-selected={i === active}
                 active={i === active}

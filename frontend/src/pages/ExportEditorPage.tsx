@@ -7,11 +7,12 @@ import {
   EmptyState,
   ErrorState,
   Page,
+  Problem,
 } from '../components/ui'
 import { useExportDefinitions } from '../hooks/useExportDefinitions'
 import { useBack } from '../hooks/useBack'
 import { useSchemas } from '../hooks/useSchemas'
-import { errorMessage } from '../lib/errors'
+import { errorMessage, isGone } from '../lib/errors'
 import { schemaLevels } from '../utils/hierarchy'
 
 /** One export, on a page of its own: `/exports/new` to make one (the kind it
@@ -41,7 +42,8 @@ export default function ExportEditorPage() {
       />
     )
   const failure = error ?? saved.error
-  if (failure)
+  // A failed refresh keeps the builder: what is chosen in it is not saved yet.
+  if (failure && (!schemas || (name && !saved.data) || isGone(failure)))
     return (
       <Page
         breadcrumbs={crumbs}
@@ -99,6 +101,7 @@ export default function ExportEditorPage() {
         </Button>
       }
     >
+      <Problem of={failure} />
       <Card>
         <ExportBuilder
           // A fresh builder for each export, so nothing carries over.

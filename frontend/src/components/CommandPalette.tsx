@@ -19,6 +19,7 @@ import {
 } from '../utils/navTargets'
 import type { NavTarget } from '../utils/pins'
 import { displayLabel } from '../utils/naming'
+import { errorMessage } from '../lib/errors'
 import { PIN_ICONS } from './pinIcons'
 import { SAVED_KINDS } from '../utils/savedKinds'
 import { useAllExports } from '../hooks/useExportDefinitions'
@@ -150,17 +151,28 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const searching = recordSearch.isFetching
-  let index = -1
+  // Also while the typing has not paused yet: nothing has been asked for it.
+  const searching =
+    recordSearch.isFetching ||
+    (query.trim().length >= MIN_RECORD_QUERY && recordQuery !== query.trim())
+  const failed = recordSearch.isError && !searching
+  const said = !query.trim()
+    ? 'Nothing pinned or opened yet. Start typing to search.'
+    : searching
+      ? 'Searching…'
+      : failed
+        ? `Records couldn’t be searched: ${errorMessage(recordSearch.error)}`
+        : `Nothing matches “${query.trim()}”.`
   return (
-    <Modal onClose={onClose} size="lg" className="self-start mt-[10vh]">
+    <Modal onClose={onClose} size="lg" className="self-start sm:mt-[10vh]">
       <ModalHeader onClose={onClose}>Jump to</ModalHeader>
       <div className="flex items-center gap-3 border-b border-border px-4 py-3">
         <Search size={16} className="shrink-0 text-fg-subtle" aria-hidden />
         <input
           autoFocus
           role="combobox"
-          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-expanded={flat.length > 0}
           aria-controls={listId}
           aria-activedescendant={
             flat[active] ? `${listId}-${active}` : undefined
@@ -176,84 +188,79 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           Esc
         </kbd>
       </div>
+      {/* Beside the list, which may hold only its options. */}
+      <div role="status">
+        {(groups.length === 0 || failed) && (
+          <p className="px-4 py-6 text-center text-sm text-fg-muted">{said}</p>
+        )}
+      </div>
       <div
         ref={listRef}
         id={listId}
         role="listbox"
         aria-label="Results"
-        className="max-h-[60vh] overflow-y-auto py-2"
+        className="max-h-[60dvh] overflow-y-auto py-2 empty:hidden"
       >
-        {groups.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-fg-muted">
-            {query.trim()
-              ? searching
-                ? 'Searching…'
-                : `Nothing matches “${query.trim()}”.`
-              : 'Nothing pinned or opened yet. Start typing to search.'}
-          </p>
-        ) : (
-          groups.map((group) => (
-            <div key={group.heading} role="group" aria-label={group.heading}>
-              <div className="px-4 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-fg-subtle">
-                {group.heading}
-              </div>
-              {group.items.map((item) => {
-                index += 1
-                const i = index
-                const Icon = item.saved
-                  ? SAVED_KINDS[item.saved].icon
-                  : PIN_ICONS[item.kind]
-                const pinned = isPinned(item.key)
-                return (
-                  <div
-                    key={item.key}
-                    id={`${listId}-${i}`}
-                    role="option"
-                    aria-selected={i === active}
-                    onMouseMove={() => setActive(i)}
-                    onClick={() => open(item)}
-                    className={`flex cursor-pointer items-center gap-3 px-4 py-1.5 text-sm ${
-                      i === active ? 'bg-accent-subtle' : ''
-                    }`}
-                  >
-                    <Icon
-                      size={16}
-                      className="shrink-0 text-fg-subtle"
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 truncate font-medium text-fg">
-                      <TargetLabel target={item} />
-                    </span>
-                    {item.saved && (
-                      <span className="shrink-0 text-xs text-fg-muted">
-                        {SAVED_KINDS[item.saved].word}
-                      </span>
-                    )}
-                    {item.context && (
-                      <span className="truncate text-xs text-fg-subtle">
-                        {item.context}
-                      </span>
-                    )}
-                    <IconButton
-                      icon={Star}
-                      tabIndex={-1}
-                      className={`ml-auto ${pinned ? '!text-accent' : ''}`}
-                      aria-label={
-                        pinned ? `Unpin ${item.label}` : `Pin ${item.label}`
-                      }
-                      aria-pressed={pinned}
-                      iconProps={{ fill: pinned ? 'currentColor' : 'none' }}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        toggle(item)
-                      }}
-                    />
-                  </div>
-                )
-              })}
+        {groups.map((group) => (
+          <div key={group.heading} role="group" aria-label={group.heading}>
+            <div className="px-4 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-fg-subtle">
+              {group.heading}
             </div>
-          ))
-        )}
+            {group.items.map((item) => {
+              const i = flat.indexOf(item)
+              const Icon = item.saved
+                ? SAVED_KINDS[item.saved].icon
+                : PIN_ICONS[item.kind]
+              const pinned = isPinned(item.key)
+              return (
+                <div
+                  key={item.key}
+                  id={`${listId}-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  onMouseMove={() => setActive(i)}
+                  onClick={() => open(item)}
+                  className={`flex cursor-pointer items-center gap-3 px-4 py-1.5 text-sm ${
+                    i === active ? 'bg-accent-subtle' : ''
+                  }`}
+                >
+                  <Icon
+                    size={16}
+                    className="shrink-0 text-fg-subtle"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 truncate font-medium text-fg">
+                    <TargetLabel target={item} />
+                  </span>
+                  {item.saved && (
+                    <span className="shrink-0 text-xs text-fg-muted">
+                      {SAVED_KINDS[item.saved].word}
+                    </span>
+                  )}
+                  {item.context && (
+                    <span className="truncate text-xs text-fg-subtle">
+                      {item.context}
+                    </span>
+                  )}
+                  <IconButton
+                    icon={Star}
+                    tabIndex={-1}
+                    className={`ml-auto ${pinned ? '!text-accent' : ''}`}
+                    aria-label={
+                      pinned ? `Unpin ${item.label}` : `Pin ${item.label}`
+                    }
+                    aria-pressed={pinned}
+                    iconProps={{ fill: pinned ? 'currentColor' : 'none' }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggle(item)
+                    }}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        ))}
       </div>
     </Modal>
   )

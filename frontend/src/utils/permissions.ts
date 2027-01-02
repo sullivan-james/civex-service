@@ -79,6 +79,7 @@ export function whereAllowed(
     .filter((s) => s.startsWith('collection:'))
     .map((s) => s.slice('collection:'.length))
     .map((id) => names.get(id) ?? 'a collection')
+  if (!collections.length) return 'Nowhere in this project'
   return collections.length === 1
     ? `In ${collections[0]}`
     : `In ${collections.slice(0, -1).join(', ')} and ${collections[collections.length - 1]}`

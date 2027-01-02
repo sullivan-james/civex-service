@@ -1,11 +1,24 @@
 import { useMemo, useState } from 'react'
 import { useAiTokenUsage } from '../../hooks/useAiTokenUsage'
 import type { AnalyticsFiltersState } from '../../utils/analyticsFilters'
-import { Skeleton, ErrorState, EmptyState, Options, SelectField } from '../ui'
+import {
+  Skeleton,
+  ErrorState,
+  EmptyState,
+  Options,
+  Problem,
+  SelectField,
+} from '../ui'
 import { errorMessage } from '../../lib/errors'
 import { TimeSeriesChart, type TimeSeriesPoint } from './TimeSeriesChart'
 import { StatTile } from './StatTile'
-import { formatCompactNumber } from './format'
+import { ChartNumbers } from './ChartNumbers'
+import { formatCompactNumber, timeSeriesNumbers } from './format'
+
+const TOKEN_SERIES = [
+  { key: 'input_tokens', label: 'Input tokens' },
+  { key: 'output_tokens', label: 'Output tokens' },
+]
 
 export interface AiTokenUsageWidgetProps {
   filters: AnalyticsFiltersState
@@ -79,7 +92,7 @@ export function AiTokenUsageWidget({ filters }: AiTokenUsageWidgetProps) {
             Input vs. output tokens over time, from recorded provider calls.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <SelectField
             label="Provider"
             value={provider ?? ''}
@@ -100,16 +113,20 @@ export function AiTokenUsageWidget({ filters }: AiTokenUsageWidgetProps) {
       </div>
 
       {usageQuery.isLoading && <Skeleton className="h-60 w-full" />}
-      {usageQuery.error && (
-        <ErrorState message={errorMessage(usageQuery.error)} />
-      )}
-      {!usageQuery.isLoading && !usageQuery.error && points.length === 0 && (
+      {usageQuery.error &&
+        (usageQuery.data ? (
+          // A failed refresh: what is drawn stays.
+          <Problem of={usageQuery.error} />
+        ) : (
+          <ErrorState message={errorMessage(usageQuery.error)} />
+        ))}
+      {usageQuery.data && points.length === 0 && (
         <EmptyState
           title="No AI usage in range"
           message="Adjust the date range or filters to see token usage."
         />
       )}
-      {!usageQuery.isLoading && !usageQuery.error && points.length > 0 && (
+      {usageQuery.data && points.length > 0 && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:max-w-md">
             <StatTile
@@ -123,11 +140,12 @@ export function AiTokenUsageWidget({ filters }: AiTokenUsageWidgetProps) {
           </div>
           <TimeSeriesChart
             data={points}
-            series={[
-              { key: 'input_tokens', label: 'Input tokens' },
-              { key: 'output_tokens', label: 'Output tokens' },
-            ]}
+            series={TOKEN_SERIES}
             formatValue={formatCompactNumber}
+          />
+          <ChartNumbers
+            label="AI token usage"
+            rows={timeSeriesNumbers(points, TOKEN_SERIES, formatCompactNumber)}
           />
         </>
       )}

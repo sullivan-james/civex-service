@@ -90,8 +90,11 @@ function AxisInput({
     const s = hemisouth ?? south
     setText(t)
     setSouth(s)
-    const { size, outside } = readParts(t, axis)
-    if (outside) return
+    const { size, error } = readParts(t, axis)
+    // Not a coordinate yet (a letter, a sign, too big), or emptied to retype
+    // it: keep the place and what was typed. Reporting "nothing" here would
+    // come back as the old number and overwrite the box mid-edit.
+    if (error || (size === null && value !== null)) return
     const n = size !== null && s ? -size : size
     setEmitted(n)
     onChange(n)
@@ -115,6 +118,11 @@ function AxisInput({
               aria-invalid={!!error}
               placeholder="0"
               onValue={(v) => update(i, v)}
+              // Left empty: show the number that still stands.
+              onBlur={() => {
+                if (value !== null && text.every((t) => t.trim() === ''))
+                  setText(parts(value, format))
+              }}
               className={format === 'dd' ? 'w-32' : i === 0 ? 'w-16' : 'w-20'}
             />
             <span className="text-fg-muted">{u}</span>

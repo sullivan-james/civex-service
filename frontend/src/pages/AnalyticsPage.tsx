@@ -8,6 +8,7 @@ import {
   IconButton,
   Menu,
   Page,
+  Problem,
   SegmentedControl,
   Skeleton,
   SortableList,
@@ -47,6 +48,7 @@ import {
   useSaveDashboard,
 } from '../hooks/useDashboard'
 import { usePermissions } from '../hooks/useMe'
+import { useLeaveGuard } from '../hooks/useLeaveGuard'
 import type { DashboardCard, DashboardCardShown } from '../api/dashboard'
 import type { RecordSelectionBody } from '../api/records'
 import type { Schema } from '../api/schemas'
@@ -121,7 +123,7 @@ export default function AnalyticsPage() {
   const { data: workflows } = useWorkflows()
   const { data: plugins } = useSteps()
   const { data: collections } = useCollections()
-  const { data: schemas } = useSchemas()
+  const { data: schemas, error: schemasError } = useSchemas()
   const types = useFieldTypes()
   const page = useDashboard()
   const save = useSaveDashboard()
@@ -174,15 +176,19 @@ export default function AnalyticsPage() {
     )
   }, [cards, schemas, types, only])
 
+  const asStored = (of: DashboardCard[]) => JSON.stringify(of.map(storedCard))
+  const changed =
+    editing && !!draft && asStored(draft) !== asStored(page.data?.cards ?? [])
+  const leaveQuestion = useLeaveGuard(changed)
+
   const setEditing = (on: boolean) => {
+    save.reset()
     setDraft(on ? (page.data?.cards ?? []) : null)
     setParam('edit', on ? '1' : null)
   }
   const done = () => {
-    const before = JSON.stringify((page.data?.cards ?? []).map(storedCard))
-    const after = cards.map(storedCard)
-    if (JSON.stringify(after) === before) return setEditing(false)
-    save.mutate(after, { onSuccess: () => setEditing(false) })
+    if (!changed) return setEditing(false)
+    save.mutate(cards.map(storedCard), { onSuccess: () => setEditing(false) })
   }
   const change = (id: string, patch: Partial<DashboardCard>) =>
     setDraft(cards.map((c) => (c.id === id ? { ...c, ...patch } : c)))
@@ -278,10 +284,14 @@ export default function AnalyticsPage() {
         />
       )}
 
-      {page.error ? (
-        <ErrorState message={errorMessage(page.error)} />
-      ) : !page.data ? (
-        <Skeleton className="h-64" />
+      {leaveQuestion}
+      <Problem of={page.data && page.error} />
+      {!page.data ? (
+        page.error ? (
+          <ErrorState message={errorMessage(page.error)} />
+        ) : (
+          <Skeleton className="h-64" />
+        )
       ) : editing ? (
         <EditCards
           cards={cards}
@@ -294,7 +304,7 @@ export default function AnalyticsPage() {
       ) : cards.length === 0 ? (
         <EmptyState title="Nothing here yet" />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {cards.map((c) => (
             <div
               key={c.id}
@@ -305,6 +315,8 @@ export default function AnalyticsPage() {
                   card={c}
                   title={cardName(c)}
                   drawn={drawn.get(c.id)}
+                  kindsRead={!!schemas}
+                  kindsError={schemasError}
                   onOpen={() => setParam(OPEN_CHART_PARAM, c.id, false)}
                 />
               ) : (
@@ -335,6 +347,8 @@ function ChartCard({
   card,
   title,
   drawn,
+  kindsRead,
+  kindsError,
   onOpen,
 }: {
   card: DashboardCardShown
@@ -345,8 +359,21 @@ function ChartCard({
     records: RecordSelectionBody
     listed: Schema
   }
+  /** The kinds of record are here: only then is one that isn't found gone. */
+  kindsRead: boolean
+  kindsError: unknown
   onOpen: () => void
 }) {
+  if (!drawn && !card.problem && !kindsRead)
+    return (
+      <Card title={title}>
+        {kindsError ? (
+          <Problem of={kindsError} />
+        ) : (
+          <Skeleton className="h-32" />
+        )}
+      </Card>
+    )
   if (!drawn || card.problem)
     return (
       <Card title={title}>

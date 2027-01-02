@@ -1,11 +1,12 @@
-import { Component, type ReactNode } from 'react'
+import { Component, Suspense, type ReactNode } from 'react'
 import type { SlotName } from '../../utils/slots'
 import { useSlot } from '../../hooks/useSlot'
 
-/** One extension's component that failed draws nothing and says so in the
- * console: an extension never takes a page down with it. */
+/** One extension's component that failed draws nothing (or `instead`) and says
+ * so in the console: an extension never takes a page down with it. One that is
+ * still loading its own parts holds up only itself. */
 class Contained extends Component<
-  { id: string; children: ReactNode },
+  { id: string; instead?: ReactNode; children: ReactNode },
   { failed: boolean }
 > {
   state = { failed: false }
@@ -19,7 +20,11 @@ class Contained extends Component<
   }
 
   render() {
-    return this.state.failed ? null : this.props.children
+    return this.state.failed ? (
+      this.props.instead
+    ) : (
+      <Suspense fallback={null}>{this.props.children}</Suspense>
+    )
   }
 }
 
@@ -47,7 +52,8 @@ export function Slot({
 }
 
 /** One registered entry of `name` by its id (a Settings section of its own),
- * or `fallback` when there is none (yet: extensions load after the app). */
+ * or `fallback` when there is none (yet: extensions load after the app) or it
+ * failed. */
 export function SlotItem({
   name,
   id,
@@ -61,7 +67,7 @@ export function SlotItem({
   if (!entry) return <>{fallback}</>
   const Drawn = entry.Component
   return (
-    <Contained key={entry.id} id={entry.id}>
+    <Contained key={entry.id} id={entry.id} instead={fallback}>
       <Drawn />
     </Contained>
   )

@@ -15,6 +15,7 @@ import {
   Field,
   Page,
   PinButton,
+  Problem,
   TimeZoneSelect,
   TableSkeleton,
   Subheading,
@@ -33,7 +34,7 @@ import { ActivityFeed } from '../components/audit/ActivityFeed'
 import { type CollectionScope } from '../api/collections'
 import { CollectionScopeFields } from '../components/collections/CollectionScopeFields'
 import { inCollection } from '../utils/auditFilter'
-import { errorMessage } from '../lib/errors'
+import { errorMessage, isGone } from '../lib/errors'
 import { CollectionExportsSection } from '../components/exports/CollectionExportsSection'
 import { Slot } from '../components/host/Slot'
 import { WhoCanEdit } from '../components/host/WhoCanEdit'
@@ -106,7 +107,10 @@ export default function CollectionDetailPage() {
         }
       />
     )
-  if (error || !collection)
+  // A later read that fails leaves the page, and details being edited, as
+  // they are; one that says the collection is gone does not.
+  const gone = isGone(error)
+  if (!collection || gone)
     return (
       <Page
         breadcrumbs={breadcrumbs}
@@ -119,6 +123,7 @@ export default function CollectionDetailPage() {
     )
 
   function startEditing() {
+    updateCollection.reset()
     setNameValue(collection!.name)
     setDescriptionValue(collection!.description ?? '')
     setTimezoneValue(collection!.timezone ?? '')
@@ -128,13 +133,15 @@ export default function CollectionDetailPage() {
 
   function handleSaveEdit() {
     const newName = nameValue.trim()
+    // Enter gets here too, whatever the Save button says.
+    if (!newName || updateCollection.isPending) return
     const body: {
       rename?: string
       description?: string
       timezone?: string
       scope?: CollectionScope
     } = {}
-    if (newName && newName !== collection!.name) body.rename = newName
+    if (newName !== collection!.name) body.rename = newName
     if (descriptionValue !== (collection!.description ?? ''))
       body.description = descriptionValue
     // '' clears the zone; omitting leaves it untouched.
@@ -209,11 +216,15 @@ export default function CollectionDetailPage() {
             {
               label: 'Delete collection',
               variant: 'danger',
-              onClick: () => setConfirmDelete(true),
+              onClick: () => {
+                deleteCollection.reset()
+                setConfirmDelete(true)
+              },
               disabled: !can('delete'),
             },
           ]}
         >
+          <Problem of={error} />
           {editing && (
             <div className="border border-border rounded-md p-4 bg-canvas-subtle flex flex-col gap-3">
               <TextField

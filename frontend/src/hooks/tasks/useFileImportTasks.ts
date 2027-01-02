@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { fileImportsApi, type ImportRun } from '../../api/fileImports'
 import { FolderOpen } from '../../components/ui/icons'
+import { useToast } from '../../components/ui/ToastProvider'
+import { errorMessage } from '../../lib/errors'
 import type { BackgroundTask } from '../../utils/backgroundTasks'
 import { formatSize } from '../../utils/storage'
 import { useRunningImports } from '../useFileImports'
@@ -24,8 +26,10 @@ export function useFileImportTasks(): BackgroundTask[] {
   // Anything but a list (a server without the route) is no imports.
   const running = Array.isArray(data) ? data : []
   const queryClient = useQueryClient()
+  const toast = useToast()
   const stop = useMutation({
     mutationFn: fileImportsApi.stop,
+    onError: (e) => toast.error(errorMessage(e)),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: ['file-imports'] }),
   })

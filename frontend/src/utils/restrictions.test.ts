@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { summarise, toInputProps, formatBytes } from './restrictions'
+import {
+  boundsProblem,
+  summarise,
+  toInputProps,
+  formatBytes,
+} from './restrictions'
 import { utcToDatetimeLocal } from './dates'
 import type { Field } from '../api/schemas'
 
@@ -44,6 +49,40 @@ describe('summarise', () => {
   it('returns empty string for no restrictions', () => {
     expect(summarise(undefined, 'string')).toBe('')
     expect(summarise({}, 'string')).toBe('')
+  })
+})
+
+describe('boundsProblem', () => {
+  it('refuses a lower limit above the upper one', () => {
+    expect(boundsProblem({ min: 10, max: 5 }, 'float')).toMatch(/lower limit/)
+    expect(boundsProblem({ min: 5, max: 5 }, 'integer')).toBeNull()
+    expect(boundsProblem({ min: 0 }, 'float')).toBeNull()
+    expect(boundsProblem({ max: -1 }, 'float')).toBeNull()
+  })
+
+  it('reads a year or a month as its whole period', () => {
+    expect(boundsProblem({ min: '2021', max: '2020-06' }, 'date')).toMatch(
+      /lower limit/,
+    )
+    expect(boundsProblem({ min: '2020-05', max: '2020' }, 'date')).toBeNull()
+    expect(
+      boundsProblem({ min: '2020-03-02', max: '2020-03-01' }, 'date'),
+    ).toMatch(/lower limit/)
+  })
+
+  it('compares datetimes as instants', () => {
+    expect(
+      boundsProblem(
+        { min: '2024-01-01T10:00:00Z', max: '2024-01-01T09:00:00+00:00' },
+        'datetime',
+      ),
+    ).toMatch(/lower limit/)
+    expect(
+      boundsProblem(
+        { min: '2024-01-01T10:00:00Z', max: '2024-01-01T12:00:00+02:00' },
+        'datetime',
+      ),
+    ).toBeNull()
   })
 })
 

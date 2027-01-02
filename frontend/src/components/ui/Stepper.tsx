@@ -5,7 +5,8 @@ export interface StepperStep {
 }
 
 /** Horizontal wizard step indicator: numbered badges connected by a line,
- * steps before `activeIndex` marked done (check), current one highlighted. */
+ * steps before `activeIndex` marked done (check), current one highlighted. On
+ * a phone only the current one's name is drawn; the rest are still read out. */
 export function Stepper({
   steps,
   activeIndex,
@@ -21,6 +22,7 @@ export function Stepper({
         return (
           <li
             key={step.label}
+            aria-current={state === 'current' ? 'step' : undefined}
             className={`flex items-center ${i < steps.length - 1 ? 'flex-1' : ''}`}
           >
             <div className="flex items-center gap-2">
@@ -28,9 +30,10 @@ export function Stepper({
               <span
                 className={`text-sm font-medium whitespace-nowrap ${
                   state === 'upcoming' ? 'text-fg-subtle' : 'text-fg'
-                }`}
+                } ${state === 'current' ? '' : 'max-sm:sr-only'}`}
               >
                 {step.label}
+                {state === 'done' && <span className="sr-only"> (done)</span>}
               </span>
             </div>
             {i < steps.length - 1 && (

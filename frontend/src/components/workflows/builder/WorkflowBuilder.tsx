@@ -127,6 +127,12 @@ export function WorkflowBuilder({
   const [focus, setFocus] = useState<string | null>(null)
   // Where the step chooser is open (one at a time), if anywhere.
   const [chooserAt, setChooserAt] = useState<number | null>(null)
+  // Where it was cancelled: its button comes back with the focus.
+  const [cancelledAt, setCancelledAt] = useState<number | null>(null)
+  const openChooser = (at: number) => {
+    setCancelledAt(null)
+    setChooserAt(at)
+  }
   const writes = draft.steps.some((s) => s.uses === SAVE)
 
   function setSteps(steps: DraftStep[]) {
@@ -232,11 +238,14 @@ export function WorkflowBuilder({
       <StepChooser
         plugins={plugins}
         onPick={(pick) => insertStep(at, pick)}
-        onCancel={() => setChooserAt(null)}
+        onCancel={() => {
+          setChooserAt(null)
+          setCancelledAt(at)
+        }}
       />
     ) : at === draft.steps.length ? (
       <div>
-        <Button onClick={() => setChooserAt(at)}>
+        <Button autoFocus={cancelledAt === at} onClick={() => openChooser(at)}>
           <Plus size={14} aria-hidden /> Add a step
         </Button>
       </div>
@@ -246,7 +255,8 @@ export function WorkflowBuilder({
           icon={Plus}
           size="sm"
           aria-label={`Insert a step before step ${at + 1}`}
-          onClick={() => setChooserAt(at)}
+          autoFocus={cancelledAt === at}
+          onClick={() => openChooser(at)}
         />
       </div>
     )
@@ -312,6 +322,8 @@ export function WorkflowBuilder({
     const step = draft.steps[i]
     return (
       <StepCard
+        // Its own card: what is typed in one step's controls is not another's.
+        key={step.id}
         step={step}
         scripts={scripts}
         onScripts={onScripts}

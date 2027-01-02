@@ -8,6 +8,7 @@ import {
   useLastRuns,
   useWorkflows,
 } from '../../hooks/useWorkflows'
+import { ApiError } from '../../api/client'
 import { errorMessage } from '../../lib/errors'
 import {
   SHOW_OPTIONS,
@@ -27,6 +28,7 @@ import {
   ListToolbar,
   Menu,
   Pagination,
+  Problem,
   type DataTableColumn,
   type MenuItem,
 } from '../ui'
@@ -62,14 +64,14 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
   const { data: library, error: libraryError } = useLibrary()
   const list = useListParams(ns, ['show'])
   const deleteWf = useDeleteWorkflow()
-  const lastRuns = useLastRuns()
+  const { last: lastRuns, all: everyRun } = useLastRuns()
   const { data: schemas = [] } = useSchemas()
 
   const [installing, setInstalling] = useState<WorkflowRow | null>(null)
   const [publishing, setPublishing] = useState<WorkflowRow | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Workflow | null>(null)
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null)
-  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<unknown>(null)
 
   const all = workflowRows(local ?? [], sharing ? (library ?? []) : []).filter(
     (r) =>
@@ -95,6 +97,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
 
   async function confirmDelete() {
     if (!deleteTarget) return
+    setDeleteError(null)
     try {
       await deleteWf.mutateAsync({
         stem: deleteTarget.stem,
@@ -103,14 +106,11 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
       setDeleteTarget(null)
       setDeleteWarning(null)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Delete failed'
-      if (deleteWarning === null) {
-        setDeleteWarning(message)
-      } else {
-        setDeleteError(message)
-        setDeleteTarget(null)
-        setDeleteWarning(null)
-      }
+      // Only the server's own refusal (runs still going) may be overridden; a
+      // lost connection is not a reason to force.
+      if (err instanceof ApiError && err.status === 422)
+        setDeleteWarning(errorMessage(err))
+      else setDeleteError(err)
     }
   }
 
@@ -137,7 +137,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
     if (row.shared) {
       items.push({
         label: 'Versions…',
-        to: `${workflowHref(row.stem)}?tab=sharing`,
+        to: `${workflowHref(row.stem)}?tab=settings`,
       })
     }
     if (row.local) {
@@ -209,7 +209,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
           </span>
         ) : (
           <span className="text-xs text-fg-muted">
-            {r.local ? 'Not run yet' : ''}
+            {r.local && everyRun ? 'Not run yet' : ''}
           </span>
         )
       },
@@ -267,7 +267,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
           The library can't be read: {errorMessage(libraryError)}
         </p>
       )}
-      {deleteError && <p className="text-xs text-danger">{deleteError}</p>}
+      {local && <Problem of={error} />}
       <DataTable
         dense
         layout="auto"
@@ -276,7 +276,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
         getRowId={(r) => r.stem}
         rowHref={(r) => workflowHref(r.stem)}
         isLoading={isLoading}
-        error={error?.message}
+        error={local ? undefined : error?.message}
         {...sorting(list)}
         emptyTitle={
           filtered
@@ -339,6 +339,7 @@ export function WorkflowsPanel({ schemaName, ns = '' }: WorkflowsPanelProps) {
           confirmLabel={deleteWarning ? 'Delete anyway' : 'Delete'}
           variant="danger"
           warning={deleteWarning}
+          error={deleteError}
           isPending={deleteWf.isPending}
           onConfirm={confirmDelete}
           onClose={() => {

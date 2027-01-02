@@ -19,16 +19,28 @@ export function VertexTable({
 }) {
   const [showAll, setShowAll] = useState(false)
   const rows = showAll ? positions : positions.slice(0, SHOWN)
-  const set = (i: number, axis: 0 | 1, raw: string) => {
+  /** Take what was typed; false when it is not a coordinate. */
+  const set = (i: number, axis: 0 | 1, raw: string): boolean => {
     const n = Number(raw)
-    if (raw.trim() === '' || Number.isNaN(n)) return
+    if (raw.trim() === '' || Number.isNaN(n)) return false
     const limit = axis === 0 ? 180 : 90
-    if (Math.abs(n) > limit) return
+    if (Math.abs(n) > limit) return false
     onChange(
       positions.map((p, j) =>
         j === i ? (axis === 0 ? [n, p[1]] : [p[0], n]) : p,
       ),
     )
+    return true
+  }
+  // Refused text is put back to the number that stands, so the box never
+  // shows a value the shape doesn't have.
+  const commit = (
+    e: React.FocusEvent<HTMLInputElement>,
+    i: number,
+    axis: 0 | 1,
+  ) => {
+    if (!set(i, axis, e.target.value))
+      e.target.value = String(positions[i][axis])
   }
   const move = (i: number, by: -1 | 1) => {
     const j = i + by
@@ -60,7 +72,7 @@ export function VertexTable({
                 key={`lat-${i}-${positions[i][1]}`}
                 aria-label={`${noun} ${i + 1} latitude`}
                 inputMode="decimal"
-                onBlur={(e) => set(i, 1, e.target.value)}
+                onBlur={(e) => commit(e, i, 1)}
                 className="w-36 font-mono"
               />
             ),
@@ -75,7 +87,7 @@ export function VertexTable({
                 key={`lon-${i}-${positions[i][0]}`}
                 aria-label={`${noun} ${i + 1} longitude`}
                 inputMode="decimal"
-                onBlur={(e) => set(i, 0, e.target.value)}
+                onBlur={(e) => commit(e, i, 0)}
                 className="w-36 font-mono"
               />
             ),

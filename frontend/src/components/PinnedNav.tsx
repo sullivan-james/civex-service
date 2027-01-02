@@ -43,8 +43,10 @@ function PinnedItem({
         title={collapsed ? label : undefined}
         aria-label={collapsed ? label : undefined}
         className={({ isActive }) =>
+          // A touch screen has no hover to bring the star out, so there it
+          // always shows, with room left for it.
           `flex min-w-0 flex-1 items-center gap-3 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-            collapsed ? 'justify-center px-0' : ''
+            collapsed ? 'justify-center px-0' : 'pointer-coarse:pr-10'
           } ${
             isActive
               ? 'bg-accent-subtle text-accent'
@@ -71,7 +73,7 @@ function PinnedItem({
           aria-label={`Unpin ${label}`}
           iconProps={{ fill: 'currentColor' }}
           onClick={onUnpin}
-          className="absolute right-1 !bg-canvas-inset !text-accent opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+          className="absolute right-1 !bg-canvas-inset !text-accent opacity-0 pointer-coarse:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
         />
       )}
     </div>
@@ -90,7 +92,7 @@ export function PinnedNav({
   const { pins, toggle } = usePins()
   if (pins.length === 0) return null
   return (
-    <div className="mb-2 flex flex-col gap-1" aria-label="Pinned">
+    <div role="group" aria-label="Pinned" className="mb-2 flex flex-col gap-1">
       {!collapsed && (
         <div className="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-fg-subtle">
           Pinned

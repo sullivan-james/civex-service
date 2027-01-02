@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useLibrary, useLibraryItem, useRemoteStatus } from '../hooks/useRemote'
 import { useDeleteWorkflow, useWorkflows } from '../hooks/useWorkflows'
-import { errorMessage } from '../lib/errors'
+import { ApiError } from '../api/client'
+import { errorMessage, isGone } from '../lib/errors'
 import {
   sharingLabel,
   sharingState,
@@ -14,6 +15,7 @@ import {
   ConfirmDialog,
   ErrorState,
   Page,
+  Problem,
   type PageMenuAction,
 } from '../components/ui'
 import { LibraryInstallDialog } from '../components/workflows/LibraryInstallDialog'
@@ -41,34 +43,45 @@ export default function WorkflowPage() {
   const { stem = '' } = useParams()
   const navigate = useNavigate()
   const { data: local, isLoading, error } = useWorkflows()
-  const { data: status } = useRemoteStatus()
+  const { data: status, isLoading: statusLoading } = useRemoteStatus()
   const inLibrary = workflowsInLibrary(useFeatures())
   const sharing = !inLibrary && !!status && (status.serving || !!status.remote)
-  const { data: library = [] } = useLibrary()
+  const {
+    data: library = [],
+    isLoading: libraryLoading,
+    error: libraryError,
+  } = useLibrary()
   const { data: schemas = [] } = useSchemas()
   const deleteWf = useDeleteWorkflow()
-  const rules = useWorkflowRules(stem)
+  const { rules, error: rulesError } = useWorkflowRules(stem)
   const [installing, setInstalling] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<unknown>(null)
 
   const row = workflowRows(local ?? [], sharing ? library : []).find(
     (r) => r.stem === stem,
   )
   const breadcrumbs = [{ label: 'Workflows', to: '/workflows' }]
-  if (isLoading || !local) {
+  // A failed refresh keeps the page, and with it what is typed in the editor;
+  // only a workflow that is gone, or not this person's to see, replaces it.
+  const gone = isGone(error)
+  // One only in the library is known once the library has answered.
+  const waiting = !row && !inLibrary && (statusLoading || libraryLoading)
+  if (isLoading || (!error && waiting)) {
     return <Page breadcrumbs={breadcrumbs} loading="Loading…" />
   }
-  if (error || !row) {
+  if (gone || !local || !row) {
+    const failure = error ?? (sharing ? libraryError : null)
     return (
       <Page
         breadcrumbs={breadcrumbs}
         error={
           <ErrorState
             message={
-              error
-                ? errorMessage(error)
+              failure
+                ? errorMessage(failure)
                 : `There is no workflow '${stem}' here or in the library.`
             }
           />
@@ -92,6 +105,7 @@ export default function WorkflowPage() {
       variant: 'danger',
       onClick: () => {
         setDeleteWarning(null)
+        setDeleteError(null)
         setDeleting(true)
       },
     })
@@ -121,9 +135,11 @@ export default function WorkflowPage() {
           confirmLabel={deleteWarning ? 'Delete anyway' : 'Delete'}
           variant="danger"
           warning={deleteWarning}
+          error={deleteError}
           isPending={deleteWf.isPending}
           onClose={() => setDeleting(false)}
           onConfirm={async () => {
+            setDeleteError(null)
             try {
               await deleteWf.mutateAsync({
                 stem,
@@ -131,7 +147,11 @@ export default function WorkflowPage() {
               })
               navigate('/workflows', { replace: true })
             } catch (err) {
-              setDeleteWarning(errorMessage(err))
+              // Only the server's own refusal (runs still going) may be
+              // overridden; a lost connection is not a reason to force.
+              if (err instanceof ApiError && err.status === 422)
+                setDeleteWarning(errorMessage(err))
+              else setDeleteError(err)
             }
           }}
         />
@@ -158,6 +178,7 @@ export default function WorkflowPage() {
   const starts = row.triggers.length > 0
   return (
     <>
+      <Problem of={error} className="mb-3 text-sm" />
       <WorkflowEditorPage
         shell={{
           meta: (sharing || row.local.stopped || row.local.cant_read) && (
@@ -189,7 +210,11 @@ export default function WorkflowPage() {
             general: !inLibrary && (
               <WorkflowSharing row={row} sharing={sharing} />
             ),
-            access: rules && <WorkflowRules stem={stem} rules={rules} />,
+            access: rules ? (
+              <WorkflowRules stem={stem} rules={rules} />
+            ) : (
+              rulesError && <Problem of={rulesError} />
+            ),
           },
         }}
       />
@@ -201,7 +226,7 @@ export default function WorkflowPage() {
 /** A workflow only in the library: what its newest version says. */
 function LibraryOverview({ stem }: { stem: string }) {
   const { data, error } = useLibraryItem('workflow', stem)
-  if (error) return <p className="text-danger">{errorMessage(error)}</p>
+  if (!data && error) return <Problem of={error} />
   if (!data) return <p className="text-fg-muted">Loading…</p>
   return (
     <div className="space-y-3 text-sm">

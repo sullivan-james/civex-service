@@ -25,6 +25,7 @@ export function PublishDialog({
       title={<>Publish {name}</>}
       size="md"
       onClose={onClose}
+      busy={publish.isPending}
       className="space-y-4 text-sm"
       cancel={sent ? 'Close' : 'Cancel'}
       action={

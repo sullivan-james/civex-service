@@ -211,4 +211,46 @@ describe('Tasks page', () => {
       ).toEqual(['', 'a', 'b']),
     )
   })
+
+  it('can’t be started from the preview of another drive', async () => {
+    const server = globalThis.fetch
+    let answer: (r: Response) => void = () => {}
+    let previews = 0
+    onFetch((url, init) => {
+      if (url.pathname === '/api/store/volumes')
+        return json([volume('a'), volume('b'), volume('c')])
+      if (url.pathname === '/api/store/transfers/preview' && ++previews > 1)
+        return new Promise<Response>((resolve) => (answer = resolve))
+      return server(String(url), init)
+    })
+    renderTab({ source: 'a' })
+    const start = await screen.findByRole('button', { name: 'Start moving' })
+    const target = await screen.findByLabelText(/Put the files on/)
+    await screen.findAllByRole('option', { name: 'c' })
+    await userEvent.selectOptions(target, 'b')
+    await waitFor(() => expect(start).toBeEnabled())
+
+    await userEvent.selectOptions(target, 'c')
+    expect(
+      await screen.findByText('Working out what would move…'),
+    ).toBeInTheDocument()
+    expect(start).toBeDisabled()
+
+    await waitFor(() => expect(previews).toBe(2))
+    answer(
+      json({
+        files: 5,
+        bytes: GB,
+        already_there: 0,
+        copied: 0,
+        copied_bytes: 0,
+        targets: [],
+        problems: [],
+        warnings: [],
+        can_proceed: true,
+      }),
+    )
+    expect(await screen.findByText(/5 files/)).toBeInTheDocument()
+    expect(start).toBeEnabled()
+  })
 })

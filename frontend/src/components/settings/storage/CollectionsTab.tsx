@@ -40,6 +40,9 @@ import { ComputerFilesCell, ComputerFilesDefault } from './ComputerFiles'
 import { useFollowsServer } from '../../../hooks/useRemote'
 
 const NONE = ''
+const NO_PLACEMENTS: Placement[] = []
+const NO_VOLUMES: VolumeStats[] = []
+const NO_SPREADS: CollectionStorageReport[] = []
 
 function VolumeOptions({ volumes }: { volumes: VolumeStats[] }) {
   return (
@@ -183,19 +186,22 @@ function PolicyCell({
   collection: Collection
   placement: Placement | undefined
 }) {
-  const { pending, changePolicy } = useHome(collection, placement)
+  const { pending, error, changePolicy } = useHome(collection, placement)
   if (!placement) return <span className="text-fg-subtle">—</span>
   return (
-    <Select
-      size="sm"
-      aria-label={`If the home drive of ${collection.name} can't take a file`}
-      value={placement.on_unavailable}
-      disabled={pending}
-      onValue={(v) => changePolicy(v as PlacementPolicy)}
-    >
-      <option value="spill">Use the write order</option>
-      <option value="fail">Refuse the upload</option>
-    </Select>
+    <>
+      <Select
+        size="sm"
+        aria-label={`If the home drive of ${collection.name} can't take a file`}
+        value={placement.on_unavailable}
+        disabled={pending}
+        onValue={(v) => changePolicy(v as PlacementPolicy)}
+      >
+        <option value="spill">Use the write order</option>
+        <option value="fail">Refuse the upload</option>
+      </Select>
+      <Problem of={error} className="mt-1 text-xs" />
+    </>
   )
 }
 
@@ -215,9 +221,15 @@ export function CollectionsTab({
   onGoToVolumes: () => void
 }) {
   const { data: collections, isLoading, error } = useCollections()
-  const { data: placements = [] } = usePlacements()
-  const { data: volumes = [] } = useVolumes()
-  const { data: spreads = [] } = useAllCollectionStorage()
+  const placed = usePlacements()
+  const drives = useVolumes()
+  const stored = useAllCollectionStorage()
+  const placements = placed.data ?? NO_PLACEMENTS
+  const volumes = drives.data ?? NO_VOLUMES
+  const spreads = stored.data ?? NO_SPREADS
+  // Until where each collection's files go is known, nothing says it is
+  // nowhere in particular, nor changes it.
+  const known = !!placed.data && !!drives.data
   const bulk = useBulkPlacement()
   const followsServer = useFollowsServer()
   const [query, setQuery] = useState('')
@@ -251,7 +263,7 @@ export function CollectionsTab({
         <Skeleton className="h-40 w-full" />
       </div>
     )
-  if (error || !collections)
+  if (!collections)
     return (
       <ErrorState
         message={error ? errorMessage(error) : 'Failed to load collections'}
@@ -282,7 +294,8 @@ export function CollectionsTab({
 
   return (
     <div className="space-y-4">
-      {volumes.length < 2 && placements.length === 0 && (
+      <Problem of={placed.error ?? drives.error ?? stored.error} />
+      {known && volumes.length < 2 && placements.length === 0 && (
         <div className="flex items-center justify-between gap-4 rounded-md border border-border bg-canvas-subtle px-4 py-3 text-sm text-fg-muted">
           <span>One drive: every collection uses it.</span>
           <Button size="sm" onClick={onGoToVolumes}>
@@ -333,7 +346,7 @@ export function CollectionsTab({
           <Button
             size="sm"
             variant="primary"
-            disabled={bulk.isPending}
+            disabled={!known || bulk.isPending}
             onClick={() =>
               bulk.mutate(
                 { collectionIds: [...selected], volume: bulkVolume },
@@ -373,14 +386,17 @@ export function CollectionsTab({
           {
             key: 'files',
             header: 'Files are on',
-            render: (c) => (
-              <FilesCell
-                collection={c}
-                placement={byId.get(c.id)}
-                spread={spreadById.get(c.id)}
-                highlight={volumeFilter}
-              />
-            ),
+            render: (c) =>
+              stored.data ? (
+                <FilesCell
+                  collection={c}
+                  placement={byId.get(c.id)}
+                  spread={spreadById.get(c.id)}
+                  highlight={volumeFilter}
+                />
+              ) : (
+                <span className="text-fg-subtle">—</span>
+              ),
           },
           ...(followsServer
             ? [
@@ -406,13 +422,16 @@ export function CollectionsTab({
           {
             key: 'home',
             header: 'Home drive',
-            render: (c) => (
-              <HomeCell
-                collection={c}
-                placement={byId.get(c.id)}
-                volumes={volumes}
-              />
-            ),
+            render: (c) =>
+              known ? (
+                <HomeCell
+                  collection={c}
+                  placement={byId.get(c.id)}
+                  volumes={volumes}
+                />
+              ) : (
+                <span className="text-fg-subtle">—</span>
+              ),
           },
           {
             key: 'policy',
@@ -447,6 +466,8 @@ export function CollectionsTab({
                 </span>
               ) : placement ? (
                 <span className="text-fg-muted">Has a home</span>
+              ) : !known ? (
+                <span className="text-fg-subtle">—</span>
               ) : (
                 <span className="text-fg-subtle">Write order</span>
               )

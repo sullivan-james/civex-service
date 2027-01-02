@@ -220,4 +220,32 @@ describe('RetentionSection', () => {
       ).toBe(true),
     )
   })
+
+  it('says why it could not be saved, keeping what was chosen', async () => {
+    const server = globalThis.fetch
+    onFetch((url, init) =>
+      init?.method === 'PATCH'
+        ? json({ detail: 'The project is being moved.' }, 503)
+        : server(String(url), init),
+    )
+    renderSection()
+    await userEvent.click(
+      await screen.findByRole('checkbox', { name: 'Keep history forever' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(
+      await screen.findByText('The project is being moved.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('checkbox', { name: 'Keep history forever' }),
+    ).not.toBeChecked()
+  })
+
+  it('says when the settings could not be read', async () => {
+    onFetch(() => json({ detail: 'The project is being moved.' }, 503))
+    renderSection()
+    expect(
+      await screen.findByText('The project is being moved.'),
+    ).toBeInTheDocument()
+  })
 })

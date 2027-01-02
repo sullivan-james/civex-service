@@ -198,6 +198,9 @@ export function NewChart({
                   min={0}
                   value={steps}
                   onValue={setSteps}
+                  error={
+                    Number(steps) > 0 ? undefined : 'Enter a number above 0.'
+                  }
                 />
               )}
             </div>

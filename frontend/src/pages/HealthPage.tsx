@@ -1,4 +1,4 @@
-import { Badge, Button, Page } from '../components/ui'
+import { Badge, Button, Page, Problem } from '../components/ui'
 import { useHealth, useRepair } from '../hooks/useHealth'
 import { errorMessage } from '../lib/errors'
 
@@ -13,7 +13,7 @@ export default function HealthPage() {
       title="Health"
       info="Checks this project's database, its references and records, and where its files are kept. Repair adds any table or column the database lacks, after saving a backup of it."
       loading={health.isLoading ? 'Checking…' : undefined}
-      error={health.error ? errorMessage(health.error) : undefined}
+      error={health.error && !data ? errorMessage(health.error) : undefined}
       action={
         <div className="flex gap-2">
           <Button onClick={() => health.refetch()} disabled={health.isFetching}>
@@ -33,6 +33,8 @@ export default function HealthPage() {
     >
       {data && (
         <div className="space-y-4">
+          {/* What was found before stays when checking again fails. */}
+          <Problem of={health.error} />
           {data.ok && <p className="text-fg">No problems found.</p>}
           {!data.data_checked && (
             <p className="text-fg-muted">

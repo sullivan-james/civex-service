@@ -1,7 +1,7 @@
 import { countOf } from '../../lib/utils'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Badge, Button, Disclosure, Spinner } from '../ui'
+import { Badge, Button, Disclosure, Problem, Spinner } from '../ui'
 import { ArrowDown } from '../ui/icons'
 import {
   runsApi,
@@ -215,6 +215,11 @@ const rawOutputs = (data: Flow) => {
   )
 }
 
+/** Whether what a step got or gave could not be read, rather than not being
+ * kept (404, 410): said, or it looks as if there was nothing. */
+const unreadable = (e: unknown) =>
+  !!e && !(e instanceof ApiError && (e.status === 404 || e.status === 410))
+
 /** What a step got, as kept: the ports it took. `fallback` when nothing is
  * kept. */
 function FlowGot({
@@ -226,8 +231,9 @@ function FlowGot({
   stepId: string
   fallback: ReactNode
 }) {
-  const { data, isLoading } = useFlow(source, stepId, true)
+  const { data, isLoading, error } = useFlow(source, stepId, true)
   if (isLoading) return <Spinner />
+  if (!data && unreadable(error)) return <Problem of={error} />
   const got = gaveOf({ outputs: { ports: data?.inputs ?? {} } })
   return got.length > 0 ? <Ports ports={got} /> : <>{fallback}</>
 }
@@ -247,6 +253,7 @@ function FlowGave({
 }) {
   const { data, isLoading, error } = useFlow(source, stepId, true)
   if (isLoading) return <Spinner />
+  if (!data && unreadable(error)) return <Problem of={error} />
   if (!data)
     return error instanceof ApiError && error.status === 410 ? (
       <p className="text-fg-muted">{error.message}</p>
@@ -333,21 +340,28 @@ function Handoff({
 /** A log; `focus` (a setup command) scrolls to and marks the line where it
  * starts. */
 function LogLines({ lines, focus }: { lines: string[]; focus: string | null }) {
+  const marked = useRef<HTMLDivElement>(null)
   let at = -1
   if (focus) {
     at = lines.findIndex((l) => l.includes(focus))
     if (at < 0) at = lines.findIndex((l) => /^\s*(\[step\]\s*)?Setup/i.test(l))
   }
+  // Once, when a command is chosen: not each time the page is drawn, which
+  // would pull a reader back to it every second of a live run.
+  useEffect(() => {
+    if (focus) marked.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [focus])
   return (
-    <pre className="max-h-80 overflow-auto rounded bg-canvas-inset p-2 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
+    <pre
+      tabIndex={0}
+      role="group"
+      aria-label="Output"
+      className="max-h-80 overflow-auto rounded bg-canvas-inset p-2 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]"
+    >
       {lines.map((l, k) => (
         <div
           key={k}
-          ref={
-            k === at
-              ? (el) => el?.scrollIntoView?.({ block: 'nearest' })
-              : undefined
-          }
+          ref={k === at ? marked : undefined}
           className={k === at ? 'bg-attention-subtle' : undefined}
         >
           {l || ' '}

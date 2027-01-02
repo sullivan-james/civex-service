@@ -96,10 +96,10 @@ export function RetentionCleanUpDialog({
   request: RetentionRequest
   onClose: () => void
 }) {
-  const { data: report, error, isLoading } = useRetentionPreview(request)
+  const { data: report, error } = useRetentionPreview(request)
   const run = useRunRetention(onClose)
 
-  if (error || isLoading || !report)
+  if (!report)
     return (
       <FormDialog title="Clean up" size="md" onClose={onClose} cancel="Close">
         {error ? <ErrorState message={errorMessage(error)} /> : <Spinner />}
@@ -144,6 +144,8 @@ export function RetentionCleanUpDialog({
       variant="danger"
       typedConfirmationValue="delete"
       isPending={run.isPending}
+      // Here too: the toast that says it is behind this dialog.
+      error={run.error}
       onConfirm={() => run.mutate(request)}
       onClose={onClose}
     />

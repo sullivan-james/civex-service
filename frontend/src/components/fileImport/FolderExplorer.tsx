@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { type FileImportSpec } from '../../api/fileImports'
 import { type Schema } from '../../api/schemas'
 import { useFolderView } from '../../hooks/useFileImports'
+import { errorMessage } from '../../lib/errors'
 import { ListButton, Options, Select, Spinner, Subheading } from '../ui'
 import { ChevronDown, ChevronRight } from '../ui/icons'
 import { fieldLabel, labelOf } from './labels'
@@ -74,11 +75,18 @@ export function FolderExplorer({
         className="max-h-[60vh] overflow-auto rounded-md border border-border py-1 text-sm"
         aria-busy={asked.isFetching}
       >
-        {!view && (
-          <div className="p-3">
-            <Spinner />
-          </div>
-        )}
+        {!view &&
+          (asked.error ? (
+            // Not asked again until a choice changes: a spinner would turn
+            // for ever.
+            <p role="alert" className="px-3 py-2 text-danger">
+              {errorMessage(asked.error)}
+            </p>
+          ) : (
+            <div className="p-3">
+              <Spinner />
+            </div>
+          ))}
         {view && !lines.length && (
           <p className="px-3 py-2 text-fg-muted">No files.</p>
         )}

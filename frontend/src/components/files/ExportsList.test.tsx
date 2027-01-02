@@ -64,6 +64,15 @@ describe('The exports made', () => {
     expect(await screen.findByText(/^4 files · updated/)).toBeTruthy()
   })
 
+  it('counts one file as one', async () => {
+    fakeServer(
+      routes({ '/api/file-access/exports': [info({ files: 1, linked: 1 })] }),
+    )
+    renderIt()
+
+    expect(await screen.findByText(/^1 file · no space used/)).toBeTruthy()
+  })
+
   it('has an empty state', async () => {
     fakeServer(routes())
     renderIt()
@@ -195,6 +204,35 @@ describe('The exports made', () => {
 
     expect(
       await screen.findByText(/not a folder a civex export made/i),
+    ).toBeTruthy()
+  })
+
+  it('says how many more could not be removed, beside the first reason', async () => {
+    fakeServer(
+      routes({
+        '/api/file-access/exports': [info(), copies],
+        '/api/file-access/exports/remove': {
+          results: [],
+          errors: [
+            { path: info().path, error: 'the folder is in use' },
+            { path: copies.path, error: 'the drive is not connected' },
+          ],
+        },
+      }),
+    )
+    renderIt()
+    await userEvent.click(
+      await screen.findByRole('button', { name: /remove all 2/i }),
+    )
+    const confirm = screen.getByRole('dialog', { name: /remove 2 exports/i })
+    await userEvent.click(
+      within(confirm).getByRole('button', { name: /^remove$/i }),
+    )
+
+    expect(
+      await screen.findByText(
+        /the folder is in use 1 more export could not be removed either/i,
+      ),
     ).toBeTruthy()
   })
 })

@@ -323,4 +323,22 @@ describe('NewRecordPage', () => {
       expect(screen.getByRole('link', { name: 'a.csv' })).toBeInTheDocument()
     })
   })
+
+  it('says so when the schemas can’t be read, rather than loading for ever', async () => {
+    const server = globalThis.fetch
+    onFetch((url, init) =>
+      url.pathname === '/api/schemas'
+        ? json({ detail: 'The project is being moved.' }, 503)
+        : server(String(url), init),
+    )
+    renderIn(
+      <Routes>
+        <Route path="/collections/:id/new" element={<NewRecordPage />} />
+      </Routes>,
+      { at: '/collections/hb/new?schema=encounter' },
+    )
+    expect(
+      await screen.findByText('The project is being moved.'),
+    ).toBeInTheDocument()
+  })
 })

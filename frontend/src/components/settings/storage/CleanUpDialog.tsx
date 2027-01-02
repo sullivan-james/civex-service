@@ -32,11 +32,14 @@ export function CleanUpDialog({
   const [freed, setFreed] = useState<GCReport | null>(null)
   const started = useRef(false)
 
-  const days = Math.max(0, Math.floor(Number(graceDays) || 0))
+  // An empty box is not "0 days", which would keep nothing.
+  const valid = /^\d+$/.test(graceDays.trim())
+  const days = Number(graceDays)
   const name = useVolumeLabel()
   const where = volume ? `on '${name(volume)}'` : 'on any drive'
 
   function look() {
+    if (!valid) return
     setReport(null)
     setFreed(null)
     gc.mutate(
@@ -163,10 +166,17 @@ export function CleanUpDialog({
               min="0"
               step="1"
               value={graceDays}
-              onValue={setGraceDays}
+              invalid={!valid}
+              disabled={gc.isPending}
+              // What was found was for the days before: look again before
+              // anything can be deleted.
+              onValue={(v) => {
+                setGraceDays(v)
+                setReport(null)
+              }}
               className="w-32"
             />
-            <Button size="sm" onClick={look} disabled={gc.isPending}>
+            <Button size="sm" onClick={look} disabled={!valid || gc.isPending}>
               Check again
             </Button>
           </div>

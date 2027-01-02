@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it } from 'vitest'
 import type { FieldRule } from '../../api/fileImports'
@@ -64,4 +64,23 @@ it('reads the parts of a pattern of one’s own into fields', async () => {
   expect(screen.getByLabelText('Pattern for file names')).toHaveValue(
     'c_{1}_{2}_*',
   )
+})
+
+it('drops the field of a part the pattern no longer has', async () => {
+  const user = userEvent.setup()
+  render(<Host />)
+  await user.click(screen.getByRole('button', { name: 'Write my own pattern' }))
+  const pattern = () => screen.getByLabelText('Pattern for file names')
+  fireEvent.change(pattern(), { target: { value: 'c_{1}_{2}_*' } })
+  await user.selectOptions(
+    screen.getByLabelText('What part 1 of the name is'),
+    'Number',
+  )
+  await user.selectOptions(
+    screen.getByLabelText('What part 2 of the name is'),
+    'Site',
+  )
+  fireEvent.change(pattern(), { target: { value: 'c_{1}_*' } })
+  expect(last).toHaveLength(1)
+  expect(last).toMatchObject([{ field: 'number', shape: 'c_{1}_*', part: 0 }])
 })

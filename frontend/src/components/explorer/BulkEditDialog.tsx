@@ -66,15 +66,20 @@ export function BulkEditDialog({
   const toast = useToast()
   const qc = useQueryClient()
   const kind = displayLabel(listed.name, listed.label)
-  const current = settledKey === bodyKey
+  // The plan on screen is for the values chosen now, not the ones before.
+  const current = settledKey === bodyKey && !plan.isPlaceholderData
   const canApply = !!plan.data?.can_apply && current
 
   /** The edit runs as a job (the status bar shows how far it has got, and
    * can stop it), so the dialog is done as soon as it is asked for. */
   function confirm() {
     if (!settled) return
+    // The ticks go once it is done; a failed or stopped edit keeps them, so
+    // the same records can be edited again.
     void editRecords({ toast, qc, problem: () => undefined }, settled).then(
-      onDone,
+      (finished) => {
+        if (finished) onDone()
+      },
     )
     onClose()
   }

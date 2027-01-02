@@ -1,4 +1,5 @@
-import CodeMirror from '@uiw/react-codemirror'
+import { useId } from 'react'
+import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import { failedAt, failedTheme, shell } from '../../../utils/editorLanguages'
 import type { Extension } from '@codemirror/state'
 import { useTheme } from '../../../hooks/useTheme'
@@ -23,16 +24,19 @@ export function CommandEditor({
   placeholder?: string
 }) {
   const { resolved } = useTheme()
+  const hint = useId()
   return (
-    <div
-      aria-label={label}
-      className="overflow-hidden rounded-md border border-border bg-canvas-subtle text-xs focus-within:border-accent focus-within:ring-1 focus-within:ring-accent"
-    >
+    <div className="overflow-hidden rounded-md border border-border bg-canvas-subtle text-xs focus-within:border-accent focus-within:ring-1 focus-within:ring-accent">
       <CodeMirror
         value={value}
         theme={resolved}
         onChange={onChange}
         extensions={[
+          // Its name, and how to leave it: Tab indents in it.
+          EditorView.contentAttributes.of({
+            'aria-label': label,
+            'aria-describedby': hint,
+          }),
           ...language,
           failedTheme,
           ...(failedLine ? [failedAt(failedLine)] : []),
@@ -47,6 +51,9 @@ export function CommandEditor({
           tabSize: 2,
         }}
       />
+      <span id={hint} className="sr-only">
+        Press Escape, then Tab, to leave the editor.
+      </span>
     </div>
   )
 }

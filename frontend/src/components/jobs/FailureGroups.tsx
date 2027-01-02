@@ -63,7 +63,7 @@ export function FailureGroups({
               <span className="text-xs text-fg-muted">in {g.step}</span>
             )}
             <span
-              className="min-w-0 flex-1 truncate text-fg-muted"
+              className="min-w-40 flex-1 truncate text-fg-muted"
               title={g.message ?? undefined}
             >
               {g.message ? truncate(g.message) : (g.kind ?? 'Unknown error')}

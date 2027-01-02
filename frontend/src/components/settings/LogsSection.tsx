@@ -11,6 +11,7 @@ import {
   CheckRow,
   DataTable,
   EmptyState,
+  Skeleton,
   ListToolbar,
   type DataTableColumn,
   Problem,
@@ -70,7 +71,7 @@ const COLUMNS: DataTableColumn<LogLine & { key: string }>[] = [
     render: (l) => {
       const extra = Object.entries(l.fields)
       return (
-        <span className="font-mono text-xs break-all whitespace-pre-wrap">
+        <span className="block max-w-3xl font-mono text-xs break-all whitespace-pre-wrap">
           {l.message}
           {extra.length > 0 && (
             <span className="block text-fg-muted">
@@ -185,13 +186,22 @@ export default function LogsSection() {
           onChange={setFollow}
         />
       </div>
-      {opened && <p className="text-xs text-fg-muted">{opened}</p>}
+      {opened && (
+        <p role="status" className="text-xs text-fg-muted">
+          {opened}
+        </p>
+      )}
       {error ? (
         <p role="alert" className="text-sm text-danger">
           {errorMessage(error)}
         </p>
       ) : source && !source.exists ? (
         <EmptyState title="Nothing written yet" />
+      ) : !data ? (
+        // Not read (yet): not the same as an empty log.
+        listError ? null : (
+          <Skeleton className="h-40 w-full" />
+        )
       ) : (
         <DataTable
           dense

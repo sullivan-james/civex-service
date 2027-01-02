@@ -6,7 +6,8 @@ import {
   useSetQueue,
   useVolumes,
 } from '../../../hooks/useStore'
-import { ConfirmDialog } from '../../ui'
+import { ConfirmDialog, useToast } from '../../ui'
+import { errorMessage } from '../../../lib/errors'
 import { EditVolumeModal } from './EditVolumeModal'
 import { RemoveVolumeDialog } from './RemoveVolumeDialog'
 import { RenameVolumeModal } from './RenameVolumeModal'
@@ -18,6 +19,7 @@ import { driveName } from '../../../utils/volumes'
 export function useVolumeActions(onRemoved?: () => void) {
   const { data: volumes = [] } = useVolumes()
   const { data: placements = [] } = usePlacements()
+  const toast = useToast()
   const setQueue = useSetQueue()
   const adopt = useAdoptVolume()
   const [editing, setEditing] = useState<VolumeStats | null>(null)
@@ -27,12 +29,17 @@ export function useVolumeActions(onRemoved?: () => void) {
 
   const queueNames = volumes.filter((v) => v.in_queue).map((v) => v.name)
 
+  // Asked from a menu or by dragging, with no place of its own to say that the
+  // order stayed as it was.
   function setQueueOrder(names: string[]) {
-    setQueue.mutate(names)
+    setQueue.mutate(names, {
+      onError: (e) =>
+        toast.error(`Couldn’t change the write order. ${errorMessage(e)}`),
+    })
   }
 
   function toggleQueue(name: string) {
-    setQueue.mutate(
+    setQueueOrder(
       queueNames.includes(name)
         ? queueNames.filter((n) => n !== name)
         : [...queueNames, name],
@@ -53,11 +60,8 @@ export function useVolumeActions(onRemoved?: () => void) {
           homedCount={
             placements.filter((p) => p.volume === removing.name).length
           }
-          onClose={() => {
-            setRemoving(null)
-            // Gone from the list now, so a page about it has nothing to show.
-            if (!volumes.some((v) => v.name === removing.name)) onRemoved?.()
-          }}
+          onRemoved={onRemoved}
+          onClose={() => setRemoving(null)}
         />
       )}
       {adopting && (
@@ -75,7 +79,10 @@ export function useVolumeActions(onRemoved?: () => void) {
           onConfirm={() =>
             adopt.mutate(adopting.name, { onSuccess: () => setAdopting(null) })
           }
-          onClose={() => setAdopting(null)}
+          onClose={() => {
+            adopt.reset()
+            setAdopting(null)
+          }}
         />
       )}
     </>

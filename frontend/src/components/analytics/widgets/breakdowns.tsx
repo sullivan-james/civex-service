@@ -11,7 +11,8 @@ import {
   sumRecordCountsBySchema,
 } from '../aggregate'
 import { BarBreakdown, type BarBreakdownDatum } from '../BarBreakdown'
-import { formatCompactNumber } from '../format'
+import { ChartNumbers } from '../ChartNumbers'
+import { barNumbers, formatCompactNumber } from '../format'
 import { WidgetCard, type WidgetCardProps } from '../WidgetCard'
 
 interface Props {
@@ -34,6 +35,10 @@ function BreakdownWidget({
         data={bars}
         layout="vertical"
         formatValue={formatCompactNumber}
+      />
+      <ChartNumbers
+        label={card.title}
+        rows={barNumbers(bars, formatCompactNumber)}
       />
     </WidgetCard>
   )

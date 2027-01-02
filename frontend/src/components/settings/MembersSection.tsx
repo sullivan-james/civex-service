@@ -1,7 +1,10 @@
+import { useQuery } from '@tanstack/react-query'
+import { meApi } from '../../api/me'
 import { useCollections } from '../../hooks/useCollections'
 import { useAccount, useMe } from '../../hooks/useMe'
 import { ACTIONS, whereAllowed, type Action } from '../../utils/permissions'
-import { Button, Card, Skeleton } from '../ui'
+import { errorMessage } from '../../lib/errors'
+import { Button, Card, ErrorState, Skeleton } from '../ui'
 import { ExternalLink } from '../ui/icons'
 
 /** Settings → Members & access, under a host that has accounts: who you are
@@ -11,7 +14,14 @@ import { ExternalLink } from '../ui/icons'
 export default function MembersSection() {
   const me = useMe()
   const account = useAccount()
+  // The same read as `useMe`, for why there is no answer.
+  const { error } = useQuery({
+    queryKey: ['me'],
+    queryFn: meApi.get,
+    staleTime: Infinity,
+  })
   const { data: collections } = useCollections()
+  if (!me && error) return <ErrorState message={errorMessage(error)} />
   if (!me) return <Skeleton className="h-32 w-full max-w-2xl" />
   const names = new Map((collections ?? []).map((c) => [c.id, c.name]))
   const words = { ...ACTIONS, ...me.permissions.all }

@@ -3,6 +3,7 @@ import { Button, Input } from '../../ui'
 import type { StepInfo } from '../../../api/steps'
 import { portNames } from '../../../utils/stepPorts'
 import { slugify } from '../../../utils/naming'
+import { TypedInput } from '../TypedInput'
 import {
   renamePort,
   type DraftInput,
@@ -60,7 +61,7 @@ export function AsksSection({
     <div className="space-y-2">
       {draft.inputs.map((v, n) => (
         // By place, not key: the key follows the label as it is typed.
-        <div key={n} className="flex items-center gap-2">
+        <div key={n} className="flex flex-wrap items-center gap-2">
           <Input
             size="sm"
             aria-label={`Name of the ${v.type}`}
@@ -71,12 +72,14 @@ export function AsksSection({
           {v.type === 'value' ? (
             <>
               <span className="text-xs text-fg-muted">default</span>
-              <Input
+              <TypedInput
                 size="sm"
                 aria-label={`Default for ${v.label || v.key}`}
                 className="w-28"
-                value={v.default == null ? '' : String(v.default)}
-                onValue={(text) => change(v.key, { default: asDefault(text) })}
+                value={v.default}
+                toText={(d) => (d == null ? '' : String(d))}
+                read={asDefault}
+                onRead={(d) => change(v.key, { default: d })}
               />
             </>
           ) : (

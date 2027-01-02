@@ -39,3 +39,27 @@ export function formatBucketLabel(value: string): string {
   if (/^\d{4}(-\d{2}){0,2}$/.test(value)) return formatDate(value)
   return formatInstantDate(value) || value
 }
+
+/** One line per bar, for `ChartNumbers`: "Sample: 1.2k". */
+export function barNumbers(
+  bars: { label: string; value: number }[],
+  formatValue: (value: number) => string = String,
+): string[] {
+  return bars.map((b) => `${b.label}: ${formatValue(b.value)}`)
+}
+
+/** One line per date, for `ChartNumbers`: "14 Jun 2024: Create 3, Update 4".
+ * A series with no value at a date (a gap in its line) is left out. */
+export function timeSeriesNumbers(
+  points: Record<string, number | string | null>[],
+  series: { key: string; label: string }[],
+  formatValue: (value: number) => string = String,
+): string[] {
+  return points.map((point) => {
+    const values = series.flatMap((s) => {
+      const v = point[s.key]
+      return typeof v === 'number' ? [`${s.label} ${formatValue(v)}`] : []
+    })
+    return `${formatBucketLabel(String(point.date))}: ${values.join(', ') || 'nothing'}`
+  })
+}

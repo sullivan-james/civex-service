@@ -6,6 +6,7 @@ import { localFeatures } from '../utils/features'
 
 let features: ReadonlySet<string> = localFeatures
 let collections: unknown[] = []
+let failure: Error | null = null
 const jobs = vi.fn(() => ({ jobs: { data: [] } }))
 
 vi.mock('../hooks/useFeatures', () => ({ useFeatures: () => features }))
@@ -15,9 +16,10 @@ vi.mock('../components/reviews/ServerReviews', () => ({
 }))
 vi.mock('../hooks/useCollections', () => ({
   useCollections: () => ({
-    data: collections,
+    data: failure ? undefined : collections,
     isPending: false,
-    isSuccess: true,
+    isSuccess: !failure,
+    error: failure,
   }),
 }))
 vi.mock('../hooks/useWorkflows', () => ({ useJobsPaged: () => jobs() }))
@@ -63,6 +65,17 @@ describe('HomePage', () => {
     renderHome()
     expect(screen.getByText('survey')).toBeInTheDocument()
     expect(screen.getByText('72,000 records')).toBeInTheDocument()
+    expect(screen.queryByText('Start a collection')).toBeNull()
+  })
+
+  it('does not take a project it could not read for a new one', () => {
+    features = localFeatures
+    collections = []
+    failure = new Error('The project is being moved.')
+    renderHome()
+    failure = null
+    expect(screen.getByText('The project is being moved.')).toBeInTheDocument()
+    expect(screen.queryByText('Get started')).toBeNull()
     expect(screen.queryByText('Start a collection')).toBeNull()
   })
 })

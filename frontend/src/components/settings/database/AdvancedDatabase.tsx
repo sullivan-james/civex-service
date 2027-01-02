@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Button, ConfirmDialog, InfoTip, TextField, Problem } from '../../ui'
 import {
   useDbStatus,
@@ -7,12 +8,12 @@ import {
   useSetupDockerDb,
   useTeardownDockerDb,
 } from '../../../hooks/useDb'
-import { errorMessage } from '../../../lib/errors'
 
 /** The rarely-needed controls, kept out of the way: the raw connection, the
  * Docker container's lifecycle, and pointing at a database without moving
  * data. None of these copy anything. */
 export function AdvancedDatabase() {
+  const qc = useQueryClient()
   const { data: status } = useDbStatus()
   const migrate = useMigrateDb()
   const setUrl = useSetDbUrl()
@@ -20,6 +21,9 @@ export function AdvancedDatabase() {
   const teardown = useTeardownDockerDb()
   const [urlInput, setUrlInput] = useState('')
   const [confirmTeardown, setConfirmTeardown] = useState(false)
+
+  // What the app has cached came from the database as it was before.
+  const askAgain = () => void qc.invalidateQueries()
 
   if (!status) return null
   const docker = status.docker
@@ -44,7 +48,7 @@ export function AdvancedDatabase() {
           <div className="flex items-center gap-2 pt-1">
             <Button
               size="sm"
-              onClick={() => migrate.mutate()}
+              onClick={() => migrate.mutate(undefined, { onSuccess: askAgain })}
               disabled={migrate.isPending || status.migration.up_to_date}
             >
               {migrate.isPending ? 'Updating…' : 'Update database structure'}
@@ -67,7 +71,9 @@ export function AdvancedDatabase() {
             <div className="flex gap-2">
               <Button
                 size="sm"
-                onClick={() => setupDocker.mutate()}
+                onClick={() =>
+                  setupDocker.mutate(undefined, { onSuccess: askAgain })
+                }
                 disabled={setupDocker.isPending}
               >
                 {setupDocker.isPending
@@ -82,11 +88,7 @@ export function AdvancedDatabase() {
                 Remove container and its data…
               </Button>
             </div>
-            {(setupDocker.error || teardown.error) && (
-              <p role="alert" className="text-xs text-danger">
-                {errorMessage(setupDocker.error ?? teardown.error)}
-              </p>
-            )}
+            <Problem of={setupDocker.error} className="text-xs" />
           </div>
         )}
 
@@ -106,6 +108,10 @@ export function AdvancedDatabase() {
             placeholder="postgresql+psycopg2://user:password@host:5432/dbname"
             value={urlInput}
             onValue={setUrlInput}
+            // It may hold a password.
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
           />
           <Problem of={setUrl.error} className="text-xs" />
           <Button
@@ -119,6 +125,11 @@ export function AdvancedDatabase() {
           >
             {setUrl.isPending ? 'Testing…' : 'Test and switch'}
           </Button>
+          {setUrl.isSuccess && !urlInput && (
+            <p role="status" className="text-xs text-success">
+              Switched. This project now uses the database above.
+            </p>
+          )}
         </div>
       </div>
 
@@ -137,12 +148,19 @@ export function AdvancedDatabase() {
           typedConfirmationValue={docker.name}
           confirmLabel="Delete container and data"
           isPending={teardown.isPending}
+          error={teardown.error}
           onConfirm={() =>
             teardown.mutate(undefined, {
-              onSuccess: () => setConfirmTeardown(false),
+              onSuccess: () => {
+                setConfirmTeardown(false)
+                askAgain()
+              },
             })
           }
-          onClose={() => setConfirmTeardown(false)}
+          onClose={() => {
+            teardown.reset()
+            setConfirmTeardown(false)
+          }}
         />
       )}
     </>

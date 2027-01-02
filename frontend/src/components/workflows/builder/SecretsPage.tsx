@@ -2,11 +2,10 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../../api/client'
 import { workflowsApi, type WorkflowSecret } from '../../../api/workflows'
-import { errorMessage } from '../../../lib/errors'
 import { ago } from '../../../utils/syncState'
 import { stepName } from '../../../utils/workflowFlow'
 import type { DraftStep } from '../../../utils/workflowModel'
-import { Badge, Button, IconButton, Input } from '../../ui'
+import { Badge, Button, IconButton, Input, Problem } from '../../ui'
 import { X } from '../../ui/icons'
 
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/
@@ -101,6 +100,8 @@ export function SecretsPage({
       {names.length === 0 && (
         <p className="text-sm text-fg-muted">No secrets.</p>
       )}
+      {/* Which have a value isn't known then, so no row says "Not set". */}
+      <Problem of={hosted && kept.error} />
       {names.length > 0 && (
         <ul className="flex flex-col divide-y divide-border rounded border border-border">
           {names.map((n) => (
@@ -109,6 +110,7 @@ export function SecretsPage({
               name={n}
               kept={values.get(n)}
               hosted={hosted && !kept.isLoading}
+              known={!!kept.data}
               usedBy={uses.get(n) ?? []}
               busy={setValue.isPending && setValue.variables?.name === n}
               onSet={(value) => setValue.mutateAsync({ name: n, value })}
@@ -117,9 +119,7 @@ export function SecretsPage({
           ))}
         </ul>
       )}
-      {setValue.error && (
-        <p className="text-sm text-danger">{errorMessage(setValue.error)}</p>
-      )}
+      <Problem of={setValue.error} />
       <AddSecret
         names={names}
         hosted={hosted}
@@ -136,6 +136,7 @@ function SecretRow({
   name,
   kept,
   hosted,
+  known,
   usedBy,
   busy,
   onSet,
@@ -144,6 +145,8 @@ function SecretRow({
   name: string
   kept: WorkflowSecret | undefined
   hosted: boolean
+  /** Whether the host has said which secrets have a value. */
+  known: boolean
   usedBy: string[]
   busy: boolean
   onSet: (value: string) => Promise<unknown>
@@ -155,8 +158,11 @@ function SecretRow({
       className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2"
       aria-label={name}
     >
-      <code className="font-mono text-sm">{name}</code>
+      <code className="min-w-0 font-mono text-sm [overflow-wrap:anywhere]">
+        {name}
+      </code>
       {hosted &&
+        known &&
         (kept ? (
           <Badge variant="success">Set {ago(kept.updated_at)}</Badge>
         ) : (
@@ -167,13 +173,18 @@ function SecretRow({
           Used by {usedBy.join(', ')}
         </span>
       )}
-      <span className="ml-auto flex items-center gap-2">
+      <span className="ml-auto flex min-w-0 items-center gap-2">
         {hosted && (
           <form
-            className="flex items-center gap-2"
+            className="flex min-w-0 flex-wrap items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault()
-              if (value) void onSet(value).then(() => setValue(''))
+              // a failure is said above the form; what was typed stays
+              if (value)
+                void onSet(value).then(
+                  () => setValue(''),
+                  () => undefined,
+                )
             }}
           >
             <Input
@@ -222,10 +233,13 @@ function AddSecret({
       onSubmit={(e) => {
         e.preventDefault()
         if (!ok) return
-        void onAdd(name, value).then(() => {
-          setTyped('')
-          setValue('')
-        })
+        void onAdd(name, value).then(
+          () => {
+            setTyped('')
+            setValue('')
+          },
+          () => undefined, // said above the form; what was typed stays
+        )
       }}
     >
       <Input

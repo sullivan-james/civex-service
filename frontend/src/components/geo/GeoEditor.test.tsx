@@ -135,6 +135,35 @@ describe('point editing', () => {
     expect(screen.getByText(/without a sign/)).toBeInTheDocument()
   })
 
+  it('keeps what is typed, and says why, when a placed point is given a letter', async () => {
+    const { onApply } = setup(POINT)
+    await screen.findByTestId('map')
+    const lat = screen.getByLabelText('Latitude degrees')
+    await userEvent.type(lat, 'x')
+    expect(lat).toHaveValue('56.12x')
+    expect(screen.getByText('Numbers only.')).toBeInTheDocument()
+    await userEvent.type(lat, '{Backspace}5')
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(onApply).toHaveBeenCalledWith({
+      type: 'Point',
+      coordinates: [-3.41, 56.125],
+    })
+  })
+
+  it('lets a placed point’s box be emptied and retyped', async () => {
+    setup(POINT)
+    await screen.findByTestId('map')
+    const lat = screen.getByLabelText('Latitude degrees')
+    await userEvent.clear(lat)
+    expect(lat).toHaveValue('')
+    await userEvent.type(lat, '12')
+    expect(lat).toHaveValue('12')
+    await userEvent.clear(lat)
+    fireEvent.blur(lat)
+    // Left empty: the number that still stands comes back.
+    expect(lat).toHaveValue('12')
+  })
+
   it('keeps elevation and uncertainty', async () => {
     const { onApply } = setup(POINT)
     await screen.findByTestId('map')
@@ -226,6 +255,18 @@ describe('lines and areas', () => {
         [0, 5],
       ],
     })
+  })
+
+  it('puts back a vertex box that was given something that is not a coordinate', async () => {
+    setup(null, { geometry_types: ['LineString'] })
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'map draw' }),
+    )
+    const lat = screen.getByLabelText('point 2 latitude')
+    await userEvent.clear(lat)
+    await userEvent.type(lat, '95')
+    fireEvent.blur(lat)
+    expect(lat).toHaveValue('1')
   })
 
   it('says what a short line is missing', async () => {

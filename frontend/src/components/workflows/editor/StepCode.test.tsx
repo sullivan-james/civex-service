@@ -2,12 +2,15 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { WorkflowFilesProvider } from '../WorkflowFiles'
 import { ThemeProvider } from '../../../hooks/useTheme'
+import { workflowsApi } from '../../../api/workflows'
 import { StepCode, freeName, NEW_SCRIPT_LANGUAGES } from './StepCode'
 
 vi.mock('../../../api/workflows', async (original) => ({
   ...(await original<typeof import('../../../api/workflows')>()),
   workflowsApi: {
-    files: vi.fn().mockResolvedValue({ files: [], binaries: [] }),
+    files: vi
+      .fn()
+      .mockResolvedValue({ files: ['steps/w/other.py'], binaries: [] }),
     getScript: vi.fn().mockResolvedValue({ content: 'print(1)\n' }),
     deleteScript: vi.fn().mockResolvedValue({}),
   },
@@ -62,5 +65,20 @@ describe('a command step', () => {
     const py = NEW_SCRIPT_LANGUAGES.find((l) => l.id === 'python')!
     expect(freeName('clean', py, [])).toBe('clean.py')
     expect(freeName('clean', py, ['clean.py'])).toBe('clean-2.py')
+  })
+})
+
+describe('a script that could not be read', () => {
+  it('is said, and gives no empty box to type over it', async () => {
+    vi.mocked(workflowsApi.getScript).mockRejectedValueOnce(
+      new Error('The connection was lost.'),
+    )
+    show('python other.py')
+    expect(
+      await screen.findByText('The connection was lost.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Python code')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByLabelText('Python code')).toBeInTheDocument()
   })
 })

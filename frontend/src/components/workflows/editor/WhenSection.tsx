@@ -114,7 +114,12 @@ function Repeats({
             min={0}
             max={59}
             value={r.minute}
-            onValue={(v) => set({ ...r, minute: Math.min(59, Number(v) || 0) })}
+            onValue={(v) =>
+              set({
+                ...r,
+                minute: Math.max(0, Math.min(59, Math.trunc(Number(v) || 0))),
+              })
+            }
           />
         )}
         {r.kind === 'custom' && (
@@ -167,7 +172,11 @@ function AfterChoice({
         )}
         <Options of={others} by={(w) => [w.name, w.name]} />
       </Select>
-      <div className="flex flex-wrap gap-4 text-sm" role="radiogroup">
+      <div
+        className="flex flex-wrap gap-4 text-sm"
+        role="radiogroup"
+        aria-label="Starts it"
+      >
         {(
           [
             ['succeeded', 'if it succeeded'],

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { api, ApiError } from './client'
+import { api, ApiError, ConnectionError } from './client'
 import { json, onFetch } from '../test/server'
 
 let sent: { url: string; init: RequestInit }[]
@@ -116,5 +116,35 @@ describe('an answer that is a web page, not data', () => {
       .catch((e: unknown) => e)) as ApiError
     expect(error).toBeInstanceOf(ApiError)
     expect(error.message).toMatch(/older version of civex than this page/)
+  })
+})
+
+describe('an answer that never came, or can’t be read', () => {
+  it('says the server could not be reached, and is still a TypeError', async () => {
+    onFetch(() => Promise.reject(new TypeError('Failed to fetch')))
+    const failed = await api.get('/x').catch((e: unknown) => e)
+    expect(failed).toBeInstanceOf(ConnectionError)
+    expect(failed).toBeInstanceOf(TypeError)
+    expect((failed as Error).message).toMatch(/Couldn’t reach civex/)
+  })
+
+  it('leaves a request that was given up as it is', async () => {
+    onFetch(() => Promise.reject(new DOMException('Aborted', 'AbortError')))
+    await expect(api.get('/x')).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('reads an error whose body is JSON null', async () => {
+    onFetch(() => json(null, 500))
+    await expect(api.get('/x')).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('explains an answer cut off part way', async () => {
+    onFetch(
+      () =>
+        new Response('{"a":', {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    )
+    await expect(api.get('/x')).rejects.toThrow(/could not be read/)
   })
 })

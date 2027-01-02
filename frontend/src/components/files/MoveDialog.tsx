@@ -11,7 +11,7 @@ import { useFileListing } from '../../hooks/useFileListing'
 import { useVolumeLabel, useVolumes } from '../../hooks/useStore'
 import { placeLabel } from '../../utils/places'
 import { formatSize } from '../../utils/storage'
-import { FormDialog, Button, useToast } from '../ui'
+import { FormDialog, Button, Problem, useToast } from '../ui'
 import { DrivePicker } from './DrivePicker'
 import { moveFiles } from './fileFlows'
 import { ToDownloadNotice } from './ToDownloadNotice'
@@ -86,7 +86,10 @@ export function MoveDialog({
   const toast = useToast()
   const qc = useQueryClient()
   // Where the files are now (for the drive to suggest and what can't move).
-  const { data: listing } = useFileListing({ ...pick, limit: 1 })
+  const { data: listing, error: listingError } = useFileListing({
+    ...pick,
+    limit: 1,
+  })
   const summary = listing?.summary ?? []
   // Suggest somewhere else: the drive the files are on (the place being
   // looked at, else the one holding most) is where they would move from.
@@ -95,7 +98,7 @@ export function MoveDialog({
     [...summary]
       .filter((p) => p.kind === 'drive')
       .sort((a, b) => b.files - a.files)[0]?.place
-  const { data: volumes = [] } = useVolumes()
+  const { data: volumes = [], error: volumesError } = useVolumes()
   const name = useVolumeLabel()
   const elsewhere = volumes.find(
     (v) => v.available && v.state === 'online' && v.name !== from,
@@ -109,12 +112,17 @@ export function MoveDialog({
   })
   // What it would do, asked of the server for the drive chosen: the same
   // rule the move itself follows.
-  const { data: preview } = useQuery({
+  const {
+    data: preview,
+    error: planError,
+    isFetching: planning,
+  } = useQuery({
     queryKey: ['move-plan', pick, drive.target],
     queryFn: () => fileAccessApi.planMove(pick, drive.target),
     enabled: !!drive.target && drive.target !== PROJECT,
   })
   const plan = preview?.plan
+  const tooBig = drive.free != null && (plan?.bytes ?? 0) > drive.free
   const stuck = summary.filter(
     (p) => p.kind === 'unreachable' || p.kind === 'missing',
   )
@@ -130,6 +138,7 @@ export function MoveDialog({
           !drive.target ||
           drive.target === PROJECT ||
           !plan ||
+          tooBig ||
           nothingToDo(plan),
         onClick: () => {
           void moveFiles(
@@ -149,9 +158,15 @@ export function MoveDialog({
         allowProject={false}
         need={plan?.bytes ?? 0}
         free={drive.free}
-        tooBig={drive.free != null && (plan?.bytes ?? 0) > drive.free}
+        tooBig={tooBig}
         onChange={setChosen}
       />
+      {!plan && planning && (
+        <p role="status" className="text-fg-muted">
+          Working out what would move…
+        </p>
+      )}
+      <Problem of={volumesError ?? (plan ? null : planError) ?? listingError} />
       {plan && <p>{moveSentence(plan, name(drive.target))}</p>}
       {plan && plan.from_server > 0 && (
         <ToDownloadNotice toFetch={{ files: plan.from_server, bytes: 0 }} />

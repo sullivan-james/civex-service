@@ -100,8 +100,39 @@ describe("a release's citation page", () => {
     fireEvent.change(await screen.findByDisplayValue('One'), {
       target: { value: 'Unsaved' },
     })
+    // Leaving with something typed asks first.
     fireEvent.click(screen.getByRole('link', { name: 'to v2' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave' }))
     expect(await screen.findByDisplayValue('Two')).toBeInTheDocument()
     expect(screen.queryByDisplayValue('Unsaved')).not.toBeInTheDocument()
+  })
+
+  it('asks before leaving with something unsaved, and stays when told to', async () => {
+    renderAt('/releases/v1/citation')
+    fireEvent.change(await screen.findByDisplayValue('One'), {
+      target: { value: 'Unsaved' },
+    })
+    fireEvent.click(screen.getByRole('link', { name: 'to v2' }))
+    expect(
+      await screen.findByText(
+        'You have unsaved changes. Leave without saving?',
+      ),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Stay' }))
+    expect(screen.getByDisplayValue('Unsaved')).toBeInTheDocument()
+  })
+
+  it('does not ask once the change is saved', async () => {
+    const calls = renderAt('/releases/v1/citation')
+    fireEvent.change(await screen.findByDisplayValue('One'), {
+      target: { value: 'Lovelace' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'PATCH')).toBe(true),
+    )
+    await screen.findByDisplayValue('Saved')
+    fireEvent.click(screen.getByRole('link', { name: 'to v2' }))
+    expect(await screen.findByDisplayValue('Two')).toBeInTheDocument()
   })
 })

@@ -186,6 +186,18 @@ export interface InstallPlan {
     here: LibraryHere
     local_version: number | null
   }[]
+  /** A workflow's own files, which its steps run. `keep`: a different one is
+   * here and stays, unless replacing. (Older servers leave both lists out.) */
+  files?: {
+    path: string
+    version: number
+    sha256: string
+    published_by: string | null
+    here: LibraryHere
+    keep: boolean
+  }[]
+  /** The shell commands the workflow runs. */
+  commands?: string[]
   /** Why it can't be installed as asked. */
   blocked: string[]
   warnings: string[]

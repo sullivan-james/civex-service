@@ -42,9 +42,15 @@ const POPUP_NAMES = 10
 /** Points closer than this many pixels are drawn as one cluster. */
 const CLUSTER_DISTANCE = 36
 
+/** The popup's width (`w-64`) and its gap from the map's edge, in pixels. */
+const POPUP_WIDTH = 256
+const POPUP_GAP = 4
+
 interface Picked {
   x: number
   y: number
+  /** The map's width when picked, to keep the popup inside it. */
+  width: number
   records: { id: string; name: string | null }[]
 }
 
@@ -144,6 +150,7 @@ export default function RecordsMap({
       setPicked({
         x: e.pixel[0],
         y: e.pixel[1],
+        width: map.getSize()?.[0] ?? 0,
         records: members.map((m) => ({
           id: String(m.get('id')),
           name: (m.get('name') as string | null) ?? null,
@@ -208,14 +215,24 @@ export default function RecordsMap({
       <div
         ref={host}
         role="application"
-        aria-label="Map of the records listed. Click a record to see its name; a cluster to zoom in."
-        className={`${height} w-full overflow-hidden rounded-md border border-border`}
+        // Focusable, so the arrow keys move the map and + and - zoom it.
+        tabIndex={0}
+        aria-label="Map of the records listed. Click a record to see its name; a cluster to zoom in. Arrow keys move the map, plus and minus zoom."
+        className={`${height} w-full overflow-hidden rounded-md border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent`}
       />
       {picked && (
         <div
-          className="absolute z-10 max-h-64 w-64 overflow-auto rounded-md border border-border bg-canvas p-2 text-sm shadow-md"
+          className="absolute z-10 max-h-64 w-64 max-w-[calc(100%-0.5rem)] overflow-auto rounded-md border border-border bg-canvas p-2 text-sm shadow-md"
           style={{
-            left: Math.max(4, picked.x - 128),
+            // Centred under the click, but never past either edge of the map
+            // (a record near the right edge of a phone's screen).
+            left: Math.max(
+              POPUP_GAP,
+              Math.min(
+                picked.x - POPUP_WIDTH / 2,
+                picked.width - POPUP_WIDTH - POPUP_GAP,
+              ),
+            ),
             top: picked.y + 12,
           }}
         >

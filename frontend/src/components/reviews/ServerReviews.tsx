@@ -4,6 +4,7 @@ import type { RunRow } from '../../api/workflows'
 import { Button, Problem } from '../ui'
 import { ApprovalFacts } from '../jobs/ApprovalBar'
 import { useHasFeature } from '../../hooks/useFeatures'
+import { countOf } from '../../lib/utils'
 
 /** What waits on the server for the person this computer belongs to: runs to
  * approve before they run, and runs holding changes to save. Draws nothing
@@ -58,7 +59,7 @@ function ReviewRow({
         {run.workflow}:{' '}
         {toRun
           ? 'waiting for approval to run'
-          : `${run.held_count ?? 0} changes waiting to be saved`}
+          : `${countOf(run.held_count ?? 0, 'change')} waiting to be saved`}
       </p>
       {toRun && run.approval && <ApprovalFacts approval={run.approval} />}
       <div className="flex gap-2">

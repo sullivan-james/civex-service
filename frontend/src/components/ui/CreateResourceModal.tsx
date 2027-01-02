@@ -51,13 +51,18 @@ export function CreateResourceModal({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    if (invalidName) return
-    await onSubmit({ name: name.trim(), label: label.trim(), description })
+    if (invalidName || isPending) return
+    try {
+      await onSubmit({ name: name.trim(), label: label.trim(), description })
+    } catch {
+      return // `error` says why; what was typed stays
+    }
     onClose()
   }
 
   return (
-    <Modal onClose={onClose}>
+    // While it is being made, closing would look like cancelling, which it is not.
+    <Modal onClose={onClose} dismissible={!isPending}>
       <ModalHeader>New {resourceLabel}</ModalHeader>
       <form onSubmit={handleSubmit}>
         <ModalBody className="flex flex-col gap-3">
@@ -99,7 +104,12 @@ export function CreateResourceModal({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button type="button" variant="default" onClick={onClose}>
+          <Button
+            type="button"
+            variant="default"
+            disabled={isPending}
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button

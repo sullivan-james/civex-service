@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useFollowEnd } from '../../../hooks/useFollowEnd'
 import { runKey, useSample } from '../Sample'
 import { Outcome } from '../Outcome'
 import { wouldDo } from '../../../utils/stepGave'
@@ -60,12 +61,13 @@ export function TestOutcome({
  * step running now's), as it prints them. */
 export function LiveLog({ step, index }: { step?: string; index?: number }) {
   const { live, running } = useSample()
-  if (running === null) return null
   const steps = Object.values(live)
   const shown =
     (step && live[step]?.log.length ? live[step] : undefined) ??
     steps.find((s) => s.state === 'running' || s.state === 'preparing')
-  if (!shown || shown.log.length === 0) return null
+  const text = shown?.log.join('\n') ?? ''
+  const { ref, onScroll } = useFollowEnd<HTMLPreElement>(text)
+  if (running === null || !shown || shown.log.length === 0) return null
   const n = steps.findIndex((s) => s.id === shown.id)
   const label =
     shown.id === step && index !== undefined
@@ -76,12 +78,17 @@ export function LiveLog({ step, index }: { step?: string; index?: number }) {
   return (
     <section aria-label={`What ${label} printed so far`} className="space-y-1">
       <h3 className="text-xs font-semibold text-fg-muted">{label} so far</h3>
+      {/* Not a live region: the whole text would be read out as each line
+          is printed. */}
       <pre
-        role="log"
-        aria-live="polite"
+        ref={ref}
+        role="group"
+        aria-label={`${label} log`}
+        tabIndex={0}
+        onScroll={onScroll}
         className="max-h-60 overflow-auto rounded bg-canvas-inset p-2 font-mono text-xs whitespace-pre-wrap"
       >
-        {shown.log.join('\n')}
+        {text}
       </pre>
     </section>
   )

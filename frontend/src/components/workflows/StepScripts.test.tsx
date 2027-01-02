@@ -147,3 +147,31 @@ describe('StepScripts', () => {
     )
   })
 })
+
+describe('a file that could not be read', () => {
+  it('is said, with a way to try again, and never opened as empty', async () => {
+    vi.mocked(workflowsApi.getScript).mockRejectedValueOnce(
+      new Error('The connection was lost.'),
+    )
+    renderIt()
+    fireEvent.click(await screen.findByRole('button', { name: 'main.c' }))
+    expect(await screen.findByText('The connection was lost.')).toBeTruthy()
+    expect(screen.queryByLabelText('Script steps/w/main.c')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByLabelText('Script steps/w/main.c')).toBeTruthy()
+  })
+})
+
+describe('the name of a file that is there already', () => {
+  it('opens that file, not an empty one, when typed for a new file', async () => {
+    const onChange = renderIt()
+    await screen.findByRole('button', { name: 'main.c' })
+    fireEvent.click(screen.getByRole('button', { name: 'New file' }))
+    fireEvent.change(screen.getByLabelText('File name'), {
+      target: { value: 'main.c' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByLabelText('Script steps/w/main.c')).toBeTruthy()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+})

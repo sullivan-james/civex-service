@@ -23,6 +23,7 @@ import {
   setVariableFormat,
   variablesIn,
 } from '../../utils/templates'
+import { errorMessage } from '../../lib/errors'
 
 export interface TemplateField {
   name: string
@@ -403,6 +404,11 @@ export function TemplateBuilder({
         >
           {preview.data?.error ? (
             <span className="text-danger">{preview.data.error}</span>
+          ) : !preview.data ? (
+            // The preview could not be asked for: not "every value is empty".
+            <span className="text-danger">
+              Couldn't show an example. {errorMessage(preview.error)}
+            </span>
           ) : (
             <>
               <span className="shrink-0 text-xs text-fg-subtle">Example</span>

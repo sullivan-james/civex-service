@@ -17,6 +17,7 @@ import {
   ErrorState,
   InfoTip,
   Page,
+  Problem,
   TabNav,
   TabPanel,
   useTabParam,
@@ -56,8 +57,12 @@ export default function VolumePage() {
   const { name = '' } = useParams()
   const navigate = useNavigate()
   const { data: volumes, isLoading, error } = useVolumes()
-  const { data: placements = [] } = usePlacements()
-  const { data: spreads = [] } = useAllCollectionStorage()
+  const { data: placements = [], error: placementsError } = usePlacements()
+  const {
+    data: spreads = [],
+    error: spreadsError,
+    isLoading: spreadsLoading,
+  } = useAllCollectionStorage()
   const { data: collections = [] } = useCollections()
   const { data: transfers = [] } = useTransfers()
   const actions = useVolumeActions(() => navigate(STORAGE))
@@ -113,7 +118,7 @@ export default function VolumePage() {
   }, [collections, spreads, placements, name])
 
   if (isLoading) return <DriveLoading />
-  if (error) return <ErrorState message={errorMessage(error)} />
+  if (error && !volumes) return <ErrorState message={errorMessage(error)} />
   if (!vol)
     return (
       <Page breadcrumbs={crumbs(name)}>
@@ -245,6 +250,7 @@ export default function VolumePage() {
       }
     >
       <div className="space-y-3">
+        <Problem of={error ?? spreadsError ?? placementsError} />
         <p className="break-all font-mono text-xs text-fg-muted">{vol.path}</p>
         {attention && (
           <div
@@ -330,7 +336,12 @@ export default function VolumePage() {
           onRowClick={(r) => {
             if (r.kind === 'unused') setCleaning(true)
           }}
-          emptyTitle="Nothing is stored here yet"
+          isLoading={spreadsLoading}
+          emptyTitle={
+            spreadsError
+              ? 'What is stored here could not be read'
+              : 'Nothing is stored here yet'
+          }
           actionsWidth="8rem"
           actions={(r) =>
             r.kind === 'collection' && r.files > 0 ? (

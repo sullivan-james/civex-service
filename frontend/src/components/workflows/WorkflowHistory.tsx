@@ -7,10 +7,9 @@ import {
   type WorkflowChange,
   type WorkflowVersion,
 } from '../../api/workflows'
-import { Badge, Button, Card } from '../ui'
+import { Badge, Button, Card, Problem } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
 import { diffText, type Seg } from '../../utils/textDiff'
-import { errorMessage } from '../../lib/errors'
 
 const changeText = (c: WorkflowChange) =>
   c.kind === 'on'
@@ -41,11 +40,12 @@ export function WorkflowHistory({ stem }: { stem: string }) {
       void qc.invalidateQueries({ queryKey: ['workflows'] })
     },
   })
-  if (error) return <p className="text-sm text-danger">{errorMessage(error)}</p>
+  if (!data && error) return <Problem of={error} />
   if (!data) return <p className="text-sm text-fg-muted">Loading…</p>
   const versions = [...data.versions].sort((a, b) => b.version - a.version)
   return (
     <div className="flex min-w-0 max-w-5xl flex-col gap-6">
+      <Problem of={error} />
       <Card title="Versions">
         {versions.length === 0 ? (
           <p className="text-sm text-fg-muted">None yet</p>
@@ -92,9 +92,7 @@ export function WorkflowHistory({ stem }: { stem: string }) {
             ))}
           </ul>
         )}
-        {use.error && (
-          <p className="text-sm text-danger">{errorMessage(use.error)}</p>
-        )}
+        <Problem of={use.error} />
       </Card>
       {open !== null && (
         <div className="flex flex-col gap-2">
@@ -166,10 +164,12 @@ function VersionDiff({
 }) {
   const now = useVersion(stem, version)
   const old = useVersion(stem, before)
-  if (now.error)
-    return <p className="text-sm text-danger">{errorMessage(now.error)}</p>
-  if (!now.data || (before !== null && !old.data))
+  if (!now.data || (before !== null && !old.data)) {
+    // Either of the two: without both there is nothing to compare.
+    const failed = now.error ?? old.error
+    if (failed) return <Problem of={failed} />
     return <p className="text-sm text-fg-muted">Loading…</p>
+  }
   const pairs = filePairs(old.data ?? null, now.data)
   return (
     <Card

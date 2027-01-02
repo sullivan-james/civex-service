@@ -4,7 +4,8 @@ import type { AnalyticsFiltersState } from '../../../utils/analyticsFilters'
 import { recordGrowthSeries } from '../aggregate'
 import { TimeSeriesChart } from '../TimeSeriesChart'
 import { StatTile } from '../StatTile'
-import { formatCompactNumber } from '../format'
+import { ChartNumbers } from '../ChartNumbers'
+import { formatCompactNumber, timeSeriesNumbers } from '../format'
 import { WidgetCard } from '../WidgetCard'
 
 export interface RecordGrowthWidgetProps {
@@ -43,6 +44,10 @@ export function RecordGrowthWidget({ filters }: RecordGrowthWidgetProps) {
         data={series}
         series={seriesKeys}
         formatValue={formatCompactNumber}
+      />
+      <ChartNumbers
+        label="Record growth"
+        rows={timeSeriesNumbers(series, seriesKeys, formatCompactNumber)}
       />
     </WidgetCard>
   )

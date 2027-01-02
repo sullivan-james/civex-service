@@ -85,4 +85,19 @@ describe('EarlierActivity', () => {
     const { container } = renderIt()
     expect(container.textContent).toBe('')
   })
+
+  it('can be asked again after it failed', async () => {
+    replies = [{ items: [event('one')], next_before: null, offline: false }]
+    vi.mocked(fetch).mockResolvedValueOnce(
+      json({ detail: 'The project is being moved.' }, 503),
+    )
+    renderIt()
+    await userEvent.click(screen.getByText('Show earlier activity'))
+    expect(
+      await screen.findByText('The project is being moved.'),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('listitem')).toBeInTheDocument()
+    expect(screen.queryByText('The project is being moved.')).toBeNull()
+  })
 })

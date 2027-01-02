@@ -27,6 +27,22 @@ describe('Pagination', () => {
     expect(onPage).not.toHaveBeenCalled()
   })
 
+  it('says nothing is on a page past the end, and goes back to the last', async () => {
+    const onPage = vi.fn()
+    render(
+      <Pagination
+        page={9}
+        pageSize={25}
+        total={60}
+        onPage={onPage}
+        onPageSize={() => {}}
+      />,
+    )
+    expect(screen.getByText(/Nothing on this page/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /previous/i }))
+    expect(onPage).toHaveBeenCalledWith(2)
+  })
+
   it('still moves between pages', async () => {
     const onPage = vi.fn()
     render(

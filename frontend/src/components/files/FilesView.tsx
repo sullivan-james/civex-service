@@ -45,6 +45,7 @@ import {
   DataTable,
   MultiPick,
   Pagination,
+  Problem,
   TriggerPopover,
   useToast,
   type Tone,
@@ -140,7 +141,7 @@ export function FilesView({
           are as a bar; the table and what to do with it follow. */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
-          {kinds.length > 1 && (
+          {(kinds.length > 1 || chosenKinds.length > 0) && (
             <MultiPick
               label="Kinds of file"
               value={chosenKinds}
@@ -227,12 +228,13 @@ export function FilesView({
       />
 
       <div aria-busy={isFetching}>
+        <Problem of={data && error} />
         <DataTable
           layout="auto"
           rows={rows}
           getRowId={(r) => r.sha256}
           isLoading={isLoading}
-          error={error ? errorMessage(error) : undefined}
+          error={error && !data ? errorMessage(error) : undefined}
           emptyTitle="No files"
           emptyMessage={
             search
@@ -403,7 +405,9 @@ function HostedStatus({
       label: 'Temporarily unavailable',
       files: count('unreachable'),
     },
-  ].filter((p) => p.files > 0)
+    // The one picked stays when its last file is fine again: it is how to get
+    // back to the whole list.
+  ].filter((p) => p.files > 0 || p.place === value)
   return (
     <ChipFilter
       label="Status"
@@ -512,7 +516,7 @@ function UsedBy({ file }: { file: ListedFile }) {
 /** Every live record that uses a file, each with the records above it and
  * its collection, those in this list first. */
 function RecordsUsing({ sha256, here }: { sha256: string; here: FileUse[] }) {
-  const { data, isLoading } = useFileInfo(sha256)
+  const { data, isLoading, error } = useFileInfo(sha256)
   const listed = new Set(here.map((u) => u.record_id))
   const all = data?.uses ?? []
   const rows = [
@@ -522,6 +526,7 @@ function RecordsUsing({ sha256, here }: { sha256: string; here: FileUse[] }) {
   return (
     <div className="max-h-80 w-[28rem] max-w-[90vw] overflow-auto p-2 text-sm">
       {isLoading && <p className="p-2 text-fg-muted">Looking…</p>}
+      {!data && <Problem of={error} className="p-2" />}
       <ul className="space-y-1">
         {rows.map((u) => (
           <li key={u.id} className="rounded px-2 py-1 hover:bg-canvas-inset">
@@ -651,7 +656,7 @@ function Sending({ unsent }: { unsent: number }) {
       <span className="text-fg-muted">
         {countOf(unsent, 'file')} here {unsent === 1 ? 'isn’t' : 'aren’t'} on
         the server yet
-        {canGo ? '.' : ': the drive holding them can’t be read.'}
+        {canGo || !data ? '.' : ': the drive holding them can’t be read.'}
       </span>
       {canGo && (
         <Button
@@ -662,6 +667,7 @@ function Sending({ unsent }: { unsent: number }) {
           Send now
         </Button>
       )}
+      <Problem of={sendNow.error} />
     </div>
   )
 }

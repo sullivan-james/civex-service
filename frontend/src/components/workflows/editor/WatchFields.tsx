@@ -32,6 +32,7 @@ export function WatchFields({
             key={v}
             type="button"
             title="Remove"
+            aria-label={`Remove ${label(v)}`}
             className="rounded-full border border-border bg-canvas-subtle px-2 py-0.5 text-xs"
             onClick={() => onChange(value.filter((x) => x !== v))}
           >

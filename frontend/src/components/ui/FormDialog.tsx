@@ -30,7 +30,7 @@ export function FormDialog({
   title: ReactNode
   size?: ComponentProps<typeof Modal>['size']
   onClose: () => void
-  /** At work: Escape, the backdrop and Cancel wait for it. */
+  /** At work: Escape, the backdrop, the × and Cancel wait for it. */
   busy?: boolean
   /** Whether the header has its ×. */
   closable?: boolean
@@ -46,7 +46,7 @@ export function FormDialog({
 }) {
   return (
     <Modal onClose={onClose} size={size} dismissible={!busy}>
-      <ModalHeader onClose={closable ? onClose : undefined}>
+      <ModalHeader onClose={closable && !busy ? onClose : undefined}>
         {title}
       </ModalHeader>
       <ModalBody className={className}>{children}</ModalBody>

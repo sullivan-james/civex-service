@@ -60,29 +60,34 @@ export function Toast({
       aria-live={toast.variant === 'error' ? 'assertive' : 'polite'}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
+      // Someone on its button by keyboard gets the same time to press it.
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
       className={`flex items-start gap-2 rounded-lg border shadow-lg px-4 py-3 text-sm ${variantStyles[toast.variant]}`}
     >
-      <Icon size={16} className="mt-0.5 shrink-0" />
+      <Icon size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
       <div className="flex-1 min-w-0">
         <p className="break-words">{toast.message}</p>
         {toast.action && (
           <button
+            type="button"
             onClick={() => {
               toast.action!.onClick()
               onDismiss(toast.id)
             }}
-            className="mt-1 font-medium underline underline-offset-2 hover:no-underline"
+            className="mt-1 min-h-8 cursor-pointer font-medium underline underline-offset-2 hover:no-underline"
           >
             {toast.action.label}
           </button>
         )}
       </div>
       <button
+        type="button"
         onClick={() => onDismiss(toast.id)}
         aria-label="Dismiss notification"
-        className="shrink-0 opacity-70 hover:opacity-100"
+        className="-my-1.5 -mr-2 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-70 hover:opacity-100 focus-visible:opacity-100"
       >
-        <X size={14} />
+        <X size={14} aria-hidden="true" />
       </button>
     </div>
   )

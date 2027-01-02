@@ -42,6 +42,7 @@ import {
   ConfirmDialog,
   ListToolbar,
   Pagination,
+  Problem,
 } from '../ui'
 import { RefreshCw, Trash2, X } from '../ui/icons'
 import { RecordLink } from '../records/RecordLink'
@@ -257,8 +258,16 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
     setDeleted(null)
     bulk.clear()
   }
+  function askRerunAll() {
+    rerunMany.reset()
+    setConfirmAll(true)
+  }
+  function askDelete(which: 'selected' | 'matching') {
+    deleteMany.reset()
+    setConfirmDelete(which)
+  }
   function rerunSelected() {
-    if (bulk.allMatching) setConfirmAll(true)
+    if (bulk.allMatching) askRerunAll()
     else rerunMany.mutate(picked, { onSuccess: done })
   }
   function rerunMatching(which: FilterTreeWire) {
@@ -274,6 +283,12 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
       },
     })
   }
+  // Why a run could not be stopped or repeated: a repeat of many says so in
+  // the dialog or the selection's bar while one of those is up.
+  const actionError =
+    cancel.error ??
+    rerun.error ??
+    (confirmAll || ticked > 0 ? null : rerunMany.error)
   const deleteCount = confirmDelete === 'selected' ? ticked : total
   // One failure group: its runs, alongside whatever else narrowed the list
   // (a time window, say), replacing what said otherwise about the same things.
@@ -422,14 +437,14 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
           <Button
             size="sm"
             disabled={rerunMany.isPending}
-            onClick={() => setConfirmAll(true)}
+            onClick={askRerunAll}
           >
             <RefreshCw size={12} /> Re-run all {total.toLocaleString()}…
           </Button>
           <Button
             size="sm"
             disabled={deleteMany.isPending}
-            onClick={() => setConfirmDelete('matching')}
+            onClick={() => askDelete('matching')}
           >
             <Trash2 size={12} /> Delete all {total.toLocaleString()}…
           </Button>
@@ -448,11 +463,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
           confirmLabel={`Delete ${deleteCount.toLocaleString()}`}
           variant="danger"
           isPending={deleteMany.isPending}
-          warning={
-            deleteMany.isError ? (
-              <span role="alert">{deleteMany.error.message}</span>
-            ) : undefined
-          }
+          error={deleteMany.error}
           onClose={() => setConfirmDelete(null)}
           onConfirm={deleteRuns}
         />
@@ -469,11 +480,19 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
           }
           confirmLabel={`Re-run ${Math.min(total, 1000).toLocaleString()}`}
           isPending={rerunMany.isPending}
-          onClose={() => setConfirmAll(false)}
-          onConfirm={() => {
-            rerunMany.mutate(matching, { onSuccess: done })
+          error={rerunMany.error}
+          onClose={() => {
+            rerunMany.reset()
             setConfirmAll(false)
           }}
+          onConfirm={() =>
+            rerunMany.mutate(matching, {
+              onSuccess: (r) => {
+                done(r)
+                setConfirmAll(false)
+              },
+            })
+          }
         />
       )}
       <SelectionBar
@@ -482,7 +501,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
         total={total}
         allMatching={bulk.allMatching}
         onSelectAllMatching={bulk.selectAllMatching}
-        onDelete={() => setConfirmDelete('selected')}
+        onDelete={() => askDelete('selected')}
         deleting={deleteMany.isPending}
         actions={
           <>
@@ -505,7 +524,7 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
             <Button size="sm" variant="link" onClick={bulk.clear}>
               Clear selection
             </Button>
-            {rerunMany.isError && (
+            {rerunMany.isError && !confirmAll && (
               <span role="alert" className="text-xs text-danger">
                 {rerunMany.error.message}
               </span>
@@ -539,6 +558,8 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
           </Button>
         </p>
       )}
+      <Problem of={actionError} />
+      {jobs.data && <Problem of={error} />}
       <DataTable
         dense
         layout="auto"
@@ -562,7 +583,8 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
         rows={jobs.data ?? []}
         getRowId={(job) => job.id}
         isLoading={isLoading}
-        error={error?.message}
+        // (a failed refresh keeps the runs, with the reason above)
+        error={jobs.data ? undefined : error?.message}
         emptyTitle={list.q || filter ? 'No runs match' : 'No runs yet'}
         actions={(job) => (
           <span className="inline-flex gap-1">
@@ -571,7 +593,10 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
                 size="sm"
                 variant="default"
                 disabled={cancel.isPending}
-                onClick={() => cancel.mutate(job.id)}
+                onClick={() => {
+                  rerun.reset()
+                  cancel.mutate(job.id)
+                }}
                 title="Cancel this run"
                 aria-label={`Cancel the ${job.workflow_name} run`}
               >
@@ -582,7 +607,10 @@ export default function JobsTable({ recordId, ns = '' }: Props) {
               size="sm"
               variant="default"
               disabled={rerun.isPending}
-              onClick={() => rerun.mutate(job.id)}
+              onClick={() => {
+                cancel.reset()
+                rerun.mutate(job.id)
+              }}
               title="Rerun"
               aria-label={`Rerun ${job.workflow_name}`}
             >

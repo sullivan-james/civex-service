@@ -67,7 +67,7 @@ export function useExplorer(scope: ExplorerScope) {
     [setSearchParams],
   )
 
-  const { data: schemaList } = useSchemas()
+  const { data: schemaList, error: schemasError } = useSchemas()
   const schemas = schemaList ?? NO_SCHEMAS
   const byId = useMemo(() => schemasById(schemas), [schemas])
   const byName = useMemo(
@@ -105,13 +105,18 @@ export function useExplorer(scope: ExplorerScope) {
 
   // --- levels: schemas below the scope with records in it
   // (No collection: every collection; a locked schema has no levels.)
-  const { data: counts } = useRecordCounts(
+  const { data: counts, error: countsError } = useRecordCounts(
     scope.dataset ?? (scope.lockedSchema ? '' : null),
     rootId ? { within: rootId } : undefined,
   )
   // Until the counts answer there are no levels, which looks like an empty
   // collection; the list waits for them before saying so.
   const countsLoaded = counts !== undefined
+  // Neither arrived: there is nothing to say which kind is listed, and
+  // waiting longer will not change that.
+  const loadError =
+    (schemaList === undefined ? schemasError : null) ??
+    (counts === undefined ? countsError : null)
   // Every kind at once (`schema=*`, or the open notes on All records): no
   // kind is listed, so only what every record has can filter, sort or show.
   const allKinds = listsAllKinds(state, {
@@ -335,6 +340,7 @@ export function useExplorer(scope: ExplorerScope) {
     scopeSchema,
     levels,
     countsLoaded,
+    loadError,
     listed,
     listedName,
     allKinds,

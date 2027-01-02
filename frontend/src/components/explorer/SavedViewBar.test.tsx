@@ -106,3 +106,50 @@ describe('a saved view’s files layout', () => {
     expect(screen.getByRole('menuitem', { name: /rename…/i })).toBeTruthy()
   })
 })
+
+describe('a saved filter’s dialogs', () => {
+  function renderBar(props: {
+    pending?: boolean
+    error?: unknown
+    onSaveAs?: (name: string, done: () => void) => void
+  }) {
+    const active = view('tree')
+    render(
+      <SavedViewBar
+        views={[active]}
+        activeView={active}
+        modified={false}
+        hasSelection
+        onApply={() => {}}
+        onClear={() => {}}
+        onSave={() => {}}
+        onSaveAs={props.onSaveAs ?? (() => {})}
+        onRename={() => {}}
+        onDelete={() => {}}
+        pending={props.pending ?? false}
+        error={props.error ?? null}
+      />,
+    )
+  }
+
+  it('a dialog just opened does not show the failure of an earlier one', async () => {
+    renderBar({ error: new Error('That name is taken') })
+    await openMenu()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Rename…' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).not.toHaveTextContent('That name is taken')
+    // once it has been tried, what went wrong is said
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    expect(dialog).toHaveTextContent('That name is taken')
+  })
+
+  it('Enter does not save again while a save is under way', async () => {
+    const onSaveAs = vi.fn()
+    renderBar({ pending: true, onSaveAs })
+    await userEvent.click(
+      screen.getByRole('button', { name: /save this filter/i }),
+    )
+    await userEvent.type(screen.getByRole('textbox'), 'Mine{Enter}')
+    expect(onSaveAs).not.toHaveBeenCalled()
+  })
+})

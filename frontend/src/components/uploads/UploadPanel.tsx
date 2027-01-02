@@ -67,7 +67,7 @@ export function UploadPanel() {
   return (
     <section
       aria-label="Files being added"
-      className="fixed bottom-4 right-4 z-40 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface shadow-lg"
+      className="fixed bottom-4 right-4 z-40 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-canvas shadow-lg"
     >
       <header className="flex items-center gap-2 px-3 py-2">
         <h2 className="flex-1 text-sm font-medium">{title}</h2>
@@ -85,8 +85,17 @@ export function UploadPanel() {
           <IconButton icon={X} onClick={clearFinished} aria-label="Clear" />
         )}
       </header>
+      {/* Said aloud when it starts and when it ends, not at every byte: the
+          bar below carries how far it is for whoever asks. */}
+      <p role="status" className="sr-only">
+        {going
+          ? 'Adding files'
+          : up.failed > 0
+            ? `Finished, ${pluralise(up.failed, 'file')} not added`
+            : `Finished, ${pluralise(up.done, 'file')} added`}
+      </p>
       {going && (
-        <div role="status" aria-live="polite" className="space-y-1 px-3 pb-2">
+        <div className="space-y-1 px-3 pb-2">
           <ProgressBar
             fraction={pct}
             label="Adding files"

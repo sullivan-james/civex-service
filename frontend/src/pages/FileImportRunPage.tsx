@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   DUPLICATE_CASES,
   fileImportsApi,
   type DuplicateCase,
+  type ImportJob,
 } from '../api/fileImports'
 import {
   Button,
@@ -17,7 +18,11 @@ import {
   ProgressBar,
   Subheading,
 } from '../components/ui'
-import { useImportRun, useRunningImports } from '../hooks/useFileImports'
+import {
+  useImportJob,
+  useImportRun,
+  useRunningImports,
+} from '../hooks/useFileImports'
 import { errorMessage } from '../lib/errors'
 import { formatSize } from '../utils/storage'
 
@@ -42,19 +47,32 @@ export default function FileImportRunPage() {
   const [confirm, setConfirm] = useState<number | null>(null)
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ['file-imports'] })
+  // A decision is made in the background: followed here, so that one that
+  // fails says why, and the counts and lists are asked again when it ends.
+  const [deciding, setDeciding] = useState<string | null>(null)
+  const decided = useImportJob(deciding).data
+  const decidedStatus = decided?.status
+  useEffect(() => {
+    if (decidedStatus && decidedStatus !== 'running')
+      void queryClient.invalidateQueries({ queryKey: ['file-imports'] })
+  }, [decidedStatus, queryClient])
   const stop = useMutation({
     mutationFn: () => fileImportsApi.stop(job!.id),
     onSettled: refresh,
   })
   const resume = useMutation({
     mutationFn: (bytes: number | null) => fileImportsApi.resume(id, bytes),
+    // What a decision before it failed with is no longer about this.
+    onMutate: () => setDeciding(null),
+    // Pending until the run is asked again, so it can't be carried on twice.
     onSettled: () => {
       setConfirm(null)
-      void refresh()
+      return refresh()
     },
   })
   const info = run.data
-  const busy = !!job || info?.status === 'running'
+  const busy =
+    !!job || info?.status === 'running' || decidedStatus === 'running'
 
   return (
     <Page
@@ -71,7 +89,7 @@ export default function FileImportRunPage() {
         <div className="max-w-5xl space-y-6">
           <section className="space-y-2">
             <p className="text-sm text-fg-muted">
-              <span className="font-mono">{info.folder}</span> into{' '}
+              <span className="font-mono break-all">{info.folder}</span> into{' '}
               {info.spec.collection}
             </p>
             {info.counted ? (
@@ -88,7 +106,8 @@ export default function FileImportRunPage() {
                   {formatSize(info.total_bytes)} ·{' '}
                   {info.done_files.toLocaleString()} of{' '}
                   {info.total_files.toLocaleString()} files ·{' '}
-                  {busy ? 'running' : info.status}
+                  {/* Said aloud when it changes, not on every count. */}
+                  <span role="status">{busy ? 'running' : info.status}</span>
                 </p>
               </>
             ) : (
@@ -109,7 +128,8 @@ export default function FileImportRunPage() {
               message={
                 info.error ??
                 (stop.error ? errorMessage(stop.error) : null) ??
-                (resume.error ? errorMessage(resume.error) : null)
+                (resume.error ? errorMessage(resume.error) : null) ??
+                (decidedStatus === 'failed' ? (decided?.error ?? null) : null)
               }
             />
             {!!info.not_set?.length && (
@@ -155,7 +175,13 @@ export default function FileImportRunPage() {
           {!busy &&
             DUPLICATE_CASES.filter((c) => c.id !== 'same_file_same_values').map(
               (c) => (
-                <LeftOut key={c.id} runId={id} kase={c.id} onDone={refresh} />
+                <LeftOut
+                  key={c.id}
+                  runId={id}
+                  kase={c.id}
+                  onDone={refresh}
+                  onDecided={(j) => setDeciding(j.id)}
+                />
               ),
             )}
           {!busy && <NotBrought runId={id} />}
@@ -183,11 +209,20 @@ function NotBrought({ runId }: { runId: string }) {
     queryFn: () => fileImportsApi.files(runId),
   })
   const rows = (files.data ?? []).filter((r) => r.state !== 'left')
+  // Not "nothing was left out" when the list could not be asked for.
+  if (files.error)
+    return (
+      <section className="space-y-2">
+        <Subheading>Not brought in</Subheading>
+        <FormError message={errorMessage(files.error)} />
+      </section>
+    )
   if (!rows.length) return null
   return (
     <section className="space-y-2">
       <Subheading>Not brought in</Subheading>
       <DataTable
+        layout="auto"
         rows={rows}
         getRowId={(r) => r.path}
         columns={[
@@ -209,10 +244,13 @@ function LeftOut({
   runId,
   kase,
   onDone,
+  onDecided,
 }: {
   runId: string
   kase: DuplicateCase
   onDone: () => void
+  /** The job that does what was chosen has started. */
+  onDecided: (job: ImportJob) => void
 }) {
   const meta = DUPLICATE_CASES.find((c) => c.id === kase)!
   const files = useQuery({
@@ -221,9 +259,17 @@ function LeftOut({
   })
   const decide = useMutation({
     mutationFn: (choice: string) => fileImportsApi.decide(runId, kase, choice),
+    onSuccess: onDecided,
     onSettled: onDone,
   })
   const rows = files.data ?? []
+  if (files.error)
+    return (
+      <section className="space-y-2">
+        <Subheading>{meta.label}</Subheading>
+        <FormError message={errorMessage(files.error)} />
+      </section>
+    )
   if (!rows.length) return null
   return (
     <section className="space-y-2">
@@ -231,6 +277,7 @@ function LeftOut({
         {meta.label}: {rows.length >= 100 ? '100+' : rows.length} files
       </Subheading>
       <DataTable
+        layout="auto"
         rows={rows}
         getRowId={(r) => r.path}
         columns={[

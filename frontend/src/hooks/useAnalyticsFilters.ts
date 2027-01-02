@@ -1,7 +1,8 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   applyAnalyticsFilterPatch,
+  clearAnalyticsFilters,
   parseAnalyticsFilters,
   type AnalyticsFiltersState,
 } from '../utils/analyticsFilters'
@@ -22,9 +23,13 @@ export interface UseAnalyticsFiltersResult {
 export function useAnalyticsFilters(): UseAnalyticsFiltersResult {
   const [searchParams, setSearchParams] = useSearchParams()
 
+  // "Now" is read once per visit. Read again on each change of the address
+  // (opening a chart, picking a collection), the default range would move by
+  // a moment and every widget would load again for the same view.
+  const [now] = useState(() => new Date())
   const filters = useMemo(
-    () => parseAnalyticsFilters(searchParams, new Date()),
-    [searchParams],
+    () => parseAnalyticsFilters(searchParams, now),
+    [searchParams, now],
   )
 
   const setFilters = useCallback(
@@ -37,7 +42,7 @@ export function useAnalyticsFilters(): UseAnalyticsFiltersResult {
   )
 
   const resetFilters = useCallback(() => {
-    setSearchParams(new URLSearchParams(), { replace: true })
+    setSearchParams((prev) => clearAnalyticsFilters(prev), { replace: true })
   }, [setSearchParams])
 
   return { filters, setFilters, resetFilters }

@@ -40,10 +40,12 @@ let runs: {
   body: Record<string, unknown>
 }[]
 let failSave: boolean
+let failBatch: boolean
 
 beforeEach(() => {
   runs = []
   failSave = false
+  failBatch = false
   vi.spyOn(filesApi, 'uploadBatch').mockImplementation(async (files, on) => {
     on?.({ loaded: files[0].size, total: files[0].size, saving: false })
     return {
@@ -63,7 +65,9 @@ beforeEach(() => {
     if (url.pathname === '/api/schemas') return json([])
     if (url.pathname === '/api/import/inspect') return json(SHEET)
     if (url.pathname === '/api/audit/batches')
-      return json({ id: 'batch1', kind: 'import' }, 201)
+      return failBatch
+        ? json({ detail: 'The connection was lost.' }, 500)
+        : json({ id: 'batch1', kind: 'import' }, 201)
     if (url.pathname === '/api/import/run') {
       const headers = new Headers(init?.headers as HeadersInit)
       runs.push({
@@ -193,6 +197,43 @@ describe('ImportWizard', () => {
     expect(new Set(saves.map((r) => r.batch))).toEqual(new Set(['batch1']))
   })
 
+  it('can be tried again when it could not even start', async () => {
+    renderWizard()
+    const user = await chooseFile()
+    await user.click(screen.getByRole('button', { name: 'Check' }))
+    await screen.findByText("Rows that won't be saved")
+    failBatch = true
+    await user.click(screen.getByRole('button', { name: 'Import 2 rows' }))
+    await screen.findByText('The connection was lost.')
+    // Nothing is in yet, so nothing is said to be.
+    expect(screen.queryByText(/already in/)).not.toBeInTheDocument()
+    expect(runs.filter((r) => !r.check)).toEqual([])
+    failBatch = false
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText('Done')
+    const saves = runs.filter((r) => !r.check)
+    expect(saves.map((r) => r.batch)).toEqual(['batch1'])
+  })
+
+  it('asks before the page is left while rows are going in', async () => {
+    renderWizard()
+    const user = await chooseFile()
+    await user.click(screen.getByRole('button', { name: 'Check' }))
+    await screen.findByText("Rows that won't be saved")
+    failSave = true
+    await user.click(screen.getByRole('button', { name: 'Import 2 rows' }))
+    await screen.findByText('The connection was lost.')
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+    failSave = false
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText('Done')
+    const after = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(after)
+    expect(after.defaultPrevented).toBe(false)
+  })
+
   it('shows what is wrong with a file the server cannot read', async () => {
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://x')
@@ -230,5 +271,29 @@ describe('ImportWizard', () => {
     expect(
       screen.getByRole('link', { name: 'See the records' }),
     ).toHaveAttribute('href', '/collections/People?schema=people')
+  })
+})
+
+describe('choosing another sheet', () => {
+  it('waits for it before a check, so the sheet checked is the one shown', async () => {
+    const two = { ...SHEET, sheets: ['One', 'Two'], sheet: 'One' }
+    let answer = (_r: Response) => {}
+    const others = vi.mocked(fetch).getMockImplementation()!
+    let asked = 0
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://x')
+      if (url.pathname !== '/api/import/inspect') return others(input, init)
+      if (asked++ === 0) return json(two)
+      return new Promise<Response>((resolve) => (answer = resolve))
+    })
+    renderWizard()
+    const user = await chooseFile()
+    await user.selectOptions(screen.getByLabelText('Sheet'), 'Two')
+    expect(screen.getByRole('button', { name: 'Check' })).toBeDisabled()
+    expect(screen.getByLabelText('Sheet')).toHaveValue('Two')
+    answer(json({ ...two, sheet: 'Two' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Check' })).toBeEnabled(),
+    )
   })
 })

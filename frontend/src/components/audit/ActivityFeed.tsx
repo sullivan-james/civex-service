@@ -28,6 +28,7 @@ import {
   DataTable,
   ListToolbar,
   Pagination,
+  Problem,
   StagingProgress,
 } from '../ui'
 import { RestoreBatchDialog } from '../trash/RestoreBatchDialog'
@@ -145,11 +146,11 @@ export function ActivityFeed({
     search: list.q || undefined,
   }
   const planId = useProgressId(JSON.stringify(query))
-  const { data: plan, isLoading: planning } = useRestoreAllPlan(
-    query,
-    deletedOn,
-    planId,
-  )
+  const {
+    data: plan,
+    isLoading: planning,
+    error: planError,
+  } = useRestoreAllPlan(query, deletedOn, planId)
   const planStage = useProgressWatch(planId, deletedOn && planning)
   const doId = useProgressId(confirmAll)
   const restoreAll = useRestoreAll(() => setConfirmAll(false), doId)
@@ -234,15 +235,27 @@ export function ActivityFeed({
         listedSchema={AUDIT_LIST}
         onChange={setFilter}
       />
+      {deletedOn && planError && !plan && (
+        <Problem
+          of={`What could be restored was not counted: ${errorMessage(planError)}`}
+        />
+      )}
       {deletedOn && plan && plan.things > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
           {plan.things.toLocaleString()}{' '}
           {plan.things === 1 ? 'deleted thing matches' : 'deleted things match'}
-          <Button size="sm" onClick={() => setConfirmAll(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              restoreAll.reset()
+              setConfirmAll(true)
+            }}
+          >
             Restore all {plan.things.toLocaleString()}…
           </Button>
         </div>
       )}
+      <Problem of={data && error} />
       <DataTable
         layout="auto"
         {...sorting(list)}
@@ -325,7 +338,7 @@ export function ActivityFeed({
         rows={data?.items ?? []}
         getRowId={(e) => e.id}
         isLoading={isLoading}
-        error={error ? errorMessage(error) : undefined}
+        error={error && !data ? errorMessage(error) : undefined}
         emptyTitle={narrowed ? 'Nothing matches' : 'No history yet'}
         emptyMessage={narrowed ? undefined : emptyMessage}
       />
@@ -400,6 +413,7 @@ export function ActivityFeed({
           }
           confirmLabel="Restore all"
           isPending={restoreAll.isPending}
+          error={restoreAll.error}
           onConfirm={() => restoreAll.mutate({ query, planKey: plan?.key })}
           onClose={() => setConfirmAll(false)}
         />

@@ -75,3 +75,19 @@ describe('SavePane', () => {
     expect(screen.getByText('1,200')).toBeInTheDocument()
   })
 })
+
+describe('what was saved, when it can’t be read', () => {
+  it('is said, not taken for nothing', () => {
+    renderIn(
+      <SavePane
+        run={{ id: 'r1', status: 'completed' } as unknown as RunRow}
+        changes={undefined}
+        error={new Error('The connection was lost.')}
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The connection was lost.',
+    )
+    expect(screen.queryByText('Nothing to save.')).toBeNull()
+  })
+})

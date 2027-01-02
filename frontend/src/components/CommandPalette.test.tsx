@@ -78,7 +78,9 @@ beforeEach(() => {
       if (path === '/api/schemas') return json(SCHEMAS)
       if (path === '/api/views') return json(VIEWS)
       if (path === '/api/records/search') {
-        searches.push(new URL(String(input), 'http://x').search)
+        const search = new URL(String(input), 'http://x').search
+        searches.push(search)
+        if (!search.includes('humpback')) return json([])
         return json([
           {
             id: 'r1',

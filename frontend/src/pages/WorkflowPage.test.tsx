@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, within } from '@testing-library/react'
+import { QueryClient } from '@tanstack/react-query'
 import { Route, Routes } from 'react-router'
 import WorkflowPage from './WorkflowPage'
 import { renderIn } from '../test/render'
@@ -117,5 +118,29 @@ describe('WorkflowPage', () => {
     expect(await screen.findByText(/Not installed here/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Install…' })).toBeTruthy()
     expect(screen.queryByText('Run on…')).toBeNull()
+  })
+})
+
+describe('a failed refresh', () => {
+  it('keeps the page, with the reason above it', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    renderIn(
+      <Routes>
+        <Route path="/workflows/:stem" element={<WorkflowPage />} />
+      </Routes>,
+      { at: '/workflows/tidy?tab=settings', client },
+    )
+    await screen.findAllByText('v2 here · v3 available')
+    const others = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      new URL(String(input), 'http://x').pathname === '/api/workflows'
+        ? json({ detail: 'The server is busy.' }, 500)
+        : others(input, init),
+    )
+    await client.invalidateQueries({ queryKey: ['workflows'] })
+    expect(await screen.findByText(/The server is busy/)).toBeTruthy()
+    expect(screen.getAllByText('v2 here · v3 available')).toHaveLength(2)
   })
 })

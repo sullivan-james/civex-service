@@ -21,6 +21,7 @@ import {
   ModalBody,
   ModalFooter,
   ModalHeader,
+  Problem,
   Spinner,
 } from '../ui'
 import { AuditChangeList } from './AuditChanges'
@@ -228,6 +229,7 @@ function RevertPanel({
             Also overwrite the fields edited since
           </label>
         )}
+        <Problem of={revert.error} />
       </ModalBody>
       <ModalFooter>
         <Button onClick={onBack} disabled={revert.isPending}>

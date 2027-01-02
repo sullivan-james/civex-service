@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Input } from './Input'
 import { IconButton } from './IconButton'
 import { CalendarDays } from './icons'
@@ -106,6 +106,7 @@ function PatternInput({
     setState({ text, source: value, seen: value, format })
   }
   const picker = useRef<HTMLInputElement>(null)
+  const problemId = useId()
 
   function emit(nextText: string, next: string) {
     setState((st) => ({ ...st, text: nextText, source: next }))
@@ -118,6 +119,7 @@ function PatternInput({
   }
 
   const bad = text.trim() !== '' && read(text.trim(), format) === null
+  const told = bad && !hideError
   const small = size === 'sm'
   return (
     <div className={className}>
@@ -131,7 +133,10 @@ function PatternInput({
           required={required}
           aria-required={required || undefined}
           aria-label={ariaLabel}
-          aria-describedby={ariaDescribedby}
+          aria-describedby={
+            [ariaDescribedby, told && problemId].filter(Boolean).join(' ') ||
+            undefined
+          }
           aria-invalid={ariaInvalid || bad || undefined}
           invalid={bad}
           placeholder={placeholder ?? example}
@@ -166,8 +171,8 @@ function PatternInput({
           />
         </span>
       </div>
-      {bad && !hideError && (
-        <p role="alert" className="mt-1 text-xs text-danger">
+      {told && (
+        <p id={problemId} role="alert" className="mt-1 text-xs text-danger">
           Not a date. Use {example}.
         </p>
       )}

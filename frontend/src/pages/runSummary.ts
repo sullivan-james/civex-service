@@ -82,6 +82,8 @@ const STARTED: Record<string, string> = {
  * "Run again by jamie on 25 records". */
 export function whyText(run: RunRow): string {
   const how = run.rerun_of ? 'Run again' : (STARTED[run.trigger] ?? 'Started')
+  if (how === 'Started' && !run.started_by && !run.total)
+    return 'Started by hand'
   const by = run.started_by ? ` by ${run.started_by}` : ''
   const on = run.total ? ` on ${countOf(run.total, 'record')}` : ''
   return `${how}${by}${on}`

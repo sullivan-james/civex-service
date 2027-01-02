@@ -9,11 +9,14 @@ import { driveName } from '../../../utils/volumes'
 export function RemoveVolumeDialog({
   vol,
   homedCount,
+  onRemoved,
   onClose,
 }: {
   vol: VolumeStats
   /** Collections that use this volume as their home. */
   homedCount: number
+  /** It is gone: a page about it has nothing left to show. */
+  onRemoved?: () => void
   onClose: () => void
 }) {
   const removeVolume = useRemoveVolume()
@@ -72,7 +75,12 @@ export function RemoveVolumeDialog({
       onConfirm={() =>
         removeVolume.mutate(
           { name: vol.name, force: needsForce },
-          { onSuccess: onClose },
+          {
+            onSuccess: () => {
+              onClose()
+              onRemoved?.()
+            },
+          },
         )
       }
       onClose={onClose}

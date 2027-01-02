@@ -5,7 +5,7 @@ import { useFolderLook } from '../../hooks/useFileImports'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { CollectionTimeZone } from '../records/CollectionTimeZone'
 import { RecordSearchPicker } from '../records/RecordSearchPicker'
-import { Button, Field, FormError, Options, SelectField } from '../ui'
+import { Button, Field, FormError, Options, SelectField, Spinner } from '../ui'
 import { FolderExplorer } from './FolderExplorer'
 import { GroupRows } from './FolderRows'
 import { NameRows } from './NameRows'
@@ -61,6 +61,21 @@ export function HoldsStep({
                 <Options of={collections} />
               </SelectField>
             </div>
+          )}
+          {asked.isPending && (
+            <p
+              role="status"
+              className="flex items-center gap-2 text-sm text-fg-muted"
+            >
+              <Spinner /> Looking through the folders…
+            </p>
+          )}
+          {/* The rows come from the answer: without one there is nothing here
+              to change, so asking again has its own button. */}
+          {asked.error && !look && (
+            <Button size="sm" onClick={() => void asked.refetch()}>
+              Look again
+            </Button>
           )}
           {look?.found.groups.map((g) => (
             <GroupRows
@@ -135,7 +150,9 @@ export function HoldsStep({
               Next: check
             </Button>
           </div>
-          {problem && <p className="text-sm text-fg-muted">{problem}</p>}
+          {problem && (look || !plan.collection) && (
+            <p className="text-sm text-fg-muted">{problem}</p>
+          )}
         </div>
       </div>
     </CollectionTimeZone>

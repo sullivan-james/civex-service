@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import { useJobStatusCounts } from '../../../hooks/useAnalytics'
 import type { AnalyticsFiltersState } from '../../../utils/analyticsFilters'
 import { jobSuccessRateSeries } from '../aggregate'
+import { ChartNumbers } from '../ChartNumbers'
+import { timeSeriesNumbers } from '../format'
 import { TimeSeriesChart } from '../TimeSeriesChart'
 import { StatTile } from '../StatTile'
 import { WidgetCard } from '../WidgetCard'
@@ -57,6 +59,14 @@ export function JobSuccessRateWidget({ filters }: JobSuccessRateWidgetProps) {
         series={[{ key: 'rate', label: 'Success rate' }]}
         variant="area"
         formatValue={formatPercent}
+      />
+      <ChartNumbers
+        label="Success rate"
+        rows={timeSeriesNumbers(
+          series,
+          [{ key: 'rate', label: 'Success rate' }],
+          formatPercent,
+        )}
       />
     </WidgetCard>
   )

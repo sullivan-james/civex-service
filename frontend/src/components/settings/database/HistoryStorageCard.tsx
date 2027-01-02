@@ -10,10 +10,15 @@ import { Button, Card, ConfirmDialog, ProgressBar, Problem } from '../../ui'
  * (in the background, by itself), and the room in the database file that is no
  * longer used, which a person can give back to the disk. */
 export function HistoryStorageCard() {
-  const { data } = useHistoryStorage()
+  const { data, error } = useHistoryStorage()
   const reclaim = useReclaimHistoryStorage()
   const [confirm, setConfirm] = useState(false)
-  if (!data) return null
+  if (!data)
+    return error ? (
+      <Card title="History storage">
+        <Problem of={error} />
+      </Card>
+    ) : null
   const free = data.free_bytes ?? 0
   const tables = data.reclaim_tables ?? null // PostgreSQL: rewritten one by one
   const worthIt =

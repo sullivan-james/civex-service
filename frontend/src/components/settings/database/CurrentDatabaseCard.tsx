@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Button } from '../../ui'
+import { useQueryClient } from '@tanstack/react-query'
+import { Button, ErrorState, Skeleton } from '../../ui'
 import { useDbStatus, useDbSummary, useMigrateDb } from '../../../hooks/useDb'
 import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/dbFormat'
@@ -8,12 +9,20 @@ import { MoveDatabaseWizard } from './MoveDatabaseWizard'
 /** The database this project uses now: what it is, where, how big, whether
  * it's healthy -- and the one way to change it. */
 export function CurrentDatabaseCard() {
-  const { data: summary } = useDbSummary()
+  const qc = useQueryClient()
+  const { data: summary, error } = useDbSummary()
   const { data: status } = useDbStatus()
   const migrate = useMigrateDb()
   const [moving, setMoving] = useState(false)
 
-  if (!summary || !status) return null
+  if (!summary || !status)
+    return error ? (
+      <ErrorState
+        message={`Couldn’t read what is in this database. ${errorMessage(error)}`}
+      />
+    ) : (
+      <Skeleton className="h-28 w-full" />
+    )
   const migration = status.migration
 
   return (
@@ -69,13 +78,20 @@ export function CurrentDatabaseCard() {
           </span>
           <Button
             size="sm"
-            onClick={() => migrate.mutate()}
+            onClick={() =>
+              migrate.mutate(undefined, {
+                // Pages that failed on the old structure can be read now.
+                onSuccess: () => void qc.invalidateQueries(),
+              })
+            }
             disabled={migrate.isPending}
           >
             {migrate.isPending ? 'Updating…' : 'Update it'}
           </Button>
           {migrate.error && (
-            <span className="text-danger">{errorMessage(migrate.error)}</span>
+            <span role="alert" className="text-danger">
+              {errorMessage(migrate.error)}
+            </span>
           )}
         </div>
       )}

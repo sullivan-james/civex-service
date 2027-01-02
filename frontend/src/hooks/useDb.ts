@@ -1,5 +1,6 @@
 import { useAsked } from './useAsked'
 import { useQuery } from '@tanstack/react-query'
+import { ApiError } from '../api/client'
 import { dbApi } from '../api/db'
 import { useAction } from './useAction'
 
@@ -14,7 +15,8 @@ export function useDbStatus() {
 
 export const useMigrateDb = () => useAction(dbApi.migrate, { reload: [KEY] })
 
-export const useSetDbUrl = () => useAction(dbApi.setUrl, { reload: [KEY] })
+/** Another database: everything the app has cached came from the old one. */
+export const useSetDbUrl = () => useAction(dbApi.setUrl, { reload: [[]] })
 
 export const useSetupDockerDb = () =>
   useAction(dbApi.setupDocker, { reload: [KEY] })
@@ -42,11 +44,16 @@ export const usePreflightMove = () => useAction(dbApi.preflightMove)
 
 export const useStartMove = () => useAction(dbApi.startMove)
 
-/** Polls a running move every half second, and stops once it has ended. */
+/** Polls a running move every half second, and stops once it has ended, or the
+ * server knows of no such move (it was restarted). */
 export const useMoveJob = (id: string | null) =>
   useAsked(['db', 'move'], id, dbApi.getMove, {
     refetchInterval: (query) =>
-      query.state.data && query.state.data.status !== 'running' ? false : 500,
+      (query.state.data && query.state.data.status !== 'running') ||
+      (query.state.error instanceof ApiError &&
+        query.state.error.status === 404)
+        ? false
+        : 500,
   })
 
 export const useCancelMove = () => useAction(dbApi.cancelMove)

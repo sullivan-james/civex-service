@@ -58,7 +58,17 @@ export function RestoreDialog({
       {error || isLoading || !plan ? (
         <>
           <ModalBody>
-            {error ? <ErrorState message={errorMessage(error)} /> : <Spinner />}
+            {error ? (
+              <ErrorState message={errorMessage(error)} />
+            ) : (
+              <p
+                role="status"
+                className="flex items-center gap-2 text-sm text-fg-muted"
+              >
+                <Spinner />
+                Checking what comes back…
+              </p>
+            )}
           </ModalBody>
           <ModalFooter>
             <Button onClick={onClose}>Close</Button>
@@ -114,6 +124,7 @@ export function RestoreDialog({
                 )}
                 <Button
                   variant="primary"
+                  disabled={restore.isPending}
                   onClick={() =>
                     setTrail([...trail, blockerTarget(plan.blocked_by!)])
                   }

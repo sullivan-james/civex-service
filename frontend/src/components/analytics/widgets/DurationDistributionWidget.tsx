@@ -6,6 +6,7 @@ import {
   type DurationHistogramPercentile,
 } from '../DurationHistogram'
 import { StatTile } from '../StatTile'
+import { ChartNumbers } from '../ChartNumbers'
 import { formatDurationSeconds } from '../format'
 import { WidgetCard } from '../WidgetCard'
 
@@ -51,12 +52,18 @@ export function DurationDistributionWidget({
     >
       {data && (
         <>
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-4">
             <StatTile label="p50" value={stat(data.p50_seconds)} />
             <StatTile label="p90" value={stat(data.p90_seconds)} />
             <StatTile label="p99" value={stat(data.p99_seconds)} />
           </div>
           <DurationHistogram bins={data.bins} percentiles={percentiles} />
+          <ChartNumbers
+            label="Step duration"
+            rows={data.bins.map(
+              (b) => `${b.label}: ${b.count.toLocaleString()}`,
+            )}
+          />
         </>
       )}
     </WidgetCard>

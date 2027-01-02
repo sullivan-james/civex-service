@@ -171,7 +171,7 @@ describe('MoveRecordsDialog', () => {
       ).toHaveValue('archive'),
     )
 
-    const picker = screen.getByRole('textbox', { name: 'Inside which site' })
+    const picker = screen.getByRole('combobox', { name: 'Inside which site' })
     await user.click(picker)
     await user.click(await screen.findByText('North'))
     await screen.findByText(/would move to archive/)

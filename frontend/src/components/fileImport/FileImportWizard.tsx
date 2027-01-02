@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -88,9 +88,15 @@ export function FileImportWizard({
   // One saved before folders were said this way runs by its own rules.
   const byRules = !!plan.kind && !Object.keys(plan.tree ?? {}).length
 
+  // A job that can't be asked about (the server restarted, the connection
+  // went) is said too: else the step stays empty, or looking, for ever.
   const jobError =
     (scanQ.data?.status === 'failed' ? scanQ.data.error : null) ??
-    (checkQ.data?.status === 'failed' ? checkQ.data.error : null)
+    (checkQ.data?.status === 'failed' ? checkQ.data.error : null) ??
+    (scanQ.error ? errorMessage(scanQ.error) : null) ??
+    (checkQ.error ? errorMessage(checkQ.error) : null)
+  /** The check last asked for: an earlier one answering late is not shown. */
+  const checkAsked = useRef(0)
 
   // A saved import chosen from the list, or named in the address.
   useEffect(() => {
@@ -165,22 +171,27 @@ export function FileImportWizard({
   }
 
   async function toCheck(next: Plan = plan) {
+    const asked = ++checkAsked.current
     setError(null)
+    // Start goes by the check: the last one's answer is not this one's.
+    setCheckJob(null)
     setPhase('check')
     const named = {
       ...(await withChanges(next)),
       name: next.name || folder.split(/[\\/]/).pop()!,
     }
+    if (asked !== checkAsked.current) return
     setPlan(named)
     try {
       const [checking, previewing] = await Promise.all([
         fileImportsApi.check(named, folder),
         fileImportsApi.preview(named, folder),
       ])
+      if (asked !== checkAsked.current) return
       setCheckJob(checking.id)
       setPreviewJob(previewing.id)
     } catch (e) {
-      setError(errorMessage(e))
+      if (asked === checkAsked.current) setError(errorMessage(e))
     }
   }
 
@@ -222,7 +233,7 @@ export function FileImportWizard({
   return (
     <div className={`space-y-6 ${phase === 'folder' ? 'max-w-5xl' : ''}`}>
       <Stepper steps={STEPS} activeIndex={active} />
-      {phase === 'folder' && draft && !scanJob && (
+      {phase === 'folder' && draft?.plan && !scanJob && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>
             You were setting up {draft.plan.last_folder?.split(/[\\/]/).pop()}.
@@ -256,7 +267,12 @@ export function FileImportWizard({
           onFolder={(f) => void startScan(f)}
           scan={scan}
           scanning={scanning}
-          onStop={() => scanJob && void fileImportsApi.stop(scanJob)}
+          onStop={() => {
+            if (scanJob)
+              fileImportsApi
+                .stop(scanJob)
+                .catch((e) => setError(errorMessage(e)))
+          }}
           extensions={plan.extensions}
           onExtensions={(extensions) => setPlan({ ...plan, extensions })}
           folders={plan.folders}
@@ -293,7 +309,8 @@ export function FileImportWizard({
           onAgain={(next) => void toCheck(next)}
           schemas={schemas}
           check={check}
-          checking={checking}
+          // From the click on: the job itself takes a moment to be there.
+          checking={checking || (!check && !error && !jobError)}
           preview={previewQ.data}
           state={stateQ.data}
           error={error ?? jobError}

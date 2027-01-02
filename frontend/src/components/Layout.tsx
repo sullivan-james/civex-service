@@ -3,20 +3,18 @@ import { useDesktopZoomKeys } from '../hooks/useUiSize'
 import {
   type ComponentType,
   type ReactNode,
+  type RefObject,
+  type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
-import { NavLink, useLocation } from 'react-router'
+import { NavLink, useLocation, useNavigationType } from 'react-router'
 import { useFeatures } from '../hooks/useFeatures'
 import { offered } from '../utils/features'
-import {
-  Group,
-  Panel,
-  Separator,
-  useDefaultLayout,
-} from 'react-resizable-panels'
+import { useStored } from '../hooks/useStored'
 import { useUISettings } from '../hooks/useUISettings'
 import { useRefreshOnSync, useRemoteStatus } from '../hooks/useRemote'
 import { useDesktopKeys } from '../hooks/useDesktopKeys'
@@ -34,7 +32,15 @@ import { healthApi } from '../api/health'
 import { Button } from './ui/Button'
 import { IconButton } from './ui/IconButton'
 import { Menu as Dropdown, type MenuEntry } from './ui/Menu'
-import { basePath, brand, isEmbedded, isMounted } from '../utils/host'
+import {
+  basePath,
+  brand,
+  focusedElement,
+  isEmbedded,
+  isMounted,
+} from '../utils/host'
+import { keep, kept } from '../utils/kept'
+import { errorMessage } from '../lib/errors'
 import { FullLogo } from './Logo'
 import { useNavigationEvents } from '../hooks/useNavigationEvents'
 import { UploadPanel } from './uploads/UploadPanel'
@@ -90,13 +96,16 @@ declare global {
  * shows. */
 export type RecentProject = { path: string; name: string; here?: boolean }
 type WindowResult = { ok?: boolean; focused?: boolean; error?: string }
+/** What the desktop app says of something it was asked to do; nothing when
+ * the person closed its folder picker. */
+type DesktopAnswer = { error?: string } | null | undefined
 
 /** The desktop project menu's "open in a new window" rows: another project
  * from a folder, then each recent project but this window's own. A name two
  * recent projects share says which folder each is in. */
 function newWindowItems(
   recent: RecentProject[],
-  report: (error: string) => void,
+  ask: (call: () => Promise<DesktopAnswer>) => void,
 ): MenuEntry[] {
   const api = () => window.pywebview!.api
   const others = recent.filter((r) => !r.here)
@@ -104,14 +113,11 @@ function newWindowItems(
     others.filter((o) => o.name === r.name).length > 1
       ? `${r.name} (${r.path.split(/[\\/]/).slice(-2, -1)[0] ?? r.path})`
       : r.name
-  const done = (r: WindowResult | null) => {
-    if (r?.error) report(r.error)
-  }
   return [
     {
       label: 'Open another project in a new window…',
       icon: AppWindow,
-      onClick: () => void api().open_project_in_new_window().then(done),
+      onClick: () => ask(() => api().open_project_in_new_window()),
     },
     ...(others.length
       ? [
@@ -119,7 +125,7 @@ function newWindowItems(
           ...others.map((r) => ({
             label: named(r),
             hint: r.path,
-            onClick: () => void api().open_in_new_window(r.path).then(done),
+            onClick: () => ask(() => api().open_in_new_window(r.path)),
           })),
         ]
       : []),
@@ -144,9 +150,118 @@ const NAV_COLLAPSED_KEY = 'civex-nav-collapsed'
 // constant at runtime would leave the styles ungenerated.
 
 function readCollapsed(): boolean {
+  return typeof window !== 'undefined' && kept(NAV_COLLAPSED_KEY) === '1'
+}
+
+/** The page an address is of: a workflow's parts (`/workflows/x/steps/2`) are
+ * one page, so moving between them is not going somewhere else. */
+const pageOf = (pathname: string) =>
+  pathname.replace(/^(\/workflows\/[^/]+)\/.*$/, '$1')
+
+const isBody = (el: Element | null) => !el || el === document.body
+
+/** What a browser does when a page loads, for one that changes in place: the
+ * new page starts at its top (or, going back, where it was left), the keyboard
+ * starts from it rather than from a link that is gone, and its name is read
+ * out. Returns the name to say. */
+function useNewPage(main: RefObject<HTMLElement | null>, mounted: boolean) {
+  const { key, pathname } = useLocation()
+  const how = useNavigationType()
+  const page = pageOf(pathname)
+  const last = useRef({ key, page })
+  const left = useRef(new Map<string, number>())
+  const [name, setName] = useState('')
+
+  useEffect(() => {
+    const el = main.current
+    if (!el || mounted) return
+    const onScroll = () => left.current.set(last.current.key, el.scrollTop)
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [main, mounted])
+
+  useLayoutEffect(() => {
+    const same = last.current.page === page
+    last.current = { key, page }
+    const el = main.current
+    // Mounted in a host's page, the scrolling and the focus are the host's.
+    if (!el || mounted) return
+    if (same) {
+      left.current.set(key, el.scrollTop)
+      return
+    }
+    el.scrollTo?.({ top: how === 'POP' ? (left.current.get(key) ?? 0) : 0 })
+    const at = focusedElement()
+    if (isBody(at) || at?.closest('[data-chrome]'))
+      el.focus({ preventScroll: true })
+  }, [key, page, how, main, mounted])
+
+  const first = useRef(page)
+  useEffect(() => {
+    if (first.current === page) return
+    first.current = ''
+    // Once the page has said what it is called.
+    const timer = setTimeout(() => setName(document.title), 700)
+    return () => clearTimeout(timer)
+  }, [page])
+  return name
+}
+
+const AI_LEAST = 260
+const AI_MOST = 900
+
+/** The AI panel beside the page, with a divider to drag (or the arrow keys);
+ * under the page on a narrow screen, where side by side leaves neither room.
+ * The page itself is not inside anything of this: opening the panel must
+ * leave it, and what is typed in it, as it was. */
+function AiDock({ children }: { children: ReactNode }) {
+  const [width, setWidth] = useStored('civex-ai-width', 420)
+  const drag = useRef<{ x: number; width: number } | null>(null)
+  const clamp = (w: number) =>
+    Math.round(Math.min(AI_MOST, Math.max(AI_LEAST, w)))
+  const shown = clamp(width)
+
+  function onKeyDown(e: ReactKeyboardEvent) {
+    // The panel is on the right: left makes it wider.
+    const step = e.shiftKey ? 64 : 16
+    if (e.key === 'ArrowLeft') setWidth(clamp(shown + step))
+    else if (e.key === 'ArrowRight') setWidth(clamp(shown - step))
+    else if (e.key === 'Home') setWidth(AI_LEAST)
+    else if (e.key === 'End') setWidth(AI_MOST)
+    else return
+    e.preventDefault()
+  }
+
   return (
-    typeof window !== 'undefined' &&
-    localStorage.getItem(NAV_COLLAPSED_KEY) === '1'
+    <>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize AI panel"
+        aria-valuenow={shown}
+        aria-valuemin={AI_LEAST}
+        aria-valuemax={AI_MOST}
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        onPointerDown={(e) => {
+          drag.current = { x: e.clientX, width: shown }
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+        }}
+        onPointerMove={(e) => {
+          if (drag.current)
+            setWidth(clamp(drag.current.width + drag.current.x - e.clientX))
+        }}
+        onPointerUp={() => (drag.current = null)}
+        onPointerCancel={() => (drag.current = null)}
+        className="hidden w-1.5 shrink-0 cursor-col-resize touch-none bg-border transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-accent min-[900px]:block"
+      />
+      <div
+        className="h-1/2 min-h-0 shrink-0 border-t border-border min-[900px]:h-auto min-[900px]:w-[var(--ai)] min-[900px]:max-w-[60%] min-[900px]:border-t-0"
+        style={{ ['--ai' as string]: `${shown}px` }}
+      >
+        {children}
+      </div>
+    </>
   )
 }
 
@@ -440,6 +555,18 @@ export default function Layout({ children }: { children: ReactNode }) {
   const mounted = isMounted()
   const { name: brandName, logo_url: brandLogo } = brand()
   const location = useLocation()
+  const mainRef = useRef<HTMLElement>(null)
+  const pageName = useNewPage(mainRef, mounted)
+
+  /** Asks the desktop app for something, and says why it could not. */
+  const askDesktop = async (call: () => Promise<DesktopAnswer>) => {
+    try {
+      const answer = await call()
+      if (answer?.error) toast.error(answer.error)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   // The last run of this server ended without stopping cleanly: said once.
   const askedLastRun = useRef(false)
@@ -462,12 +589,6 @@ export default function Layout({ children }: { children: ReactNode }) {
   const showAdvanced = uiSettings?.show_advanced ?? false
   const features = useFeatures()
 
-  const aiSplitLayout = useDefaultLayout({
-    id: 'civex-ai-split',
-    storage: localStorage,
-    panelIds: ['main', 'ai'],
-  })
-
   useDialogA11y({
     open: drawerOpen,
     onClose: closeDrawer,
@@ -475,9 +596,22 @@ export default function Layout({ children }: { children: ReactNode }) {
     dialogRef: drawerRef,
   })
 
+  // Widened past the breakpoint (a tablet turned round) the drawer is no longer
+  // drawn: left open, it would keep the whole page inert with nothing to close.
+  useEffect(() => {
+    if (!drawerOpen) return
+    const onResize = () => {
+      if (window.innerWidth >= 900) setDrawerOpen(false)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [drawerOpen])
+
   // Ctrl/Cmd+K opens the jump-to palette from anywhere (and closes it again).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Taken already: Ctrl+K in a code editor on a Mac cuts to the line's end.
+      if (e.defaultPrevented) return
       if (
         (e.ctrlKey || e.metaKey) &&
         !e.shiftKey &&
@@ -499,13 +633,27 @@ export default function Layout({ children }: { children: ReactNode }) {
   function toggleCollapsed() {
     setCollapsed((prev) => {
       const next = !prev
-      localStorage.setItem(NAV_COLLAPSED_KEY, next ? '1' : '0')
+      keep(NAV_COLLAPSED_KEY, next ? '1' : '0')
       return next
     })
   }
 
   return (
-    <div className={mounted ? 'flex flex-col' : 'h-screen flex flex-col'}>
+    <div className={mounted ? 'flex flex-col' : 'h-dvh flex flex-col'}>
+      {!embedded && (
+        <Button
+          size="sm"
+          onClick={() => mainRef.current?.focus()}
+          className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:px-3 focus:py-1.5"
+        >
+          Skip to the page
+        </Button>
+      )}
+      {!mounted && (
+        <div role="log" aria-live="polite" className="sr-only">
+          {pageName}
+        </div>
+      )}
       {/* The host's own header and tabs, when it registered any. */}
       <Slot
         name="app.header"
@@ -516,7 +664,10 @@ export default function Layout({ children }: { children: ReactNode }) {
           blending into it. Global actions only; section navigation lives
           in the left rail below. */}
       {!embedded && (
-        <header className="shrink-0 bg-nav-bg border-b border-nav-border px-4 py-2.5 flex items-center gap-3">
+        <header
+          data-chrome
+          className="shrink-0 bg-nav-bg border-b border-nav-border px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2"
+        >
           <IconButton
             icon={Menu}
             variant="nav"
@@ -548,8 +699,9 @@ export default function Layout({ children }: { children: ReactNode }) {
             onClick={() => setPaletteOpen(true)}
             aria-keyshortcuts="Control+K Meta+K"
           >
-            <Search size={14} />
-            Jump to
+            <Search size={14} aria-hidden="true" />
+            {/* On a phone only the icons: the bar has no room for the words. */}
+            <span className="max-sm:sr-only">Jump to</span>
             <kbd className="ml-1 hidden rounded-md border border-nav-border px-1 text-xs sm:inline">
               Ctrl K
             </kbd>
@@ -564,7 +716,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               aria-pressed={aiOpen}
               onClick={() => setAiOpen((o) => !o)}
             >
-              <Sparkles size={14} /> Ask AI
+              <Sparkles size={14} aria-hidden="true" />
+              <span className="max-sm:sr-only">Ask AI</span>
             </Button>
           )}
 
@@ -577,28 +730,38 @@ export default function Layout({ children }: { children: ReactNode }) {
                   {
                     label: 'Start screen',
                     icon: House,
-                    onClick: () => window.pywebview!.api.show_start(),
+                    onClick: () =>
+                      void askDesktop(async () => {
+                        await window.pywebview!.api.show_start()
+                        return null
+                      }),
                   },
                   { separator: true },
                   {
                     label: 'Open project',
                     icon: FolderOpen,
-                    onClick: () => window.pywebview!.api.open_project(),
+                    onClick: () =>
+                      void askDesktop(() =>
+                        window.pywebview!.api.open_project(),
+                      ),
                   },
                   {
                     label: 'New project',
                     icon: FolderPlus,
-                    onClick: () => window.pywebview!.api.create_project(),
+                    onClick: () =>
+                      void askDesktop(() =>
+                        window.pywebview!.api.create_project(),
+                      ),
                   },
-                  ...newWindowItems(recent, (e) => toast.error(e)),
+                  ...newWindowItems(recent, (call) => void askDesktop(call)),
                   { separator: true },
                   {
                     label: fileManagerLabel(),
                     icon: Folder,
-                    onClick: async () => {
-                      const r = await window.pywebview!.api.open_data_dir()
-                      if (r?.error) toast.error(r.error)
-                    },
+                    onClick: () =>
+                      void askDesktop(() =>
+                        window.pywebview!.api.open_data_dir(),
+                      ),
                   },
                 ]}
                 wide
@@ -633,6 +796,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         {!embedded && (
           <nav
             aria-label="Primary"
+            data-chrome
             className={`hidden min-[900px]:flex shrink-0 flex-col overflow-y-auto border-r border-border bg-canvas-subtle py-3 ${
               collapsed ? 'w-16 px-2' : 'w-56 px-3'
             }`}
@@ -693,46 +857,32 @@ export default function Layout({ children }: { children: ReactNode }) {
         )}
 
         {/* Page content — its own scroll container, independent of the nav
-            rail and top bar. Split with the AI panel (instead of it
-            overlaying the page) when open, so both stay usable at once;
-            the split ratio is remembered across reloads. */}
-        {aiOpen ? (
-          <Group
-            orientation="horizontal"
-            className="flex-1 min-w-0"
-            defaultLayout={aiSplitLayout.defaultLayout}
-            onLayoutChanged={aiSplitLayout.onLayoutChanged}
-          >
-            <Panel id="main" minSize="30%" className="h-full flex flex-col">
-              {/* Both <main>s are `relative`: the scroll area is then what
-                  anything absolutely positioned in a page is placed against (a
-                  visually hidden input, say), so it lengthens this area, never
-                  the window, which must not scroll. */}
-              <main className="relative flex-1 min-h-0 overflow-y-auto">
-                <div className="max-w-[var(--content-max,1600px)] mx-auto px-[var(--content-pad,1.5rem)] py-6">
-                  {children}
-                </div>
-              </main>
-            </Panel>
-            <Separator
-              aria-label="Resize AI panel"
-              className="w-1 bg-border hover:bg-accent active:bg-accent transition-colors cursor-col-resize"
-            />
-            <Panel id="ai" defaultSize="32%" minSize="22%" maxSize="60%">
-              <AiAttestationGate open={aiOpen} onClose={() => setAiOpen(false)}>
-                <AiPanel onClose={() => setAiOpen(false)} />
-              </AiAttestationGate>
-            </Panel>
-          </Group>
-        ) : (
+            rail and top bar. The AI panel opens beside it (instead of over
+            it), so both stay usable at once. <main> is always this one
+            element: drawn in another place when the panel opens, the page
+            would start again and lose what was typed in it.
+            It is `relative`: the scroll area is then what anything absolutely
+            positioned in a page is placed against (a visually hidden input,
+            say), so it lengthens this area, never the window, which must not
+            scroll. */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col min-[900px]:flex-row">
           <main
-            className={`relative flex-1 min-w-0 ${mounted ? '' : 'overflow-y-auto'}`}
+            ref={mainRef}
+            tabIndex={-1}
+            className={`relative min-w-0 flex-1 focus:outline-none ${mounted ? '' : 'min-h-0 overflow-y-auto'}`}
           >
             <div className="max-w-[var(--content-max,1600px)] mx-auto px-[var(--content-pad,1.5rem)] py-6">
               {children}
             </div>
           </main>
-        )}
+          {aiOpen && (
+            <AiDock>
+              <AiAttestationGate open={aiOpen} onClose={() => setAiOpen(false)}>
+                <AiPanel onClose={() => setAiOpen(false)} />
+              </AiAttestationGate>
+            </AiDock>
+          )}
+        </div>
       </div>
 
       {/* Anything going on in the background (file moves, workflow runs, a
@@ -747,7 +897,10 @@ export default function Layout({ children }: { children: ReactNode }) {
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
 
       {!embedded && (
-        <footer className="shrink-0 border-t border-border bg-canvas px-6 py-3 flex items-center justify-center gap-4">
+        <footer
+          data-chrome
+          className="shrink-0 border-t border-border bg-canvas px-6 py-3 flex items-center justify-center gap-4"
+        >
           <NavLink
             to="/legal"
             className="text-xs text-fg-muted hover:text-fg hover:underline"
@@ -760,7 +913,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 text-xs text-fg-muted hover:text-fg hover:underline"
           >
-            API docs <ExternalLink size={12} />
+            API docs <ExternalLink size={12} aria-hidden="true" />
           </a>
         </footer>
       )}

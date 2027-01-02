@@ -1,7 +1,7 @@
 import { recordsApi, type RecordSelectionBody } from '../../api/records'
 import type { Chart } from '../../api/schemas'
 import { useRecordSummary } from '../../hooks/useRecords'
-import { Button, ErrorState, Menu, Skeleton } from '../ui'
+import { Button, ErrorState, Menu, Problem, Skeleton } from '../ui'
 import { Download } from '../ui/icons'
 import { useToast } from '../ui/ToastProvider'
 import { saveBlob } from '../files/fileFlows'
@@ -69,7 +69,7 @@ export function ChartView({
         compact={small}
       />
     ) : null
-  if (error) return <ErrorState message={errorMessage(error)} />
+  if (error && !data) return <ErrorState message={errorMessage(error)} />
   if (!data) return <Skeleton className={large ? 'h-72' : 'h-24'} />
 
   const onDrill = onFilter
@@ -93,6 +93,8 @@ export function ChartView({
   if (!large)
     return (
       <div className={isFetching ? 'opacity-70' : undefined}>
+        {/* A failed refresh: what is drawn stays. */}
+        <Problem of={error} />
         {chart.group_by.length === 0 || chart.show === 'table' ? (
           <SummaryResult
             data={data}
@@ -117,6 +119,7 @@ export function ChartView({
   }
   return (
     <div className="space-y-3">
+      <Problem of={error} />
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
         <div className="min-w-0">
           {chart.group_by.length > 0 && chart.show !== 'table' && drawn}

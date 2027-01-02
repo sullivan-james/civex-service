@@ -1,10 +1,10 @@
 import { useId } from 'react'
 import { useUISettings, useSetShowAdvanced } from '../../hooks/useUISettings'
-import { Button, Checkbox, Skeleton } from '../ui'
+import { Button, Checkbox, Problem, Skeleton } from '../ui'
 import { DesktopShortcut } from './DesktopShortcut'
 
 export default function AdvancedSection() {
-  const { data: settings, isLoading } = useUISettings()
+  const { data: settings, isLoading, error } = useUISettings()
   const setShowAdvanced = useSetShowAdvanced()
   const checkboxId = useId()
 
@@ -21,11 +21,12 @@ export default function AdvancedSection() {
             id={checkboxId}
             checked={settings?.show_advanced ?? false}
             onChange={(e) => setShowAdvanced.mutate(e.target.checked)}
-            disabled={setShowAdvanced.isPending}
+            disabled={!settings || setShowAdvanced.isPending}
           />
           Show Advanced section in navigation
         </label>
       )}
+      <Problem of={setShowAdvanced.error ?? (settings ? null : error)} />
 
       <DesktopShortcut />
 

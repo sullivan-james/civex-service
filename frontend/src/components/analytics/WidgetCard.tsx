@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 import { errorMessage } from '../../lib/errors'
 import { ArrowRight } from '../ui/icons'
-import { Button, Card, EmptyState, ErrorState, InfoTip } from '../ui'
+import { Button, Card, EmptyState, ErrorState, InfoTip, Problem } from '../ui'
 
 export interface WidgetCardProps {
   title: string
@@ -10,8 +10,9 @@ export interface WidgetCardProps {
    * `/runs?status=failed` -- widgets summarize, they don't duplicate rows. */
   viewRunsTo?: string
   viewRunsLabel?: string
-  /** Where the content comes from: its error or its wait is shown instead. */
-  query?: { error: unknown; isLoading: boolean }
+  /** Where the content comes from: its error or its wait is shown instead. Once
+   * it has answered, a failed refresh is said above what is there. */
+  query?: { data?: unknown; error: unknown; isLoading: boolean }
   /** Said instead of the content when there is nothing to draw. */
   empty?: { title: string; message: string } | false
   /** Its height while loading: a chart's, unless it is shorter. */
@@ -51,7 +52,8 @@ export function WidgetCard({
       }
     >
       <div className="flex flex-col gap-3">
-        {query?.error ? (
+        {query?.data !== undefined && <Problem of={query.error} />}
+        {query?.error && query.data === undefined ? (
           <ErrorState message={errorMessage(query.error)} />
         ) : query?.isLoading ? (
           <div

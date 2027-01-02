@@ -117,4 +117,18 @@ describe('FilterBuilder reference fields', () => {
       .filter((t) => t === 'includes' || t === 'is' || t === 'is any of')
     expect(ops).toEqual(['includes'])
   })
+
+  it('takes several values, with commas between, for "is any of"', async () => {
+    const user = userEvent.setup()
+    let latest: FilterGroupNode | null = null
+    render(<Harness onRoot={(r) => (latest = r)} />)
+
+    await user.selectOptions(screen.getByLabelText('Field'), 'visit::note')
+    await user.selectOptions(screen.getByLabelText('Operator'), 'in')
+    const values = screen.getByLabelText('Value (comma-separated)')
+    await user.type(values, 'a, b')
+
+    expect(values).toHaveValue('a, b')
+    expect(latest!.children[0]).toMatchObject({ op: 'in', value: ['a', 'b'] })
+  })
 })

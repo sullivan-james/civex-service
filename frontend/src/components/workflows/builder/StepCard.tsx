@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { useLocation } from 'react-router'
 import type { StepInfo } from '../../../api/steps'
 import { CheckRow, Input, Select, Options } from '../../ui'
@@ -256,17 +257,19 @@ export function StepCard({
       ? sample.steps[steps[rows.from].id]?.exec
       : undefined,
   ).find((g) => g.name === rows?.name)
-  // A step just added opens with its first control focused.
+  // A step just added opens with its first control focused: once, not again
+  // as each letter typed in another field draws the card anew.
   const focusFirst = (useLocation().state as { focus?: boolean } | null)?.focus
-  const firstControl = (el: HTMLDivElement | null) => {
-    if (el && focusFirst)
-      el.querySelector<HTMLElement>(
-        '.cm-content, select, input, textarea',
-      )?.focus()
-  }
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (focusFirst)
+      card.current
+        ?.querySelector<HTMLElement>('.cm-content, select, input, textarea')
+        ?.focus()
+  }, [focusFirst])
   const needs = showMissing ? missingGets(step, plugins) : []
   return (
-    <div className="space-y-3" data-step={step.id} ref={firstControl}>
+    <div className="space-y-3" data-step={step.id} ref={card}>
       {!isCode(step) && !info && (
         <p className="text-sm text-danger">
           {step.uses

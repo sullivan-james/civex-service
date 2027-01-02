@@ -7,21 +7,29 @@ import {
 } from '../../../hooks/useBucket'
 import { errorMessage } from '../../../lib/errors'
 import { formatSize } from '../../../utils/storage'
-import { Button, Card, ConfirmDialog, FormError, Skeleton } from '../../ui'
+import {
+  Button,
+  Card,
+  ConfirmDialog,
+  ErrorState,
+  FormError,
+  Skeleton,
+} from '../../ui'
 import { BucketModal, CheckResult } from './BucketModal'
 
 /** Settings > Storage for a project whose files are in a bucket: where, what
  * it holds, trying it, changing how it is reached, and going back to drives
  * (only while it holds nothing, since files are never moved). */
 export function BucketStorage() {
-  const { data, isLoading } = useBucket()
+  const { data, error } = useBucket()
   const [editing, setEditing] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const [checked, setChecked] = useState<BucketCheck | null>(null)
   const check = useCheckBucket()
   const stop = useStopUsingBucket()
 
-  if (isLoading || !data) return <Skeleton className="h-32" />
+  if (!data && error) return <ErrorState message={errorMessage(error)} />
+  if (!data) return <Skeleton className="h-32" />
   if (!data.bucket) return null
 
   return (
@@ -48,14 +56,14 @@ export function BucketStorage() {
       >
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-fg-muted">Bucket</dt>
-          <dd className="font-mono">
+          <dd className="font-mono break-all">
             {data.bucket}
             {data.prefix ? `/${data.prefix}` : ''}
           </dd>
           {data.endpoint && (
             <>
               <dt className="text-fg-muted">Endpoint</dt>
-              <dd className="font-mono">{data.endpoint}</dd>
+              <dd className="font-mono break-all">{data.endpoint}</dd>
             </>
           )}
           {data.region && (
@@ -102,13 +110,16 @@ export function BucketStorage() {
           <Button
             size="sm"
             disabled={!data.can_switch}
-            title={data.blocked ?? undefined}
             onClick={() => setLeaving(true)}
           >
             Use drives…
           </Button>
         }
-      />
+      >
+        {!data.can_switch && data.blocked && (
+          <p className="text-sm text-fg-muted">{data.blocked}</p>
+        )}
+      </Card>
 
       {editing && (
         <BucketModal current={data} onClose={() => setEditing(false)} />

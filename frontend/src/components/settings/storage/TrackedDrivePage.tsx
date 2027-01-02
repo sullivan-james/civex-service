@@ -51,7 +51,12 @@ export default function TrackedDrivePage() {
   })
   const [job, setJob] = useState<string | null>(null)
   const jobQ = useImportJob<unknown>(job)
-  const running = jobQ.data?.status === 'running'
+  const [starting, setStarting] = useState(false)
+  // From the click on, so a second one can't start the same thing again.
+  const running =
+    starting ||
+    (job !== null && jobQ.isLoading) ||
+    jobQ.data?.status === 'running'
   const [error, setError] = useState<string | null>(null)
   const [stopping, setStopping] = useState<TrackedFolder | null>(null)
   const [accepting, setAccepting] = useState<string[] | null>(null)
@@ -69,10 +74,13 @@ export default function TrackedDrivePage() {
 
   async function begin(start: () => Promise<{ id: string }>) {
     setError(null)
+    setStarting(true)
     try {
       setJob((await start()).id)
     } catch (e) {
       setError(errorMessage(e))
+    } finally {
+      setStarting(false)
     }
   }
 
@@ -125,7 +133,7 @@ export default function TrackedDrivePage() {
       }
     >
       <div className="space-y-6">
-        <p className="font-mono text-sm text-fg-muted">{d.path}</p>
+        <p className="font-mono text-sm break-all text-fg-muted">{d.path}</p>
         {!d.marker && (
           <p className="text-sm text-fg-muted">
             Known by where it is: Civex could not mark this drive.
@@ -133,7 +141,12 @@ export default function TrackedDrivePage() {
         )}
         <FormError
           message={
-            error ?? (jobQ.data?.status === 'failed' ? jobQ.data.error : null)
+            error ??
+            (jobQ.data?.status === 'failed'
+              ? jobQ.data.error
+              : jobQ.error
+                ? `Couldn’t read how it is going. ${errorMessage(jobQ.error)}`
+                : null)
           }
         />
         {result?.kind === 'check_drive' && (

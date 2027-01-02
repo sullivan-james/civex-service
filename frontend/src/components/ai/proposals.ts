@@ -1,4 +1,5 @@
 import type { ApprovalResolution, ToolCallEntry } from '../../types/ai'
+import { detailText } from '../../api/client'
 import { basePath, hostFetch } from '../../utils/host'
 
 // Mutating "act" tools follow the propose → user-approves-in-UI → REST flow.
@@ -62,7 +63,8 @@ async function apiSend(
   })
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as Record<string, unknown>
-    throw new Error((err.detail as string) ?? `HTTP ${res.status}`)
+    // `detail` may be a list (a request that did not fit), not only text.
+    throw new Error(detailText(err.detail, res.status))
   }
 }
 

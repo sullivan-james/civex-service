@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { lazy } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { Slot, SlotItem } from './Slot'
 import { clearSlots, register, slotEntries } from '../../utils/slots'
@@ -68,5 +69,19 @@ describe('slots', () => {
       })
     })
     expect(screen.getByText('Billing')).toBeInTheDocument()
+  })
+})
+
+describe('an extension’s component that is not there yet, or failed', () => {
+  it('holds up only itself while it loads', () => {
+    const Never = lazy(() => new Promise<never>(() => {}))
+    register('record.header', () => <Never />, { id: 'slow' })
+    render(
+      <>
+        <p>the page</p>
+        <Slot name="record.header" props={{ recordId: 'r1' }} />
+      </>,
+    )
+    expect(screen.getByText('the page')).toBeVisible()
   })
 })

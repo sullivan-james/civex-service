@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { countOf } from '../../lib/utils'
-import { FormDialog, Spinner } from '../ui'
+import { errorMessage } from '../../lib/errors'
+import { FormDialog, Problem, Spinner } from '../ui'
 
 /** Undoing, said before it is done: what would change (`children`, given the
  * plan), what stays as it is and why, then Undo. */
@@ -15,6 +16,7 @@ export function UndoPlanDialog<
   failed,
   loading,
   undoing,
+  error,
   onUndo,
   onClose,
   children,
@@ -25,9 +27,13 @@ export function UndoPlanDialog<
   action?: string
   danger?: boolean
   plan: P | undefined
-  failed: boolean
+  /** Why the plan could not be had. */
+  failed: unknown
+  /** The plan is not here, or is still the one for another choice. */
   loading: boolean
   undoing: boolean
+  /** Why undoing failed. */
+  error: unknown
   onUndo: () => void
   onClose: () => void
   children: (plan: P, nothing: boolean) => ReactNode
@@ -46,17 +52,19 @@ export function UndoPlanDialog<
         !nothing && {
           label: undoing ? 'Undoing…' : action,
           variant: danger ? 'danger' : undefined,
-          disabled: !plan || undoing,
+          disabled: !plan || loading || undoing,
           onClick: onUndo,
         }
       }
     >
-      {failed ? (
-        <p className="text-sm text-danger">
-          Could not check what would be undone.
-        </p>
-      ) : loading || !plan ? (
-        <Spinner />
+      {!plan ? (
+        failed ? (
+          <Problem
+            of={`Could not check what would be undone. ${errorMessage(failed)}`}
+          />
+        ) : (
+          <Spinner />
+        )
       ) : (
         <>
           {children(plan, nothing)}
@@ -70,6 +78,7 @@ export function UndoPlanDialog<
               </ul>
             </div>
           )}
+          <Problem of={error} />
         </>
       )}
     </FormDialog>

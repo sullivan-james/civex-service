@@ -54,7 +54,10 @@ export function ConfirmDialog({
       <ModalBody className="space-y-3">
         <div className="text-sm text-fg">{body}</div>
         {!!(warning || error) && (
-          <div className="text-xs bg-danger-subtle border border-danger-subtle-border rounded-md p-2 text-danger">
+          <div
+            role="alert"
+            className="text-xs bg-danger-subtle border border-danger-subtle-border rounded-md p-2 text-danger"
+          >
             {warning || errorMessage(error)}
           </div>
         )}
@@ -65,7 +68,7 @@ export function ConfirmDialog({
               className="block text-xs text-fg-muted mb-1"
             >
               Type{' '}
-              <span className="font-mono font-medium text-fg">
+              <span className="font-mono font-medium text-fg [overflow-wrap:anywhere]">
                 {typedConfirmationValue}
               </span>{' '}
               to confirm
@@ -76,6 +79,10 @@ export function ConfirmDialog({
               onChange={(e) => setTyped(e.target.value)}
               disabled={isPending}
               autoComplete="off"
+              // A phone would capitalise or correct what must match exactly.
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               autoFocus
             />
           </div>

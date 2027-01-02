@@ -185,4 +185,34 @@ describe('devices asking to join', () => {
     )
     expect(screen.queryByRole('button', { name: 'Let in' })).toBeNull()
   })
+
+  it('keeps both of two kinds of file chosen one right after the other', async () => {
+    authority = { serving: true, fingerprint: null, devices: [], invites: [] }
+    const saves: unknown[] = []
+    renderCard()
+    const server = globalThis.fetch
+    onFetch((url, init) => {
+      if (init?.method !== 'PATCH') return server(String(url), init)
+      saves.push(JSON.parse(String(init.body)))
+      return new Promise<Response>(() => {}) // not answered yet
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Images' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Audio' }))
+    await waitFor(() =>
+      expect(saves).toEqual([
+        { stores_files: 'image/*' },
+        { stores_files: 'image/*,audio/*' },
+      ]),
+    )
+  })
+
+  it('says when the invite could not be copied', async () => {
+    authority = { serving: true, fingerprint: null, devices: [], invites: [] }
+    // There is no clipboard here, as on a page not served securely.
+    renderCard()
+    await userEvent.type(await screen.findByLabelText('New device'), 'laptop')
+    await userEvent.click(screen.getByRole('button', { name: 'Invite' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy' }))
+    expect(await screen.findByText(/Couldn’t copy it/)).toBeInTheDocument()
+  })
 })

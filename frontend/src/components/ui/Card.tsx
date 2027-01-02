@@ -58,7 +58,7 @@ export function Card({
   const header =
     title !== undefined || action ? (
       <div
-        className={`flex min-h-12 items-center justify-between gap-4 px-4 py-2 ${
+        className={`flex min-h-12 items-center justify-between gap-4 px-4 py-2 max-sm:flex-wrap ${
           children ? 'border-b border-border' : ''
         }`}
       >

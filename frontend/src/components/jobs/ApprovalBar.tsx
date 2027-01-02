@@ -44,17 +44,19 @@ export function DecisionBar({
   children: ReactNode
 }) {
   const qc = useQueryClient()
-  const onSuccess = () => {
-    void qc.invalidateQueries({ queryKey: ['run', run.id] })
+  // Not over until the run has been read again, or Approve and Reject could be
+  // pressed a second time; refused too, since someone else may have decided.
+  const onSettled = () => {
     void qc.invalidateQueries({ queryKey: ['run-changes', run.id] })
+    return qc.invalidateQueries({ queryKey: ['run', run.id] })
   }
   const approve = useMutation({
     mutationFn: () => runsApi.approve(run.id),
-    onSuccess,
+    onSettled,
   })
   const reject = useMutation({
     mutationFn: () => runsApi.reject(run.id),
-    onSuccess,
+    onSettled,
   })
   const failed = (approve.error ?? reject.error) as Error | null
   const busy = approve.isPending || reject.isPending

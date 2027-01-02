@@ -6,7 +6,6 @@ import {
   usePauseTransfer,
   useResumeTransfer,
 } from '../../../hooks/useTransfers'
-import { errorMessage } from '../../../lib/errors'
 import { formatEstimate } from '../../../utils/dbFormat'
 import { formatSize } from '../../../utils/storage'
 import {
@@ -17,7 +16,14 @@ import {
   filesLine,
   percentDone,
 } from '../../../utils/transfers'
-import { Badge, Button, ConfirmDialog, Disclosure, ProgressBar } from '../../ui'
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  Disclosure,
+  Problem,
+  ProgressBar,
+} from '../../ui'
 import { useVolumeLabel } from '../../../hooks/useStore'
 
 /** `ahead` is how many moves must finish before a waiting one starts. */
@@ -37,7 +43,6 @@ export function TransferCard({
   const pct = percentDone(p)
   const active = t.status === 'running'
   const queued = t.status === 'queued'
-  const error = [pause, resume, cancel].find((m) => m.isError)?.error
 
   return (
     <li className="rounded-md border border-border bg-canvas-subtle p-4">
@@ -72,7 +77,7 @@ export function TransferCard({
 
       {active && (
         <p className="mt-1 text-xs text-fg-muted">
-          {formatSize(p.rate_bytes_per_second)}/s · about{' '}
+          {formatSize(p.rate_bytes_per_second)}/s ·{' '}
           {p.eta_seconds == null
             ? 'time left unknown'
             : `${formatEstimate(p.eta_seconds)} left`}
@@ -111,9 +116,7 @@ export function TransferCard({
           </ul>
         </Disclosure>
       )}
-      {error && (
-        <p className="mt-2 text-sm text-danger">{errorMessage(error)}</p>
-      )}
+      <Problem of={pause.error ?? resume.error} className="mt-2 text-sm" />
 
       <div className="mt-3 flex gap-2">
         {(active || queued) && (
@@ -152,13 +155,17 @@ export function TransferCard({
           confirmLabel="Cancel transfer"
           variant="danger"
           isPending={cancel.isPending}
+          error={cancel.error}
           body={
             <p className="text-sm">Files already moved stay where they are.</p>
           }
           onConfirm={() =>
             cancel.mutate(t.id, { onSuccess: () => setConfirming(false) })
           }
-          onClose={() => setConfirming(false)}
+          onClose={() => {
+            cancel.reset()
+            setConfirming(false)
+          }}
         />
       )}
     </li>

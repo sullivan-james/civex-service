@@ -25,6 +25,8 @@ const note = (over: Partial<Note>): Note => ({
 let notes: Note[]
 let calls: { method: string; path: string; body?: unknown }[]
 let writer: boolean
+/** Answers a write with this refusal, while set. */
+let refuse: string | null
 
 function wrap(ui: ReactNode) {
   return renderIn(ui)
@@ -32,6 +34,7 @@ function wrap(ui: ReactNode) {
 
 beforeEach(() => {
   writer = true
+  refuse = null
   notes = [
     note({
       replies: [
@@ -65,6 +68,7 @@ beforeEach(() => {
       })
     if (url.pathname === '/api/records/r1/notes' && method === 'GET')
       return json(notes)
+    if (refuse) return json({ detail: refuse }, 400)
     return json(note({}))
   })
 })
@@ -140,5 +144,37 @@ describe('NotesPanel', () => {
       expect(screen.getByRole('textbox', { name: 'New note' })).toBeDisabled(),
     )
     expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull()
+  })
+
+  it('keeps what was typed when a note cannot be added, and says why', async () => {
+    refuse = 'The project is read-only right now.'
+    const user = userEvent.setup()
+    wrap(<NotesPanel recordId="r1" collectionId="c1" />)
+    await screen.findByText('depth looks off')
+    const box = screen.getByRole('textbox', { name: 'New note' })
+    await user.type(box, 're-check the calibration')
+    await user.click(screen.getByRole('button', { name: 'Add note' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The project is read-only right now.',
+    )
+    expect(box).toHaveValue('re-check the calibration')
+  })
+
+  it('opens an edit with focus in it, and without the last edit’s failure', async () => {
+    refuse = 'The project is read-only right now.'
+    const user = userEvent.setup()
+    wrap(<NotesPanel recordId="r1" collectionId="c1" />)
+    await screen.findByText('depth looks off')
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const box = screen.getByRole('textbox', { name: 'Note' })
+    expect(box).toHaveFocus()
+    await user.type(box, '!')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    // Still open, with what was typed.
+    expect(box).toHaveValue('depth looks off!')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

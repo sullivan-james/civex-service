@@ -1,4 +1,12 @@
-import { Checkbox, IconButton, Input, Select, TriggerPopover } from '../../ui'
+import { useState } from 'react'
+import {
+  Checkbox,
+  IconButton,
+  Input,
+  Problem,
+  Select,
+  TriggerPopover,
+} from '../../ui'
 import { X } from '../../ui/icons'
 import type { Slot } from '../../../api/steps'
 import type { Port } from '../../../utils/stepPorts'
@@ -112,6 +120,8 @@ export function Gives({
   onChange: (step: DraftStep) => void
 }) {
   const code = isCode(step)
+  // Why a name typed was not taken; the old one is back in its box.
+  const [refused, setRefused] = useState<string | null>(null)
   if (!code && shown.length === 0) return null
   // (one that gives all of its own names none of them: say them to change one)
   const gives: Record<string, DraftGive> = Object.fromEntries(
@@ -141,10 +151,20 @@ export function Gives({
             key={p.name}
             onBlur={(e) => {
               const to = e.target.value.trim()
+              setRefused(null)
               if (to === p.name) return
-              if (PORT_NAME.test(to) && !taken.includes(to))
+              if (PORT_NAME.test(to) && !taken.includes(to)) {
                 onRename(p.name, to)
-              else e.target.value = p.name
+                return
+              }
+              e.target.value = p.name
+              setRefused(
+                !to
+                  ? 'It needs a name.'
+                  : taken.includes(to)
+                    ? `“${to}” is already used in this workflow.`
+                    : `“${to}” can’t be a name: use letters, digits, _ and -, starting with a letter.`,
+              )
             }}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
           />
@@ -188,6 +208,7 @@ export function Gives({
           )}
         </div>
       ))}
+      <Problem of={refused} />
       {code && (
         <button type="button" className="text-sm text-accent" onClick={add}>
           + Give something

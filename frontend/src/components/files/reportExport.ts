@@ -44,7 +44,14 @@ export function reportExport(
         duration: 15000,
         action: {
           label: 'Copy path',
-          onClick: () => void navigator.clipboard?.writeText(result.dest),
+          // There is no clipboard on a page not served securely, and a
+          // browser may refuse: say so, with the path to copy by hand.
+          onClick: () => {
+            const failed = () =>
+              toast.error(`Couldn’t copy. The folder is at ${result.dest}`)
+            if (!navigator.clipboard) return failed()
+            navigator.clipboard.writeText(result.dest).catch(failed)
+          },
         },
       },
     )

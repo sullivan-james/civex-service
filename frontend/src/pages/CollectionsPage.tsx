@@ -97,7 +97,7 @@ export default function CollectionsPage() {
       setImportResult(result)
       queryClient.invalidateQueries()
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : String(err))
+      setImportError(errorMessage(err))
     } finally {
       setImporting(false)
     }
@@ -164,9 +164,15 @@ export default function CollectionsPage() {
         onChange={handleImportFile}
       />
 
+      {importing && (
+        <p role="status" className="text-sm text-fg-muted">
+          Bringing in the collections…
+        </p>
+      )}
       <Problem of={importError} />
 
       <TabPanel id="list" value={tab}>
+        <Problem of={data && error} />
         <DataTable
           layout="auto"
           columns={[
@@ -201,7 +207,7 @@ export default function CollectionsPage() {
           getRowId={(d) => d.id}
           rowHref={(d) => `/collections/${d.id}`}
           isLoading={isLoading}
-          error={error ? errorMessage(error) : undefined}
+          error={error && !data ? errorMessage(error) : undefined}
           emptyTitle="No collections yet"
           emptyAction={
             <span className="flex flex-wrap items-center justify-center gap-2">

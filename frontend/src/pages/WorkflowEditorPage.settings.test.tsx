@@ -197,7 +197,9 @@ describe('the Internet page', () => {
     const server = open(nightly())
     await user.click(await settingsTab())
     await user.click(screen.getByRole('tab', { name: 'Internet' }))
-    await user.click(screen.getByRole('radio', { name: 'Only these sites' }))
+    await user.click(
+      screen.getByRole('radio', { name: 'Package sites and these sites' }),
+    )
     const sites = screen.getByRole('textbox', {
       name: 'Add a site: Sites it may reach',
     })

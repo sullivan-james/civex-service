@@ -109,6 +109,25 @@ describe('ConnectPage', () => {
     await waitFor(() => expect(calls).toHaveLength(1))
   })
 
+  it('asks again when the address changes after the yes', async () => {
+    collections = [{ id: 'c1', name: 'Humpbacks', record_count: 3 }]
+    renderPage()
+    await userEvent.click(
+      await screen.findByRole('checkbox', {
+        name: "Send this project's data to hub.example",
+      }),
+    )
+    const address = screen.getByLabelText('Server address')
+    await userEvent.clear(address)
+    await userEvent.type(address, 'https://other.example/ada/notes')
+    expect(
+      screen.getByRole('checkbox', {
+        name: "Send this project's data to other.example",
+      }),
+    ).not.toBeChecked()
+    expect(screen.getByRole('button', { name: /^Connect/ })).toBeDisabled()
+  })
+
   it('warns, more strongly for data, about a hub never used before', async () => {
     joined = false
     collections = [{ id: 'c1', name: 'Humpbacks', record_count: 3 }]

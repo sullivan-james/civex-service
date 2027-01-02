@@ -3,7 +3,8 @@ import { useAuditEventCounts } from '../../../hooks/useAnalytics'
 import type { AnalyticsFiltersState } from '../../../utils/analyticsFilters'
 import { auditActivitySeries } from '../aggregate'
 import { TimeSeriesChart, type TimeSeriesSeries } from '../TimeSeriesChart'
-import { formatCompactNumber } from '../format'
+import { ChartNumbers } from '../ChartNumbers'
+import { formatCompactNumber, timeSeriesNumbers } from '../format'
 import { WidgetCard } from '../WidgetCard'
 
 const ACTION_LABELS: Record<string, string> = {
@@ -55,6 +56,10 @@ export function AuditActivityWidget({ filters }: AuditActivityWidgetProps) {
         series={chartSeries}
         variant="line"
         formatValue={formatCompactNumber}
+      />
+      <ChartNumbers
+        label="Activity over time"
+        rows={timeSeriesNumbers(series, chartSeries, formatCompactNumber)}
       />
     </WidgetCard>
   )

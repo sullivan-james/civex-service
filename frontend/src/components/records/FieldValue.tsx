@@ -106,9 +106,9 @@ export function FieldValue({
         {refs.map((ref) => (
           <span
             key={ref.sha256}
-            className="inline-flex items-center gap-2 text-sm text-fg-muted"
+            className="inline-flex max-w-full items-center gap-2 text-sm text-fg-muted"
           >
-            <span title={originalName(ref)}>
+            <span className="min-w-0 break-words" title={originalName(ref)}>
               {ref.resolved_filename ?? ref.filename} (
               {(ref.size / 1024).toFixed(1)} KB)
             </span>
@@ -130,8 +130,8 @@ export function FieldValue({
   if (typeof value === 'object' && 'sha256' in (value as object)) {
     const ref = value as FileRef
     return (
-      <span className="inline-flex items-center gap-2 text-sm text-fg-muted">
-        <span title={originalName(ref)}>
+      <span className="inline-flex max-w-full items-center gap-2 text-sm text-fg-muted">
+        <span className="min-w-0 break-words" title={originalName(ref)}>
           {ref.resolved_filename ?? ref.filename} (
           {(ref.size / 1024).toFixed(1)} KB)
         </span>

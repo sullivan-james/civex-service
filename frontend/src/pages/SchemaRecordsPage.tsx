@@ -1,9 +1,9 @@
 import { useParams } from 'react-router'
 import { useSchema } from '../hooks/useSchemas'
-import { DetailSkeleton, ErrorState, Page } from '../components/ui'
+import { DetailSkeleton, ErrorState, Page, Problem } from '../components/ui'
 import { RecordsExplorer } from '../components/explorer/RecordsExplorer'
 import { displayLabel } from '../utils/naming'
-import { errorMessage } from '../lib/errors'
+import { errorMessage, isGone } from '../lib/errors'
 
 /** A schema's records across every collection -- the same explorer a
  * collection uses, fixed to one schema and not scoped to a collection.
@@ -32,7 +32,8 @@ export default function SchemaRecordsPage() {
         loading={<DetailSkeleton sections={2} />}
       />
     )
-  if (error || !schema)
+  // A failed refresh keeps the list, and what is chosen in it.
+  if (!schema || isGone(error))
     return (
       <Page
         breadcrumbs={breadcrumbs}
@@ -50,6 +51,7 @@ export default function SchemaRecordsPage() {
       title={`${displayLabel(schema.name, schema.label)} records`}
       info="Across every collection. Filter, sort and choose columns, then save the selection as a view."
     >
+      <Problem of={error} />
       <RecordsExplorer lockedSchema={schema.name} />
     </Page>
   )

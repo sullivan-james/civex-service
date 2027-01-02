@@ -15,10 +15,7 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router'
-import CodeMirror, {
-  type EditorView,
-  type ViewUpdate,
-} from '@uiw/react-codemirror'
+import CodeMirror, { EditorView, type ViewUpdate } from '@uiw/react-codemirror'
 import { yaml } from '@codemirror/lang-yaml'
 import {
   useSaveWorkflow,
@@ -33,6 +30,7 @@ import { useCloseOrBack } from '../hooks/useCloseOrBack'
 import {
   Button,
   CheckRow,
+  ErrorState,
   Input,
   Page,
   SegmentedControl,
@@ -92,6 +90,14 @@ import { workflowsApi } from '../api/workflows'
 import { errorMessage } from '../lib/errors'
 
 type Mode = 'builder' | 'yaml'
+
+// The YAML box is a text box with a name, and says how to leave it: Tab
+// indents in it, so the way out by keyboard is Escape, then Tab.
+const YAML_LEAVE_HINT = 'workflow-yaml-leave-hint'
+const yamlNamed = EditorView.contentAttributes.of({
+  'aria-label': 'Workflow as YAML',
+  'aria-describedby': YAML_LEAVE_HINT,
+})
 
 /** What is still to choose before it can be saved, counted the way the
  * builder marks it. */
@@ -246,7 +252,7 @@ function YamlEditor({
           viewRef.current = view
         }}
         onBlur={() => setSuggestions([])}
-        extensions={[yaml()]}
+        extensions={[yaml(), yamlNamed]}
         basicSetup={{ tabSize: 2 }}
         indentWithTab
         height="100%"
@@ -259,6 +265,9 @@ function YamlEditor({
         position={menuPos}
         onSelect={applySuggestion}
       />
+      <span id={YAML_LEAVE_HINT} className="sr-only">
+        Press Escape, then Tab, to leave the editor.
+      </span>
     </div>
   )
 }
@@ -344,8 +353,17 @@ export default function WorkflowEditorPage({
     [collections, schemas],
   )
   const { data: existing = [] } = useWorkflows()
-  const { data: detail, isLoading } = useWorkflow(isNew ? '' : initialStem)
+  const {
+    data: detail,
+    isLoading,
+    error: detailError,
+  } = useWorkflow(isNew ? '' : initialStem)
   const save = useSaveWorkflow()
+  // From the click, not only while the workflow itself is sent: its files go
+  // first, and a second click in that time would save twice.
+  const [saving, setSaving] = useState(false)
+  // Save and Discard go once they are used: focus is put here, not lost.
+  const actionsRef = useRef<HTMLDivElement>(null)
   const setEnabled = useSetWorkflowEnabled()
   // The version the switch's own save made: Save builds on it, even before
   // the workflow is asked for again.
@@ -430,12 +448,13 @@ export default function WorkflowEditorPage({
   const toFinish = draft ? unfinished(draft, plugins, checked) : 0
 
   async function handleSave() {
-    if (!stem.trim() || content === null) return
+    if (!stem.trim() || content === null || saving) return
     if (draft && toFinish > 0) {
       setShowMissing(true)
       return
     }
     setIssues(null)
+    setSaving(true)
     try {
       await saveScripts(scripts)
       const saved = await save.mutateAsync({
@@ -450,12 +469,25 @@ export default function WorkflowEditorPage({
         navigate(`/workflows/${encodeURIComponent(saved.stem)}`, {
           replace: true,
         })
-      else setSaved({ content, scripts })
+      else {
+        setSaved({ content, scripts })
+        actionsRef.current?.focus()
+      }
     } catch (err) {
       // Contract violations (CIVEX-109) arrive as structured per-step
       // issues; anything else (bad stem, unparseable YAML) is a plain
-      // string -- shown as a single general issue.
-      if (err instanceof ApiError && Array.isArray(err.detail)) {
+      // string -- shown as a single general issue. A list of another shape
+      // (a request that did not fit) is read as text too.
+      if (
+        err instanceof ApiError &&
+        Array.isArray(err.detail) &&
+        err.detail.every(
+          (d) =>
+            typeof d === 'object' &&
+            d !== null &&
+            typeof (d as { message?: unknown }).message === 'string',
+        )
+      ) {
         setIssues(err.detail as WorkflowValidationIssue[])
       } else {
         setIssues([
@@ -465,6 +497,8 @@ export default function WorkflowEditorPage({
           },
         ])
       }
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -541,6 +575,7 @@ export default function WorkflowEditorPage({
     setScripts({})
     setContent(detail?.content ?? null)
     setSaved({ content: detail?.content ?? '', scripts: {} })
+    actionsRef.current?.focus()
   }
   // On or off: whether it starts by itself. The server's switch rewrites
   // only the saved file's `enabled:` line, so it is used at once, even with
@@ -678,9 +713,13 @@ export default function WorkflowEditorPage({
             ) : undefined
           }
           action={
-            <div className="flex items-center gap-2">
+            <div
+              ref={actionsRef}
+              tabIndex={-1}
+              className="flex flex-wrap items-center justify-end gap-2 focus:outline-none"
+            >
               {showMissing && toFinish > 0 && (
-                <span className="text-sm text-danger">
+                <span role="alert" className="text-sm text-danger">
                   {pluralise(toFinish, 'thing')} to choose
                 </span>
               )}
@@ -694,9 +733,9 @@ export default function WorkflowEditorPage({
                   <Button
                     variant="primary"
                     onClick={handleSave}
-                    disabled={save.isPending || !stem.trim()}
+                    disabled={saving || save.isPending || !stem.trim()}
                   >
-                    {save.isPending ? 'Saving…' : 'Save'}
+                    {saving || save.isPending ? 'Saving…' : 'Save'}
                   </Button>
                 </>
               )}
@@ -723,6 +762,10 @@ export default function WorkflowEditorPage({
           )}
           {!onSteps ? null : isLoading ? (
             <p className="text-sm text-fg-muted">Loading…</p>
+          ) : detailError && content === null ? (
+            // Not an empty workflow: what is saved could not be read here, and
+            // anything typed over it would replace it.
+            <ErrorState message={errorMessage(detailError)} />
           ) : (
             <div className="grid items-start gap-4">
               {!choosing && !(effectiveMode === 'builder' && draft) && (
@@ -833,7 +876,10 @@ export default function WorkflowEditorPage({
                       workflow={isNew ? undefined : stem}
                     />
                     {issues && (
-                      <div className="max-h-40 space-y-2 overflow-auto rounded-md border border-danger-subtle-border bg-danger-subtle p-2 text-xs">
+                      <div
+                        role="alert"
+                        className="max-h-40 space-y-2 overflow-auto rounded-md border border-danger-subtle-border bg-danger-subtle p-2 text-xs"
+                      >
                         {groupWorkflowValidationErrors(issues).map(
                           ({ step, messages }) => (
                             <div key={step ?? '__general__'}>

@@ -18,6 +18,7 @@ import {
   DataTable,
   ListToolbar,
   Pagination,
+  Problem,
   type DataTableColumn,
 } from '../ui'
 import { Plus } from '../ui/icons'
@@ -140,6 +141,7 @@ export function SavedExports({ schemas }: { schemas: Schema[] }) {
         </Button>
       </div>
 
+      <Problem of={data && error} />
       <DataTable
         dense
         layout="auto"
@@ -147,7 +149,7 @@ export function SavedExports({ schemas }: { schemas: Schema[] }) {
         rows={shown}
         getRowId={(e) => e.id}
         isLoading={isLoading}
-        error={error ? errorMessage(error) : undefined}
+        error={error && !data ? errorMessage(error) : undefined}
         rowHref={editHref}
         {...sorting(list)}
         emptyTitle={filtered ? 'No exports match' : 'No exports yet'}
@@ -178,7 +180,14 @@ export function SavedExports({ schemas }: { schemas: Schema[] }) {
             <Button size="sm" to={editHref(e)}>
               Edit
             </Button>
-            <Button size="sm" variant="danger" onClick={() => setDeleting(e)}>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => {
+                remove.reset()
+                setDeleting(e)
+              }}
+            >
               Delete
             </Button>
           </span>

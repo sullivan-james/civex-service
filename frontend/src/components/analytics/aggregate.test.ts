@@ -35,6 +35,17 @@ describe('jobSuccessRateSeries', () => {
     expect(totalFailed).toBe(0)
   })
 
+  it('leaves a gap, not 0%, where nothing has settled yet', () => {
+    const { series } = jobSuccessRateSeries([
+      { bucket: '2026-08-01', status: 'completed', count: 1 },
+      { bucket: '2026-08-02', status: 'running', count: 3 },
+    ])
+    expect(series).toEqual([
+      { date: '2026-08-01', rate: 100 },
+      { date: '2026-08-02', rate: null },
+    ])
+  })
+
   it('returns an empty series for no data', () => {
     expect(jobSuccessRateSeries([])).toEqual({
       series: [],

@@ -23,9 +23,15 @@ function refresh(qc: QueryClient, runs: number) {
 /** Set fields on many records, as a job: it is saved a chunk at a time on the
  * server, shows how far it has got in the status bar (and carries on there if
  * the person goes elsewhere), and can be stopped; what it changed by then
- * stays, and making the same edit again finishes it. */
-export function editRecords(ctx: FlowContext, body: BulkEditRequest) {
-  return job(ctx, 'Changing records…', async (j) => {
+ * stays, and making the same edit again finishes it. Answers whether it ran
+ * to its end: when it failed or was stopped, whoever asked keeps the records
+ * chosen, to ask again. */
+export async function editRecords(
+  ctx: FlowContext,
+  body: BulkEditRequest,
+): Promise<boolean> {
+  let finished = false
+  await job(ctx, 'Changing records…', async (j) => {
     try {
       const result = await tracked(
         ctx,
@@ -42,10 +48,12 @@ export function editRecords(ctx: FlowContext, body: BulkEditRequest) {
           : `${records(result.changed)} changed${left}`,
       )
       refresh(ctx.qc, result.runs)
+      finished = !result.stopped
     } catch (err) {
       // Some of it may have been saved before it failed.
       refresh(ctx.qc, 0)
       throw err
     }
   })
+  return finished
 }

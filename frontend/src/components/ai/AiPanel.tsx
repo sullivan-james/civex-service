@@ -3,6 +3,7 @@ import { useAiSession } from '../../hooks/useAiSession'
 import AiChatBody from './AiChatBody'
 import { IconButton } from '../ui/IconButton'
 import { History, Settings, ExternalLink, X, Sparkles } from '../ui/icons'
+import { basePath } from '../../utils/host'
 
 interface AiPanelProps {
   onClose: () => void
@@ -56,7 +57,8 @@ export default function AiPanel({ onClose }: AiPanelProps) {
         <IconButton
           icon={ExternalLink}
           aria-label="Open in new tab"
-          onClick={() => window.open('/ai', '_blank', 'noopener')}
+          // Under the path the app is served at (a host's project page).
+          onClick={() => window.open(`${basePath()}/ai`, '_blank', 'noopener')}
         />
         <IconButton
           icon={X}

@@ -87,6 +87,16 @@ const alignClass: Record<DataTableAlign, string> = {
 /** Placeholder rows shown while loading; matches TableSkeleton's default. */
 const SKELETON_ROWS = 6
 
+/** The least a `fixed` table may be squeezed to before it scrolls sideways:
+ * the widths asked for, and room to read something in the columns that take
+ * what is left (on a phone they would otherwise get nothing at all). */
+function leastWidth(widths: (string | undefined)[], ...others: string[]) {
+  const room = widths.map((w, i) =>
+    w && !w.endsWith('%') ? w : i === 0 ? '9rem' : '6rem',
+  )
+  return `calc(${[...room, ...others].join(' + ')})`
+}
+
 const thBase =
   'sticky top-0 z-10 bg-canvas-subtle border-b border-border p-0 text-xs font-medium text-fg-muted'
 const thPad = 'px-4 py-3'
@@ -154,6 +164,18 @@ export function DataTable<T>({
         style={maxHeight ? { maxHeight } : undefined}
       >
         <table
+          aria-busy={isLoading || undefined}
+          style={
+            fixed
+              ? {
+                  minWidth: leastWidth(
+                    columns.map((c) => c.width),
+                    ...(selection ? ['48px'] : []),
+                    ...(actions ? [actionsWidth] : []),
+                  ),
+                }
+              : undefined
+          }
           className={`w-full border-collapse text-sm ${
             fixed ? 'table-fixed' : 'min-w-max'
           }`}

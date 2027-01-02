@@ -34,7 +34,11 @@ export function ReleaseCode({ release }: { release: Release }) {
       <ul className="mb-3 space-y-2 text-sm">
         {code.files.map((f) => (
           <li key={f.name} className="flex flex-wrap items-center gap-x-3">
-            <Link to={codeFileLink(release.name, f.name)}>
+            <Link
+              to={codeFileLink(release.name, f.name)}
+              // A long path wraps on a narrow screen and never runs off it.
+              className="min-w-0 break-all"
+            >
               <code>{f.name}</code>
             </Link>
             {codeFileNote(f) && (

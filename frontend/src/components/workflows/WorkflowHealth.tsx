@@ -24,6 +24,17 @@ export function WorkflowHealth({ workflow }: { workflow: string }) {
   const done = (jobs.data ?? []).filter(
     (j) => j.status === 'completed' || j.status === 'failed',
   )
+  // Not read is not the same as not run.
+  if (!jobs.data)
+    return (
+      <Card title="Health">
+        {jobs.error ? (
+          <Problem of={jobs.error} />
+        ) : (
+          <p className="text-sm text-fg-muted">Loading…</p>
+        )}
+      </Card>
+    )
   if (done.length === 0)
     return (
       <Card title="Health">

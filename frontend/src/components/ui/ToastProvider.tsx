@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -13,6 +14,8 @@ import {
   type ToastData,
   type ToastVariant,
 } from './Toast'
+import { ApiError, ConnectionError } from '../../api/client'
+import { useAboveDialogs } from '../../hooks/useAboveDialogs'
 
 const MAX_VISIBLE = 3
 const DEFAULT_DURATION = 5000
@@ -46,12 +49,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         options?.duration ?? (variant === 'error' ? null : DEFAULT_DURATION)
       setToasts((prev) => {
         const next = [
-          ...prev,
+          // The same error again is one error, said again.
+          ...prev.filter(
+            (t) =>
+              variant !== 'error' ||
+              t.variant !== 'error' ||
+              t.message !== message,
+          ),
           { id, message, variant, action: options?.action, duration },
         ]
-        return next.length > MAX_VISIBLE
-          ? next.slice(next.length - MAX_VISIBLE)
-          : next
+        if (next.length <= MAX_VISIBLE) return next
+        // The oldest makes room, but an error stays until it is dismissed
+        // while there is anything else to drop.
+        const drop = next.slice(0, -1).findIndex((t) => t.variant !== 'error')
+        return next.filter((_, i) => i !== Math.max(0, drop))
       })
     },
     [],
@@ -66,12 +77,29 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [push],
   )
 
+  // The safety net for a request that failed where nothing was listening: the
+  // person who asked for it is told, rather than nothing happening. Only the
+  // app's own requests: when mounted, the page's other rejections come here
+  // too, and a fault in the code is for the console.
+  useEffect(() => {
+    const onRejection = ({ reason }: PromiseRejectionEvent) => {
+      if (reason instanceof ApiError || reason instanceof ConnectionError)
+        push('error', reason.message)
+    }
+    window.addEventListener('unhandledrejection', onRejection)
+    return () => window.removeEventListener('unhandledrejection', onRejection)
+  }, [push])
+
+  const box = useRef<HTMLDivElement>(null)
+  useAboveDialogs(box, toasts[toasts.length - 1]?.id)
+
   return (
     <ToastContext.Provider value={value}>
       {children}
       <div
+        ref={box}
         aria-live="polite"
-        className="fixed bottom-6 right-6 z-50 flex w-80 flex-col gap-2"
+        className="fixed inset-auto bottom-4 right-4 z-50 m-0 flex w-80 overflow-visible border-0 bg-transparent p-0 max-w-[calc(100vw-2rem)] flex-col gap-2 sm:bottom-6 sm:right-6"
       >
         {toasts.map((toast) => (
           <Toast key={toast.id} toast={toast} onDismiss={dismiss} />

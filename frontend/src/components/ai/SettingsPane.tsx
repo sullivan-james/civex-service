@@ -9,10 +9,12 @@ import {
 } from '../../api/ai'
 import { Button, Options, SelectField, TextField, Problem } from '../ui'
 import { Check, RotateCcw, ArrowRight } from '../ui/icons'
+import { errorMessage } from '../../lib/errors'
 
 const SPINNING = (
   <svg
     className="animate-spin w-3.5 h-3.5"
+    aria-hidden="true"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
@@ -24,6 +26,9 @@ const SPINNING = (
     />
   </svg>
 )
+
+// How long a sign-in at OpenRouter is waited for before giving the button back.
+const LOGIN_WAIT_MS = 5 * 60_000
 
 const presetOf = (id: PresetProviderId) =>
   PRESET_PROVIDERS.find((p) => p.id === id)!
@@ -42,6 +47,7 @@ function detectPreset(cfg: AiConfig | null): PresetProviderId {
 export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
   const [cfg, setCfg] = useState<AiConfig | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<unknown>(null)
   const [preset, setPreset] = useState<PresetProviderId>('groq')
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState('')
@@ -72,7 +78,8 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
           setCustomBaseUrl(c.base_url ?? '')
         }
       })
-      .catch(() => {})
+      // Not the same as "not configured": the settings there are unknown.
+      .catch(setLoadError)
       .finally(() => setLoading(false))
   }, [])
 
@@ -122,6 +129,9 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
   useEffect(() => {
     if (preset !== 'ollama') return
     const url = customBaseUrl || 'http://localhost:11434/v1'
+    // The address is asked on each keystroke: an answer for an earlier one
+    // must not replace the answer for what is typed now.
+    let stale = false
     Promise.resolve()
       .then(() => {
         setOllamaLoading(true)
@@ -129,13 +139,21 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
         return aiApi.getOllamaModels(url)
       })
       .then((models) => {
+        if (stale) return
         setOllamaModels(models)
         if (models.length > 0) {
           setCustomModel((prev) => prev || models[0].name)
         }
       })
-      .catch((e) => setOllamaError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setOllamaLoading(false))
+      .catch((e) => {
+        if (!stale) setOllamaError(errorMessage(e))
+      })
+      .finally(() => {
+        if (!stale) setOllamaLoading(false)
+      })
+    return () => {
+      stale = true
+    }
   }, [preset, customBaseUrl])
 
   // Fetch OpenRouter limits whenever we're on the openrouter preset and configured
@@ -162,9 +180,24 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
   async function handleOpenRouterLogin() {
     try {
       const url = await aiApi.getOpenRouterAuthUrl()
-      window.open(url, '_blank', 'width=600,height=700')
+      // Opened after the address was fetched, so a browser may block it: say
+      // so, rather than wait for a sign-in that cannot happen.
+      if (!window.open(url, '_blank', 'width=600,height=700')) {
+        setError(
+          'The browser blocked the sign-in window. Allow pop-ups for this page, then try again.',
+        )
+        return
+      }
       setOrPolling(true)
+      const started = Date.now()
+      if (pollRef.current) clearInterval(pollRef.current)
       pollRef.current = setInterval(async () => {
+        // A sign-in window closed without signing in: stop asking.
+        if (Date.now() - started > LOGIN_WAIT_MS) {
+          if (pollRef.current) clearInterval(pollRef.current)
+          setOrPolling(false)
+          return
+        }
         try {
           const updated = await aiApi.getConfig()
           if (
@@ -184,7 +217,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
         }
       }, 1500)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }
 
@@ -238,7 +271,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
         onSaved()
       }, 1200)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     } finally {
       setSaving(false)
     }
@@ -280,6 +313,8 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
               <span className="text-fg-subtle ml-1">(via env)</span>
             )}
           </p>
+        ) : loadError ? (
+          <Problem of={loadError} className="text-xs" />
         ) : (
           <p className="text-xs text-danger-emphasis">Not configured</p>
         )}
@@ -336,6 +371,10 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
           value={customBaseUrl}
           onValue={setCustomBaseUrl}
           placeholder="http://localhost:11434/v1"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           className="w-full"
         />
       )}
@@ -365,7 +404,7 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
           </Button>
 
           {/* Live limits widget */}
-          {orLimits && (
+          {orLimits?.data && (
             <div className="rounded-md border border-border bg-canvas-subtle px-3 py-2 text-xs space-y-1">
               <div className="flex justify-between text-fg">
                 <span className="font-medium">Daily request limit</span>
@@ -374,12 +413,13 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
                   {orLimits.data.rate_limit?.interval ?? 'day'}
                 </span>
               </div>
-              {orLimits.data.limit !== null && (
-                <div className="flex justify-between text-fg-muted">
-                  <span>Credit usage</span>
-                  <span>${orLimits.data.usage.toFixed(4)}</span>
-                </div>
-              )}
+              {orLimits.data.limit !== null &&
+                typeof orLimits.data.usage === 'number' && (
+                  <div className="flex justify-between text-fg-muted">
+                    <span>Credit usage</span>
+                    <span>${orLimits.data.usage.toFixed(4)}</span>
+                  </div>
+                )}
               <div className="flex justify-between text-fg-muted">
                 <span>Free tier</span>
                 <span>{orLimits.data.is_free_tier ? 'Yes' : 'No'}</span>
@@ -513,10 +553,17 @@ export default function SettingsPane({ onSaved }: { onSaved: () => void }) {
 
       <Problem of={error} className="text-xs" />
       {success && (
-        <p className="inline-flex items-center gap-1 text-xs text-success-emphasis">
+        <p
+          aria-hidden="true"
+          className="inline-flex items-center gap-1 text-xs text-success-emphasis"
+        >
           <Check size={12} /> Saved
         </p>
       )}
+      {/* Always here, so that its change is what a screen reader hears. */}
+      <span role="status" className="sr-only">
+        {success ? 'Saved' : ''}
+      </span>
 
       <Button
         variant="primary"

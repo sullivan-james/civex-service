@@ -7,6 +7,7 @@ import { ToastProvider } from '../components/ui/ToastProvider'
 import { fakeServer, json } from '../components/files/testSupport'
 import { definition, SCHEMAS } from '../components/exports/exportsTestSupport'
 import ExportEditorPage from './ExportEditorPage'
+import { renderIn } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -127,5 +128,25 @@ describe('an export on its own page', () => {
       expect(screen.getByTestId('where')).toHaveTextContent('/exports'),
     )
     expect(calls.some((c) => c.method === 'PATCH')).toBe(true)
+  })
+})
+
+describe('a failed refresh', () => {
+  it('keeps the export being made', async () => {
+    fakeServer({ '/api/schemas': SCHEMAS })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    renderIn(<ExportEditorPage />, { at: '/exports/new', client })
+    await screen.findByLabelText('Starts from')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ detail: 'The server is busy.' }, 500)),
+    )
+    await client.invalidateQueries({ queryKey: ['schemas'] })
+    expect(
+      (await screen.findAllByText(/The server is busy/)).length,
+    ).toBeGreaterThan(0)
+    expect(screen.getByLabelText('Starts from')).toBeInTheDocument()
   })
 })

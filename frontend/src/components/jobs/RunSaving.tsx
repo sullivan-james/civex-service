@@ -2,8 +2,9 @@ import { countOf } from '../../lib/utils'
 import { DecisionBar } from './ApprovalBar'
 import { useQuery } from '@tanstack/react-query'
 import { runsApi, type RunRow } from '../../api/workflows'
-import { Disclosure } from '../ui'
+import { Disclosure, Problem, Spinner } from '../ui'
 import { formatTimestamp } from '../../utils/dates'
+import { errorMessage } from '../../lib/errors'
 
 const useSaving = (run: RunRow, wanted: boolean) =>
   useQuery({
@@ -15,7 +16,7 @@ const useSaving = (run: RunRow, wanted: boolean) =>
 /** A run waiting for review: what it would save, and Approve / Reject. */
 export function ReviewBar({ run }: { run: RunRow }) {
   const held = run.status === 'review'
-  const { data } = useSaving(run, held)
+  const { data, error, isLoading } = useSaving(run, held)
   if (!held) return null
   const n = run.held_count ?? data?.held_count ?? 0
   return (
@@ -24,6 +25,11 @@ export function ReviewBar({ run }: { run: RunRow }) {
         Holds {countOf(n, 'change')}, saved only when approved
         {run.held_until && ` (until ${formatTimestamp(run.held_until)})`}.
       </p>
+      {/* What is being approved: said when it can't be shown. */}
+      {isLoading && <Spinner />}
+      {!data && error && (
+        <Problem of={`Can't show the changes: ${errorMessage(error)}`} />
+      )}
       {data?.held?.length ? (
         <ul className="flex flex-col gap-1 text-sm">
           {data.held.map((h, i) => (
@@ -45,6 +51,11 @@ export function ReviewBar({ run }: { run: RunRow }) {
               )}
             </li>
           ))}
+          {n > data.held.length && (
+            <li className="text-fg-muted">
+              and {(n - data.held.length).toLocaleString()} more
+            </li>
+          )}
         </ul>
       ) : null}
     </DecisionBar>
@@ -54,11 +65,12 @@ export function ReviewBar({ run }: { run: RunRow }) {
 /** The changes that could not be saved once a held run was approved. */
 export function NotAllowed({ run }: { run: RunRow }) {
   const count = run.not_allowed_count ?? 0
-  const { data } = useSaving(run, count > 0)
+  const { data, error } = useSaving(run, count > 0)
   if (count === 0) return null
   const list = data?.not_allowed ?? []
   return (
     <Disclosure summary={`Not saved: ${countOf(count, 'change')}`}>
+      {!data && <Problem of={error} className="p-3 text-sm" />}
       <ul className="flex flex-col gap-1 p-3 text-sm">
         {list.map((n, i) => (
           <li key={i}>

@@ -2,6 +2,8 @@ import {
   cloneElement,
   useEffect,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -13,6 +15,25 @@ export type TooltipSide = 'top' | 'bottom'
 const sides: Record<TooltipSide, string> = {
   top: 'bottom-full left-1/2 -translate-x-1/2 mb-1.5',
   bottom: 'top-full left-1/2 -translate-x-1/2 mt-1.5',
+}
+
+const EDGE = 8
+
+/** Keeps a tip that is centred on its trigger inside the window: one near the
+ * edge of a phone's screen would otherwise be cut off mid-sentence. */
+function useInsideWindow(shown: boolean) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const tip = ref.current
+    if (!shown || !tip) return
+    tip.style.marginLeft = ''
+    const { left, right } = tip.getBoundingClientRect()
+    const over = right - (document.documentElement.clientWidth - EDGE)
+    if (left < EDGE) tip.style.marginLeft = `${EDGE - left}px`
+    else if (over > 0)
+      tip.style.marginLeft = `${-Math.min(over, left - EDGE)}px`
+  }, [shown])
+  return ref
 }
 
 /** Where explanation lives. Wrap one focusable element; the text shows on
@@ -29,6 +50,7 @@ export function Tooltip({
 }) {
   const id = useId()
   const [shown, setShown] = useState(false)
+  const tipRef = useInsideWindow(shown)
 
   useEffect(() => {
     if (!shown) return
@@ -49,15 +71,19 @@ export function Tooltip({
       className="relative inline-flex"
       onMouseEnter={() => setShown(true)}
       onMouseLeave={() => setShown(false)}
-      onFocus={() => setShown(true)}
+      onFocus={(e) => {
+        // Not when the focus is only put back on it (a menu closed by mouse).
+        if (e.target.matches(':focus-visible')) setShown(true)
+      }}
       onBlur={() => setShown(false)}
     >
       {trigger}
       {shown && (
         <span
+          ref={tipRef}
           id={id}
           role="tooltip"
-          className={`pointer-events-none absolute z-50 rounded-md bg-fg px-2 py-1 text-xs font-medium text-canvas shadow-sm whitespace-nowrap ${sides[side]}`}
+          className={`pointer-events-none absolute z-50 rounded-md bg-fg px-2 py-1 text-xs font-medium text-canvas shadow-sm w-max max-w-[min(20rem,calc(100vw-1rem))] ${sides[side]}`}
         >
           {content}
         </span>
@@ -82,11 +108,14 @@ export function InfoTip({
   const [pinned, setPinned] = useState(false)
   const [hovered, setHovered] = useState(false)
   const shown = pinned || hovered
+  const tipRef = useInsideWindow(shown)
 
   useEffect(() => {
     if (!pinned) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPinned(false)
+      if (e.key !== 'Escape') return
+      e.preventDefault() // else it also closes the dialog this is in
+      setPinned(false)
     }
     const onDown = (e: PointerEvent) => {
       if (
@@ -129,6 +158,7 @@ export function InfoTip({
       </button>
       {shown && (
         <span
+          ref={tipRef}
           id={id}
           role="tooltip"
           className={`absolute z-50 w-max max-w-64 whitespace-normal rounded-md bg-fg px-2 py-1 text-left text-xs font-normal text-canvas shadow-sm ${sides[side]}`}
