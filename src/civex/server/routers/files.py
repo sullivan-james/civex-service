@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from dataclasses import asdict
 
 from civex.domain.sync import SyncError
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     RedirectResponse,
@@ -13,6 +13,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile
 
 from civex.context import AppContext
 from civex.domain import features
@@ -27,6 +28,7 @@ from civex.server.files import attachment
 from civex.project import Project
 from civex.server.deps import current_project, get_ctx
 from civex.server.models import FileInfoResponse, FileRefResponse
+from civex.server.uploads import FILE_BODY, uploaded_file
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -78,7 +80,7 @@ def file_room(
         None, description="A collection's id: the drives its new files may use."
     ),
     project: Project = Depends(current_project),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ) -> FileRoomResponse:
     """How much room is left for files, so the app can refuse a file that will
     not fit before sending it. A project with no limit answers null for
@@ -96,15 +98,18 @@ def file_room(
     )
 
 
-@router.post("", response_model=FileRefResponse, status_code=201)
+@router.post(
+    "", response_model=FileRefResponse, status_code=201, openapi_extra=FILE_BODY
+)
 async def upload_file(
-    file: UploadFile,
+    request: Request,
     collection: str | None = _COLLECTION_PARAM,
     ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
-    """Upload a multipart file. Starlette has already spooled the body to a
-    temp file by the time this runs; it is hashed and copied into the object
-    store 1 MiB at a time, so memory use is independent of file size."""
+    """Upload a multipart file. Starlette spools the body to a temp file; it is
+    hashed and copied into the object store 1 MiB at a time, so memory use is
+    independent of file size."""
+    file = await uploaded_file(request)
     try:
         ref = await ctx.file_svc.store_stream(
             _read_chunks(file), file.filename or "upload", file.size, collection
@@ -124,7 +129,7 @@ async def upload_file_stream(
     """Upload a raw (non-multipart) request body, streamed straight to the
     object store instead of buffered in memory first. A multipart body sent
     via POST / has to be fully spooled to a temp file by Starlette's form
-    parser before this code ever runs -- reading it back into memory here
+    parser first -- reading it back into memory here
     would mean the bytes touch disk twice for no reason. Sending the raw
     body instead lets us read it directly off the wire in chunks, and
     (unlike multipart, where per-part sizes aren't available upfront) a raw
@@ -360,7 +365,7 @@ def serve_stored(
         raise FileNotFoundError(sha256)
     headers = {"Content-Disposition": attachment(filename)} if filename else {}
     return StreamingResponse(
-        ctx.file_svc.stream(sha256),
+        ctx.file_svc.open_stream(sha256),  # looked up now, while there is a connection
         media_type="application/octet-stream",
         headers=headers,
     )
@@ -371,7 +376,7 @@ def download_file(
     sha256: str,
     request: Request,
     filename: str = "",
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Fetch raw file bytes by content hash.
 
@@ -429,7 +434,7 @@ def check_file(
     sha256: str,
     request: Request,
     filename: str = "",
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Whether the file can be served now, answered here even where a GET is
     a redirect to storage: the app checks before it starts a download."""
@@ -437,7 +442,7 @@ def check_file(
 
 
 @router.get("/{sha256}/info", response_model=FileInfoResponse)
-def file_info(sha256: str, ctx: AppContext = Depends(get_ctx)):
+def file_info(sha256: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Where a file's content is stored and what uses it.
 
     Lists every place the content is, or is recorded to be (each volume, its

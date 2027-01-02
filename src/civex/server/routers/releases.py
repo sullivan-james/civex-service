@@ -12,6 +12,7 @@ hub, never made on a personal device."""
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -537,7 +538,7 @@ def _limits(body: ReleasePlanRequest) -> tuple[int | None, int | None]:
 
 
 @router.get("/releases", response_model=list[ReleaseResponse])
-def list_releases(ctx: AppContext = Depends(get_ctx)):
+def list_releases(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Every release, newest first."""
     return [ReleaseResponse.from_dto(r) for r in ctx.release_svc.list_all()]
 
@@ -583,7 +584,7 @@ def estimate_release(
 
 
 @router.get("/citation", response_model=CitationModel)
-def get_citation(ctx: AppContext = Depends(get_ctx)):
+def get_citation(ctx: AppContext = Depends(get_ctx, scope="function")):
     """The project's citation: who made the data, its licence, funding and
     related works. Each release made from now on freezes a copy of it; a host
     keeps it, and it is never synced to a device."""
@@ -697,7 +698,7 @@ def _file_fields(f: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/releases/{name}", response_model=ReleaseResponse)
-def get_release(name: str, ctx: AppContext = Depends(get_ctx)):
+def get_release(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """One release's citation details and manifest, by name or id."""
     release = ctx.release_svc.get(name)
     release = dataclasses.replace(release, code=ctx.release_svc.code_of(release))
@@ -705,7 +706,9 @@ def get_release(name: str, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.get("/releases/{name}/code/{path:path}", response_model=CodeFileText)
-def release_code_file(name: str, path: str, ctx: AppContext = Depends(get_ctx)):
+def release_code_file(
+    name: str, path: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """One workflow file the release holds, for whoever makes releases to
     read before confirming its code: only the files its code listing names;
     the text of one over 1 MiB or not text is not given."""
@@ -772,7 +775,7 @@ def discard_release(name: str, ctx: AppContext = Depends(get_ctx, scope="functio
 
 
 @router.get("/releases/{name}/yank", response_model=YankPlanResponse)
-def plan_yank(name: str, ctx: AppContext = Depends(get_ctx)):
+def plan_yank(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """What yanking the release would give up: how many of its files (and
     bytes) nothing else uses, so a clean-up then removes them, and how many
     stay for their other users. Counted from the catalog by the clean-up's
@@ -799,7 +802,7 @@ def yank_release(
 
 
 @router.get("/releases/{name}/citation", response_model=CitationResponse)
-def cite_release(name: str, ctx: AppContext = Depends(get_ctx)):
+def cite_release(name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """How to cite a release: a paragraph, BibTeX and CITATION.cff."""
     release = ctx.release_svc.get(name)
     ctx.release_svc.require_published(release)
@@ -1023,7 +1026,7 @@ def compared_records(
     offset: int = 0,
     limit: int = 50,
     collection: str | None = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """A page of the records one kind of difference (`added`, `changed`,
     `removed`) means, in one collection (by id) when given. Removed records
@@ -1040,7 +1043,9 @@ def compared_records(
     "/releases/{name}/compare/records/{record_id}",
     response_model=list[RecordDifferenceResponse],
 )
-def record_differences(name: str, record_id: str, ctx: AppContext = Depends(get_ctx)):
+def record_differences(
+    name: str, record_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """How one record differs from the release's copy of it, field by field
     (value in the release, value now), and its place when it moved."""
     return [
@@ -1119,8 +1124,18 @@ def download_release(name: str, ctx: AppContext = Depends(get_ctx)):
             detail="The bundle is not on this computer and the server couldn't send it",
         )
     file_name = quote(ctx.release_svc.file_name_for(bundle.release.name))
+
+    def chunks() -> Iterator[bytes]:
+        # Each file is looked up as its turn comes, so the context lives as long
+        # as the answer does; its connection is given back before every chunk,
+        # which a slow reader may take long over.
+        for chunk in bundle:
+            if ctx.in_transaction():
+                ctx.commit()
+            yield chunk
+
     return StreamingResponse(
-        iter(bundle),
+        chunks(),
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="release.civex.zip"; '

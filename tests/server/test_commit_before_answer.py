@@ -65,6 +65,19 @@ def test_every_route_that_writes_commits_before_it_answers():
     )
 
 
+def test_no_answer_holds_a_connection_while_it_is_sent():
+    """With the default scope the connection is given back only when the last
+    byte has gone, so slow readers could hold every one there is."""
+    held = {
+        f"{name}: {route.path}"
+        for name, route in _routes()
+        for ctx in _contexts(route.dependant)
+        if ctx.scope != "function"
+    }
+    # This one looks files up as it goes, and gives the connection back itself.
+    assert held == {"releases: /releases/{name}/bundle"}
+
+
 def test_a_commit_that_fails_is_not_answered_as_done(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):

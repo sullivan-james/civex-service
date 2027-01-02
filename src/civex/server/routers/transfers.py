@@ -64,13 +64,15 @@ def start_transfer(body: TransferRequest):
 
 
 @router.get("", response_model=list[TransferResponse])
-def list_transfers(ctx: AppContext = Depends(get_ctx)):
+def list_transfers(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Past and running transfers, newest first."""
     return [_response(r) for r in ctx.transfer_svc.recent()]
 
 
 @router.get("/{transfer_id}", response_model=TransferResponse)
-def get_transfer(transfer_id: str, ctx: AppContext = Depends(get_ctx)):
+def get_transfer(
+    transfer_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """A transfer's progress and outcome: files and bytes done, speed and time
     remaining, the file being copied, anything that couldn't be moved, and why
     it is paused if it is. A running transfer that has stopped saving progress
