@@ -21,8 +21,9 @@ earlier one).
 Installing is the one moment something from elsewhere becomes part of this
 computer, so `plan_install` says first what would be written, who published it
 and what starts the workflow by itself, and `install` refuses anything the plan
-blocks. A workflow with custom code (a plugin, a `script:` or `cmd:` step) is
-never installed.
+blocks. A workflow may bring code: the commands its steps run and the files of
+its own folder. The plan names every one, for the person to say whether they
+trust it, and only the versions the workflow was published with are written.
 """
 
 from __future__ import annotations
@@ -38,15 +39,19 @@ import yaml
 from civex.config import Config
 from civex.domain.exceptions import NotAllowedError, NotFoundError, ValidationError
 from civex.domain.library import (
+    ABSENT,
     ALL,
+    DIFFERENT,
     MAX_BUNDLE,
     MAX_VERSIONS,
     MAX_WORKFLOW_FILES,
     OFF,
+    OLDER,
     SCRIPT,
     SCRIPT_FOLDER,
     SAME,
     WORKFLOW,
+    InstallFile,
     InstallPlan,
     InstallStep,
     LibraryItemDTO,
@@ -65,6 +70,7 @@ from civex.services.workflow_files import Limits, open_upload, whole
 from civex.services.workflow_service import WorkflowService
 from civex.workflows.definition import (
     WorkflowDef,
+    commands_in_text,
     name_in_text,
     set_enabled_text,
     strip_enabled_text,
@@ -797,46 +803,100 @@ class LibraryService:
                     self._workflows.save(item.name, content)
                 if old is not None and old.suffix == ".yml":
                     old.unlink()  # replaced by the .yaml just written
-                self._install_scripts(item.name, replace, item.pins)
+                self._install_files(plan.files)
         return plan
 
-    def _install_scripts(
-        self,
-        name: str,
-        replace: bool,
-        pins: dict[str, int] | None = None,
+    def _folder_files(
+        self, workflow: LibraryItemDTO, replace: bool, plan: InstallPlan
     ) -> None:
-        """The files of a workflow's own folder, written under `_civex/` where
-        they are not already (a file here is the person's: kept unless
-        `replace`)."""
-        base = self._config.civex_dir.resolve()
-        prefix = workflow_folder(name)
-        try:
-            folder = [
-                i.name
-                for i in self._library().listing()
-                if i.kind == SCRIPT and i.name.startswith(prefix)
-            ]
-        except Exception:  # noqa: BLE001 - nothing to install is not a failure
-            folder = []
-        for path in folder:
-            if binary_name_problem(path):
-                continue  # the one rule for a file's path: not a place to write
-            # The listing named this file, so a library that cannot give it is a
-            # failure to say, never a file quietly left out of the install.
-            found = self._library().item(
-                SCRIPT, path, (pins or {}).get(f"script:{path}")
+        """The files of a workflow's own folder, at the versions it was published
+        with (`pins`), into `plan`: a file here is the person's, kept unless
+        `replace`."""
+        prefix = workflow_folder(workflow.name)
+        library = {
+            i.name: i
+            for i in self._library().listing()
+            if i.kind == SCRIPT and i.name.startswith(prefix)
+        }
+        pins = {
+            key.removeprefix("script:"): version
+            for key, version in sorted(workflow.pins.items())
+            if key.startswith("script:")
+        }
+        for name in sorted(library.keys() - pins.keys()):
+            plan.warnings.append(
+                f"{name} is not installed: it was published apart from this version."
             )
-            target = (base / path).resolve()
-            if not target.is_relative_to(base / SCRIPT_FOLDER) or (
-                target.exists() and not replace
-            ):
+        for name, version in pins.items():
+            target = self._file_target(name, prefix)
+            if target is None:
+                plan.blocked.append(f"'{name}' can't be written here.")
                 continue
+            item = library.get(name)
+            versions = {int(h["version"]): h for h in item.history} if item else {}
+            wanted = versions.get(version)
+            if wanted is None:
+                plan.blocked.append(
+                    f"{name} v{version} is no longer in the library: publish the "
+                    "workflow again."
+                )
+                continue
+            sha = str(wanted.get("sha256") or "")
+            here = ABSENT
+            if target.exists():
+                local = _file_sha(target)
+                here = (
+                    SAME
+                    if local == sha
+                    else OLDER
+                    if any(
+                        v < version and h.get("sha256") == local
+                        for v, h in versions.items()
+                    )
+                    else DIFFERENT
+                )
+            keep = here in (OLDER, DIFFERENT) and not replace
+            if keep:
+                plan.warnings.append(
+                    f"{name} is different here and stays: replace it to get v{version}."
+                )
+            plan.files.append(
+                InstallFile(name, version, sha, wanted.get("published_by"), here, keep)
+            )
+
+    def _file_target(self, name: str, prefix: str) -> Path | None:
+        """Where a workflow's file goes, or None when that isn't in its folder."""
+        base = self._config.civex_dir.resolve()
+        target = (base / name).resolve()
+        if (
+            binary_name_problem(name)
+            or not name.startswith(prefix)
+            or not target.is_relative_to(base / SCRIPT_FOLDER)
+        ):
+            return None
+        return target
+
+    def _install_files(self, files: list[InstallFile]) -> None:
+        """Write what the plan named: those versions, with those hashes."""
+        for file in files:
+            if file.keep or file.here == SAME:
+                continue
+            target = self._file_target(file.name, "")
+            found = self._library().item(SCRIPT, file.name, file.version)
+            content = found.content or ""
+            if (
+                target is None
+                or found.sha256 != file.sha256
+                or not (found.binary or sha256_of(content) == file.sha256)
+            ):
+                raise ValidationError(
+                    f"{file.name} arrived damaged (its hash doesn't match)"
+                )
             target.parent.mkdir(parents=True, exist_ok=True)
             if found.binary:
                 self._write_blob(target, found)
             else:
-                target.write_text(found.content or "", encoding="utf-8")
+                target.write_text(content, encoding="utf-8", newline="\n")
 
     def _write_blob(self, target: Path, item: LibraryItemDTO) -> None:
         """A file that is not text, written beside where it goes a chunk at a time, its
@@ -921,6 +981,13 @@ class LibraryService:
                         )
                 for trigger in item.triggers:
                     plan.warnings.append(f"{item.name} runs by itself: {trigger}.")
+                self._folder_files(item, replace, plan)
+                plan.commands = commands_in_text(content)
+                if plan.commands or plan.files:
+                    plan.warnings.append(
+                        f"{item.name} runs commands and files on this computer: install "
+                        "it only if you trust whoever published them."
+                    )
         return plan, texts
 
     def _target(self, item: LibraryItemDTO) -> str:
@@ -945,6 +1012,16 @@ class LibraryService:
             return None
         # Whether it is on is the person's here, not part of what was shared.
         return strip_enabled_text(text) if kind == WORKFLOW else text
+
+
+def _file_sha(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class _Own:

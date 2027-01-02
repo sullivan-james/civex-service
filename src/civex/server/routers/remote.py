@@ -1297,8 +1297,27 @@ class InstallStepResponse(BaseModel):
     )
 
 
+class InstallFileResponse(BaseModel):
+    path: str = Field(description="Where it is written, in the project.")
+    version: int = Field(description="The version the workflow was published with.")
+    sha256: str
+    published_by: str | None = None
+    here: str = Field(
+        description="absent, same, older or different, before installing."
+    )
+    keep: bool = Field(
+        description="A different file is here and stays, unless replacing."
+    )
+
+
 class InstallPlanResponse(BaseModel):
     steps: list[InstallStepResponse]
+    files: list[InstallFileResponse] = Field(
+        default_factory=list, description="A workflow's own files, which its steps run."
+    )
+    commands: list[str] = Field(
+        default_factory=list, description="The shell commands the workflow runs."
+    )
     blocked: list[str] = Field(description="Why it can't be installed as asked.")
     warnings: list[str] = Field(
         description="What to know first (what starts a workflow by itself)."
@@ -1325,6 +1344,8 @@ def _plan(plan: InstallPlan) -> InstallPlanResponse:
             )
             for s in plan.steps
         ],
+        files=[InstallFileResponse(**f.to_dict()) for f in plan.files],
+        commands=plan.commands,
         blocked=plan.blocked,
         warnings=plan.warnings,
     )

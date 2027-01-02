@@ -745,6 +745,31 @@ def name_in_text(text: str, default: str) -> str:
     return name.strip() if isinstance(name, str) and name.strip() else default
 
 
+def commands_in_text(text: str) -> list[str]:
+    """Every shell command a workflow's text holds (its steps' `run:`, its environment's
+    `setup:`), read without checking the rest."""
+    try:
+        todo = [yaml.safe_load(text)]
+    except Exception:
+        return []
+    out: list[str] = []
+    seen: set[int] = set()  # a small text can name one part very many times
+    while todo:
+        part = todo.pop()
+        if not isinstance(part, dict | list) or id(part) in seen:
+            continue
+        seen.add(id(part))
+        if isinstance(part, dict):
+            for key in ("run", "cmd", "setup"):
+                value = part.get(key)
+                lines = value if isinstance(value, list) else [value]
+                out += [v.strip() for v in lines if isinstance(v, str) and v.strip()]
+            todo += reversed(list(part.values()))
+        else:
+            todo += reversed(part)
+    return out
+
+
 def workflow_files(folder: Path) -> list[Path]:
     """The workflow files in `folder`, which may not exist."""
     return sorted(folder.glob("*.yaml")) + sorted(folder.glob("*.yml"))

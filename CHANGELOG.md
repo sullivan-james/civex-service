@@ -10,6 +10,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Installing a shared workflow shows its code first.** The plan lists every
+  file of the workflow's folder (version, hash, whether yours stays) and every
+  command it runs, and `civex sync library install` asks whether you trust it.
+  Only the files the workflow was published with are written, at those versions,
+  with their hashes checked. `InstallPlan` has `files` and `commands`.
 - **The local server answers its own app only.** Requests that a page of another
   site makes a browser send to the API are refused, also for reading, and a
   terminal connection must come from the app. A server that serves a project

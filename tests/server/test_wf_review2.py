@@ -16,8 +16,14 @@ from civex.config import load_config_at
 from civex.context import build_context
 from civex.domain import features as f
 from civex.domain import permissions as p
-from civex.domain.exceptions import NotAllowedError
-from civex.domain.library import SCRIPT, WORKFLOW, name_problem
+from civex.domain.exceptions import NotAllowedError, ValidationError
+from civex.domain.library import (
+    SCRIPT,
+    WORKFLOW,
+    InstallFile,
+    LibraryItemDTO,
+    name_problem,
+)
 from civex.domain.permissions import Permissions
 from civex.workflows.workflow_context import WorkflowContext
 from workflows.tasks import FakeRunner
@@ -107,8 +113,12 @@ def test_a_good_script_path_is_accepted_and_the_editor_refuses_the_others(
 
 
 def test_install_never_writes_outside_steps(project_dir: Path, ctx) -> None:
-    wf = _wf(script="plugins/evil.py")
-    ctx.library_svc._install_scripts(wf, True, {})
+    file = InstallFile("plugins/evil.py", 1, "0" * 64)
+    item = LibraryItemDTO.of("script", file.name, "x")
+    ctx.library_svc._library = lambda: types.SimpleNamespace(item=lambda *_: item)
+    file.sha256 = item.sha256
+    with pytest.raises(ValidationError):
+        ctx.library_svc._install_files([file])
     assert not (ctx.config.civex_dir / "plugins" / "evil.py").exists()
 
 
