@@ -14,6 +14,7 @@ import pytest
 
 from civex.context import AppContext
 from civex.domain.exceptions import DuplicateRecordError, ValidationError
+from civex.domain.query import RecordQuery
 from civex.workflows.workflow_context import WorkflowContext
 
 
@@ -251,3 +252,19 @@ def test_a_record_brought_in_with_its_id_keeps_an_empty_required_field(ctx, tria
     assert came.data["site"] is None and kept.data["code"] == "K"
     with pytest.raises(DuplicateRecordError):
         ctx.record_svc.add("study", "trial", {"code": "A"}, record_id=uuid.uuid4())
+
+
+# -- a filter's "contains" ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "term, found", [("50%", ["50% done"]), ("a_b", ["a_b"]), ("a\\", ["a\\b"])]
+)
+def test_contains_finds_the_characters_as_written(ctx, trials, term, found):
+    for code in ("50% done", "500", "a_b", "axb", "a\\b"):
+        _add(ctx, code=code)
+    tree = {"field": "code", "op": "contains", "value": term}
+    rows = ctx.record_svc.query_records(
+        RecordQuery(collection="study", schema="trial", filter_tree=tree)
+    )
+    assert [r.data["code"] for r in rows] == found

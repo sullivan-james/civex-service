@@ -10,6 +10,24 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **The local server answers its own app only.** Requests that a page of another
+  site makes a browser send to the API are refused, also for reading, and a
+  terminal connection must come from the app. A server that serves a project
+  for syncing answers other machines only on the sync address, whatever they
+  call themselves.
+- **Connecting OpenRouter uses PKCE**, which OpenRouter now requires, and only a
+  sign-in started from the AI settings can finish.
+- **Two people saving at once can't both use the same unique value.** The second
+  is refused, as it is when they save one after the other.
+- **"Contains" finds `%` and `_` as written** instead of treating them as "anything".
+- **Limits:** a filter has at most 500 conditions, 20 levels and 10,000 listed
+  values. A bundle that would unpack to over 1 GB and 200 times its own size is
+  refused, as is one with a record or a text over 64 MB.
+- **A bundle's file that isn't what its name says is never stored**, so refusing it
+  can't remove a file the project already has.
+- **Cleaning up old history keeps newer entries that carry an old date**, which
+  could make every device copy the project again.
+- **A closed step terminal ends its shell** and everything that shell started.
 - **Bring in files takes folders whose levels are records inside records, and
   several sorts of file at once.** A rule's field may be `recording.start`: the
   record above is found by the values read for it, inside the one above it, or

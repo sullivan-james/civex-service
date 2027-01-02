@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import html
+import secrets
+import time
 from typing import Annotated, Any, Literal, Union
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -258,26 +264,58 @@ async def chat(body: ChatRequest, request: Request):
 # ---------------------------------------------------------------------------
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+_SIGN_IN_FOR = 600.0  # seconds a sign-in begun here may take
 
 
 @router.get("/openrouter/auth-url")
 async def openrouter_auth_url(request: Request):
     """Return the OAuth URL for the OpenRouter login flow."""
     base = str(request.base_url).rstrip("/")
-    callback = f"{base}/api/ai/openrouter/callback"
-    return {"url": f"https://openrouter.ai/auth?callback_url={callback}"}
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode()).digest()
+    request.app.state.openrouter_sign_in = (verifier, time.monotonic() + _SIGN_IN_FOR)
+    asked = urlencode(
+        {
+            "callback_url": f"{base}/api/ai/openrouter/callback",
+            "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode(),
+            "code_challenge_method": "S256",
+        }
+    )
+    return {"url": f"https://openrouter.ai/auth?{asked}"}
+
+
+def _sign_in_failed(why: str, status: int = 400) -> HTMLResponse:
+    return HTMLResponse(
+        "<html><body style='font-family:sans-serif;padding:2rem'>"
+        f"<h2 style='color:#d1242f'>Login failed</h2><p>{html.escape(why)}</p>"
+        "</body></html>",
+        status_code=status,
+    )
 
 
 @router.get("/openrouter/callback")
 async def openrouter_callback(code: str, request: Request):
-    """Receive OAuth code from OpenRouter, exchange for key, save to config."""
+    """Receive OAuth code from OpenRouter, exchange for key, save to config.
+    Only for a sign-in begun here (`auth-url`) in the last minutes: the code is
+    exchanged with that sign-in's secret (PKCE), so one made for anybody else's
+    account is refused by OpenRouter."""
     import httpx2 as httpx
+
+    verifier, until = getattr(request.app.state, "openrouter_sign_in", ("", 0.0))
+    if not verifier or time.monotonic() > until:
+        return _sign_in_failed(
+            "No sign-in to OpenRouter is under way. Start it again from civex's AI settings."
+        )
 
     try:
         async with httpx.AsyncClient(timeout=15) as http:
             resp = await http.post(
                 "https://openrouter.ai/api/v1/auth/keys",
-                json={"code": code},
+                json={
+                    "code": code,
+                    "code_verifier": verifier,
+                    "code_challenge_method": "S256",
+                },
             )
         if not resp.is_success:
             raise ValueError(
@@ -287,11 +325,8 @@ async def openrouter_callback(code: str, request: Request):
         if not key:
             raise ValueError("No key in OpenRouter response")
     except Exception as e:
-        return HTMLResponse(
-            f"<html><body style='font-family:sans-serif;padding:2rem'>"
-            f"<h2 style='color:#d1242f'>Login failed</h2><p>{e}</p></body></html>",
-            status_code=400,
-        )
+        return _sign_in_failed(str(e))
+    request.app.state.openrouter_sign_in = ("", 0.0)  # used once
 
     try:
         project = current_project(request)
@@ -312,7 +347,7 @@ async def openrouter_callback(code: str, request: Request):
     except Exception as e:
         return HTMLResponse(
             f"<html><body style='font-family:sans-serif;padding:2rem'>"
-            f"<h2 style='color:#d1242f'>Could not save config</h2><p>{e}</p></body></html>",
+            f"<h2 style='color:#d1242f'>Could not save config</h2><p>{html.escape(str(e))}</p></body></html>",
             status_code=500,
         )
 

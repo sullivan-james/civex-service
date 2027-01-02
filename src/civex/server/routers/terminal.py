@@ -26,12 +26,29 @@ else:
     import signal
     import struct
     import termios
+    import time
 
     from civex.processes import python_command
 
     def _set_winsize(fd: int, rows: int, cols: int) -> None:
         with contextlib.suppress(OSError):
             fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    def _end(pid: int, patience: float = 3.0) -> None:
+        """End what runs on a pty, whatever it ignores: told that its terminal
+        was hung up (an interactive shell ignores SIGTERM), then killed with
+        everything it started that is still in its process group."""
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGHUP)
+        until = time.monotonic() + patience
+        with contextlib.suppress(ChildProcessError):
+            while os.waitpid(pid, os.WNOHANG)[0] == 0:
+                if time.monotonic() > until:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+                    return
+                time.sleep(0.05)
 
     async def serve_pty(
         websocket: WebSocket,
@@ -119,10 +136,7 @@ else:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-        with contextlib.suppress(ProcessLookupError, OSError):
-            os.kill(pid, signal.SIGTERM)
-        with contextlib.suppress(ChildProcessError):
-            await loop.run_in_executor(None, os.waitpid, pid, 0)
+        await loop.run_in_executor(None, _end, pid)
         with contextlib.suppress(OSError):
             os.close(master_fd)
         if on_end is not None:

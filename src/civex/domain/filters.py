@@ -68,12 +68,26 @@ class FilterGroup:
 FilterNode = FilterCondition | FilterGroup
 
 
+# The largest filter there is any use for: a larger one costs more to turn into
+# a query than the query itself.
+MAX_CONDITIONS = 500
+MAX_DEPTH = 20
+MAX_VALUES = 10_000
+
+
 def parse_filter_tree(raw: Any) -> FilterNode:
     """Parse a JSON-decoded filter tree into FilterCondition/FilterGroup nodes.
 
     Raises ValidationError on any structural problem (unknown operator, wrong
-    shape, non-list "in" value, ...).
+    shape, non-list "in" value, ...) and on a filter over the limits above.
     """
+    return _parse(raw, 0, [0, 0])
+
+
+def _parse(raw: Any, depth: int, seen: list[int]) -> FilterNode:
+    """`seen`: conditions and listed values so far, over the whole tree."""
+    if depth > MAX_DEPTH:
+        raise ValidationError(f"A filter can be nested {MAX_DEPTH} deep at most")
     if not isinstance(raw, dict):
         raise ValidationError(
             f"Filter node must be an object, got {type(raw).__name__}"
@@ -89,7 +103,9 @@ def parse_filter_tree(raw: Any) -> FilterNode:
         children = raw[op]
         if not isinstance(children, list) or not children:
             raise ValidationError(f"Filter group '{op}' must be a non-empty list")
-        return FilterGroup(op=op, conditions=[parse_filter_tree(c) for c in children])
+        return FilterGroup(
+            op=op, conditions=[_parse(c, depth + 1, seen) for c in children]
+        )
 
     if "field" not in raw or "op" not in raw:
         raise ValidationError(
@@ -109,6 +125,12 @@ def parse_filter_tree(raw: Any) -> FilterNode:
     ):
         raise ValidationError("Filter condition 'schema' must be a non-empty string")
     value = raw.get("value")
+    seen[0] += 1
+    seen[1] += len(value) if isinstance(value, list) else 0
+    if seen[0] > MAX_CONDITIONS:
+        raise ValidationError(f"A filter can have {MAX_CONDITIONS} conditions at most")
+    if seen[1] > MAX_VALUES:
+        raise ValidationError(f"A filter can list {MAX_VALUES:,} values at most")
     if op == "in" and not isinstance(value, list):
         raise ValidationError("Filter operator 'in' requires a list 'value'")
     if op == "is_null" and value is None:
