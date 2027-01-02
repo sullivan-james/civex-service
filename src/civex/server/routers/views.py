@@ -20,14 +20,14 @@ all_views_router = APIRouter(prefix="/views", tags=["views"])
 
 
 @all_views_router.get("", response_model=list[ViewResponse])
-def list_all_views(ctx: AppContext = Depends(get_ctx)):
+def list_all_views(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Every saved view across every schema, sorted by schema then view
     name -- backs the top-level Views index page."""
     return [ViewResponse.from_dto(v) for v in ctx.view_svc.list_across_schemas()]
 
 
 @router.get("", response_model=list[ViewResponse])
-def list_views(schema_name: str, ctx: AppContext = Depends(get_ctx)):
+def list_views(schema_name: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Saved views for a single schema."""
     return [ViewResponse.from_dto(v) for v in ctx.view_svc.list_all(schema_name)]
 
@@ -74,7 +74,11 @@ def preview_view(
 
 
 @router.get("/{view_name}", response_model=ViewResponse)
-def get_view(schema_name: str, view_name: str, ctx: AppContext = Depends(get_ctx)):
+def get_view(
+    schema_name: str,
+    view_name: str,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+):
     """A single saved view by name."""
     return ViewResponse.from_dto(ctx.view_svc.get(schema_name, view_name))
 
@@ -122,7 +126,7 @@ def export_view(
     schema_name: str,
     view_name: str,
     format: str = Query(default="csv", pattern="^(csv|tsv|xlsx|json|jsonl)$"),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Export a view's rows as csv, tsv, xlsx, json or jsonl, honoring its saved
     filter and sort and flattening `columns` (joined columns are dotted headers

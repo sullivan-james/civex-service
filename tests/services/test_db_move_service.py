@@ -4,17 +4,24 @@ history, and undo. (The copy itself is tested in tests/db/test_move.py.)"""
 
 from __future__ import annotations
 
+import dataclasses
+import os
+import subprocess
+import sys
+import textwrap
 import threading
+import time
+import uuid
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
-from civex.config import load_config
-from civex.context import AppContext
+from civex.config import load_config, save_config
+from civex.context import AppContext, build_local_context
 from civex.db import move as engine_move
 from civex.db.sqlite_url import sqlite_url
-from civex.domain.exceptions import ValidationError
+from civex.domain.exceptions import ProjectMovingError, ValidationError
 from civex.services import db_move_service as svc
 from civex.services import db_service
 
@@ -283,3 +290,232 @@ def test_the_indexes_are_built_in_the_background_after_a_switch(
         assert ctx.index_svc.in_step()
     finally:
         ctx.close()
+
+
+# ---------------------------------------------------------------------------
+# Work saved while a move runs
+# ---------------------------------------------------------------------------
+
+_PG_URL = os.environ.get("CIVEX_TEST_POSTGRES_URL")
+
+
+@pytest.fixture()
+def pg_url():
+    """The URL of an empty database of its own on the scratch server."""
+    if not _PG_URL:
+        pytest.skip("set CIVEX_TEST_POSTGRES_URL to run")
+    name = f"civex_move_{uuid.uuid4().hex[:12]}"
+    admin = create_engine(_PG_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    yield _PG_URL.rsplit("/", 1)[0] + f"/{name}"
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+    admin.dispose()
+
+
+def _save(name: str) -> None:
+    with build_local_context(load_config()) as ctx:
+        ctx.record_svc.add("study", "patient", {"name": name})
+
+
+def _names(url: str) -> set[str]:
+    engine = create_engine(url)
+    with engine.connect() as conn:
+        found = conn.execute(text("SELECT data FROM records")).scalars().all()
+    engine.dispose()
+    import json
+
+    return {
+        value
+        for data in found
+        for value in (json.loads(data) if isinstance(data, str) else data).values()
+    }
+
+
+def _saving_during(outcome: dict[str, str]):
+    """A progress callback that tries to save once, after the copy was compared
+    with the original, when nothing but a refusal would notice."""
+
+    def progress(p: engine_move.Progress) -> None:
+        if p.phase == "finalize" and not outcome:
+            began = time.monotonic()
+            try:
+                _save("during")
+                outcome["said"] = "saved"
+            except ProjectMovingError as e:
+                outcome["said"] = str(e)
+            assert time.monotonic() - began < 5  # at once, not after a wait
+
+    return progress
+
+
+@pytest.mark.parametrize("to", ["sqlite", "postgres"])
+def test_nothing_is_saved_while_a_move_runs_and_all_is_well_after(
+    to: str, project: Path, tmp_path: Path, request: pytest.FixtureRequest
+):
+    spec = _target(tmp_path)
+    if to == "postgres":
+        spec = svc.TargetSpec(kind="postgres", url=request.getfixturevalue("pg_url"))
+    outcome: dict[str, str] = {}
+
+    record = svc.run_move(load_config(), spec, progress=_saving_during(outcome))
+
+    assert record.status == "done", record.error
+    assert "being moved to another database" in outcome["said"]
+    _save("after")
+    assert "after" in _names(load_config().db.url)
+    assert "during" not in _names(record.from_url) | _names(record.to_url)
+    # What was saved after is the newest in history, and is shown first.
+    with build_local_context(load_config()) as ctx:
+        newest = ctx._session.execute(
+            text("SELECT local_seq FROM audit_log ORDER BY timestamp DESC LIMIT 1")
+        ).scalar_one()
+        assert newest == ctx.audit_svc.history_head()
+
+
+@pytest.mark.parametrize("how", ["failed", "cancelled"])
+def test_a_move_that_ends_early_leaves_the_project_writable_where_it_was(
+    how: str, project: Path, tmp_path: Path, monkeypatch
+):
+    before, outcome, cancel = load_config().db.url, {}, threading.Event()
+    save_during = _saving_during(outcome)
+
+    def progress(p: engine_move.Progress) -> None:
+        save_during(p)
+        if p.phase == "finalize":
+            if how == "failed":
+                raise RuntimeError("disk full")
+            cancel.set()
+
+    record = svc.run_move(load_config(), _target(tmp_path), progress, cancel)
+
+    assert record.status == how
+    assert outcome["said"] != "saved"
+    assert load_config().db.url == before
+    _save("after")
+    assert "after" in _names(before)
+
+
+def test_a_save_that_ends_after_the_switch_is_refused_not_left_behind(
+    project: Path, tmp_path: Path
+):
+    """A long piece of work that opened the project before a move and saves
+    after it would save into the database the project no longer uses."""
+    late = build_local_context(load_config())
+    late.record_svc.find("study", "patient")
+    late.rollback()
+    record = svc.run_move(load_config(), _target(tmp_path))
+    assert record.status == "done", record.error
+
+    late.record_svc.add("study", "patient", {"name": "late"})
+    with pytest.raises(ProjectMovingError, match="switched to another database"):
+        late.commit()
+    late.rollback()
+    late.record_svc.find("study", "patient")
+    late.commit()  # reading is still allowed: nothing would be lost
+    late.close()
+
+    assert "late" not in _names(record.from_url)
+
+
+@pytest.mark.parametrize("to", ["sqlite", "postgres"])
+def test_another_process_saving_during_a_move_is_told_not_ignored(
+    to: str, project: Path, tmp_path: Path, request: pytest.FixtureRequest
+):
+    """The other process begins its save while the copy is made, waits for the
+    database, and gets its turn once the project has been switched."""
+    if to == "postgres":  # move there first, so the move under test leaves it
+        first = svc.TargetSpec(kind="postgres", url=request.getfixturevalue("pg_url"))
+        assert svc.run_move(load_config(), first).status == "done"
+    script = tmp_path / "other.py"
+    script.write_text(
+        textwrap.dedent(
+            """
+            import sys, civex
+            from civex.domain.exceptions import ProjectMovingError
+            ctx = civex.open(sys.argv[1])
+            print("saving", flush=True)
+            try:
+                ctx.record_svc.add("study", "patient", {"name": "other"})
+                ctx.commit()
+                print("saved")
+            except ProjectMovingError as e:
+                print("refused:", e)
+            """
+        )
+    )
+    other: list[subprocess.Popen] = []
+
+    def progress(p: engine_move.Progress) -> None:
+        if p.phase == "finalize" and not other:
+            other.append(
+                subprocess.Popen(
+                    [sys.executable, str(script), str(project)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+            )
+            assert other[0].stdout is not None
+            assert other[0].stdout.readline().strip() == "saving"
+            time.sleep(1.0)  # it is waiting for the database by now
+            assert other[0].poll() is None
+
+    record = svc.run_move(load_config(), _target(tmp_path), progress=progress)
+    said = other[0].communicate(timeout=60)[0]
+
+    assert record.status == "done", record.error
+    assert "refused: This project was switched to another database" in said
+    assert "other" not in _names(record.from_url) | _names(record.to_url)
+
+
+def test_settings_changed_during_a_move_are_kept(project: Path, tmp_path: Path):
+    def progress(p: engine_move.Progress) -> None:
+        if p.phase == "verify":
+            config = load_config()
+            config.db.indexed_fields = ["a-field"]
+            save_config(config)
+
+    record = svc.run_move(load_config(), _target(tmp_path), progress=progress)
+
+    assert record.status == "done", record.error
+    assert load_config().db.url == sqlite_url(tmp_path / "moved.db")
+    assert load_config().db.indexed_fields == ["a-field"]
+
+
+def test_a_project_pointed_elsewhere_during_a_move_is_not_switched(
+    project: Path, tmp_path: Path
+):
+    elsewhere = sqlite_url(tmp_path / "elsewhere.db")
+
+    def progress(p: engine_move.Progress) -> None:
+        if p.phase == "verify":
+            config = load_config()
+            config.db = dataclasses.replace(config.db, url=elsewhere)
+            save_config(config)
+
+    record = svc.run_move(load_config(), _target(tmp_path), progress=progress)
+
+    assert record.status == "failed" and "another database" in (record.error or "")
+    assert load_config().db.url == elsewhere
+
+
+def test_a_run_still_going_is_warned_about(project: Path, tmp_path: Path):
+    config = load_config()
+    assert svc.preflight(config, _target(tmp_path)).warnings == []
+    engine = create_engine(config.db.url)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO workflow_jobs (id, workflow_name, trigger, status, "
+                "created_at) VALUES (:i, 'tidy', 'manual', 'running', '2026-01-01')"
+            ),
+            {"i": uuid.uuid4().hex},
+        )
+    engine.dispose()
+
+    check = svc.preflight(config, _target(tmp_path))
+
+    assert check.can_proceed  # a run that died keeps saying so: not a refusal
+    assert "1 workflow run is still running" in check.warnings[0]

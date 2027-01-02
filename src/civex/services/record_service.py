@@ -2726,6 +2726,9 @@ class RecordService:
         self._check_file_rights(dataset.id, {}, data)
         self._check_references(data, shape, dataset)
         id_data = self._names_to_ids(data, shape)
+        if shape is not None and shape.schema.unique_keys:
+            # Two saves at once must not both find the key free.
+            self._records.lock_writes()
         self._check_unique(shape, dataset.id, resolved_parent_id, id_data)
         dto = self._records.create(
             dataset_id=dataset.id,

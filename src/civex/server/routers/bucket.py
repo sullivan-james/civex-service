@@ -83,7 +83,7 @@ class BucketCheckResponse(FromDTO):
 
 
 @router.get("", response_model=BucketStatusResponse)
-def get_bucket(ctx: AppContext = Depends(get_ctx)):
+def get_bucket(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Where this project's files are kept: the bucket, or drives (`bucket` is
     null), what each holds, and whether that may change now."""
     return BucketStatusResponse.from_dto(ctx.bucket_svc.status())

@@ -4,7 +4,8 @@ import uuid
 from collections.abc import Generator
 from dataclasses import replace
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, WebSocketException
+from starlette.requests import HTTPConnection
 from sqlalchemy.exc import OperationalError
 
 from civex.config import SYNC_STATEMENT_FACTOR, DBLimits, load_config
@@ -111,7 +112,7 @@ def _join_request_batch(ctx: AppContext, request: Request) -> None:
         pass
 
 
-def _local_project(request: Request) -> Project:
+def _local_project(request: HTTPConnection) -> Project:
     """The project in the directory the server was started in: what
     `civex serve` hosts. ConfigError propagates to the registered CivexError
     handler (400), rather than being turned into a bare 500 here -- the same
@@ -119,7 +120,7 @@ def _local_project(request: Request) -> Project:
     return Project.local(load_config())
 
 
-def current_project(request: Request) -> Project:
+def current_project(request: HTTPConnection) -> Project:
     """The project this request is about. `civex serve` hosts the one in its
     directory; a host serving many installs its own `app.state.project_resolver`
     (a `Request -> Project`) and every route and context follows it. Resolved
@@ -147,7 +148,8 @@ def requires(feature: str):  # noqa: ANN201 - a FastAPI dependency marker
     (`domain.features`). The one way a route says what it needs; the host's
     router list (`app.api_routers`) is the same answer at include time."""
 
-    def check(request: Request) -> None:
+    # An `HTTPConnection`: a WebSocket's route has no `Request`.
+    def check(request: HTTPConnection) -> None:
         try:
             project = current_project(request)
         except ConfigError:
@@ -156,6 +158,8 @@ def requires(feature: str):  # noqa: ANN201 - a FastAPI dependency marker
             return
         blame = features_.lacks(project.features, feature)
         if blame is not None:
+            if request.scope["type"] == "websocket":  # it has no 501 to answer with
+                raise WebSocketException(code=1008)
             raise FeatureUnavailableError(blame)
 
     return Depends(check)

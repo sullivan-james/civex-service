@@ -22,6 +22,7 @@ hash to their name is refused.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import itertools
 import json
 import shutil
@@ -1044,16 +1045,20 @@ class BundleService:
             stored.add(sha)
             result.files_missing += 1
             return
+        digest = hashlib.sha256()
         with tempfile.NamedTemporaryFile(prefix="civex-bundle-", delete=False) as tmp:
             tmp_path = Path(tmp.name)
             with zf.open(member) as src:
-                shutil.copyfileobj(src, tmp, _CHUNK)
+                while chunk := src.read(_CHUNK):
+                    digest.update(chunk)
+                    tmp.write(chunk)
         try:
-            ref = self._files.store(tmp_path, collection_id=collection_id)
-            if ref.sha256 != sha:
-                self._files.discard(ref.sha256)
+            # Asked before it is stored: what it really is may be a file the
+            # project already has, which must not be taken away again.
+            if digest.hexdigest() != sha:
                 result.files_refused += 1
             else:
+                self._files.store(tmp_path, collection_id=collection_id)
                 result.files_added += 1
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -1184,7 +1189,13 @@ class BundleService:
             raise BundleError(
                 f"{path.name} is not a civex bundle (a zip with a bundle.json inside)"
             )
-        return zipfile.ZipFile(path)
+        zf = zipfile.ZipFile(path)
+        try:
+            _check_size(zf)
+        except BundleError:
+            zf.close()
+            raise
+        return zf
 
     @staticmethod
     def _manifest(zf: zipfile.ZipFile) -> Manifest:
@@ -1202,7 +1213,11 @@ class BundleService:
     @staticmethod
     def _lines(zf: zipfile.ZipFile) -> Iterator[RecordLine]:
         with zf.open(spec.RECORDS) as f:
-            for raw in f:
+            while raw := f.readline(MAX_LINE + 1):
+                if len(raw) > MAX_LINE:
+                    raise BundleError(
+                        f"A record in this bundle is over {MAX_LINE // _MB} MB"
+                    )
                 text = raw.decode("utf-8").strip()
                 if text:
                     yield RecordLine.parse(text)
@@ -1211,6 +1226,29 @@ class BundleService:
         """Every record id in the bundle (a first, cheap pass), so a record
         can wait for one that comes later rather than being refused."""
         return {line.id for line in self._lines(zf)}
+
+
+_MB = 1024 * 1024
+MAX_LINE = 64 * _MB  # one record
+MAX_TEXT = 64 * _MB  # one part read whole: the manifest, a workflow, a script
+MAX_RATIO = 200  # how much smaller packing makes a real bundle, at the most
+SMALL = 1024 * _MB  # a bundle that unpacks to less is never too tightly packed
+
+
+def _check_size(zf: zipfile.ZipFile) -> None:
+    """Refuse a bundle that would unpack to far more than it is. The sizes are
+    the zip's own word, and reading a part never gives more than it says."""
+    parts = zf.infolist()
+    unpacked = sum(p.file_size for p in parts)
+    size = Path(zf.filename).stat().st_size if zf.filename else 0
+    if unpacked > max(SMALL, size * MAX_RATIO):
+        raise BundleError("This bundle would unpack to far more than it is")
+    for p in parts:
+        streamed = p.filename == spec.RECORDS or p.filename.startswith(spec.FILES_DIR)
+        if p.file_size > MAX_TEXT and not streamed:
+            raise BundleError(
+                f"{p.filename} in this bundle is over {MAX_TEXT // _MB} MB"
+            )
 
 
 def _release_name(zf: zipfile.ZipFile) -> str | None:

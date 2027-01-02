@@ -500,7 +500,7 @@ def available_definitions(
         default=None,
         description="A collection name: the exports saved with its schemas.",
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """The saved exports to offer where the person is: on a record of `schema`
     (those saved with it or a schema above it whose files are at or beneath it),
@@ -523,7 +523,7 @@ def available_definitions(
 
 
 @router.get("/exports", dependencies=[requires(SERVER_PATH_EXPORT)])
-def list_exports(ctx: AppContext = Depends(get_ctx)):
+def list_exports(ctx: AppContext = Depends(get_ctx, scope="function")):
     """The export folders civex made, newest first, in the project and on each
     connected drive: where they are, how many files, and how much space they
     take (links take none; copies do). Exports on a drive that isn't connected

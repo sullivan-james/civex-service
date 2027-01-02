@@ -416,13 +416,17 @@ def _saved(ctx: AppContext, s: Any) -> SavedModel:
 
 
 @router.get("", response_model=list[SavedModel])
-def list_saved(ctx: AppContext = Depends(get_ctx)) -> list[SavedModel]:
+def list_saved(
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+) -> list[SavedModel]:
     """The saved imports, to run again (on another folder with the same layout)."""
     return [_saved(ctx, s) for s in ctx.file_import_svc.list_saved()]
 
 
 @router.get("/saved/{key}", response_model=SpecModel)
-def get_saved(key: str, ctx: AppContext = Depends(get_ctx)) -> SpecModel:
+def get_saved(
+    key: str, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> SpecModel:
     """One saved import."""
     return SpecModel(**ctx.file_import_svc.get_saved(key).to_dict())
 
@@ -540,7 +544,7 @@ def start_preview(
 
 @router.get("/preview/{preview_id}", response_model=PreviewStateModel)
 def preview_state(
-    preview_id: str, ctx: AppContext = Depends(get_ctx)
+    preview_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
 ) -> PreviewStateModel:
     """What a preview holds now: its records, what they still need, and what
     was changed in it."""
@@ -607,7 +611,7 @@ def start_run(
 @router.get("/runs", response_model=list[dict[str, Any]])
 def list_runs(
     saved: str | None = Query(None, description="Only the runs of this saved import."),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ) -> list[dict[str, Any]]:
     """The latest runs first."""
     ctx.file_import_svc.offered()
@@ -615,7 +619,9 @@ def list_runs(
 
 
 @router.get("/runs/{run_id}", response_model=dict[str, Any])
-def get_run(run_id: str, ctx: AppContext = Depends(get_ctx)) -> dict[str, Any]:
+def get_run(
+    run_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> dict[str, Any]:
     """One run: how far it got, its counts, how it ended."""
     ctx.file_import_svc.offered()
     return _shown(ctx, ctx.file_import_svc.run_info(run_id))
@@ -640,7 +646,7 @@ def run_files(
     case: str | None = Query(None, description="Only files left out in this case."),
     after: str = Query("", description="Paths after this one (paging)."),
     limit: int = Query(100, ge=1, le=500),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ) -> list[FileRowModel]:
     """Files a run left out for the person, or couldn't fit or read."""
     ctx.file_import_svc.offered()
@@ -670,14 +676,18 @@ def decide(
 
 
 @router.get("/jobs", response_model=list[JobModel])
-def running_jobs(ctx: AppContext = Depends(get_ctx)) -> list[JobModel]:
+def running_jobs(
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+) -> list[JobModel]:
     """The scans, checks and runs going on now (the status bar)."""
     ctx.file_import_svc.offered()
     return [_job(j) for j in jobs.running(_project(ctx))]
 
 
 @router.get("/jobs/{job_id}", response_model=JobModel)
-def get_job(job_id: str, ctx: AppContext = Depends(get_ctx)) -> JobModel:
+def get_job(
+    job_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+) -> JobModel:
     """A scan, check, run or decision: its progress, then its result."""
     job = jobs.get(job_id, _project(ctx))
     if job is None:

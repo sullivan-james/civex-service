@@ -44,6 +44,9 @@ dependencies = [
     # newer versions only install there by compiling Rust. 48 is the last
     # with one. Widen this if a later version ships Intel wheels again.
     "cryptography>=42,<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    # Matches the patterns people write (domain/patterns.py) with a time limit,
+    # which the standard library's `re` has no way to set.
+    "regex>=2024.4",
     # HTTPS that trusts what the operating system trusts (civex/tls.py):
     # Python's own default has no certificates on some installs (python.org
     # on macOS), so a device couldn't reach a server every browser accepts.
@@ -57,6 +60,8 @@ dependencies = [
     "pandas>=2.0",
     "fastapi>=0.111",
     "uvicorn>=0.30",
+    # The app's terminal is a WebSocket, which uvicorn alone doesn't speak.
+    "websockets>=13",
     "python-multipart>=0.0.9",
     "jinja2>=3.1",
     "anthropic>=0.40",

@@ -29,7 +29,7 @@ from civex.domain.file_types import FileTypeRule
 from civex.domain import release as release_rules
 from civex.config import Config, ConfigStore, DBLimits, PartitionLayout
 from civex.domain import features
-from civex.domain.exceptions import FeatureUnavailableError
+from civex.domain.exceptions import ConfigError, FeatureUnavailableError
 from civex.domain.permissions import Permissions
 from civex.domain.query import RecordQuery
 from civex.project import Project, live_channel
@@ -98,10 +98,20 @@ def _cached_engine(url: str, client_check_interval: int) -> Engine:
 
     from civex.db.engine import enable_sqlite_foreign_keys
     from civex.db.limits import check_client_connection
+    from civex.db.move_gate import guard
 
     return check_client_connection(
-        enable_sqlite_foreign_keys(create_engine(url)), client_check_interval
+        guard(enable_sqlite_foreign_keys(create_engine(url))), client_check_interval
     )
+
+
+def _database_in_use(project: Project) -> str:
+    """The database the project's settings name now (another process may have
+    moved it); the one this context has when they can't be read."""
+    try:
+        return project.config_store.load().db.url
+    except (ConfigError, OSError):
+        return project.config.db.url
 
 
 @dataclass
@@ -670,8 +680,13 @@ def build_context(
         except BaseException:
             session.close()
             raise
-    from civex.db import live_notes, read_scope
+    from civex.db import live_notes, move_gate, read_scope
 
+    if project.engine is None:
+        # A save never goes into a database the project has been moved off.
+        move_gate.only_while_current(
+            session, config.db.url, lambda: _database_in_use(project)
+        )
     # What is committed through this session is told to the pages showing it.
     live_notes.attach(session, live_channel(project))
     # A collection this caller may not read is not there for any query below.

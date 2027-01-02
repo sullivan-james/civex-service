@@ -17,6 +17,7 @@ import pytest
 from civex.context import AppContext
 from civex.domain import bundle as spec
 from civex.domain.bundle import BundleError, ExportOptions, RecordLine
+from civex.services import bundle_service
 from civex.testing.projects import Projects
 
 
@@ -511,3 +512,51 @@ def test_a_from_filename_rule_listed_before_its_file_field_imports(
     other.commit()
     fields = {f.name: f for f in other.schema_svc.get("take").fields}
     assert fields["site"].restrictions == rule
+
+
+def test_a_misnamed_file_never_takes_away_one_the_project_has(
+    ctx: AppContext, other: AppContext, tmp_path: Path
+) -> None:
+    ids = _study(ctx)
+    path = tmp_path / "b.zip"
+    ctx.bundle_svc.export(path)
+    held = other.file_svc.store_bytes(b"something else", "mine.txt")
+    other.commit()
+    tampered = tmp_path / "tampered.zip"
+    with zipfile.ZipFile(path) as src, zipfile.ZipFile(tampered, "w") as dst:
+        for name in src.namelist():
+            wrong = name == spec.FILES_DIR + ids["sha"]
+            dst.writestr(name, b"something else" if wrong else src.read(name))
+    result = other.bundle_svc.import_bundle(tampered)
+    other.commit()
+    assert result.files_added == 0 and result.files_refused == 1
+    assert other.file_svc.exists(held.sha256)
+
+
+@pytest.mark.parametrize(
+    "limit, value, says",
+    [
+        ("SMALL", 100, "unpack"),
+        ("MAX_TEXT", 100, "is over"),
+        ("MAX_LINE", 50, "record"),
+    ],
+)
+def test_a_bundle_that_unpacks_to_too_much_is_refused(
+    ctx: AppContext,
+    other: AppContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+    value: int,
+    says: str,
+) -> None:
+    _study(ctx)
+    path = tmp_path / "b.zip"
+    ctx.bundle_svc.export(path)
+    monkeypatch.setattr(bundle_service, limit, value)
+    if limit == "SMALL":
+        other.bundle_svc.import_bundle(path)  # small, but not packed tightly
+        other.rollback()
+        monkeypatch.setattr(bundle_service, "MAX_RATIO", 1)
+    with pytest.raises(BundleError, match=says):
+        other.bundle_svc.import_bundle(path)
