@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from civex.processes import python_command
+
 #: Set for a window opened from another one. It is not the launcher's own
 #: window (`civex.updates.REQUEST_ENV` is taken out of its environment), so it
 #: can't hand an update to the launcher; `civex.updates` says so plainly.
@@ -328,7 +330,9 @@ def spawn_command(
         windowed = exe.with_name("pythonw.exe")
         if windowed.exists():
             exe = windowed
-    return [str(exe), "-m", "civex.desktop.tray", "--project", str(project)]
+    return python_command(
+        "-m", "civex.desktop.tray", "--project", str(project), executable=exe
+    )
 
 
 def spawn_env(base: dict[str, str] | None = None) -> dict[str, str]:

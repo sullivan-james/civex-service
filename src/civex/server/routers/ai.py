@@ -147,7 +147,22 @@ def update_ai_config(body: AiConfigUpdate, project: Project = Depends(current_pr
             detail=f"Unsupported Anthropic model. Choose one of: {', '.join(ANTHROPIC_MODELS)}",
         )
 
+    if (
+        body.api_key
+        and new_provider == "openai-compat"
+        and body.base_url is None
+        and current
+    ):
+        # The address there may have come with the project: a new key goes only
+        # where whoever typed it says.
+        raise HTTPException(
+            422, detail="base_url is required with a new api_key: where it is sent"
+        )
+
+    # A key from the person's environment is for Anthropic only (`parse_config`).
     current_key = current.api_key if current else ""
+    if current and current.from_env and new_provider != "anthropic":
+        current_key = ""
     new_key = body.api_key if body.api_key is not None else current_key
     if not new_key:
         raise HTTPException(422, detail="api_key is required")

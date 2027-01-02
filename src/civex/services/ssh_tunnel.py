@@ -31,6 +31,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from civex.domain.sync import SyncError
+from civex.processes import program
 
 SCHEME = "ssh"
 _READY = (
@@ -67,6 +68,7 @@ class SshAddress:
 
     def command(self, local_port: int, remote_socket: str) -> list[str]:
         ssh = shlex.split(os.environ.get("CIVEX_SSH_COMMAND") or "ssh")
+        ssh[0] = program(ssh[0])
         port = ["-p", str(self.port)] if self.port else []
         civex = self.civex or 'PATH="$PATH:$HOME/.local/bin" exec civex'
         remote = (

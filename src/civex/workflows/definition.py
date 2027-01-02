@@ -12,6 +12,7 @@ the ports fit together is checked by `workflows.contract_validation`.
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
@@ -460,9 +461,11 @@ class Permissions(BaseModel):
     it runs (what they may change is what their Save steps name). `review`: hold what a run would save until someone approves it.
     `network`: what its setup and steps may reach (`Network`); a host always
     lets setup reach its package sites. `secrets`: names of
-    values a hub gives its steps (a computer has none). `computer`: on a
-    computer, the steps see only the workflow's own folder (`own_folder`) or
-    `everything` (always so on Windows)."""
+    values a hub gives its steps (a computer has none). `computer`: what the
+    author says the steps need on a computer, only the workflow's own folder
+    (`own_folder`) or `everything`. It is not enforced: on a computer, steps in
+    an image see only their work folder and get no internet unless `network` is
+    any site, and steps without one run as the person, held to nothing."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -647,7 +650,48 @@ def set_enabled_text(content: str, enabled: bool) -> str:
     """`content` with its top-level `enabled:` set, every other line (and so
     every comment) as it was: the one way a workflow is switched on or off, so
     a hand-written file keeps its layout. The key goes just before `name:` when
-    the file has none."""
+    the file has none.
+
+    The result is read again, so what comes back always means what was asked: a
+    file that says it some other way (a quoted key, the key twice, one line of
+    braces) is written out afresh, without its comments. ValueError when it
+    can't be read or still says otherwise."""
+    changed = _set_enabled_line(content, enabled)
+    if _reads_enabled(changed) is not enabled:
+        raw = yaml.safe_load(content)
+        if not isinstance(raw, dict):
+            raise ValueError("it is not a workflow")
+        changed = yaml.dump(
+            {**raw, "enabled": enabled},
+            Dumper=_NoAliases,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+        if _reads_enabled(changed) is not enabled:
+            raise ValueError(f"it can't be switched {'on' if enabled else 'off'}")
+    return changed
+
+
+class _NoAliases(yaml.SafeDumper):
+    """Repeats what is used twice: a workflow's text may hold no aliases."""
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
+
+
+@functools.lru_cache(maxsize=256)
+def _reads_enabled(text: str) -> Any:
+    """What a workflow's text says its `enabled` is, as reading it finds it
+    (None: nothing, or it can't be read). Kept: a host asks of every workflow
+    each time it lists them."""
+    try:
+        raw = yaml.safe_load(text)
+    except Exception:  # noqa: BLE001 - not YAML
+        return None
+    return raw.get("enabled") if isinstance(raw, dict) else None
+
+
+def _set_enabled_line(content: str, enabled: bool) -> str:
     value = "true" if enabled else "false"
     lines = content.splitlines(keepends=True)
     key = re.compile(r"^enabled\s*:")

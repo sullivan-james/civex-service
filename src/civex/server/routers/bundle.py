@@ -235,7 +235,9 @@ async def import_bundle(
     """Read an uploaded bundle into this project. Schemas and collections are
     matched by name, records by id (one already here is left as it is); each
     record is checked and recorded in history like any other, and the whole
-    import is one event in Activity. A server that runs no workflows of its
+    import is one event in Activity. Workflows arrive switched off, and one
+    whose name a workflow here already has is left out and named in
+    `members_skipped`. A server that runs no workflows of its
     own (without `local_workflows`) installs no workflow definitions:
     everything else is read in, and `workflows_dropped` counts what was left
     out."""

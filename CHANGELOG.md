@@ -247,6 +247,22 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **The AI key in your environment (`ANTHROPIC_API_KEY`) goes to Anthropic
+  only.** A project whose settings name another provider needs a key of its own,
+  and a new key is saved only together with the address it is for.
+- **A workflow from a bundle or the library always arrives switched off, and
+  never in place of one you have.** The app's import and `civex bundle import`
+  used to keep each on or off as it was and replaced a file of the same name;
+  now one whose name is taken (its file's or its `name:`) is left out and the
+  import says so, as is one this civex can't read. Turn one on with its switch or `civex workflow enable`.
+  `--workflows-off` is still accepted. What a workflow's text says is read again
+  after it is switched, however it is written.
+- **Crash reports are turned on only by your own environment**
+  (`CIVEX_SENTRY_DSN`). A `dsn` under `[telemetry]` in a project's settings is
+  no longer used, and the log says so; if you had set it there, set the variable
+  instead. A report now holds the error, its trace and the request's method and
+  path, and leaves out variables, request bodies, queries, log values, database
+  values and the computer's name.
 - **Sync protocol 10: an authority and its devices update together.** A device
   reads what changed from `GET /changes`; `GET /snapshot` is gone, and protocol
   9 is no longer served. A device or server one release behind is answered 426
@@ -335,6 +351,22 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **On Windows a program civex runs by name (Docker, uv, ssh, bash, PostgreSQL's
+  tools) is never one in the current folder**, only the system's or one on PATH
+  (`processes.program`).
+- **A Desktop shortcut goes to the project's folder whatever characters its name
+  has**, and a name a shortcut can't hold (a line break) is refused with the
+  reason. Shortcuts made before keep their old text: make them again in Settings.
+- **What a workflow's permissions hold on your own computer is said as it is.**
+  In an image with Docker its programs see only their work folder and have no
+  internet unless allowed any site. Without Docker, or with no image, they run
+  as you and nothing limits them; the guide says so, and so does the run when a
+  workflow's image wasn't used.
+- **A Python that civex starts imports installed packages only**, never a file
+  of the same name in the current folder (`processes.python_command`, `-P`):
+  the terminal, a window of its own, an update, a restart, the upkeep of
+  indexes and the Desktop shortcut. A shortcut made before keeps its old
+  command; make it again in Settings.
 - **Nothing saved while a project is moved to another database is left behind.**
   The move held nobody back and compared the copy with counts taken before it
   began, so work saved meanwhile stayed in the old database while the move said

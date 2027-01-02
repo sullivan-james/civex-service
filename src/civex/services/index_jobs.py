@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import logging
 import subprocess
-import sys
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -33,7 +32,7 @@ from pathlib import Path
 from civex.context import AppContext, ContextFactory, local_context
 from civex.domain.field_index import IndexProgress, ReconcileResult
 from civex.pid_lock import LockBusy, held, pid_lock
-from civex.processes import new_group_kwargs
+from civex.processes import new_group_kwargs, python_command
 from civex.services.background import BackgroundThread
 
 log = logging.getLogger(__name__)
@@ -89,15 +88,9 @@ def start_background_upkeep(project_root: Path, civex_dir: Path) -> None:
     out = open(logs / "index-upkeep.log", "a", encoding="utf-8")  # noqa: SIM115
     try:
         subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "civex.main",
-                "db",
-                "indexes",
-                "--reconcile",
-                "--background",
-            ],
+            python_command(
+                "-m", "civex.main", "db", "indexes", "--reconcile", "--background"
+            ),
             cwd=project_root,
             stdin=subprocess.DEVNULL,
             stdout=out,

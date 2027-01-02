@@ -8,7 +8,8 @@ Design goals (local-first, like git):
   * Human-friendly colored output on a TTY; structured JSON to a rotating file.
   * Secrets/PII are scrubbed in a processor so they can never reach a sink.
   * Telemetry (Sentry) is strictly opt-in and off by default — nothing leaves the
-    machine unless the user configures a DSN.
+    machine unless the person sets a DSN in their own environment (`TELEMETRY_ENV`);
+    a project's settings can't. A report is a stack trace, never data (`_only_the_trace`).
 
 Use `get_logger(__name__)` for new structured logging; old stdlib calls are fine too.
 """
@@ -48,6 +49,9 @@ _SENSITIVE_KEYS = frozenset(
         "dsn",
     }
 )
+
+#: The environment variable that turns crash reports on: where they are sent.
+TELEMETRY_ENV = "CIVEX_SENTRY_DSN"
 
 _configured = False
 
@@ -174,6 +178,33 @@ def _passthrough(
     return event_dict
 
 
+def _only_the_trace(event: Any, hint: dict[str, Any]) -> Any:
+    """A crash report cut down to what went wrong and where: no request but its
+    method and path, no log values, no statement's parameters."""
+    for key in ("breadcrumbs", "extra", "user"):
+        event.pop(key, None)
+    request = event.pop("request", None) or {}
+    kept = {k: request[k] for k in ("method", "url") if request.get(k)}
+    if kept:
+        kept["url"] = str(kept.get("url", "")).partition("?")[0]
+        event["request"] = kept
+    if "logentry" in event:
+        # A log line's name (structlog's `event`) or its text before the values
+        # are put in.
+        record = hint.get("log_record")
+        said = getattr(record, "msg", "")
+        said = said.get("event", "") if isinstance(said, dict) else said
+        event["logentry"] = {"message": str(said)}
+    for error in (event.get("exception") or {}).get("values") or []:
+        for frame in (error.get("stacktrace") or {}).get("frames") or []:
+            frame.pop("vars", None)
+        if error.get("value"):  # SQLAlchemy's message ends with the row's values
+            error["value"] = str(error["value"]).partition("[parameters:")[0].rstrip()
+    if rid := request_id_var.get():
+        event["tags"] = {**(event.get("tags") or {}), "request_id": rid}
+    return event
+
+
 def init_telemetry(
     dsn: str | None,
     *,
@@ -212,6 +243,12 @@ def init_telemetry(
         # Errors only by default — no performance tracing overhead for a local tool.
         traces_sample_rate=0.0,
         send_default_pii=False,
+        # On by default in the SDK, and a frame or a body here is people's data.
+        include_local_variables=False,
+        max_request_body_size="never",
+        max_breadcrumbs=0,
+        server_name="civex",  # not the computer's own name
+        before_send=_only_the_trace,
     )
     get_logger(__name__).info("telemetry_enabled", environment=environment)
     return True

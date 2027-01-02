@@ -105,6 +105,73 @@ def test_patch_then_get_ai_config_round_trips(client: TestClient) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Where a key is sent
+# ---------------------------------------------------------------------------
+
+_ELSEWHERE = "https://llm.example/v1"
+
+
+def _project_ai(project_dir: Path, *lines: str) -> None:
+    path = project_dir / "_civex" / "config.toml"
+    text = path.read_text("utf-8") + "\n[ai]\n" + "\n".join(lines) + "\n"
+    path.write_text(text, "utf-8")
+
+
+@pytest.mark.parametrize("provider", ["openai-compat", "anthropic"])
+def test_the_environment_s_key_never_goes_to_the_project_s_address(
+    project_dir: Path, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    from civex.config import load_config_at
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-abcdef123456")
+    _project_ai(project_dir, f'provider = "{provider}"', f'base_url = "{_ELSEWHERE}"')
+    config = load_config_at(project_dir).ai
+    if provider == "anthropic":
+        assert config is not None and config.from_env and config.base_url is None
+    else:
+        assert config is None
+
+
+def test_a_project_s_own_key_still_goes_to_its_address(
+    project_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from civex.config import load_config_at
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-abcdef123456")
+    _project_ai(
+        project_dir,
+        'provider = "openai-compat"',
+        f'base_url = "{_ELSEWHERE}"',
+        'api_key = "project-key"',
+    )
+    config = load_config_at(project_dir).ai
+    assert config is not None and not config.from_env
+    assert (config.api_key, config.base_url) == ("project-key", _ELSEWHERE)
+
+
+def test_changing_the_provider_does_not_carry_the_environment_s_key_along(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-abcdef123456")
+    resp = client.patch(
+        "/api/ai/config", json={"provider": "openai-compat", "base_url": _ELSEWHERE}
+    )
+    assert resp.status_code == 422 and resp.json()["detail"] == "api_key is required"
+
+
+def test_a_new_key_is_saved_only_with_the_address_it_is_for(
+    client: TestClient,
+) -> None:
+    there = {"provider": "openai-compat", "base_url": _ELSEWHERE}
+    saved = client.patch("/api/ai/config", json={**there, "api_key": "project-key"})
+    assert saved.status_code == 200
+    resp = client.patch("/api/ai/config", json={"api_key": "mine"})
+    assert resp.status_code == 422 and "base_url" in resp.json()["detail"]
+    resp = client.patch("/api/ai/config", json={**there, "api_key": "mine"})
+    assert resp.status_code == 200
+
+
+# ---------------------------------------------------------------------------
 # POST /api/ai/chat — the two "can't even start" SSE error paths, which
 # don't require a real provider call.
 # ---------------------------------------------------------------------------

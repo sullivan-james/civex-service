@@ -3,10 +3,18 @@ from __future__ import annotations
 import pytest
 from typer.testing import CliRunner
 
+from civex import updates
 from civex.cli import update as update_mod
 from civex.main import app
 
 runner = CliRunner()
+
+
+def _programs_installed(monkeypatch) -> None:
+    """uv and pipx are here, for the command and the rules it shares."""
+    for module in (update_mod, updates):
+        monkeypatch.setattr(module, "find_program", lambda name: "/usr/bin/" + name)
+        monkeypatch.setattr(module, "program", lambda name: name)
 
 
 @pytest.fixture(autouse=True)
@@ -79,7 +87,7 @@ def test_editable_install_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_pipx_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(update_mod.shutil, "which", lambda name: "/usr/bin/" + name)
+    _programs_installed(monkeypatch)
     assert update_mod.upgrade_command("pipx") == ["pipx", "upgrade", "civex"]
     assert update_mod.upgrade_command("uv") == ["uv", "tool", "upgrade", "civex"]
 
@@ -173,7 +181,7 @@ def test_without_pre_a_pre_release_is_not_offered(
 
 
 def test_pre_upgrade_commands(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(update_mod.shutil, "which", lambda name: "/usr/bin/" + name)
+    _programs_installed(monkeypatch)
     assert update_mod.upgrade_command("pipx", pre=True) == [
         "pipx",
         "upgrade",
@@ -210,7 +218,7 @@ def test_a_uv_install_keeps_its_extras(
         'specifier = ">=2.0.0" }]\n'
     )
     monkeypatch.setattr(updates.sys, "prefix", str(tmp_path))
-    monkeypatch.setattr(update_mod.shutil, "which", lambda name: "/usr/bin/" + name)
+    _programs_installed(monkeypatch)
     assert (
         update_mod.upgrade_command("uv", target="2.0.1")[-1]
         == "civex[server,ai]>=2.0.1"
@@ -222,7 +230,7 @@ def test_repairing_a_uv_install_does_not_pin_it(
 ) -> None:
     """uv keeps a tool to the requirement it was installed with, so a repair
     with `==` would stop every later update."""
-    monkeypatch.setattr(update_mod.shutil, "which", lambda name: "/usr/bin/" + name)
+    _programs_installed(monkeypatch)
     cmd = update_mod.repair_command("uv", "1.3.0rc1")
     assert cmd[-1] == "civex>=1.3.0rc1" and "--reinstall" in cmd
 
