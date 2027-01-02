@@ -67,6 +67,60 @@ def test_the_terminal_refuses_another_sites_page(client: TestClient) -> None:
             pass
 
 
+def test_the_terminal_opens_over_a_real_server_for_its_own_app_only(
+    client: TestClient,
+) -> None:
+    """The whole way: the server speaks WebSocket, the feature check lets the route be
+    reached, and another site's page still isn't answered."""
+    import threading
+
+    import uvicorn
+    from websockets.exceptions import InvalidStatus
+    from websockets.sync.client import connect
+
+    server = uvicorn.Server(uvicorn.Config(client.app, port=0, log_level="warning"))
+    running = threading.Thread(target=server.run, daemon=True)
+    running.start()
+    try:
+        until = time.monotonic() + 20
+        while not server.started and time.monotonic() < until:
+            time.sleep(0.05)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        url = f"ws://127.0.0.1:{port}/api/terminal/ws"
+        for origin in (None, "https://other.example"):
+            with pytest.raises(InvalidStatus) as refused:
+                connect(url, origin=origin)
+            assert refused.value.response.status_code == 403
+        with connect(url, origin=f"http://127.0.0.1:{port}") as socket:
+            assert socket.recv(timeout=30)
+    finally:
+        server.should_exit = True
+        running.join(20)
+
+
+def test_a_socket_whose_feature_is_not_offered_is_closed() -> None:
+    from types import SimpleNamespace
+
+    from fastapi import APIRouter, FastAPI, WebSocket
+
+    from civex.domain.features import TERMINAL
+    from civex.server.deps import requires
+
+    router = APIRouter(dependencies=[requires(TERMINAL)])
+
+    @router.websocket("/x")
+    async def x(websocket: WebSocket) -> None:
+        await websocket.accept()
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.project_resolver = lambda _: SimpleNamespace(features=frozenset())
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with TestClient(app).websocket_connect("/x"):
+            pass
+    assert closed.value.code == 1008
+
+
 def test_a_serving_project_answers_other_machines_only_for_syncing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
