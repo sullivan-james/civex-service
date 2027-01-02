@@ -335,6 +335,11 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **A pattern may take a quarter of a second on a name, then it is refused.**
+  Patterns people write for file names (a field filled from its file's name,
+  bringing in files, a workflow's Save step) are matched with a time limit, and
+  other work goes on meanwhile. The message says which pattern and what usually
+  makes one slow. New dependency: `regex` (`domain/patterns.py`).
 - **A file is asked for only by its SHA-256.** Anything that is not 64 lowercase
   hexadecimal characters is refused wherever a file is named by its hash: the
   store (drives and buckets), records' file fields, the spreadsheet import, the

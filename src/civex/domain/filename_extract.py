@@ -18,6 +18,8 @@ from collections.abc import Sequence
 from datetime import date as _date, datetime as _dt
 from typing import Any
 
+from civex.domain.patterns import Pattern, SlowPattern, compiled
+
 KINDS: frozenset[str] = frozenset({"string", "integer", "float", "date", "datetime"})
 DATE_KINDS: frozenset[str] = frozenset({"date", "datetime"})
 
@@ -60,7 +62,7 @@ def patterns_of(value: Any) -> tuple[str, ...]:
     return ()
 
 
-def compile_pattern(pattern: str, kind: str) -> re.Pattern[str]:
+def compile_pattern(pattern: str, kind: str) -> Pattern:
     """`pattern` as a regex for a value of `kind`, or ValueError saying why not."""
 
     if kind not in KINDS:
@@ -97,7 +99,7 @@ def compile_pattern(pattern: str, kind: str) -> re.Pattern[str]:
     else:
         regex = pattern
     try:
-        return re.compile(regex)
+        return compiled(regex)
     except re.error as e:
         raise ValueError(f"not a valid regular expression: {e}") from None
 
@@ -129,7 +131,7 @@ def parse_by_format(raw: str, fmt: str, kind: str) -> str:
     (the plugin's two-step form; a format with no date tokens reads as
     1970-01-01, as it always has). ValueError when it doesn't match."""
 
-    m = re.search(token_regex(fmt), raw)
+    m = compiled(token_regex(fmt)).search(raw)
     if m is None:
         raise ValueError(f"Format '{fmt}' did not match '{raw}'")
     return _date_value(m.groupdict(), kind)
@@ -174,7 +176,7 @@ def read(
     the `civex.value_from_filename` step. ValueError when it doesn't match or
     the text isn't a `kind`."""
     try:
-        m = re.search(pattern, name)
+        m = compiled(pattern).search(name)
     except re.error as e:
         raise ValueError(f"not a valid regular expression: {e}") from None
     if m is None:
@@ -216,7 +218,7 @@ def try_patterns(
         return problems, None, None
     try:
         return problems, extract(filename, patterns, kind), None
-    except ValueError as e:
+    except (ValueError, SlowPattern) as e:
         return problems, None, str(e)
 
 

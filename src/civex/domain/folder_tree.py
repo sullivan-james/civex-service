@@ -35,6 +35,7 @@ from typing import Any
 
 from civex.domain import filename_extract
 from civex.domain.path_fields import FieldRule
+from civex.domain.patterns import Pattern, compiled
 from civex.domain.plain import Plain
 
 # What a name is.
@@ -302,7 +303,7 @@ def row_for(rows: Sequence[Row], name: str, file: bool = False) -> Row | None:
             continue
         if row.how == PATTERN:
             try:
-                if re.fullmatch(pattern_regex(row.match), name):
+                if compiled(pattern_regex(row.match)).fullmatch(name):
                     return row
             except re.error:
                 continue
@@ -740,7 +741,7 @@ class _Rules:
 
     def __init__(self, tree: Tree, group: str) -> None:
         #: Where each is among the group's rows, its file names, its folders.
-        self.rows: list[tuple[int, re.Pattern[str], re.Pattern[str] | None]] = []
+        self.rows: list[tuple[int, Pattern, Pattern | None]] = []
         for n, row in enumerate(tree.get(group, [])):
             if not row.deep or not row.match:
                 continue
@@ -748,8 +749,8 @@ class _Rules:
                 self.rows.append(
                     (
                         n,
-                        re.compile(_takes(row.match)),
-                        re.compile(_takes(row.inside)) if row.inside else None,
+                        compiled(_takes(row.match)),
+                        compiled(_takes(row.inside)) if row.inside else None,
                     )
                 )
             except re.error:
@@ -977,7 +978,7 @@ def _texts(row: Row, name: str) -> list[str]:
     """What each part of a row's pattern takes of a name."""
     if row.how != PATTERN:
         return [name]
-    m = re.fullmatch(pattern_regex(row.match), name)
+    m = compiled(pattern_regex(row.match)).fullmatch(name)
     return [g or "" for g in m.groups()] if m and m.groups() else [name]
 
 
