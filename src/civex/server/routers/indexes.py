@@ -34,7 +34,7 @@ def _report(ctx: AppContext) -> FieldIndexReportResponse:
 
 
 @router.get("/db/indexes", response_model=FieldIndexReportResponse)
-def list_field_indexes(ctx: AppContext = Depends(get_ctx)):
+def list_field_indexes(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Every field that has, or should have, an index in this computer's
     database (because it is part of a uniqueness key, or a person asked for
     it), whether each is built yet, any managed index nothing wants, and how
@@ -57,7 +57,9 @@ def reconcile_field_indexes(ctx: AppContext = Depends(get_ctx, scope="function")
 @router.get(
     "/schemas/{name}/fields/{field_name}/index", response_model=FieldIndexResponse
 )
-def get_field_index(name: str, field_name: str, ctx: AppContext = Depends(get_ctx)):
+def get_field_index(
+    name: str, field_name: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Whether a field has an index in this computer's database, and why."""
     return FieldIndexResponse.from_state(ctx.index_svc.field_status(name, field_name))
 

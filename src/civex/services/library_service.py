@@ -545,7 +545,9 @@ class LibraryService:
         own chunks for one that is not text; never the whole file in memory)."""
         found = self.item(SCRIPT, path)
         if found.binary:
-            return found, self.files.stream(found.sha256)
+            # Found now, while there is a connection: the bytes are read once
+            # the request's database session is closed.
+            return found, self.files.open_stream(found.sha256)
         return found, iter([(found.content or "").encode("utf-8")])
 
     def _read(self, item: LibraryItemDTO) -> LibraryItemDTO:

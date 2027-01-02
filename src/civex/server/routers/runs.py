@@ -91,7 +91,7 @@ def list_runs(
     ),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=500),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Newest first. Where the host makes the runs, they are the host's, listed
     by workflow and status only (the others name records the host may not
@@ -113,7 +113,7 @@ def list_runs(
 
 
 @router.get("/{run_id}", response_model=WorkflowRunResponse)
-def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
+def get_run(run_id: str, ctx: AppContext = Depends(get_read_ctx, scope="function")):
     """One run with its steps (what each did, how long, on how many records)
     and its log."""
     hosted = _hosted(ctx)
@@ -360,7 +360,10 @@ def _kept(ctx: AppContext, jobs: list[uuid.UUID]) -> list[RunKeptResponse]:
 
 @router.get("/{run_id}/kept/{port}")
 def download_kept(
-    run_id: str, port: str, request: Request, ctx: AppContext = Depends(get_read_ctx)
+    run_id: str,
+    port: str,
+    request: Request,
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """An output a run keeps: its file, or a zip of them when there are more
     (with a folder per record, for a run that was about several)."""
@@ -411,7 +414,7 @@ def _kept_entries(
 
 
 @router.get("/{run_id}/changes", response_model=RunChangesResponse)
-def run_changes(run_id: str, ctx: AppContext = Depends(get_read_ctx)):
+def run_changes(run_id: str, ctx: AppContext = Depends(get_read_ctx, scope="function")):
     """What a run wrote: records added, changed and deleted per kind, the
     fields it set and how often, and the first records with their fields'
     before and after. A failed run wrote nothing (it rolls back)."""
@@ -522,7 +525,7 @@ def run_records(
     ),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """A run's records, a page at a time: each with its name, how it went, how
     long it took, the last line it printed and what it changed."""
@@ -653,7 +656,7 @@ def run_step(
         description="On a run of many records: this record's (default: a failed "
         "one, else the first).",
     ),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """What one step took in and gave, long values cut. Where the host keeps
     it for a while (`KeepsStepFlow`), from the host: gone once it is not kept."""
@@ -761,7 +764,7 @@ def plan_undo_run(
     force: bool = Query(
         default=False, description="Count fields edited since as undone too."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """What undoing a run would do, changing nothing: how many of its changes
     would be undone, how many met a later edit, and which can't be undone and why

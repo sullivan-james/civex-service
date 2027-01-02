@@ -8,6 +8,10 @@ copy and verify (civex.db.move), and only then point config at the new database.
 The old database is never modified or removed, so a move can always be undone
 by switching back (`revert`).
 
+Nothing can be saved to the project while it is moved, or it would stay behind
+in the old database: this process refuses at once (`db/move_gate.py`), any other
+waits for the database's own lock, which is held until config names the new one.
+
 Like db_service this deliberately bypasses AppContext: it has to work when the
 configured database is the very thing being replaced. Presentation-free --
 callers (CLI, HTTP) decide how to show progress and errors.
@@ -29,8 +33,9 @@ from typing import Callable, Literal
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
-from civex.config import Config, PartitionLayout, save_config
+from civex.config import Config, PartitionLayout, load_config_at, save_config
 from civex.db import move as engine_move
+from civex.db import move_gate
 from civex.db.engine import enable_sqlite_foreign_keys
 from civex.db.sqlite_url import sqlite_file, sqlite_url
 from civex.domain.exceptions import ValidationError
@@ -169,6 +174,7 @@ class DatabaseSummary:
     error: str | None = None
     records: int = 0
     rows: int = 0
+    running_runs: int = 0
     tables: dict[str, int] = field(default_factory=dict)
     size_bytes: int | None = None
 
@@ -200,6 +206,7 @@ def summarize(url: str, docker_managed: bool = False) -> DatabaseSummary:
         out.tables = engine_move.row_counts(engine)
         out.rows = sum(out.tables.values())
         out.records = out.tables.get("records", 0)
+        out.running_runs = engine_move.running_runs(engine)
         if dialect == "sqlite":
             path = sqlite_file(url)
             out.size_bytes = path.stat().st_size if path.exists() else None
@@ -261,6 +268,11 @@ def preflight(config: Config, spec: TargetSpec) -> Preflight:
         )
     if source.reachable and source.records == 0:
         warnings.append("The current database has no records to move.")
+    if n := source.running_runs:
+        warnings.append(
+            f"{n} workflow run{'s are' if n > 1 else ' is'} still running. A run that "
+            "ends during the move can't save its results: let it finish first."
+        )
     return Preflight(
         source,
         target,
@@ -408,6 +420,22 @@ def _indexes_soon() -> None:
         index_jobs.request()
 
 
+def _switch(config: Config, record: MoveRecord, target: ResolvedTarget) -> None:
+    """Point the project at the copy. The settings are read again first: others
+    may have been changed since the move began, and are kept."""
+    now = load_config_at(config.project_root)
+    if now.db.url != record.from_url:
+        raise ValidationError(
+            "This project was switched to another database while it was being "
+            "copied, so the copy was not switched to."
+        )
+    now.db = dataclasses.replace(
+        now.db, url=target.url, docker_managed=target.docker_managed
+    )
+    save_config(now)
+    config.db = now.db
+
+
 def _run_move(
     config: Config,
     spec: TargetSpec,
@@ -453,7 +481,14 @@ def _run_move(
             _engine(config.db.url, optimize=False),  # only ever read
             _engine(target.url),
         )
-        result = engine_move.copy_database(source, target_engine, progress, cancel)
+        with move_gate.refusing(config.db.url):
+            result = engine_move.copy_database(
+                source,
+                target_engine,
+                progress,
+                cancel,
+                switch=lambda: _switch(config, record, target),
+            )
         record.counts, record.seconds = result.counts, round(result.seconds, 1)
         if not result.verified:
             record.status, record.problems = "failed", result.problems
@@ -461,10 +496,6 @@ def _run_move(
                 "The copy didn't match the original, so nothing was switched."
             )
         else:
-            config.db = dataclasses.replace(
-                config.db, url=target.url, docker_managed=target.docker_managed
-            )
-            save_config(config)
             record.status = "done"
             _indexes_soon()
     except engine_move.MoveCancelled:

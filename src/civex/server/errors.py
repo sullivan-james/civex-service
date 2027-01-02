@@ -32,6 +32,7 @@ from civex.domain.exceptions import (
     FeatureUnavailableError,
     NotAllowedError,
     NotFoundError,
+    ProjectMovingError,
     ValidationError,
     VolumeFullError,
 )
@@ -232,7 +233,7 @@ def register_error_handlers(app: FastAPI) -> None:
                 known_head=exc.known_head,
             )
         headers: dict[str, str] = {}
-        if isinstance(exc, BusyError):
+        if isinstance(exc, (BusyError, ProjectMovingError)):
             content.update(code="busy", retry_after=exc.retry_after)
             headers["Retry-After"] = str(exc.retry_after)
         if isinstance(exc, BucketBusyError):

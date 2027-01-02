@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from civex.config import load_config
+from civex.db import move_gate
 from civex.services import db_move_service as moves
 
 
@@ -79,6 +80,23 @@ def test_a_move_runs_in_the_background_and_switches_when_verified(
     listed = client.get("/api/collections/study/records", params={"schema": "patient"})
     assert listed.json()["total"] == 8
     assert "from_url" not in done["record"] and "to_url" not in done["record"]
+
+
+def test_while_a_move_runs_saving_is_refused_in_plain_words_and_reading_is_not(
+    client: TestClient,
+):
+    _seed(client)
+    new = {"schema_name": "patient", "data": {"name": "during"}}
+    records = "/api/collections/study/records"
+
+    with move_gate.refusing(load_config().db.url):
+        refused = client.post(records, json=new)
+        listed = client.get(records, params={"schema": "patient"})
+
+    assert refused.status_code == 503 and refused.headers["Retry-After"]
+    assert "being moved to another database" in refused.json()["detail"]
+    assert listed.status_code == 200 and listed.json()["total"] == 8
+    assert client.post(records, json=new).status_code == 201
 
 
 def test_history_lists_moves_and_a_move_can_be_reverted(

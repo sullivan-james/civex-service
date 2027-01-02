@@ -22,7 +22,7 @@ from civex.services.db_move_jobs import MoveJob, jobs
 
 router = APIRouter(prefix="/db", tags=["db"], dependencies=[reads_whole_project()])
 
-# Deliberately does not use Depends(get_ctx): these routes must keep working
+# Deliberately does not use Depends(get_ctx, scope="function"): these routes must keep working
 # even when the configured database itself is unreachable or misconfigured
 # (that's the whole point of exposing status/migrate/set-url/docker
 # setup+teardown as their own surface — see civex.services.db_service). They
