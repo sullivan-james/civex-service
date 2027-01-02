@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import platform
 import re
-import shutil
 import subprocess
 from functools import lru_cache
 from typing import Any
+
+from civex.processes import find_program
 
 MACHINE = "this machine"
 IMAGE = "image"
@@ -67,7 +68,7 @@ def machine_facts(shell: str | None = None) -> dict[str, Any]:
     """The facts of this machine for a step run by `shell` (a command like
     `bash -e`, or None for the default). Cached per process."""
     words = (shell or "bash").split()
-    found = shutil.which(words[0]) if words else None
+    found = find_program(words[0]) if words else None
     facts: dict[str, Any] = {
         "where": MACHINE,
         "os": _os_name(),
@@ -78,7 +79,7 @@ def machine_facts(shell: str | None = None) -> dict[str, Any]:
     }
     if found:
         facts["shell_version"] = _tool_version(found)
-    uv = shutil.which("uv")
+    uv = find_program("uv")
     if uv:
         facts["uv"] = _tool_version(uv).removeprefix("uv ")
     return {k: v for k, v in facts.items() if v}
@@ -117,11 +118,14 @@ def image_facts(docker: str, image: str) -> dict[str, Any]:
 
 
 def missing_image_warning(image: str | None, env: dict[str, Any] | None) -> dict | None:
-    """The run warning for a step that names an `image` but ran on this machine."""
+    """The run warning for a step that names an `image` but ran on this machine,
+    where nothing holds it to the workflow's permissions."""
     if image and env and env.get("where") == MACHINE:
         return {
             "level": "warn",
-            "message": "Ran without its image: Docker isn't installed here.",
+            "message": "Ran with this computer's own tools, not in its image: "
+            "Docker isn't installed here. Its programs could reach your files and "
+            "the internet, whatever the workflow's permissions say.",
         }
     return None
 

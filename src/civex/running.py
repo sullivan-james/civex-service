@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from civex.processes import pid_alive
+from civex.processes import pid_alive, program, python_command
 
 STOP_HEADER = "X-Civex-Stop"
 STOP_SECONDS = 20  # asked to stop politely, before being made to
@@ -178,7 +178,7 @@ def _ask_to_stop(record: Running) -> bool:
 def _force(pid: int) -> None:
     if sys.platform == "win32":
         subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            [program("taskkill"), "/PID", str(pid), "/T", "/F"],
             capture_output=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -220,7 +220,7 @@ def start_command(record: Running) -> list[str]:
         python = prefix / "Scripts" / "python.exe"
     else:
         python = prefix / "bin" / "python"
-    return [str(python), "-m", "civex.main", *record.argv]
+    return python_command("-m", "civex.main", *record.argv, executable=python)
 
 
 def start(record: Running) -> None:

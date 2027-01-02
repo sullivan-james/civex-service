@@ -1159,6 +1159,17 @@ class LocalRecordRepository:
         self._s.flush()
         return _to_dto(row)
 
+    def lock_writes(self) -> None:
+        """Hold every other write of records back until this transaction ends
+        (the feed's row, see `lock_for_edit`): what is read after it stays true
+        until what is written on the strength of it is committed."""
+        self._s.execute(
+            update(SyncMeta)
+            .where(SyncMeta.id == 1)
+            .values(head_seq=SyncMeta.head_seq)
+            .execution_options(synchronize_session=False)
+        )
+
     def lock_for_edit(self, ids: Collection[uuid.UUID]) -> list[RecordDTO]:
         """Hold these records until this transaction ends and read them as
         they are now (deleted or not; a missing one is left out). The one way
@@ -1175,12 +1186,7 @@ class LocalRecordRepository:
         wanted = sorted(set(ids))
         if not wanted:
             return []
-        self._s.execute(
-            update(SyncMeta)
-            .where(SyncMeta.id == 1)
-            .values(head_seq=SyncMeta.head_seq)
-            .execution_options(synchronize_session=False)
-        )
+        self.lock_writes()
         held = _held_for_edit(self._s)
         out: list[RecordDTO] = []
         for chunk in chunks(wanted, _CHUNK):
@@ -2040,7 +2046,7 @@ def _build_leaf_condition(node: FilterCondition, entity: Any, pg: bool = False):
         # holds JSON null, on both backends.
         return text_value.is_(None) if node.value else text_value.isnot(None)
     if node.op == "contains":
-        return text_value.ilike(f"%{node.value}%")
+        return text_value.ilike(_like_pattern(str(node.value)), escape="\\")
     if pg and node.op in ("eq", "in"):
         values = node.value if node.op == "in" else [node.value]
         if values and all(_contains_same(node.dtype, v) for v in values):

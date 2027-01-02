@@ -44,9 +44,13 @@ class LoggingConfig:
 
 @dataclass
 class TelemetryConfig:
-    dsn: str | None = None  # opt-in Sentry DSN; None = disabled (default)
+    """Crash reports are turned on, and their address chosen, only by the
+    person's own environment (`observability.TELEMETRY_ENV`): a project's
+    settings travel with it, so they can only name the environment."""
+
     environment: str = "local"
-    from_env: bool = False  # the DSN came from CIVEX_SENTRY_DSN; not written
+    #: The settings name an address, which is not used and not written back.
+    ignored_dsn: bool = False
 
 
 @dataclass
@@ -759,15 +763,18 @@ def parse_config(data: dict, root: Path) -> Config:
     import os
 
     config_key = ai_data.get("api_key")
-    env_key = os.environ.get("ANTHROPIC_API_KEY")
+    provider = ai_data.get("provider", "anthropic")
+    # The person's own key goes to Anthropic and nowhere else: these settings
+    # may be someone else's, so an address in them needs a key beside it.
+    env_key = os.environ.get("ANTHROPIC_API_KEY") if provider == "anthropic" else None
     api_key = config_key or env_key
     if api_key:
         ai = AIConfig(
             api_key=api_key,
             model=ai_data.get("model", "claude-sonnet-4-6"),
-            provider=ai_data.get("provider", "anthropic"),
-            base_url=ai_data.get("base_url") or None,
-            from_env=(not config_key and bool(env_key)),
+            provider=provider,
+            base_url=(ai_data.get("base_url") or None) if config_key else None,
+            from_env=not config_key,
         )
 
     log_data = data.get("logging", {})
@@ -779,9 +786,8 @@ def parse_config(data: dict, root: Path) -> Config:
 
     tel_data = data.get("telemetry", {})
     telemetry_cfg = TelemetryConfig(
-        dsn=tel_data.get("dsn") or os.environ.get("CIVEX_SENTRY_DSN"),
         environment=str(tel_data.get("environment", "local")),
-        from_env=not tel_data.get("dsn") and bool(os.environ.get("CIVEX_SENTRY_DSN")),
+        ignored_dsn=bool(tel_data.get("dsn")),
     )
 
     workflows_data = data.get("workflows", {})
@@ -954,10 +960,7 @@ def render_config(config: Config) -> str:
     if config.ai and not config.ai.from_env:
         lines += _table("ai", config.ai, always=("model",))
     lines += _table("logging", config.logging)
-    telemetry = config.telemetry
-    if telemetry.from_env:
-        telemetry = replace(telemetry, dsn=None)
-    lines += _table("telemetry", telemetry, skip=("from_env",))
+    lines += _table("telemetry", config.telemetry, skip=("ignored_dsn",))
 
     sc = config.store
     if sc is not None and sc != _default_store(config.project_root):

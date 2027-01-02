@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from civex.domain.file_refs import checked_sha256
+
 log = logging.getLogger(__name__)
 
 # A note nobody picked up for this long is dropped (the server has given up on
@@ -31,7 +33,7 @@ class TransferNotes:
     # -- uploads: one note per file -----------------------------------------
 
     def upload_path(self, sha256: str) -> Path:
-        return self._dir / f"{sha256}.upload.json"
+        return self._dir / f"{checked_sha256(sha256)}.upload.json"
 
     def upload(self, sha256: str, base: str, size: int) -> dict[str, Any] | None:
         """The note of an upload of this file to `base` that did not finish,
@@ -58,10 +60,10 @@ class TransferNotes:
     # -- downloads: the bytes so far and the ranges that arrived -------------
 
     def part_path(self, sha256: str) -> Path:
-        return self._dir / f"{sha256}.part"
+        return self._dir / f"{checked_sha256(sha256)}.part"
 
     def ranges_path(self, sha256: str) -> Path:
-        return self._dir / f"{sha256}.part.json"
+        return self._dir / f"{checked_sha256(sha256)}.part.json"
 
     def ranges(self, sha256: str, base: str, total: int, step: int) -> set[int] | None:
         """Where the ranges that arrived begin, of a download of this file

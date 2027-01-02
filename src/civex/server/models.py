@@ -241,10 +241,12 @@ class SetUniqueKeysRequest(BaseModel):
 class FromFilenamePreviewRequest(BaseModel):
     filename: str = Field(
         default="",
+        max_length=4096,
         description="A file name to try the patterns on; blank only checks them.",
     )
-    patterns: list[str] = Field(
-        description="The rule's patterns, tried in order (the `from_filename` rule's `pattern`)."
+    patterns: list[Annotated[str, Field(max_length=2000)]] = Field(
+        max_length=50,
+        description="The rule's patterns, tried in order (the `from_filename` rule's `pattern`).",
     )
     kind: str = Field(
         description="The field type the value is read as, e.g. 'datetime'."
@@ -2197,7 +2199,9 @@ class FilePreviewRequest(BaseModel):
     match_on: str = Field(
         description="The field the key in a file's name is compared with."
     )
-    pattern: str = Field(description="Takes the key out of a file name (one group).")
+    pattern: str = Field(
+        max_length=2000, description="Takes the key out of a file name (one group)."
+    )
     workflow_schema: str = Field(
         default="",
         description="The kind the workflow runs on, whose latest record is the one saved inside.",
@@ -5330,7 +5334,7 @@ class ImportColumnChoice(BaseModel):
 
 
 class ImportRunRequest(BaseModel):
-    sha256: str
+    sha256: str = Field(pattern="^[0-9a-f]{64}$", description="The file to bring in.")
     filename: str
     sheet: str | None = None
     collection: str = Field(description="The collection the records go in.")

@@ -162,7 +162,10 @@ def _print_result(result: ImportResult) -> None:
     if result.files_refused:
         files += f", {result.files_refused} refused (bytes did not match)"
     table.add_row("Files", files)
-    table.add_row("Workflows", str(result.workflows))
+    workflows = str(result.workflows)
+    if result.workflows:
+        workflows += ", switched off (turn one on with `civex workflow enable`)"
+    table.add_row("Workflows", workflows)
     console.print(table)
     for s in result.skipped:
         console.print(f"  [warning]Record {s.id[:8]} skipped: {s.reason}[/warning]")
@@ -181,9 +184,10 @@ def import_(
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation"),
     workflows_off: bool = typer.Option(
-        False,
+        True,
         "--workflows-off",
-        help="Bring the workflows in switched off, so none of them starts a run",
+        hidden=True,
+        help="What always happens now; kept so that scripts using it still run",
     ),
 ) -> None:
     """Read a bundle into this project.
@@ -194,13 +198,17 @@ def import_(
     checked and recorded in history like any other, and the whole import is
     one event in Activity. A record whose parent or referenced record is in
     neither the bundle nor this project is skipped and named.
+
+    Workflows arrive switched off, so none of them starts a run until you turn
+    it on (`civex workflow enable`). One whose name a workflow here already has
+    is left out and named.
     """
     ctx = get_ctx()
     manifest = ctx.bundle_svc.inspect(bundle_file)
     _print_manifest(manifest, bundle_file)
     if not yes:
         typer.confirm("Import into this project?", abort=True)
-    result = ctx.bundle_svc.import_bundle(bundle_file, workflows_off=workflows_off)
+    result = ctx.bundle_svc.import_bundle(bundle_file)
     ctx.commit()
     _print_result(result)
     console.print("[success]Import complete.[/success]")

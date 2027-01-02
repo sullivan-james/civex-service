@@ -18,7 +18,7 @@ from civex.domain import permissions
 from civex.domain.file_refs import accepted_extensions, collect_sha256_refs
 from civex.domain import notes as note_rules
 from civex.domain.permissions import EVERYTHING, Permissions
-from civex.domain.file_refs import without_file_locations
+from civex.domain.file_refs import is_sha256, without_file_locations
 from civex.domain.file_access import arriving_location, kept_location
 from civex.domain.file_types import FileTypeRule
 from civex.domain.sync import UNFIT, UNFIT_DATA, not_on_server_yet
@@ -171,6 +171,10 @@ def _file_refs_of(value: Any, dtype: str, field_name: str) -> list[dict[str, Any
         if not isinstance(ref, dict) or not isinstance(ref.get("sha256"), str):
             raise ValidationError(
                 f"Field '{field_name}': {_shape_word(ref)} is not a stored file"
+            )
+        if not is_sha256(ref["sha256"]):
+            raise ValidationError(
+                f"Field '{field_name}': the file's sha256 is not a SHA-256"
             )
     return refs
 
@@ -2722,6 +2726,9 @@ class RecordService:
         self._check_file_rights(dataset.id, {}, data)
         self._check_references(data, shape, dataset)
         id_data = self._names_to_ids(data, shape)
+        if shape is not None and shape.schema.unique_keys:
+            # Two saves at once must not both find the key free.
+            self._records.lock_writes()
         self._check_unique(shape, dataset.id, resolved_parent_id, id_data)
         dto = self._records.create(
             dataset_id=dataset.id,

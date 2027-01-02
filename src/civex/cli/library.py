@@ -36,6 +36,12 @@ def _here(item) -> str:  # noqa: ANN001 - LibraryItemDTO
     return text
 
 
+def _plain(text: str) -> str:
+    """Text someone else wrote, with nothing in it that could change what the
+    terminal shows."""
+    return "".join(c if c.isprintable() or c == "\t" else "\ufffd" for c in text)
+
+
 def _kind(kind: str) -> str:
     if kind not in KINDS:
         fail("Say workflow.")
@@ -129,8 +135,8 @@ def library_install(
 ) -> None:
     """Install from the library into this project, after saying what it writes.
 
-    A workflow with custom code (a plugin, a `script:` or `cmd:` step) is
-    never installed.
+    A workflow may bring code: its commands and files are listed first, and
+    you are asked whether you trust whoever published them.
     """
     kind = _kind(kind)
     args = (kind, name, version, replace, force)
@@ -150,6 +156,18 @@ def library_install(
             f"  {escape(step.path)}  [dim]{state}; v{i.version} by "
             f"{escape(i.published_by or 'unknown')}; sha256 {i.sha256[:12]}…[/dim]"
         )
+    for f in plan.files:
+        state = {ABSENT: "new", SAME: "unchanged"}.get(f.here, "replaces yours")
+        console.print(
+            f"  {escape(f.path)}  [dim]{'yours stays' if f.keep else state}; "
+            f"v{f.version} by {escape(f.published_by or 'unknown')}; "
+            f"sha256 {f.sha256[:12]}…[/dim]"
+        )
+    if plan.commands:
+        console.print("  It runs these commands on this computer:")
+        for command in plan.commands:
+            for line in command.splitlines():
+                console.print(f"    [dim]$[/dim] {escape(_plain(line))}")
     for warning in plan.warnings:
         console.print(f"  [warning]{escape(warning)}[/warning]")
     if plan.blocked:
@@ -157,9 +175,12 @@ def library_install(
     if plan.nothing_to_do:
         console.print("Already installed.")
         return
-    if not yes and not typer.confirm("Install?"):
+    question = "Do you trust this, and install it?" if plan.commands else "Install?"
+    if not yes and not typer.confirm(question):
         raise typer.Exit(1)
-    done = c.library_svc.install(*args)
+    # The version that was shown, whatever is the newest by now.
+    shown = plan.steps[0].item.version
+    done = c.library_svc.install(kind, name, shown, replace, force)
     for warning in done.warnings:
         if warning not in plan.warnings:
             console.print(f"[warning]{escape(warning)}[/warning]")

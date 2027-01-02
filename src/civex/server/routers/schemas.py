@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from civex.context import AppContext
 from civex.domain import filename_extract
 from civex.domain.exceptions import AlreadyExistsError, ValidationError
+from civex.domain.patterns import SlowPattern
 from civex.server.routers.file_access import report_progress
 from civex.services.progress import Progress
 from civex.server.deps import get_ctx
@@ -39,18 +40,18 @@ router = APIRouter(prefix="/schemas", tags=["schemas"])
 
 
 @router.get("", response_model=list[SchemaResponse])
-def list_schemas(ctx: AppContext = Depends(get_ctx)):
+def list_schemas(ctx: AppContext = Depends(get_ctx, scope="function")):
     return [SchemaResponse.from_dto(s) for s in ctx.schema_svc.list_all()]
 
 
 @router.get("/deleted", response_model=list[SchemaResponse])
-def list_deleted_schemas(ctx: AppContext = Depends(get_ctx)):
+def list_deleted_schemas(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Schemas currently in Recently Deleted, most recently deleted first."""
     return [SchemaResponse.from_dto(s) for s in ctx.schema_svc.list_deleted()]
 
 
 @router.get("/lint", response_model=list[NameIssueResponse])
-def lint_schema_names(ctx: AppContext = Depends(get_ctx)):
+def lint_schema_names(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Schema and field names that predate slug validation -- the same
     report `civex schema lint` prints, exposed for the analytics
     naming-health widget. Nothing is broken; these names still resolve."""
@@ -84,6 +85,12 @@ def preview_from_filename(body: FromFilenamePreviewRequest):
                 results.append(FromFilenameResult(filename=name, value=got))
             except ValueError as e:
                 results.append(FromFilenameResult(filename=name, error=str(e)))
+            except SlowPattern as e:  # said of the rest too, not tried on each
+                results.extend(
+                    FromFilenameResult(filename=n, error=str(e))
+                    for n in body.filenames[len(results) :]
+                )
+                break
     return FromFilenamePreviewResponse(
         problems=problems, value=value, error=error, results=results
     )
@@ -151,7 +158,7 @@ def create_schema(
 
 
 @router.get("/{name_or_id}", response_model=SchemaResponse)
-def get_schema(name_or_id: str, ctx: AppContext = Depends(get_ctx)):
+def get_schema(name_or_id: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     return SchemaResponse.from_dto(ctx.schema_svc.lookup(name_or_id))
 
 
@@ -179,7 +186,9 @@ def update_schema(
 
 
 @router.get("/{name}/delete-impact", response_model=SchemaDeleteImpactResponse)
-def get_schema_delete_impact(name: str, ctx: AppContext = Depends(get_ctx)):
+def get_schema_delete_impact(
+    name: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """What deleting this schema would take with it, so the caller can warn
     before the delete happens rather than after it fails or silently loses data."""
     impact = ctx.schema_svc.get_delete_impact(name)
@@ -198,7 +207,9 @@ def delete_schema(
 
 
 @router.get("/{name}/restore-plan", response_model=RestorePlanResponse)
-def restore_schema_plan(name: str, ctx: AppContext = Depends(get_ctx)):
+def restore_schema_plan(
+    name: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """What restoring a deleted schema would bring back: it and the records
     deleted with it, not records deleted on their own earlier."""
     return RestorePlanResponse.from_dto(ctx.schema_svc.restore_plan(name))
@@ -265,7 +276,7 @@ def delete_field(
     "/{name}/fields/{field_id}/restore-plan", response_model=RestorePlanResponse
 )
 def restore_field_plan(
-    name: str, field_id: uuid.UUID, ctx: AppContext = Depends(get_ctx)
+    name: str, field_id: uuid.UUID, ctx: AppContext = Depends(get_ctx, scope="function")
 ):
     """What restoring a deleted field would do: it returns to the schema with
     the values records still hold for it. Blocked while the schema is deleted,

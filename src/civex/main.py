@@ -299,6 +299,10 @@ def serve(
     from pathlib import Path
 
     reload_dirs = [str(Path(__file__).resolve().parent)] if reload else None
+    if reload:
+        # What `processes.python_command` does, for the Python that uvicorn
+        # starts itself: it doesn't import files of the current folder.
+        os.environ["PYTHONSAFEPATH"] = "1"
 
     # So an update of this copy can stop this server and start it again. Only
     # now, once nothing above has refused to start: a record of a server that

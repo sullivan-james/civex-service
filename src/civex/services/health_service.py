@@ -14,7 +14,6 @@ left on drives need `VOLUMES`. A host that lacks them gets neither.
 from __future__ import annotations
 
 import datetime as _dt
-import shutil
 import sqlite3
 import subprocess
 import uuid
@@ -30,6 +29,7 @@ from civex.domain import features as features_
 from civex.domain.exceptions import ValidationError
 from civex.domain.sync import ENTITY_ORDER
 from civex.install_check import Check, run_install_checks
+from civex.processes import find_program, program
 from civex.project import Project
 from civex.services.sync_lock import sync_running
 
@@ -258,7 +258,8 @@ def backup_database(project: Project) -> Path:
 
     target = target_dir / f"civex-{_stamp()}.sql"
     pg_url = url.set(drivername="postgresql").render_as_string(hide_password=False)
-    if shutil.which("pg_dump"):
+    in_container = not find_program("pg_dump")
+    if not in_container:
         command = ["pg_dump", "--no-owner", "--file", str(target), pg_url]
     elif project.config.db.docker_managed:
         from civex.docker_manager import container_name
@@ -278,7 +279,8 @@ def backup_database(project: Project) -> Path:
             "installed here. Back the database up yourself, then repair."
         )
     try:
-        if command[0] == "docker":
+        command[0] = program(command[0])
+        if in_container:
             with open(target, "wb") as out:
                 done = subprocess.run(
                     command, stdout=out, stderr=subprocess.PIPE, timeout=3600
@@ -340,9 +342,10 @@ def _add_missing(engine: Engine, missing: list[str]) -> None:
         from importlib import import_module
 
         history = import_module(
-            "civex.db.migrations.versions.e8b4f2c6a917_history_delta_and_write_order"
+            "civex.db.migrations.versions.b8e5a1c4d7f2_history_numbers_go_on"
         )
         with engine.begin() as conn:
+            conn.execute(text(history._SQLITE_INDEX))
             conn.execute(text(history._SQLITE_TRIGGER))
 
 

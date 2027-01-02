@@ -201,3 +201,36 @@ def test_an_old_time_with_a_recent_number_is_not_thinned_nor_lifts_the_floor(
     ctx.commit()
     assert [e.format for e in _entries(ctx, records[2].id)] == [1]
     assert s.get(SyncMeta, 1).feed_floor == 1
+
+
+def test_an_old_time_with_a_recent_number_is_not_removed_nor_lifts_the_floor(
+    ctx, make_schema, make_collection, make_record
+):
+    """As for thinning, when whole entries are removed."""
+    make_schema("encounter", fields=[("site", "string")])
+    make_collection("humpback")
+    records = [make_record("humpback", "encounter", {"site": str(i)}) for i in range(3)]
+    for rec in records:
+        ctx.record_svc.update(str(rec.id), {"site": "a"})
+        ctx.record_svc.update(str(rec.id), {"site": "b"})
+    ctx.sync_repo.meta()
+    ctx.commit()
+    s = ctx._session
+    middle = [
+        next(
+            e
+            for e in _entries(ctx, r.id)
+            if (e.new_data or {}).get("site") == "a" or "a" in str(e.delta)
+        )
+        for r in records
+    ]
+    for seq, entry in enumerate(middle, start=1):
+        entry.hub_seq = seq
+    middle[0].timestamp = middle[2].timestamp = TWO_YEARS_AGO
+    ctx.commit()
+    entries, _ = ctx.audit_svc.prune(
+        datetime.now(timezone.utc) - timedelta(days=30), False
+    )
+    ctx.commit()
+    assert entries == 1
+    assert s.get(SyncMeta, 1).feed_floor == 1

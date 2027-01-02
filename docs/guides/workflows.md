@@ -173,8 +173,10 @@ so a change builds again only from the first line that changed.
 
 - **A host** builds this and runs the programs in it. A workflow with programs and no
   `environment` can't run there.
-- **A computer** uses it too when Docker is running. Without Docker, or with no
-  `environment`, programs run with the computer's own tools.
+- **A computer** uses it too when Docker is installed (and running: with Docker
+  stopped, the step fails). Without Docker, or with no `environment`, programs run
+  with the computer's own tools, and the run says so. They are then
+  [not held to anything](#on-your-own-computer).
 
 A workflow made only of Civex's steps needs no environment, and runs anywhere.
 
@@ -189,9 +191,18 @@ of its steps: scripts, requirements, data, a model. Text files may be 256 KB eac
 | `review` | `true`: hold what a run would save until someone approves it |
 | `network` | `steps`: `none` (left out), `any`, or a list of sites (`[api.example.org]`). `setup`: sites the layers may reach besides the usual package sites |
 | `secrets` | Names of values a host gives the steps, as variables of those names |
-| `computer` | On a computer, whether steps see only the workflow's folder (`own_folder`, the default) or `everything` (always so on Windows) |
+| `computer` | What the workflow says its programs need on a computer: only their own folder (`own_folder`, the default) or `everything`. Civex doesn't hold them to it |
 
-A computer can't limit a step to some sites: there, a list means no internet.
+### On your own computer
+
+A host keeps a workflow's programs to these permissions. A computer does only when
+they run in an [image](#environment) with Docker: there they see only the working
+folder of their step, and have no internet unless `steps` is `any` (a computer can't
+limit a step to some sites, so a list means none).
+
+Without Docker, or with no `environment`, a workflow's programs run as you. They can
+read, change and send anything you can, whatever `network` and `computer` say. Read a
+workflow someone else made, and its files, before you run it or switch it on.
 
 With `review: true`, a run ends **Waiting for review** and its page lists what it
 would save. Someone who can edit those records approves or rejects it. It is checked

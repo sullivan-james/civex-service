@@ -24,7 +24,7 @@ from typing import Any
 
 from civex.config import ConfigError
 from civex.domain.exceptions import StepExecutionError, StepTimeoutError
-from civex.processes import new_group_kwargs, no_window_kwargs
+from civex.processes import find_program, new_group_kwargs, no_window_kwargs, program
 from civex.workflows import live, step_environment, step_find
 from civex.workflows.contract import (
     FAILED,
@@ -63,7 +63,8 @@ def sandboxed_env() -> dict[str, str]:
     """The environment a step starts with on this machine: PATH/HOME and the few
     variables a tool needs to reach a package index, deliberately leaving out
     the rest of civex's own environment (database URL, AI API keys, ...) so a
-    step can't read ambient secrets."""
+    step isn't handed ambient secrets. Not a sandbox: the step runs as the
+    person, and can read any file they can."""
     allowed = (
         "PATH",
         "HOME",
@@ -104,7 +105,7 @@ def sandboxed_env() -> dict[str, str]:
 
 def find_docker_binary() -> str:
     """`docker` on PATH, or a ConfigError with an actionable message."""
-    found = shutil.which("docker")
+    found = find_program("docker")
     if found:
         return found
     raise ConfigError(
@@ -117,7 +118,7 @@ def _kill_container(
     proc: subprocess.Popen, container_name: str, grace_seconds: float = 2.0
 ) -> None:
     """SIGTERM the container by name, wait a grace period, then SIGKILL it."""
-    docker_bin = shutil.which("docker") or "docker"
+    docker_bin = program("docker")
     for sig in ("TERM", "KILL"):
         subprocess.run(
             [docker_bin, "kill", "--signal", sig, container_name],
@@ -320,9 +321,10 @@ class LocalStepRunner:
         lookups: bool,
         tty: bool = False,
     ) -> _Start:
-        """The one place a step's sandbox is built, whether it runs or a person
+        """The one place where a step runs is decided, whether it runs or a person
         opens a terminal in it (`tty`): in its image under docker when docker is
-        here, else on this machine, by `bash -e` in the work folder."""
+        here, else on this machine, by `bash -e` in the work folder, where only the
+        image holds it to the workflow's permissions."""
         words = ["bash", "-ec", doc["command"]]
         env = dict(doc["env"])
         socket = None
@@ -333,6 +335,10 @@ class LocalStepRunner:
         else:
             env.pop("CIVEX_SOCKET", None)
         if not self._in_image(doc):
+            try:
+                words[0] = program("bash")
+            except FileNotFoundError as e:
+                raise StepExecutionError(f"can't start the step: {e}") from e
             bare = sandboxed_env()
             sdk = self._sdk_folder(scratch, sys.executable)
             path = f"{sdk / 'bin'}{os.pathsep}{bare.get('PATH', os.defpath)}"

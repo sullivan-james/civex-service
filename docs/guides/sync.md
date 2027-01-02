@@ -339,7 +339,10 @@ civex sync library remove workflow tidy -v 1
 
 - **Nothing arrives by itself.** Published text is kept in the authority's
   database and written into `_civex/` only when someone installs it, after
-  showing every file, its version and hash.
+  showing every file, its version and hash, and every command it runs. Those
+  commands and files are code: install it only if you trust whoever published
+  it. It is installed switched off, and never under the name of another
+  workflow here.
 - **The authority checks without running:** safe names, 256 KB at most, valid
   YAML with no aliases. A workflow that isn't in [format
   2](workflows.md#workflows-from-before-format-2) is never installed. A

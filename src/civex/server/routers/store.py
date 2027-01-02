@@ -37,7 +37,7 @@ router = APIRouter(
 
 
 @router.get("/volumes", response_model=list[VolumeStatsResponse])
-def list_volumes(ctx: AppContext = Depends(get_ctx)):
+def list_volumes(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Every volume with its state and usage, including how much of what it
     holds no collection uses (`unused_*`, which garbage collection can reclaim,
     and `history_*`, kept only for workflow run history)."""
@@ -170,7 +170,7 @@ def _placement_response(
 
 
 @router.get("/collections", response_model=list[CollectionStorageResponse])
-def all_collection_storage(ctx: AppContext = Depends(get_ctx)):
+def all_collection_storage(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Where every collection's files are stored, in one call.
 
     The same answer as `GET /store/collections/{id}` for each collection that
@@ -185,7 +185,9 @@ def all_collection_storage(ctx: AppContext = Depends(get_ctx)):
 
 
 @router.get("/collections/{collection_id}", response_model=CollectionStorageResponse)
-def collection_storage(collection_id: str, ctx: AppContext = Depends(get_ctx)):
+def collection_storage(
+    collection_id: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """Where a collection's files are stored.
 
     Lists each volume that holds some of the collection's files, with how many
@@ -198,7 +200,7 @@ def collection_storage(collection_id: str, ctx: AppContext = Depends(get_ctx)):
 
 
 @router.get("/placement", response_model=list[PlacementResponse])
-def list_placements(ctx: AppContext = Depends(get_ctx)):
+def list_placements(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Every collection that has a home volume.
 
     A placement only steers where a collection's *new* files are written. A file
@@ -250,7 +252,7 @@ def clear_placement(
 def browse_directory(
     path: str | None = None,
     show_hidden: bool = False,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """List the folders inside a directory on the machine running Civex, for
     choosing where a volume lives.
@@ -274,7 +276,7 @@ def create_folder(
 
 
 @router.get("/inspect", response_model=PathInspectionResponse)
-def inspect_path(path: str, ctx: AppContext = Depends(get_ctx)):
+def inspect_path(path: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """What adding a folder as a volume would involve, before doing it.
 
     Reports whether it exists or would be created, whether Civex can write to

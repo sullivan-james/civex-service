@@ -196,7 +196,7 @@ def _bundle_with_code(raw: bytes) -> bytes:
     with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(out, "w") as dst:
         for item in src.infolist():
             dst.writestr(item, src.read(item))
-        dst.writestr("workflows/flow.yaml", "name: flow\n")
+        dst.writestr("workflows/flow.yaml", "format: 2\nname: flow\nsteps: []\n")
     return out.getvalue()
 
 
@@ -298,7 +298,7 @@ def test_a_hosted_import_drops_workflows_and_says_so(
     assert not (civex_dir / "workflows" / "flow.yaml").exists()
 
 
-def test_a_local_import_installs_workflows_as_before(client: TestClient):
+def test_a_local_import_installs_workflows(client: TestClient):
     client.post(
         "/api/schemas",
         json={"name": "s", "fields": [{"name": "n", "type": "string"}]},

@@ -22,6 +22,7 @@ hash to their name is refused.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import itertools
 import json
 import shutil
@@ -63,7 +64,11 @@ from civex.services.progress import Progress
 from civex.services.record_service import MAX_REPORTED, MAX_TRAIL_DEPTH, RecordService
 from civex.services.schema_service import SchemaService
 from civex.services.workflow_service import WorkflowService
-from civex.workflows.definition import parse_workflow, set_enabled_text
+from civex.workflows.definition import (
+    name_in_text,
+    parse_workflow,
+    set_enabled_text,
+)
 
 # Records written per commit while importing: a commit per record made a large
 # import dominated by fsyncs.
@@ -670,16 +675,18 @@ class BundleService:
         label: str | None = None,
         *,
         install_code: bool = True,
-        workflows_off: bool = False,
+        workflows_off: bool = True,
         copy: bool = False,
     ) -> ImportResult:
         """Read a bundle into this project. See the module docstring for what
         is new, what is reused and what is left out. With `install_code`
         false (a host that runs no workflows of its own) the
         bundle's workflow definitions are counted in the result
-        but never written. With `workflows_off` each workflow arrives switched
-        off: a copy of another project's design must not start runs here
-        until a person switches them on.
+        but never written. Each workflow arrives switched off, and one whose
+        name a workflow here has is left out and named: what someone else made
+        must not start runs here, or take a workflow's place, until a person
+        says so. (`workflows_off` false keeps each on or off as it was, for
+        code that brings back a project's own.)
 
         With `copy` this project is being made as a copy of the bundle's (a
         new project read from another's bundle or release): it records where
@@ -1038,16 +1045,20 @@ class BundleService:
             stored.add(sha)
             result.files_missing += 1
             return
+        digest = hashlib.sha256()
         with tempfile.NamedTemporaryFile(prefix="civex-bundle-", delete=False) as tmp:
             tmp_path = Path(tmp.name)
             with zf.open(member) as src:
-                shutil.copyfileobj(src, tmp, _CHUNK)
+                while chunk := src.read(_CHUNK):
+                    digest.update(chunk)
+                    tmp.write(chunk)
         try:
-            ref = self._files.store(tmp_path, collection_id=collection_id)
-            if ref.sha256 != sha:
-                self._files.discard(ref.sha256)
+            # Asked before it is stored: what it really is may be a file the
+            # project already has, which must not be taken away again.
+            if digest.hexdigest() != sha:
                 result.files_refused += 1
             else:
+                self._files.store(tmp_path, collection_id=collection_id)
                 result.files_added += 1
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -1066,10 +1077,10 @@ class BundleService:
         (`enabled: false`), so nothing it would start runs until a person
         switches it on.
 
-        Into `_civex/workflows` each is written as the file it is (one already
-        there is replaced). Into a host's library each is saved like any
-        workflow, so checked: one that fails the check, or whose name a
-        workflow here already has, is skipped and named."""
+        One whose name a workflow here already has is skipped and named. Into
+        `_civex/workflows` each is written as a file. Into a host's library each
+        is saved like any workflow, so checked: one that fails the check is
+        skipped too."""
         prefix = spec.WORKFLOWS_DIR
         names = [
             n[len(prefix) :]
@@ -1084,13 +1095,16 @@ class BundleService:
         in_library = self.workflows_in_library
         if not in_library and self._civex_dir is None:
             return
-        here = set(self._workflow_stems()) if in_library else set()
+        # Runs find a workflow by its file's name or its `name:`, so neither may
+        # be taken; without regard to case, which most computers' files have none of.
+        here = {stem.casefold() for stem in self._workflow_stems()}
+        here |= {wf.name.casefold() for _, wf in self.workflows.list_defs()}
         written: set[str] = set()
         for name in names:
             member = prefix + name
             problem = spec.member_name_problem(name, spec.WORKFLOW_SUFFIXES)
             stem = Path(name).stem
-            if problem is None and stem in here:
+            if problem is None and stem.casefold() in here:
                 problem = "a workflow of that name is already here"
             text: str | None = None
             if problem is None and (in_library or workflows_off):
@@ -1099,8 +1113,14 @@ class BundleService:
                 except UnicodeDecodeError:
                     problem = "it is not a text file"
             if problem is None and text is not None and workflows_off:
-                text = set_enabled_text(text, False)
-                problem = _still_on(text)
+                try:
+                    text = set_enabled_text(text, False)
+                    problem = _still_on(text)
+                except Exception:  # noqa: BLE001 - not YAML, or not a workflow
+                    problem = "it is not a workflow this civex can read"
+            called = name_in_text(text, stem).casefold() if text is not None else stem
+            if problem is None and called in here:
+                problem = "a workflow of that name is already here"
             if problem is None and in_library:
                 assert text is not None
                 try:
@@ -1113,7 +1133,7 @@ class BundleService:
                 target = self._civex_dir / "workflows"
                 target.mkdir(parents=True, exist_ok=True)
                 if text is not None:
-                    (target / name).write_text(text, encoding="utf-8")
+                    (target / name).write_bytes(text.encode("utf-8"))
                 else:
                     with zf.open(member) as src, (target / name).open("wb") as dst:
                         shutil.copyfileobj(src, dst, _CHUNK)
@@ -1122,6 +1142,7 @@ class BundleService:
                 continue
             result.workflows += 1
             written.add(stem)
+            here.add(stem.casefold())
         self._import_steps(zf, result, written)
         if workflows_off and in_library:
             # Saving a file of a workflow's folder makes a new version of it:
@@ -1168,7 +1189,13 @@ class BundleService:
             raise BundleError(
                 f"{path.name} is not a civex bundle (a zip with a bundle.json inside)"
             )
-        return zipfile.ZipFile(path)
+        zf = zipfile.ZipFile(path)
+        try:
+            _check_size(zf)
+        except BundleError:
+            zf.close()
+            raise
+        return zf
 
     @staticmethod
     def _manifest(zf: zipfile.ZipFile) -> Manifest:
@@ -1186,7 +1213,11 @@ class BundleService:
     @staticmethod
     def _lines(zf: zipfile.ZipFile) -> Iterator[RecordLine]:
         with zf.open(spec.RECORDS) as f:
-            for raw in f:
+            while raw := f.readline(MAX_LINE + 1):
+                if len(raw) > MAX_LINE:
+                    raise BundleError(
+                        f"A record in this bundle is over {MAX_LINE // _MB} MB"
+                    )
                 text = raw.decode("utf-8").strip()
                 if text:
                     yield RecordLine.parse(text)
@@ -1195,6 +1226,29 @@ class BundleService:
         """Every record id in the bundle (a first, cheap pass), so a record
         can wait for one that comes later rather than being refused."""
         return {line.id for line in self._lines(zf)}
+
+
+_MB = 1024 * 1024
+MAX_LINE = 64 * _MB  # one record
+MAX_TEXT = 64 * _MB  # one part read whole: the manifest, a workflow, a script
+MAX_RATIO = 200  # how much smaller packing makes a real bundle, at the most
+SMALL = 1024 * _MB  # a bundle that unpacks to less is never too tightly packed
+
+
+def _check_size(zf: zipfile.ZipFile) -> None:
+    """Refuse a bundle that would unpack to far more than it is. The sizes are
+    the zip's own word, and reading a part never gives more than it says."""
+    parts = zf.infolist()
+    unpacked = sum(p.file_size for p in parts)
+    size = Path(zf.filename).stat().st_size if zf.filename else 0
+    if unpacked > max(SMALL, size * MAX_RATIO):
+        raise BundleError("This bundle would unpack to far more than it is")
+    for p in parts:
+        streamed = p.filename == spec.RECORDS or p.filename.startswith(spec.FILES_DIR)
+        if p.file_size > MAX_TEXT and not streamed:
+            raise BundleError(
+                f"{p.filename} in this bundle is over {MAX_TEXT // _MB} MB"
+            )
 
 
 def _release_name(zf: zipfile.ZipFile) -> str | None:
@@ -1209,10 +1263,9 @@ def _release_name(zf: zipfile.ZipFile) -> str | None:
 
 
 def _still_on(text: str) -> str | None:
-    """Why a workflow rewritten to be off would not be, or None when it is off:
-    `set_enabled_text` changes only a plain top-level `enabled:` line, so a
-    definition that says it another way (a quoted key, flow style) is never
-    let in rather than let in switched on."""
+    """Why a workflow rewritten to be off would not be, or None when it is off,
+    asked of the workflow itself: one that isn't is left out, never let in
+    switched on."""
     try:
         if parse_workflow(text).enabled is False:
             return None

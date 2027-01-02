@@ -10,6 +10,29 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Added
 
+- **Installing a shared workflow shows its code first.** The plan lists every
+  file of the workflow's folder (version, hash, whether yours stays) and every
+  command it runs, and `civex sync library install` asks whether you trust it.
+  Only the files the workflow was published with are written, at those versions,
+  with their hashes checked. `InstallPlan` has `files` and `commands`.
+- **The local server answers its own app only.** Requests that a page of another
+  site makes a browser send to the API are refused, also for reading, and a
+  terminal connection must come from the app. A server that serves a project
+  for syncing answers other machines only on the sync address, whatever they
+  call themselves.
+- **Connecting OpenRouter uses PKCE**, which OpenRouter now requires, and only a
+  sign-in started from the AI settings can finish.
+- **Two people saving at once can't both use the same unique value.** The second
+  is refused, as it is when they save one after the other.
+- **"Contains" finds `%` and `_` as written** instead of treating them as "anything".
+- **Limits:** a filter has at most 500 conditions, 20 levels and 10,000 listed
+  values. A bundle that would unpack to over 1 GB and 200 times its own size is
+  refused, as is one with a record or a text over 64 MB.
+- **A bundle's file that isn't what its name says is never stored**, so refusing it
+  can't remove a file the project already has.
+- **Cleaning up old history keeps newer entries that carry an old date**, which
+  could make every device copy the project again.
+- **A closed step terminal ends its shell** and everything that shell started.
 - **Bring in files takes folders whose levels are records inside records, and
   several sorts of file at once.** A rule's field may be `recording.start`: the
   record above is found by the values read for it, inside the one above it, or
@@ -247,6 +270,22 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Changed
 
+- **The AI key in your environment (`ANTHROPIC_API_KEY`) goes to Anthropic
+  only.** A project whose settings name another provider needs a key of its own,
+  and a new key is saved only together with the address it is for.
+- **A workflow from a bundle or the library always arrives switched off, and
+  never in place of one you have.** The app's import and `civex bundle import`
+  used to keep each on or off as it was and replaced a file of the same name;
+  now one whose name is taken (its file's or its `name:`) is left out and the
+  import says so, as is one this civex can't read. Turn one on with its switch or `civex workflow enable`.
+  `--workflows-off` is still accepted. What a workflow's text says is read again
+  after it is switched, however it is written.
+- **Crash reports are turned on only by your own environment**
+  (`CIVEX_SENTRY_DSN`). A `dsn` under `[telemetry]` in a project's settings is
+  no longer used, and the log says so; if you had set it there, set the variable
+  instead. A report now holds the error, its trace and the request's method and
+  path, and leaves out variables, request bodies, queries, log values, database
+  values and the computer's name.
 - **Sync protocol 10: an authority and its devices update together.** A device
   reads what changed from `GET /changes`; `GET /snapshot` is gone, and protocol
   9 is no longer served. A device or server one release behind is answered 426
@@ -335,6 +374,56 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
 
 ### Fixed
 
+- **The app's terminal connects again on a clean install.** Civex now brings the
+  library it needs to speak WebSocket, and the route's feature check works for
+  one.
+- **On Windows a program civex runs by name (Docker, uv, ssh, bash, PostgreSQL's
+  tools) is never one in the current folder**, only the system's or one on PATH
+  (`processes.program`).
+- **A Desktop shortcut goes to the project's folder whatever characters its name
+  has**, and a name a shortcut can't hold (a line break) is refused with the
+  reason. Shortcuts made before keep their old text: make them again in Settings.
+- **What a workflow's permissions hold on your own computer is said as it is.**
+  In an image with Docker its programs see only their work folder and have no
+  internet unless allowed any site. Without Docker, or with no image, they run
+  as you and nothing limits them; the guide says so, and so does the run when a
+  workflow's image wasn't used.
+- **A Python that civex starts imports installed packages only**, never a file
+  of the same name in the current folder (`processes.python_command`, `-P`):
+  the terminal, a window of its own, an update, a restart, the upkeep of
+  indexes and the Desktop shortcut. A shortcut made before keeps its old
+  command; make it again in Settings.
+- **Nothing saved while a project is moved to another database is left behind.**
+  The move held nobody back and compared the copy with counts taken before it
+  began, so work saved meanwhile stayed in the old database while the move said
+  it was verified. Now the project can't be written to until it has been
+  switched: the server that moves it refuses at once, in words (503 with
+  `Retry-After`), and the database's own lock holds back every other process. A
+  save that began before the switch and ends after it is refused, not put in
+  the old database. The original is asked again just before the switch whether
+  anything was written, and the move fails if so. A move that fails or is
+  cancelled leaves the destination empty, and settings changed during a move are
+  kept (`db/move_gate`, `db/move`).
+- **History goes on in order after a database move.** New entries were numbered
+  from the start again, before older ones. A move now carries the numbering on,
+  and leaves entries from before there were numbers without one. A project moved
+  earlier is put right from its next opening on (migration `b8e5a1c4d7f2`, which
+  adds an index to SQLite's history); entries already numbered too low keep their
+  numbers.
+- **No database connection is held while an answer is sent.** Every route gives
+  its connection back before the first byte goes, downloads included; a release's
+  bundle gives it back between files. Slow readers no longer use up the
+  connections others need. A file or bundle sent to be stored is read only
+  once whoever sent it has been let in (`server/uploads.py`).
+- **A pattern may take a quarter of a second on a name, then it is refused.**
+  Patterns people write for file names (a field filled from its file's name,
+  bringing in files, a workflow's Save step) are matched with a time limit, and
+  other work goes on meanwhile. The message says which pattern and what usually
+  makes one slow. New dependency: `regex` (`domain/patterns.py`).
+- **A file is asked for only by its SHA-256.** Anything that is not 64 lowercase
+  hexadecimal characters is refused wherever a file is named by its hash: the
+  store (drives and buckets), records' file fields, the spreadsheet import, the
+  sync API and a transfer's notes (`domain/file_refs.checked_sha256`).
 - **A big download that loses one range keeps the others.** A file comes down
   in ranges, several at once; when one failed, every range that finished after
   it was thrown away, so the next try could ask for the whole file again. A

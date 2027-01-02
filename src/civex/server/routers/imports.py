@@ -17,7 +17,10 @@ router = APIRouter(prefix="/import", tags=["import"])
 
 @router.get("/inspect", response_model=ImportSheetResponse)
 def inspect_spreadsheet(
-    sha256: str = Query(description="The uploaded spreadsheet (a stored file)."),
+    sha256: str = Query(
+        pattern="^[0-9a-f]{64}$",
+        description="The uploaded spreadsheet (a stored file).",
+    ),
     filename: str = Query(description="Its name, which says if it is Excel or text."),
     sheet: str | None = Query(
         default=None, description="Which sheet of an Excel file."
@@ -30,7 +33,7 @@ def inspect_spreadsheet(
         default=None,
         description="Text files: a run of separators counts as one (default: when a space is one).",
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Look inside an uploaded spreadsheet (CSV, TSV or Excel): its sheets, its
     columns with what each looks like, its first rows and how many rows it has.

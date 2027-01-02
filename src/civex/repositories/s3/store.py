@@ -42,6 +42,7 @@ import anyio.to_thread
 from civex.domain.chunks import chunks
 from civex.config import S3_VOLUME, S3Config
 from civex.domain.exceptions import ConfigError
+from civex.domain.file_refs import checked_sha256
 from civex.domain.dtos import (
     VOLUME_OFFLINE,
     VOLUME_ONLINE,
@@ -523,6 +524,7 @@ class S3ObjectStore:
     # -- keys ---------------------------------------------------------------
 
     def key_of(self, sha256: str) -> str:
+        checked_sha256(sha256)
         shard = f"{sha256[:2]}/{sha256[2:]}"
         return f"{self._cfg.prefix}/{shard}" if self._cfg.prefix else shard
 

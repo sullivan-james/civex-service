@@ -24,7 +24,11 @@ from civex.domain.library import (
     WORKFLOW,
     LibraryItemDTO,
 )
-from civex.workflows.definition import set_enabled_text, strip_enabled_text
+from civex.workflows.definition import (
+    parse_workflow,
+    set_enabled_text,
+    strip_enabled_text,
+)
 
 from civex.testing.peers import connect, device
 
@@ -101,7 +105,10 @@ def test_a_published_workflow_is_installed_by_a_person_on_another_device(
 
     plan = phone.library_svc.plan_install(WORKFLOW, "tidy-sites")
     assert not plan.blocked
-    assert plan.warnings == ["tidy-sites runs by itself: record_created on encounter."]
+    assert plan.warnings[0] == (
+        "tidy-sites runs by itself: record_created on encounter."
+    )
+    assert "only if you trust" in plan.warnings[1] and len(plan.warnings) == 2
 
     phone.library_svc.install(WORKFLOW, "tidy-sites")
     assert _project_files(phone, "workflows") == ["tidy-sites.yaml"]
@@ -254,6 +261,42 @@ def test_an_installed_workflow_is_off_and_still_compares_as_the_same(authority, 
     phone.workflow_svc.set_enabled("tidy-sites", True)
     [listed] = phone.library_svc.browse()
     assert listed.here == SAME
+
+
+@pytest.mark.parametrize("version", [None, 1])
+def test_a_workflow_is_installed_off_however_its_text_says_on(authority, pair, version):
+    _, phone = pair
+    text = _BUILTIN_ONLY + '"enabled": true\n'
+    authority.library_svc.accept(
+        None, [LibraryItemDTO.of(WORKFLOW, "tidy-sites", text)]
+    )
+    authority.commit()
+    phone.library_svc.install(WORKFLOW, "tidy-sites", version, force=version == 1)
+    assert phone.workflow_svc.find_by_name("tidy-sites").enabled is False
+
+
+def test_a_host_reads_a_workflow_as_on_or_off_as_it_was_switched(authority):
+    """Its own row says which, however the text says it."""
+    text = _BUILTIN_ONLY + '"enabled": true\n'
+    library = authority.library_svc
+    library.accept(None, [LibraryItemDTO.of(WORKFLOW, "tidy-sites", text)])
+    for on in (False, True, False):
+        library.set_on("tidy-sites", on, None)
+        read = parse_workflow(library.running_text("tidy-sites")[0])
+        assert read.enabled is on
+
+
+def test_an_install_never_takes_the_name_of_another_workflow_here(authority, pair):
+    """Runs find a workflow by its `name:` too."""
+    _, phone = pair
+    phone.workflow_svc.save("mine", _BUILTIN_ONLY)
+    authority.library_svc.accept(
+        None, [LibraryItemDTO.of(WORKFLOW, "a-first", _BUILTIN_ONLY)]
+    )
+    authority.commit()
+    with pytest.raises(ValidationError, match="'mine' already has that name"):
+        phone.library_svc.install(WORKFLOW, "a-first", replace=True, force=True)
+    assert [p.stem for p, _ in phone.workflow_svc.list_defs()] == ["mine"]
 
 
 def test_a_workflow_kept_with_its_enabled_line_is_the_same_once_installed(

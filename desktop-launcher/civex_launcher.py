@@ -118,6 +118,14 @@ def desktop_app(home: Path) -> Path:
     return tool_python(home, windowed=True)
 
 
+def python_command(home: Path, *args: str, windowed: bool = False) -> list[str]:
+    """civex's own Python with `args`. `-P`: it imports installed packages
+    only, never a file in the current folder (`civex.processes.python_command`,
+    which can't be imported from here)."""
+    python = desktop_app(home) if windowed else tool_python(home)
+    return [str(python), "-P", *args]
+
+
 def environment(home: Path, uv: Path) -> dict[str, str]:
     """What uv and civex run with: everything in the launcher's own folder,
     and a Python uv downloads, never one already on the computer."""
@@ -463,14 +471,14 @@ def older_than_release(home: Path, env: dict[str, str], installed: str) -> bool:
     if (decided := _release_older(installed, wanted)) is not None:
         return decided
     result = subprocess.run(
-        [
-            str(tool_python(home)),
+        python_command(
+            home,
             "-c",
             "import sys; from packaging.version import Version as V; "
             "sys.exit(0 if V(sys.argv[1]) < V(sys.argv[2]) else 1)",
             installed,
             wanted,
-        ],
+        ),
         env=env,
         capture_output=True,
         **_no_window(),
@@ -577,7 +585,7 @@ def update(home: Path, uv: Path, env: dict[str, str], log: Path, request: dict) 
 def run_app(home: Path, args: list[str], env: dict[str, str]) -> None:
     """Start the civex desktop app and wait until it closes."""
     subprocess.run(
-        [str(desktop_app(home)), "-m", "civex.desktop.tray", *args],
+        python_command(home, "-m", "civex.desktop.tray", *args, windowed=True),
         env=env,
         **_no_window(),
     )

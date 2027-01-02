@@ -228,7 +228,7 @@ def _secret_name(name: str) -> str:
     response_model=WorkflowSecretsResponse,
     dependencies=[requires_any(HOSTED_RUNS), edits_workflows()],
 )
-def list_secrets(ctx: AppContext = Depends(get_read_ctx)):
+def list_secrets(ctx: AppContext = Depends(get_read_ctx, scope="function")):
     """The secrets that have a value (names and when set), for the editor."""
     return WorkflowSecretsResponse(
         secrets=[
@@ -265,7 +265,7 @@ def delete_secret(name: str, ctx: AppContext = Depends(get_ctx, scope="function"
 @router.get(
     "", response_model=list[WorkflowResponse], dependencies=[reads_whole_project()]
 )
-def list_workflows(ctx: AppContext = Depends(get_ctx)):
+def list_workflows(ctx: AppContext = Depends(get_ctx, scope="function")):
     hosted = ctx.project.hosted_runs
     stopped = hosted.stopped() if isinstance(hosted, StopsWorkflows) else {}
     return [
@@ -314,7 +314,7 @@ def start_workflow_again(
 def schema_types(
     schema: str,
     language: str = "python",
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Source typing a record of `schema` (a TypedDict, or a TypeScript
     interface), for the editor's completion while writing step code."""
@@ -331,7 +331,9 @@ def schema_types(
     response_model=WorkflowFilesResponse,
     dependencies=[reads_whole_project()],
 )
-def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
+def list_workflow_files(
+    stem: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """The files of a workflow's own folder, which each step runs beside."""
     from civex.domain.library import name_problem, workflow_folder, WORKFLOW
 
@@ -352,7 +354,7 @@ def list_workflow_files(stem: str, ctx: AppContext = Depends(get_ctx)):
     response_model=WorkflowScriptResponse,
     dependencies=[reads_whole_project()],
 )
-def get_step_script(path: str, ctx: AppContext = Depends(get_ctx)):
+def get_step_script(path: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """A step script (`run.script: steps/clean.py`) as the editor shows it."""
     return WorkflowScriptResponse(
         path=path,
@@ -445,7 +447,9 @@ async def upload_workflow_file(
     "/files/{path:path}",
     dependencies=[reads_whole_project()],
 )
-def download_workflow_file(path: str, ctx: AppContext = Depends(get_ctx)):
+def download_workflow_file(
+    path: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """A file of a workflow's folder, streamed (never held whole)."""
     from urllib.parse import quote
 
@@ -516,7 +520,7 @@ def preview_files(
     response_model=WorkflowDetailResponse,
     dependencies=[reads_whole_project()],
 )
-def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx)):
+def get_workflow(stem: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     try:
         path, wf, content = ctx.workflow_svc.get(stem)
     except ValidationError:
@@ -601,7 +605,7 @@ def _rules_response(r: Any) -> WorkflowRulesResponse:
     response_model=WorkflowRulesResponse,
     dependencies=[requires_any(HOSTED_RUNS)],
 )
-def workflow_rules(stem: str, ctx: AppContext = Depends(get_ctx)):
+def workflow_rules(stem: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """The host's rules for this workflow (who may run it, whose runs wait for
     approval). 501 where the host keeps none."""
     hosted, name = _rules_host(stem, ctx)
@@ -627,7 +631,7 @@ def set_workflow_rules(
     response_model=WorkflowHistoryResponse,
     dependencies=[reads_whole_project()],
 )
-def workflow_history(stem: str, ctx: AppContext = Depends(get_ctx)):
+def workflow_history(stem: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Every saved version (who, when, how many runs used it) and every change
     of which version runs, or of on/off."""
     _in_library(ctx)
@@ -655,7 +659,9 @@ def workflow_history(stem: str, ctx: AppContext = Depends(get_ctx)):
     response_model=WorkflowVersionResponse,
     dependencies=[reads_whole_project()],
 )
-def workflow_version(stem: str, version: int, ctx: AppContext = Depends(get_ctx)):
+def workflow_version(
+    stem: str, version: int, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """One saved version: its text and the files it was saved with."""
     _in_library(ctx)
     content, files = ctx.library_svc.version_files(stem, version)
@@ -1183,7 +1189,7 @@ def _live_steps(steps: list[dict[str, Any]]) -> list[LiveStepResponse]:
         edits_workflows(),
     ],
 )
-def watch_try(watch: str, ctx: AppContext = Depends(get_read_ctx)):
+def watch_try(watch: str, ctx: AppContext = Depends(get_read_ctx, scope="function")):
     """The steps of a test started with `watch` (`POST /workflows/try-many`)
     as they go: each one's state, how long it has taken and, while it runs,
     the last lines it printed. Empty once the test has ended, or when this
@@ -1352,7 +1358,7 @@ def start_trial(
     response_model=HostedTrialResponse,
     dependencies=[requires_any(HOSTED_RUNS), reads_whole_project(), edits_workflows()],
 )
-def get_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx)):
+def get_trial(trial_id: str, ctx: AppContext = Depends(get_read_ctx, scope="function")):
     """A trial as it stands: its status and the answers it has so far."""
     found = _trying(ctx).get_trial(trial_id)
     if found is None:

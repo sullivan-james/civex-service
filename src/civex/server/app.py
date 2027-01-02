@@ -85,14 +85,21 @@ def _init_observability() -> None:
     """
     import os
 
-    from civex.observability import configure_logging, init_telemetry
+    from civex.observability import (
+        TELEMETRY_ENV,
+        configure_logging,
+        get_logger,
+        init_telemetry,
+    )
 
     level = os.environ.get("CIVEX_LOG_LEVEL", "INFO")
     json_env = os.environ.get("CIVEX_LOG_JSON")
     json_console = None if json_env is None else json_env == "1"
     log_file = None
-    dsn = None
+    # Only ever the person's own choice, never the project's (`TelemetryConfig`).
+    dsn = os.environ.get(TELEMETRY_ENV)
     environment = "local"
+    ignored = False
 
     try:
         from civex.config import load_config
@@ -103,12 +110,17 @@ def _init_observability() -> None:
             json_console = cfg.logging.json_console
         if cfg.logging.to_file:
             log_file = cfg.civex_dir / "logs" / "civex.log"
-        dsn = cfg.telemetry.dsn
         environment = cfg.telemetry.environment
+        ignored = cfg.telemetry.ignored_dsn
     except Exception:
         pass  # No project / unreadable config — console logging with defaults.
 
     configure_logging(level=level, json_console=json_console, log_file=log_file)
+    if ignored:
+        get_logger(__name__).warning(
+            "telemetry_dsn_in_project_ignored",
+            hint=f"a project can't turn on crash reports: set {TELEMETRY_ENV} instead",
+        )
     init_telemetry(dsn, environment=environment)
 
 
@@ -583,7 +595,12 @@ def create_app(features: frozenset[str] = LOCAL_FEATURES) -> FastAPI:
             # an older app after an update (its assets have hashed names, so
             # those may be cached).
             return HTMLResponse(
-                render_app_page(_DIST), headers={"Cache-Control": "no-cache"}
+                render_app_page(_DIST),
+                headers={
+                    "Cache-Control": "no-cache",
+                    # No other site may show the app inside its own page.
+                    "Content-Security-Policy": "frame-ancestors 'self'",
+                },
             )
     else:
 

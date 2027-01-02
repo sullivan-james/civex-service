@@ -8,7 +8,6 @@ opened (see ``ensure_schema_current``), so there's nothing to run afterwards.
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 import urllib.error
@@ -18,6 +17,7 @@ import typer
 from civex import __version__, running
 from civex.cli.utils import fail
 from civex.console import console
+from civex.processes import find_program, program, python_command
 
 # The rules live in civex.updates, shared with the app's Updates page; these
 # names are imported here so the command (and its tests) read them from one
@@ -41,12 +41,11 @@ def installed_missing_requirements() -> list[str]:
     """What's missing for the civex installed *now*, from a fresh interpreter
     (this process still has the old code and metadata loaded)."""
     result = subprocess.run(
-        [
-            sys.executable,
+        python_command(
             "-c",
             "import json; from civex.install_check import missing_requirements; "
             "print(json.dumps(missing_requirements()))",
-        ],
+        ),
         capture_output=True,
         text=True,
     )
@@ -70,8 +69,15 @@ def repair_command(installer: str, version: str) -> list[str]:
     For uv, `>=` and not `==`: uv records the requirement a tool was installed
     with, and `uv tool upgrade` keeps to it, so `==` pinned the install and
     every later `civex update` quietly did nothing."""
-    if installer == "uv" and shutil.which("uv"):
-        return ["uv", "tool", "install", "--force", "--reinstall", f"civex>={version}"]
+    if installer == "uv" and find_program("uv"):
+        return [
+            program("uv"),
+            "tool",
+            "install",
+            "--force",
+            "--reinstall",
+            f"civex>={version}",
+        ]
     if installer == "app":
         uv = app_uv()
         return [
@@ -82,7 +88,7 @@ def repair_command(installer: str, version: str) -> list[str]:
             "--reinstall",
             f"civex[desktop]>={version}",
         ]
-    return [sys.executable, "-m", "pip", "install", f"civex=={version}"]
+    return python_command("-m", "pip", "install", f"civex=={version}")
 
 
 def ensure_requirements(installer: str, version: str) -> bool:

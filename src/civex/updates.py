@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from civex import __version__
+from civex.processes import find_program, program, python_command
 
 _PYPI_URL = "https://pypi.org/pypi/civex/json"
 
@@ -147,7 +148,7 @@ def app_uv() -> Path | None:
     for candidate in _app_uv_candidates():
         if candidate.is_file():
             return candidate
-    found = shutil.which("uv")
+    found = find_program("uv")
     return Path(found) if found else None
 
 
@@ -237,7 +238,7 @@ def installed_version() -> str | None:
     show the effect of the upgrade we just ran.
     """
     result = subprocess.run(
-        [sys.executable, "-c", _VERSION_SNIPPET], capture_output=True, text=True
+        python_command("-c", _VERSION_SNIPPET), capture_output=True, text=True
     )
     return result.stdout.strip() or None if result.returncode == 0 else None
 
@@ -282,8 +283,8 @@ def upgrade_command(
     isn't on PATH (pip is always present in a pipx venv; uv tool venvs may
     not have it, so that case is reported by `why_not` instead).
     """
-    if installer in ("app", "uv") and (installer == "app" or shutil.which("uv")):
-        uv = str(app_uv() or "uv") if installer == "app" else "uv"
+    if installer in ("app", "uv") and (installer == "app" or find_program("uv")):
+        uv = str(app_uv() or "uv") if installer == "app" else program("uv")
         if target:
             default = "civex[desktop]" if installer == "app" else "civex"
             return [
@@ -296,19 +297,23 @@ def upgrade_command(
                 f"{_tool_requirement(default)}>={target}",
             ]
         return [uv, "tool", "upgrade", "civex"]
-    if installer == "pipx" and shutil.which("pipx"):
-        return ["pipx", "upgrade", *(["--pip-args=--pre"] if pre else []), "civex"]
+    if installer == "pipx" and find_program("pipx"):
+        return [
+            program("pipx"),
+            "upgrade",
+            *(["--pip-args=--pre"] if pre else []),
+            "civex",
+        ]
     if target:
-        return [sys.executable, "-m", "pip", "install", "--upgrade", f"civex>={target}"]
-    return [
-        sys.executable,
+        return python_command("-m", "pip", "install", "--upgrade", f"civex>={target}")
+    return python_command(
         "-m",
         "pip",
         "install",
         "--upgrade",
         *(["--pre"] if pre else []),
         "civex",
-    ]
+    )
 
 
 def upgrade_env(installer: str) -> dict[str, str] | None:
@@ -348,7 +353,7 @@ def why_not(installer: str, *, from_app: bool) -> str:
                 "The desktop app is open and using this copy of civex: close it "
                 "first, or update from the app (Settings > Updates)."
             )
-    if installer == "uv" and not shutil.which("uv"):
+    if installer == "uv" and not find_program("uv"):
         return "civex was installed with uv, but `uv` isn't on PATH here."
     if from_app and installer != "desktop":
         if os.environ.get("CIVEX_ALLOW_REMOTE"):
@@ -557,13 +562,12 @@ def begin(
             "upgrade": upgrade_command(installer, pre=pre, target=target),
             "env": upgrade_env(installer),
             "free": _must_be_free(installer),
-            "version": [sys.executable, "-c", _VERSION_SNIPPET],
-            "restart": [
-                sys.executable,
+            "version": python_command("-c", _VERSION_SNIPPET),
+            "restart": python_command(
                 "-m",
                 "civex.main",
                 *restart_args(json.loads(os.environ[SERVE_ARGS_ENV])),
-            ],
+            ),
             "also_start": _also_start(stopped),
             "cwd": os.getcwd(),
             "log": str(result_path().with_name("update.log")),
@@ -601,7 +605,7 @@ def update_after_exit(
             "upgrade": upgrade_command("app", pre=pre, target=target),
             "env": upgrade_env("app"),
             "free": _must_be_free("app"),
-            "version": [sys.executable, "-c", _VERSION_SNIPPET],
+            "version": python_command("-c", _VERSION_SNIPPET),
             "restart": None,
             "also_start": _also_start(stopped or []),
             "log": str(result_path().with_name("update.log")),
@@ -621,12 +625,15 @@ def _start_helper(plan: dict[str, Any], attached: bool = False) -> None:
     Path(plan["log"]).parent.mkdir(parents=True, exist_ok=True)
     # The base interpreter, not this environment's: a running python.exe
     # inside the environment would stop the upgrade on Windows.
-    python = getattr(sys, "_base_executable", None) or sys.executable
+    command = python_command(
+        str(helper),
+        str(workdir / "plan.json"),
+        executable=getattr(sys, "_base_executable", None),
+        isolated=True,
+    )
     kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL, "close_fds": True}
     if attached:
-        subprocess.Popen(
-            [python, "-I", str(helper), str(workdir / "plan.json")], **kwargs
-        )
+        subprocess.Popen(command, **kwargs)
         return
     if sys.platform == "win32":
         kwargs["creationflags"] = (
@@ -638,7 +645,7 @@ def _start_helper(plan: dict[str, Any], attached: bool = False) -> None:
         kwargs["start_new_session"] = True
     with open(plan["log"], "a", encoding="utf-8") as log:
         subprocess.Popen(
-            [python, "-I", str(helper), str(workdir / "plan.json")],
+            command,
             stdout=log,
             stderr=subprocess.STDOUT,
             **kwargs,

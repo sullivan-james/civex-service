@@ -544,7 +544,7 @@ def _refuse(e: SyncError) -> HTTPException:
 
 
 @following.get("", response_model=RemoteStatusResponse)
-def status(ctx: AppContext = Depends(get_ctx)):
+def status(ctx: AppContext = Depends(get_ctx, scope="function")):
     """How this project stands with its authority."""
     return _status(ctx)
 
@@ -561,7 +561,7 @@ class RemoteKnownResponse(BaseModel):
     "/known",
     response_model=RemoteKnownResponse,
 )
-def known(url: str, ctx: AppContext = Depends(get_ctx)):
+def known(url: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     """Whether this project's device is known to the authority at `url`."""
     try:
         return RemoteKnownResponse(joined=not ctx.sync_svc.needs_approval(url, None))
@@ -769,7 +769,7 @@ def _server_reviews(ctx: AppContext, act):  # noqa: ANN001
     "/reviews",
     response_model=list[WorkflowRunResponse],
 )
-def server_reviews(ctx: AppContext = Depends(get_ctx)):
+def server_reviews(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Runs on the server waiting for you: to be approved before they run, or
     to have their changes saved. Empty when offline or not connected."""
     try:
@@ -808,7 +808,7 @@ def _missing_response(report) -> MissingFilesResponse:  # noqa: ANN001
     "/files/missing",
     response_model=MissingFilesResponse,
 )
-def missing_files(ctx: AppContext = Depends(get_ctx)):
+def missing_files(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Files records cite that this project never stored and nothing can supply,
     by collection and field."""
     try:
@@ -898,7 +898,7 @@ def conflicts(
     record: str | None = Query(
         default=None, description="Only conflicts about this record or thing."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Values that did not go in as made, with both sides."""
     found = ctx.sync_svc.conflicts(
@@ -1107,7 +1107,7 @@ def _authority(ctx: AppContext) -> AuthorityResponse:
     "/authority",
     response_model=AuthorityResponse,
 )
-def authority(ctx: AppContext = Depends(get_ctx)):
+def authority(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Whether this project accepts devices, the devices that joined, and the
     invites waiting."""
     return _authority(ctx)
@@ -1297,8 +1297,27 @@ class InstallStepResponse(BaseModel):
     )
 
 
+class InstallFileResponse(BaseModel):
+    path: str = Field(description="Where it is written, in the project.")
+    version: int = Field(description="The version the workflow was published with.")
+    sha256: str
+    published_by: str | None = None
+    here: str = Field(
+        description="absent, same, older or different, before installing."
+    )
+    keep: bool = Field(
+        description="A different file is here and stays, unless replacing."
+    )
+
+
 class InstallPlanResponse(BaseModel):
     steps: list[InstallStepResponse]
+    files: list[InstallFileResponse] = Field(
+        default_factory=list, description="A workflow's own files, which its steps run."
+    )
+    commands: list[str] = Field(
+        default_factory=list, description="The shell commands the workflow runs."
+    )
     blocked: list[str] = Field(description="Why it can't be installed as asked.")
     warnings: list[str] = Field(
         description="What to know first (what starts a workflow by itself)."
@@ -1325,6 +1344,8 @@ def _plan(plan: InstallPlan) -> InstallPlanResponse:
             )
             for s in plan.steps
         ],
+        files=[InstallFileResponse(**f.to_dict()) for f in plan.files],
+        commands=plan.commands,
         blocked=plan.blocked,
         warnings=plan.warnings,
     )
@@ -1341,7 +1362,7 @@ def _library(call):
     "/library",
     response_model=list[LibraryItemResponse],
 )
-def library(ctx: AppContext = Depends(get_ctx)):
+def library(ctx: AppContext = Depends(get_ctx, scope="function")):
     """The workflows shared through the authority (the newest
     version of each, with its history), and where each stands here. Empty when
     this project shares with no server."""
@@ -1358,7 +1379,7 @@ def library_item(
     kind: str,
     name: str,
     version: int | None = Query(default=None, description="Omit for the newest."),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """One version of a shared workflow with its text, to read first."""
     return _item(_library(lambda: ctx.library_svc.show(kind, name, version)))
@@ -1390,7 +1411,7 @@ def install_plan(
     version: int | None = Query(default=None),
     replace: bool = Query(default=False),
     force: bool = Query(default=False),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """What installing (a version) would write here and what stops it. Writes
     nothing."""
@@ -1484,7 +1505,7 @@ class FreeUpResponse(BaseModel):
     "/files",
     response_model=list[CollectionFilesResponse],
 )
-def collection_files(ctx: AppContext = Depends(get_ctx)):
+def collection_files(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Each collection's files on this computer: how many are here and their
     size, how many are only on the server, and whether it keeps a copy here."""
     return [CollectionFilesResponse(**vars(c)) for c in ctx.sync_svc.collection_files()]
