@@ -58,7 +58,7 @@ def _state(ctx: AppContext, cancelled: int = 0) -> AutomationStatusResponse:
 
 
 @automation_router.get("", response_model=AutomationStatusResponse)
-def automation_status(ctx: AppContext = Depends(get_ctx)):
+def automation_status(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Whether automation is paused, and how many runs are waiting or running."""
     return _state(ctx)
 
@@ -99,7 +99,7 @@ RunFilter = Annotated[
 
 
 @read_router.get("/filter-fields", response_model=list[RunFieldResponse])
-def run_filter_fields(ctx: AppContext = Depends(get_ctx)):
+def run_filter_fields(ctx: AppContext = Depends(get_ctx, scope="function")):
     """The fields a run filter may test, with their types and operators."""
     return [RunFieldResponse.from_dto(f) for f in RUN_FIELDS]
 
@@ -107,7 +107,7 @@ def run_filter_fields(ctx: AppContext = Depends(get_ctx)):
 @read_router.get("/failure-groups", response_model=list[FailureGroupResponse])
 def failure_groups(
     filter: RunFilter = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Failed runs grouped by workflow and what went wrong, most first, so a
     thousand failures read as the few causes they are. `filter` narrows which
@@ -125,7 +125,7 @@ def count_jobs(
     search: str | None = None,
     workflow: str | None = None,
     filter: RunFilter = None,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     return {
         "total": ctx.job_svc.count_jobs(
@@ -162,7 +162,7 @@ def list_jobs(
     ),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=500),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """`record_id` filters to runs *triggered by* that record; `affected_record_id`
     filters to runs that created or updated that record -- the two directions of
@@ -319,7 +319,7 @@ def rerun_job(
 def record_warnings(
     record_id: str = Query(description="The record the warnings were left about."),
     limit: int = Query(default=50, ge=1, le=500),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """What runs flagged about one record, newest run first. For showing beside
     the record."""
@@ -330,7 +330,7 @@ def record_warnings(
 
 
 @read_router.get("/{job_id}", response_model=WorkflowJobResponse)
-def get_job(job_id: str, ctx: AppContext = Depends(get_ctx)):
+def get_job(job_id: str, ctx: AppContext = Depends(get_ctx, scope="function")):
     job = ctx.job_svc.get_job(parse_id(job_id, "job"))
     if job is None:
         raise HTTPException(404, detail=f"Job '{job_id}' not found")

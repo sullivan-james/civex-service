@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from civex import fs_open
@@ -20,6 +20,7 @@ from civex.server.errors import unprocessable
 from civex.server.deps import get_ctx, reads_whole_project, requires
 from civex.server.downloads import new_temp_path, serve, temp_paths
 from civex.server.routers.file_access import _from_this_machine, report_progress
+from civex.server.uploads import FILE_BODY, uploaded_file
 from civex.services.progress import Progress
 
 router = APIRouter(tags=["bundle"])
@@ -115,7 +116,7 @@ def plan_bundle(
     files: bool = _FILES,
     data: bool = _DATA,
     workflows: bool = _WORKFLOWS,
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """What a bundle with these choices would hold, without writing it: the
     counts the download will have, and how big the files are."""
@@ -130,7 +131,7 @@ def export_bundle(
     data: bool = _DATA,
     workflows: bool = _WORKFLOWS,
     progress: Progress | None = Depends(report_progress),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Download the project (or the chosen collections) as a bundle: a zip
     holding `bundle.json`, `records.jsonl`, the stored files (unless
@@ -218,9 +219,10 @@ def save_bundle(
     "/bundle/import",
     response_model=BundleImportResponse,
     dependencies=[reads_whole_project()],
+    openapi_extra=FILE_BODY,
 )
 async def import_bundle(
-    file: UploadFile,
+    request: Request,
     copy: bool = Query(
         False,
         description="This project is being made as a copy of the bundle's: "
@@ -238,6 +240,7 @@ async def import_bundle(
     everything else is read in, and `workflows_dropped` counts what was left
     out."""
     install = LOCAL_WORKFLOWS in ctx.features
+    file = await uploaded_file(request)
     with temp_paths() as tmp:
         path = new_temp_path(".zip")
         tmp.append(path)

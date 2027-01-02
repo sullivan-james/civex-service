@@ -32,7 +32,7 @@ def list_notes(
     include_resolved: bool = Query(
         default=True, description="Also list threads already resolved."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """A record's threads, oldest first: each note that starts one, with its
     replies, oldest first, in `replies`."""

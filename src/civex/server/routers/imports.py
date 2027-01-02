@@ -33,7 +33,7 @@ def inspect_spreadsheet(
         default=None,
         description="Text files: a run of separators counts as one (default: when a space is one).",
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Look inside an uploaded spreadsheet (CSV, TSV or Excel): its sheets, its
     columns with what each looks like, its first rows and how many rows it has.

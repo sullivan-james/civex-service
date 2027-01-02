@@ -17,7 +17,9 @@ router = APIRouter(prefix="/schemas/{schema_name}/exports", tags=["exports"])
 
 
 @router.get("", response_model=list[ExportDefinitionResponse])
-def list_exports(schema_name: str, ctx: AppContext = Depends(get_ctx)):
+def list_exports(
+    schema_name: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """The exports saved with a schema."""
     return [
         ExportDefinitionResponse.from_dto(d)
@@ -53,7 +55,11 @@ def create_export(
 
 
 @router.get("/{export_name}", response_model=ExportDefinitionResponse)
-def get_export(schema_name: str, export_name: str, ctx: AppContext = Depends(get_ctx)):
+def get_export(
+    schema_name: str,
+    export_name: str,
+    ctx: AppContext = Depends(get_ctx, scope="function"),
+):
     """One saved export."""
     return ExportDefinitionResponse.from_dto(
         ctx.export_def_svc.get(schema_name, export_name)

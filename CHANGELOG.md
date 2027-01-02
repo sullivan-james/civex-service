@@ -352,6 +352,16 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   earlier is put right from its next opening on (migration `b8e5a1c4d7f2`, which
   adds an index to SQLite's history); entries already numbered too low keep their
   numbers.
+- **No database connection is held while an answer is sent.** Every route gives
+  its connection back before the first byte goes, downloads included; a release's
+  bundle gives it back between files. Slow readers no longer use up the
+  connections others need. A file or bundle sent to be stored is read only
+  once whoever sent it has been let in (`server/uploads.py`).
+- **A pattern may take a quarter of a second on a name, then it is refused.**
+  Patterns people write for file names (a field filled from its file's name,
+  bringing in files, a workflow's Save step) are matched with a time limit, and
+  other work goes on meanwhile. The message says which pattern and what usually
+  makes one slow. New dependency: `regex` (`domain/patterns.py`).
 - **A file is asked for only by its SHA-256.** Anything that is not 64 lowercase
   hexadecimal characters is refused wherever a file is named by its hash: the
   store (drives and buckets), records' file fields, the spreadsheet import, the

@@ -61,6 +61,7 @@ from civex.domain.exceptions import (
     ValidationError,
 )
 from civex.domain.field_descriptors import UPLOAD_KEY
+from civex.domain.patterns import compiled
 from civex.domain.naming import display_label, slugify, validate_name
 from civex.pid_lock import LockBusy, pid_lock
 from civex.pid_lock import held as pid_lock_held
@@ -361,7 +362,7 @@ class FileImportService:
                     p
                     for p in scan.samples
                     if folder_scan.matches(p, spec.extensions, spec.folders)
-                    and re.search(way.pattern, p)
+                    and compiled(way.pattern).search(p)
                 )
         links = Links(self._ctx, spec)
         return TreeLook(
@@ -501,7 +502,7 @@ class FileImportService:
         for s in sorts:
             if not folder_scan.matches(path, s.spec.extensions, s.spec.folders):
                 continue
-            if s.spec.pattern and not re.search(s.spec.pattern, path):
+            if s.spec.pattern and not compiled(s.spec.pattern).search(path):
                 continue
             reading = path_fields.apply(path, s.spec.rules)
             if reading.problem is None:

@@ -46,7 +46,7 @@ class DesignApplyRequest(DesignChangesRequest):
 
 
 @router.get("/design", response_model=dict[str, Any])
-def get_design(ctx: AppContext = Depends(get_ctx)) -> dict[str, Any]:
+def get_design(ctx: AppContext = Depends(get_ctx, scope="function")) -> dict[str, Any]:
     return ctx.design_svc.current()
 
 
