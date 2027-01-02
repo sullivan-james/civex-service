@@ -388,6 +388,33 @@ final version's entry or `## Unreleased` instead of one of its own. The version 
   the terminal, a window of its own, an update, a restart, the upkeep of
   indexes and the Desktop shortcut. A shortcut made before keeps its old
   command; make it again in Settings.
+- **Nothing saved while a project is moved to another database is left behind.**
+  The move held nobody back and compared the copy with counts taken before it
+  began, so work saved meanwhile stayed in the old database while the move said
+  it was verified. Now the project can't be written to until it has been
+  switched: the server that moves it refuses at once, in words (503 with
+  `Retry-After`), and the database's own lock holds back every other process. A
+  save that began before the switch and ends after it is refused, not put in
+  the old database. The original is asked again just before the switch whether
+  anything was written, and the move fails if so. A move that fails or is
+  cancelled leaves the destination empty, and settings changed during a move are
+  kept (`db/move_gate`, `db/move`).
+- **History goes on in order after a database move.** New entries were numbered
+  from the start again, before older ones. A move now carries the numbering on,
+  and leaves entries from before there were numbers without one. A project moved
+  earlier is put right from its next opening on (migration `b8e5a1c4d7f2`, which
+  adds an index to SQLite's history); entries already numbered too low keep their
+  numbers.
+- **No database connection is held while an answer is sent.** Every route gives
+  its connection back before the first byte goes, downloads included; a release's
+  bundle gives it back between files. Slow readers no longer use up the
+  connections others need. A file or bundle sent to be stored is read only
+  once whoever sent it has been let in (`server/uploads.py`).
+- **A pattern may take a quarter of a second on a name, then it is refused.**
+  Patterns people write for file names (a field filled from its file's name,
+  bringing in files, a workflow's Save step) are matched with a time limit, and
+  other work goes on meanwhile. The message says which pattern and what usually
+  makes one slow. New dependency: `regex` (`domain/patterns.py`).
 - **A file is asked for only by its SHA-256.** Anything that is not 64 lowercase
   hexadecimal characters is refused wherever a file is named by its hash: the
   store (drives and buckets), records' file fields, the spreadsheet import, the

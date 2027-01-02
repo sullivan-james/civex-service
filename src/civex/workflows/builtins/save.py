@@ -24,6 +24,7 @@ from civex.domain.file_refs import (
     extension_of,
     pattern_extensions,
 )
+from civex.domain.patterns import Pattern, compiled
 from civex.services.table_files import csv_dicts
 from civex.workflows import not_saved
 from civex.workflows.builtins import Call
@@ -240,11 +241,11 @@ class Save:
 # -- the key in a file's name --------------------------------------------------------
 
 
-def compile_pattern(pattern: str) -> re.Pattern[str]:
+def compile_pattern(pattern: str) -> Pattern:
     """The pattern that takes a key out of a file name (one group), or
     ValidationError saying what is wrong with it."""
     try:
-        pat = re.compile(pattern)
+        pat = compiled(pattern)
     except re.error as e:
         raise ValidationError(f"'{pattern}' isn't a pattern: {e}") from None
     if pat.groups < 1:
@@ -255,7 +256,7 @@ def compile_pattern(pattern: str) -> re.Pattern[str]:
     return pat
 
 
-def key_of(pat: re.Pattern[str], filename: str) -> str | None:
+def key_of(pat: Pattern, filename: str) -> str | None:
     """The key a file's name holds, as a record's field is compared ("01" as
     "1"); None when the pattern doesn't match."""
     found = pat.search(filename)

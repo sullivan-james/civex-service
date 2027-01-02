@@ -15,15 +15,18 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 from civex.context import AppContext
 from civex.db import field_indexes
 from civex.db.engine import enable_sqlite_foreign_keys
 from civex.db.migrate import ensure_schema_current
-from civex.db.models import AiUsageEvent, Record
+from civex.db.models import AiUsageEvent, AuditLog, Record
 from civex.db.move import (
     MoveCancelled,
     Progress,
+    SourceChanged,
+    SourceInUse,
     app_tables,
     copy_database,
     is_empty,
@@ -373,40 +376,62 @@ def test_cancel_stops_the_copy_and_leaves_the_target_empty(
     assert is_empty(target)
 
 
+def _spoiling(monkeypatch: pytest.MonkeyPatch, sql: str):
+    """A progress callback that changes the copy, before it is checked, through
+    the copy's own transaction (nobody else can see it until it is kept)."""
+    import civex.db.move as move
+
+    copies = []
+    real = move._copy_table
+
+    def noting(src, dst, *rest):
+        copies[:] = [dst]
+        return real(src, dst, *rest)
+
+    monkeypatch.setattr(move, "_copy_table", noting)
+
+    def spoil(p: Progress) -> None:
+        if p.phase == "verify":
+            copies[0].execute(text(sql))
+
+    return spoil
+
+
 def test_verification_catches_a_copy_that_does_not_match(
-    populated: Engine, tmp_path: Path
+    populated: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     target = _sqlite(tmp_path / "t.db")
-
-    def lose_a_record(p: Progress) -> None:
-        if p.phase == "verify":
-            with target.begin() as conn:
-                conn.execute(
-                    text(
-                        "DELETE FROM records WHERE id = (SELECT id FROM records "
-                        "WHERE parent_record_id IS NOT NULL AND id NOT IN "
-                        "(SELECT parent_record_id FROM records "
-                        "WHERE parent_record_id IS NOT NULL) LIMIT 1)"
-                    )
-                )
+    lose_a_record = _spoiling(
+        monkeypatch,
+        "DELETE FROM records WHERE id = (SELECT id FROM records "
+        "WHERE parent_record_id IS NOT NULL AND id NOT IN "
+        "(SELECT parent_record_id FROM records "
+        "WHERE parent_record_id IS NOT NULL) LIMIT 1)",
+    )
 
     result = copy_database(populated, target, progress=lose_a_record)
 
     assert not result.verified
     assert any("records" in p for p in result.problems)
+    assert is_empty(target)  # a copy that isn't right is not kept
 
 
-def test_verification_catches_a_changed_value(populated: Engine, tmp_path: Path):
+def test_verification_catches_a_changed_value(
+    populated: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     target = _sqlite(tmp_path / "t.db")
+    corrupt = _spoiling(monkeypatch, "UPDATE records SET data = '{}'")
+    switched: list[bool] = []
 
-    def corrupt(p: Progress) -> None:
-        if p.phase == "verify":
-            with target.begin() as conn:
-                conn.execute(text("UPDATE records SET data = '{}'"))
+    result = copy_database(
+        populated,
+        target,
+        progress=corrupt,
+        sample=1000,
+        switch=lambda: switched.append(True),
+    )
 
-    result = copy_database(populated, target, progress=corrupt, sample=1000)
-
-    assert not result.verified
+    assert not result.verified and not switched
     assert any("differs" in p for p in result.problems)
 
 
@@ -486,22 +511,33 @@ def test_tables_are_copied_parents_first(populated: Engine, tmp_path: Path):
 
 
 @pytest.fixture()
-def pg_target():
-    """A database of its own on the scratch server, so another test writing to
-    the shared one at the same moment can't add rows to the copy."""
+def pg_new():
+    """Makes databases of their own on the scratch server, so another test
+    writing to the shared one at the same moment can't add rows to the copy."""
     assert _PG_URL
-    name = f"civex_move_{uuid.uuid4().hex[:12]}"
     admin = create_engine(_PG_URL, isolation_level="AUTOCOMMIT")
-    with admin.connect() as conn:
-        conn.execute(text(f'CREATE DATABASE "{name}"'))
-    pg = create_engine(_PG_URL.rsplit("/", 1)[0] + f"/{name}")
-    try:
-        yield pg
-    finally:
-        pg.dispose()
+    made: list[Engine] = []
+
+    def new() -> Engine:
+        name = f"civex_move_{uuid.uuid4().hex[:12]}"
         with admin.connect() as conn:
-            conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+            conn.execute(text(f'CREATE DATABASE "{name}"'))
+        made.append(create_engine(_PG_URL.rsplit("/", 1)[0] + f"/{name}"))
+        return made[-1]
+
+    try:
+        yield new
+    finally:
+        for pg in made:
+            pg.dispose()
+            with admin.connect() as conn:
+                conn.execute(text(f'DROP DATABASE "{pg.url.database}" WITH (FORCE)'))
         admin.dispose()
+
+
+@pytest.fixture()
+def pg_target(pg_new) -> Engine:
+    return pg_new()
 
 
 @pytest.mark.skipif(not _PG_URL, reason="set CIVEX_TEST_POSTGRES_URL to run")
@@ -529,6 +565,228 @@ def test_round_trip_through_postgres(
     assert _field_indexes(pg) == _field_indexes(back) == set()
     _assert_same_data(populated, pg)  # every table, both directions
     _assert_same_data(populated, back)
+
+
+# ---------------------------------------------------------------------------
+# History is numbered on from where it was, and nothing is left behind
+# ---------------------------------------------------------------------------
+
+_NEEDS_PG = pytest.mark.skipif(not _PG_URL, reason="set CIVEX_TEST_POSTGRES_URL to run")
+_KINDS = ["sqlite", pytest.param("postgres", marks=_NEEDS_PG)]
+_DIRECTIONS = [
+    ("sqlite", "sqlite"),
+    pytest.param(("sqlite", "postgres"), marks=_NEEDS_PG),
+    pytest.param(("postgres", "sqlite"), marks=_NEEDS_PG),
+    pytest.param(("postgres", "postgres"), marks=_NEEDS_PG),
+]
+
+
+@pytest.fixture()
+def new_database(request: pytest.FixtureRequest, tmp_path: Path):
+    def make(kind: str) -> Engine:
+        if kind == "sqlite":
+            return _sqlite(tmp_path / f"{uuid.uuid4().hex}.db")
+        engine = request.getfixturevalue("pg_new")()
+        ensure_schema_current(engine)
+        return engine
+
+    return make
+
+
+@pytest.fixture()
+def source_of(populated: Engine, new_database):
+    """The populated database, as one of a kind."""
+
+    def make(kind: str) -> Engine:
+        if kind == "sqlite":
+            return populated
+        engine = new_database(kind)
+        assert copy_database(populated, engine).verified
+        return engine
+
+    return make
+
+
+def _write(engine: Engine, n: int = 1) -> list[int]:
+    """Write history as civex does, unnumbered; what the database numbered it."""
+    from datetime import datetime, timezone
+
+    log = AuditLog.__table__
+    ids = [uuid.uuid4() for _ in range(n)]
+    with engine.begin() as conn:
+        for i in ids:
+            conn.execute(
+                log.insert().values(
+                    id=i,
+                    action="update",
+                    entity_type="record",
+                    entity_id=uuid.uuid4(),
+                    timestamp=datetime.now(timezone.utc),
+                )
+            )
+        return [
+            conn.execute(select(log.c.local_seq).where(log.c.id == i)).scalar_one()
+            for i in ids
+        ]
+
+
+def _numbers(engine: Engine) -> list[int | None]:
+    with engine.connect() as conn:
+        return list(conn.scalars(select(AuditLog.local_seq)))
+
+
+@pytest.mark.parametrize("pruned", [False, True], ids=["whole", "pruned"])
+@pytest.mark.parametrize("kinds", _DIRECTIONS, ids="-to-".join)
+def test_history_after_a_move_is_numbered_after_what_came_before(
+    kinds: tuple[str, str], pruned: bool, source_of, new_database
+):
+    source, target = source_of(kinds[0]), new_database(kinds[1])
+    with source.begin() as conn:
+        top = conn.scalar(text("SELECT max(local_seq) FROM audit_log"))
+        if pruned:  # retention took the older half away
+            conn.execute(
+                text("DELETE FROM audit_log WHERE local_seq <= :n"), {"n": top // 2}
+            )
+        # The oldest entries, from before there were numbers, have none.
+        conn.execute(
+            text(
+                "UPDATE audit_log SET local_seq = NULL WHERE local_seq IN "
+                "(SELECT local_seq FROM audit_log ORDER BY local_seq LIMIT 2)"
+            )
+        )
+    before = _numbers(source)
+    assert before.count(None) == 2
+
+    assert copy_database(source, target).verified
+
+    assert sorted(map(str, _numbers(target))) == sorted(map(str, before))
+    new = _write(target, 3)
+    assert new == sorted(set(new)) and new[0] > top
+    assert _write(source, 1)[0] > top  # the original goes on as it did
+
+
+@pytest.mark.parametrize("kinds", _DIRECTIONS, ids="-to-".join)
+def test_nobody_can_write_to_the_source_until_the_switch_is_made(
+    kinds: tuple[str, str], source_of, new_database
+):
+    """Tried from a connection of its own, as another process would, at every
+    step of the move and inside the switch itself."""
+    source, target = source_of(kinds[0]), new_database(kinds[1])
+    args = {"timeout": 0} if kinds[0] == "sqlite" else {}
+    other = create_engine(source.url, connect_args=args)
+    tried: list[str] = []
+
+    def another_saves(when: str) -> None:
+        # Not in history, so only the lock can hold it back.
+        with other.connect() as conn:
+            if kinds[0] == "postgres":
+                conn.execute(text("SET LOCAL lock_timeout = '50ms'"))
+            with pytest.raises(OperationalError):
+                conn.execute(text("UPDATE workflow_jobs SET error = 'changed'"))
+            conn.rollback()
+            assert conn.scalar(text("SELECT count(*) FROM records"))  # reading goes on
+        tried.append(when)
+
+    def progress(p: Progress) -> None:
+        if p.rows_total:
+            another_saves(p.phase)
+
+    result = copy_database(
+        source, target, progress=progress, switch=lambda: another_saves("switch")
+    )
+
+    assert result.verified
+    assert set(tried) == {"copy", "verify", "finalize", "switch"}
+    assert tried[-1] == "switch"
+    with other.begin() as conn:  # let go of afterwards
+        conn.execute(text("UPDATE workflow_jobs SET error = 'changed'"))
+    other.dispose()
+
+
+@pytest.mark.parametrize("phase", ["copy", "finalize"])
+@pytest.mark.parametrize("kind", _KINDS)
+def test_a_write_the_lock_did_not_stop_fails_the_move(
+    kind: str,
+    phase: str,
+    source_of,
+    new_database,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A drive that doesn't keep locks: what was written is noticed, though no
+    count of records says so, and the project isn't switched."""
+    import civex.db.move as move
+    from contextlib import contextmanager
+
+    @contextmanager
+    def no_lock(source, tables):
+        with source.connect() as conn:
+            if kind == "postgres":
+                conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+            yield conn
+            conn.rollback()
+
+    source, target = source_of(kind), new_database("sqlite")
+    monkeypatch.setattr(move, "_holding_writes", no_lock)
+    done: list[bool] = []
+    switched: list[bool] = []
+
+    def progress(p: Progress) -> None:
+        if p.phase == phase and p.rows_total and not done:
+            done.append(True)
+            if kind == "postgres":
+                _write(source)
+            else:  # SQLite notices what leaves no history too
+                with source.begin() as conn:
+                    conn.execute(text("UPDATE workflow_jobs SET error = 'changed'"))
+
+    with pytest.raises(SourceChanged, match="Nothing is lost"):
+        copy_database(
+            source, target, progress=progress, switch=lambda: switched.append(True)
+        )
+
+    assert done and not switched
+    assert is_empty(target)
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_a_save_under_way_is_waited_for_and_then_the_move_gives_up(
+    kind: str, source_of, new_database, monkeypatch: pytest.MonkeyPatch
+):
+    import civex.db.move as move
+
+    monkeypatch.setattr(move, "LOCK_WAIT_SECONDS", 1)
+    source, target = source_of(kind), new_database("sqlite")
+    with source.connect() as saving:
+        saving.execute(text("UPDATE workflow_jobs SET error = 'changed'"))
+        with pytest.raises(SourceInUse, match="still saving"):
+            copy_database(source, target)
+        saving.commit()
+    assert is_empty(target)
+    assert copy_database(source, target).verified
+    with target.connect() as conn:  # what was being saved is in the copy
+        assert set(conn.scalars(text("SELECT error FROM workflow_jobs"))) == {"changed"}
+
+
+def test_a_cancel_while_the_copy_is_checked_still_cancels(
+    populated: Engine, tmp_path: Path
+):
+    target, cancel = _sqlite(tmp_path / "t.db"), threading.Event()
+    switched: list[bool] = []
+
+    def progress(p: Progress) -> None:
+        if p.phase == "finalize":
+            cancel.set()
+
+    with pytest.raises(MoveCancelled):
+        copy_database(
+            populated,
+            target,
+            progress=progress,
+            cancel=cancel,
+            switch=lambda: switched.append(True),
+        )
+    assert is_empty(target) and not switched
+    assert _write(target) == [1]  # and it numbers history as a new one does
 
 
 # ---------------------------------------------------------------------------

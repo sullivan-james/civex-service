@@ -207,6 +207,16 @@ class DatabaseUnavailableError(CivexError):
     retryable = True
 
 
+class ProjectMovingError(CivexError):
+    """Nothing can be saved: the project is being moved to another database, or
+    was switched to one while this was being saved (`db/move_gate.py`).
+    Answered 503 with `Retry-After`."""
+
+    kind = "busy"
+    retryable = True
+    retry_after = 10
+
+
 class DatabaseTooNewError(CivexError):
     """The project's database was migrated by a newer civex than this one, so
     it holds a schema revision this civex has never heard of.

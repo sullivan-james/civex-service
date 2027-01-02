@@ -92,7 +92,7 @@ def analytics_filters(
 @router.get("/records/counts", response_model=RecordCountsResponse)
 def record_counts(
     filters: AnalyticsFilters = Depends(analytics_filters),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Current record totals by dataset and schema -- a snapshot, not a time
     series. Applies the `dataset` and `schema` filters; the rest of the
@@ -104,7 +104,7 @@ def record_counts(
 @router.get("/records/growth", response_model=RecordGrowthResponse)
 def record_growth(
     filters: AnalyticsFilters = Depends(analytics_filters),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Record creation counts over time, broken out by dataset and schema.
     Applies `start`, `end`, `bucket`, `dataset`, `schema`."""
@@ -122,7 +122,7 @@ def record_growth(
 )
 def job_status_counts(
     filters: AnalyticsFilters = Depends(analytics_filters),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Workflow job counts over time, broken out by status. Applies `start`,
     `end`, `bucket`, `workflow_id`, `trigger`, `status`."""
@@ -140,7 +140,7 @@ def job_status_counts(
 )
 def job_duration_stats(
     filters: AnalyticsFilters = Depends(analytics_filters),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Step execution duration distribution: summary stats (count, avg,
     min, max, p50, p90, p99, in seconds), a histogram of counts by
@@ -158,7 +158,7 @@ def job_duration_stats(
 )
 def step_failure_counts(
     filters: AnalyticsFilters = Depends(analytics_filters),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Failed step-execution counts over time, broken out by plugin --
     generalizes the aggregate `civex worker stats` uses with a date range
@@ -177,7 +177,7 @@ def step_failure_counts(
 )
 def job_trigger_breakdown(
     filters: AnalyticsFilters = Depends(analytics_filters),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Job counts grouped by trigger type (record_created, record_updated,
     schedule, workflow_finished, manual) -- a snapshot over the filtered range, not a time series.
@@ -191,7 +191,7 @@ def job_trigger_breakdown(
 @router.get("/audit/events", response_model=AuditEventCountsResponse)
 def audit_event_counts(
     filters: AnalyticsFilters = Depends(analytics_filters),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Audit log entry counts over time, broken out by action and
     entity_type. Applies `start`, `end`, `bucket`, `entity_type`, `action`.
@@ -213,7 +213,7 @@ def ai_token_usage(
     model: str | None = Query(
         default=None, description="AI model to scope to, e.g. 'claude-sonnet-5'."
     ),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """AI provider token usage over time, broken out by provider and model.
     Applies `start`, `end`, `bucket`, plus this endpoint's own `provider`

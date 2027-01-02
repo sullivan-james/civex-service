@@ -22,12 +22,12 @@ router = APIRouter(prefix="/collections", tags=["collections"])
 
 
 @router.get("", response_model=list[DatasetResponse])
-def list_datasets(ctx: AppContext = Depends(get_read_ctx)):
+def list_datasets(ctx: AppContext = Depends(get_read_ctx, scope="function")):
     return [DatasetResponse.from_dto(d) for d in ctx.collection_svc.list_all()]
 
 
 @router.get("/deleted", response_model=list[DatasetResponse])
-def list_deleted_datasets(ctx: AppContext = Depends(get_ctx)):
+def list_deleted_datasets(ctx: AppContext = Depends(get_ctx, scope="function")):
     """Collections currently in Recently Deleted, most recently deleted first."""
     return [DatasetResponse.from_dto(d) for d in ctx.collection_svc.list_deleted()]
 
@@ -46,7 +46,9 @@ def create_dataset(
 
 
 @router.get("/{name_or_id}", response_model=DatasetResponse)
-def get_dataset(name_or_id: str, ctx: AppContext = Depends(get_read_ctx)):
+def get_dataset(
+    name_or_id: str, ctx: AppContext = Depends(get_read_ctx, scope="function")
+):
     return DatasetResponse.from_dto(ctx.collection_svc.lookup(name_or_id))
 
 
@@ -54,7 +56,7 @@ def get_dataset(name_or_id: str, ctx: AppContext = Depends(get_read_ctx)):
 def record_counts(
     name_or_id: str,
     query: RecordQuery = Depends(record_query),
-    ctx: AppContext = Depends(get_read_ctx),
+    ctx: AppContext = Depends(get_read_ctx, scope="function"),
 ):
     """Record counts grouped by schema name — single SQL GROUP BY, no record
     loading. Takes the list endpoint's filters (except 'schema', which is the
@@ -72,7 +74,7 @@ def list_dataset_audit(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, le=1000),
     view: AuditView = Depends(),
-    ctx: AppContext = Depends(get_ctx),
+    ctx: AppContext = Depends(get_ctx, scope="function"),
 ):
     """Audit entries for a collection — renames, description changes,
     delete/restore/purge — most recent first."""
@@ -111,7 +113,9 @@ def delete_dataset(
 
 
 @router.get("/{name}/restore-plan", response_model=RestorePlanResponse)
-def restore_dataset_plan(name: str, ctx: AppContext = Depends(get_ctx)):
+def restore_dataset_plan(
+    name: str, ctx: AppContext = Depends(get_ctx, scope="function")
+):
     """What restoring a deleted collection would bring back: it and the records
     deleted with it, not records deleted on their own earlier."""
     return RestorePlanResponse.from_dto(ctx.collection_svc.restore_plan(name))
